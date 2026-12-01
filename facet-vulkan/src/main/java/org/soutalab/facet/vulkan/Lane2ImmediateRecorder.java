@@ -106,6 +106,9 @@ public final class Lane2ImmediateRecorder {
     /** The GL-state forwarding surface extracted from this class (monolith split Phase A3); see {@link Lane2GlStateForwarder}. */
     final Lane2GlStateForwarder glStateForwarder = new Lane2GlStateForwarder(this);
 
+    /** The texture-mirror coordinator extracted from this class (monolith split Phase A4); see {@link Lane2TextureMirrorCoordinator}. */
+    final Lane2TextureMirrorCoordinator textureMirrorCoordinator = new Lane2TextureMirrorCoordinator(this);
+
     long uiRenderPass() {
         return this.renderPassCache.uiRenderPass();
     }
@@ -5356,87 +5359,8 @@ public final class Lane2ImmediateRecorder {
     }
 
 
-    /**
-     * Announces a whole-texture {@code int[]} upload, the {@code TextureUtil.uploadTexture} / DynamicTexture path.
-     * <p>
-     * The id comes from the caller, not from the bound texture: these upload methods carry the texture they write as a
-     * parameter, and the bound texture at hook time is whatever the frame had bound before - which is where the light
-     * map's pixels were being aimed (at a 1x1 placeholder), leaving its mirror to be read back on every update.
-     */
-    public void announceDynamicTexture(int glTextureId, int[] pixels, int width, int height) {
-        /**
-         * Announces a dynamic texture's write, which arrives as a flat pixel array.
-         * <p>
-         * The light map's write does not pass through either hooked texture utility method, so this is the only announcement it ever
-         * makes. The id and the size are asked of GL because the method that performs the write takes neither.
-         */
-        announceDynamicTexture(glTextureId, pixels, width, height, false);
-    }
 
 
-    /**
-     * As the four-argument form, with the caller's own verdict on whether this upload came from the splash.
-     * <p>
-     * The stack is walked in the mixin, not here: the census line {@code FACET_UPLOAD_CALLER} shows
-     * {@code SplashProgress.drawVanillaScreen} in the frames when it is built there, while the same walk inside this
-     * class did not see it (the flag never fired in two legs), so the fact is passed in rather than re-derived.
-     */
-    public void announceDynamicTexture(int glTextureId, int[] pixels, int width, int height, boolean fromSplash) {
-        if (pixels == null || glTextureId == 0 || width <= 0 || height <= 0 || pixels.length < width * height) {
-            return;
-        }
-        // The panorama's owner fix. The vanilla splash screen's white 256x256 canvas was uploaded for GL id 8 by
-        // `Minecraft.drawSplashScreen <- SplashProgress.drawVanillaScreen`, and when that texture is deleted the
-        // always-forget path removes the mirror - but an int[] upload that follows the delete recreated it, so the
-        // skybox's faces kept sampling white (`FACET_UPLOAD_CALLER id=8 first=0xffffffff`, `mirrorSource=
-        // announced-int[]@256x256`, `splashSourcedGroups` non-zero, `FACET_TEX_COPY_SERVED … mean=255,255,255`).
-        // An upload from the splash path for an id a delete has already forgotten is that stale announcement: it is
-        // refused and counted instead of re-filling the mirror. Any other upload clears the forgotten mark, so a
-        // legitimate re-creation of the same id is unaffected.
-        // The splash's own uploads are remembered by id, so their mirrors can be dropped when the splash ends:
-        // the vanilla loading screen's white 256x256 canvas is what the menu's skybox faces were sampling
-        // (`FACET_UPLOAD_CALLER id=8 first=0xffffffff`, `mirrorSource=announced-int[]@256x256`,
-        // `FACET_TEX_COPY_SERVED … mean=255,255,255`). Dropping them is what stops a white canvas from standing in
-        // for the panorama's texture. A later legitimate upload of the same id is unaffected: it is not from the
-        // splash, so it clears the mark and fills the mirror again.
-        if (fromSplash) {
-            this.splashCanvasIds.add(glTextureId);
-            this.splashUploadsThisFrame = true;
-        } else {
-            this.splashCanvasIds.remove(glTextureId);
-            this.forgottenByDelete.remove(glTextureId);
-        }
-        if (this.textureRegistry == null) {
-            this.textureRegistry = this.owner.facet$registry();
-        }
-        // Timed as passes: the light map's upload is the largest single tick-frame item (l1split-amd: 74-308 us inside
-        // "lightmap"); dynFlush and dynMirror say whether it is the ordering flush or the mirror update.
-        FramePassTimings.begin("dynAnnounce");
-        if (!this.immediateWindowBusy && queuedGroupUsesTexture(glTextureId)) {
-            FramePassTimings.begin("dynFlush");
-            try {
-                facet$flushPendingForTextureAnnounce(glTextureId);
-            } finally {
-                FramePassTimings.end("dynFlush");
-            }
-        }
-        // One int[] holding the whole of level 0, which is the shape announceFullPixels documents: its data[0] is
-        // the entire base level, not its first row. Splitting the flat array into one int[] per row made data[0] a
-        // single row, so every texel past the first row fell outside the array the consumer reads and was written as
-        // transparent - measured as a light map whose row 0 held the noon gradient and whose rows 1..15 were black,
-        // which is the black terrain this replaces.
-        this.textureStats.noteAnnouncedDynamicTexture();
-        FramePassTimings.begin("dynMirror");
-        try {
-            if (this.textureRegistry.announceFullPixels(glTextureId, new int[][] { pixels }, width, height, 0, 0)) {
-                this.textureStats.noteAnimatedImageFill();
-                this.textureStats.noteDynamicTextureFill();
-            }
-        } finally {
-            FramePassTimings.end("dynMirror");
-            FramePassTimings.end("dynAnnounce");
-        }
-    }
 
 
 
@@ -5454,59 +5378,11 @@ public final class Lane2ImmediateRecorder {
     }
 
 
-    /**
-     * {@return whether a queued group still has to draw a batch that samples this GL texture}.
-     * <p>
-     * A texture mutation only threatens queued work when a queued group actually references the texture: the group holds the
-     * descriptor prepared for it, so replacing the image behind it would swap what those batches sample. When no group
-     * references it, flushing would open a window - four full-screen blits and two depth conversions - to protect nothing.
-     */
-    boolean queuedGroupUsesTexture(int glTextureId) {
-        if (this.immediateGroups.isEmpty()) {
-            return false;
-        }
-        for (ImmediateGroup group : this.immediateGroups) {
-            if (group.texture == glTextureId || (group.modelRun != null && group.modelRun.usesTexture(glTextureId))) {
-                return true;
-            }
-        }
-        return false;
-    }
 
 
-    /**
-     * {@return whether a queued group this point's window would draw - one offered for the target now
-     * bound - samples this GL texture}. The target-filtered twin of {@link #queuedGroupUsesTexture}:
-     * a window draws only the current target's groups, so those are the only groups an ordering flush
-     * here can protect, which is what the E2 exemption's texture-announce case reads.
-     */
-    boolean queuedDrawableGroupUsesTexture(int glTextureId) {
-        long current = this.targetRegistry.currentIdentity();
-        for (ImmediateGroup group : this.immediateGroups) {
-            if (group.target == current
-                    && (group.texture == glTextureId
-                            || (group.modelRun != null && group.modelRun.usesTexture(glTextureId)))) {
-                return true;
-            }
-        }
-        return false;
-    }
 
 
     /** Called by the upload hook with the image the game is uploading, so the mirror need not read GL back. */
-    public void announceTextureUpload(int glTextureId, java.awt.image.BufferedImage image) {
-        // A queued group sampling this texture is drawn before its mirror changes: an ordering
-        // flush, not a draw boundary (the window census' stamp).
-        if (!this.immediateWindowBusy && queuedGroupUsesTexture(glTextureId)) {
-            this.pendingWindowTrigger = FramePassTimings.WINDOW_TRIGGER_ORDER;
-            facet$flushPendingForTextureAnnounce(glTextureId);
-        }
-        if (this.textureRegistry == null) {
-            this.textureRegistry = this.owner.facet$registry();
-        }
-        this.textureRegistry.announceImage(glTextureId, image);
-        this.textureStats.noteAnnouncedUpload();
-    }
 
 
     /** How many animated sprite uploads flushed the queued immediate groups because one samples the atlas. */
@@ -5548,256 +5424,97 @@ public final class Lane2ImmediateRecorder {
     boolean worldPassSeen;
 
 
-    /** The mirror whose patch batch {@link #beginAnimationUploads(int)} opened, closed by the matching end. */
-    VulkanGlTexture animationBatchTexture;
 
-    /**
-     * The GL id {@link #beginAnimationUploads(int)} was handed, kept beside the mirror it opened:
-     * inside the batch this id is authoritative for {@link #announceAnimatedUpload} - the batch
-     * was opened on the atlas the sprites belong to, whatever the binding ledger happens to say
-     * by the time each sprite's upload announces (the seam NEON-PORTAL-B2-RULING-2026-11-30
-     * section 4.2 closes; the ruling rejected the seam as R-161's cause, and it is closed as
-     * hygiene, with divergences recorded on the ring). Zero outside a batch, where the binding
-     * is the only name an upload has.
-     */
-    int animationBatchGlId;
+
+
+
+
+
+
+
+    public void announceDynamicTexture(int glTextureId, int[] pixels, int width, int height) {
+        return this.textureMirrorCoordinator.announceDynamicTexture(glTextureId, pixels, width, height);
+    }
+
+    public void announceDynamicTexture(int glTextureId, int[] pixels, int width, int height, boolean fromSplash) {
+        return this.textureMirrorCoordinator.announceDynamicTexture(glTextureId, pixels, width, height, fromSplash);
+    }
+
+    boolean queuedGroupUsesTexture(int glTextureId) {
+        return this.textureMirrorCoordinator.queuedGroupUsesTexture(glTextureId);
+    }
+
+    boolean queuedDrawableGroupUsesTexture(int glTextureId) {
+        return this.textureMirrorCoordinator.queuedDrawableGroupUsesTexture(glTextureId);
+    }
+
+    public void announceTextureUpload(int glTextureId, java.awt.image.BufferedImage image) {
+        return this.textureMirrorCoordinator.announceTextureUpload(glTextureId, image);
+    }
 
     public void beginAnimationUploads(int glTextureId) {
-        PortalRingTrace.noteAnimBatch();
-        if (this.animationBatchTexture != null || glTextureId <= 0) {
-            return;
-        }
-        if (this.textureRegistry == null) {
-            this.textureRegistry = this.owner.facet$registry();
-        }
-        VulkanGlTexture texture = this.textureRegistry.existing(glTextureId);
-        if (texture != null && texture.beginPatchBatch()) {
-            this.animationBatchTexture = texture;
-            this.animationBatchGlId = glTextureId;
-        }
+        return this.textureMirrorCoordinator.beginAnimationUploads(glTextureId);
     }
 
     public void endAnimationUploads() {
-        VulkanGlTexture texture = this.animationBatchTexture;
-        if (texture != null) {
-            this.animationBatchTexture = null;
-            this.animationBatchGlId = 0;
-            // The patch batch's submission: one submit per tick, and the only Vulkan call the animation pass makes
-            // that can block. `anim` holds the whole pass, so this name says whether the submit is the pass's cost.
-            FramePassTimings.begin("animBatchEnd");
-            try {
-                texture.endPatchBatch();
-            } finally {
-                FramePassTimings.end("animBatchEnd");
-            }
-        }
+        return this.textureMirrorCoordinator.endAnimationUploads();
     }
 
-
-    /**
-     * The id an animated upload is filed under. Inside the batch
-     * {@link #beginAnimationUploads(int)} opened, the id that call was handed is authoritative:
-     * the batch's mirror is the texture the sprites' pixels belong to, so an interposed
-     * {@code bindTexture2d} or unit switch between the batch's open and this announce cannot
-     * file the patch under another name. Outside a batch - a mod calling the upload entry
-     * directly - there is no batch id, and the binding is the only name there is, exactly as
-     * before. Package-private as the contract test's seam.
-     */
     int animationAnnounceTarget(int bound) {
-        return this.animationBatchGlId > 0 && this.animationBatchTexture != null
-                ? this.animationBatchGlId : bound;
+        return this.textureMirrorCoordinator.animationAnnounceTarget(bound);
     }
 
-    /**
-     * Announces a whole-texture write made through the animation path, which writes into whatever texture is bound.
-     * <p>
-     * The id has to be asked of GL because the method that performs the write takes no id - it is the one place in this
-     * renderer where a GL query buys something a hook cannot supply.
-     */
     public void announceAnimatedUpload(int[][] data, int width, int height, int x, int y) {
-        if (SKIP_ANIMATED_UPLOADS || (SKIP_ANIMATED_BEFORE_WORLD && !this.worldPassSeen)
-                || (SKIP_ANIMATED_IN_WORLD && this.worldPassSeen)) {
-            return;
-        }
-        int bound = NativeTextureBindings.current().texture2d();
-        int boundUnit = NativeTextureBindings.current().activeUnit();
-        int target = animationAnnounceTarget(bound);
-        if (target != bound) {
-            // The binding left the batch this upload belongs to: the patch is still filed
-            // under the batch's authoritative id, and the divergence is on the ring's record
-            // rather than silently absorbed (ruling section 4.2).
-            PortalRingTrace.noteBatchDivergence(bound, target);
-        }
-        compareBoundTextureWithGl(bound);
-        if (!SKIP_ANIMATED_FLUSH && !this.immediateWindowBusy && queuedGroupUsesTexture(bound)) {
-            this.animatedUploadFlushes++;
-            FramePassTimings.begin("animFlush");
-            try {
-                facet$flushPendingForTextureAnnounce(bound);
-            } finally {
-                FramePassTimings.end("animFlush");
-            }
-        }
-        if (SKIP_ANIMATED_MIRROR) {
-            return;
-        }
-        if (this.textureRegistry == null) {
-            this.textureRegistry = this.owner.facet$registry();
-        }
-        // Which id the animation announces, and which id the light map has: if those differ, the light map's writes are being
-        // announced against something else and its refreshes will keep reading back.
-        if (this.animatedAnnounceDiagnostics < 5) {
-            this.animatedAnnounceDiagnostics++;
-            System.out.println("[Facet] FACET_ANIM_ANNOUNCE bound=" + bound + " target=" + target
-                    + " region=" + width + "x" + height
-                    + " at " + x + "," + y + " lightmapGlId=" + this.lightmapSourceGlId
-                    + " atlasGlId=" + this.atlasSourceGlId);
-        }
-        // The mirror update alone (conversion, staging, copies): =upload skipped exactly this and lowered the client
-        // tick by ~0.24 ms (n4upload), so its own bracket names the cost on tick frames.
-        // The animation runs in runTick, outside the frame bracket, so it is counted here rather than as a pass: in-world
-        // calls only (after the first world pass), with their total and worst time.
-        long mirrorStart = this.worldPassSeen ? System.nanoTime() : 0L;
-        boolean announced = false;
-        FramePassTimings.begin("animMirror");
-        try {
-            announced = this.textureRegistry.announceFullPixels(target, data, width, height, x, y);
-            if (announced) {
-                this.textureStats.noteAnimatedImageFill();
-                // The original body of func_147955_a issues the glTexSubImage2D for this same region next, and the
-                // stub would convert those pixels a second time to write a capture the mirror no longer needs. The
-                // token is one shot and matched on the region, so a body that uploads something else drops it. A
-                // published image is excluded: announceFullPixels answers true for one without applying anything,
-                // and skipping the capture there would lose the only copy of the pixels. The exclusion
-                // asks about the id the patch was filed under - the target - not the binding's
-                // possibly-stale reading.
-                if (!this.textureRegistry.isExternalImage(target)) {
-                    VulkanTextureRegistry.captureStore().facet$noteAnnouncedPatch(0, x, y, width, height);
-                }
-            }
-        } finally {
-            FramePassTimings.end("animMirror");
-        }
-        if (PortalRingTrace.ENABLED) {
-            // The R-161 ring's announce seat: which name this portal upload was filed under, which
-            // registry instance that name resolves to now, and the patch's own answer - the three
-            // values candidate 1 separates, joined by the batch's authoritative identity and the
-            // patch seat's own result (ruling section 3). Filtered to the portal rect inside
-            // the trace.
-            PortalRingTrace.announce(bound, boundUnit, this.atlasSourceGlId,
-                    this.textureRegistry.existing(target), this.textureRegistry.isExternalImage(target),
-                    announced, x, y, width, height,
-                    this.animationBatchGlId,
-                    this.animationBatchTexture == null ? -1L : this.animationBatchTexture.instanceSerial(),
-                    this.textureRegistry.lastAnnouncePatchResult());
-        }
-        if (mirrorStart != 0L) {
-            long took = System.nanoTime() - mirrorStart;
-            this.inWorldAnimMirrorCalls++;
-            this.inWorldAnimMirrorNanos += took;
-            if (took > this.inWorldAnimMirrorWorstNanos) this.inWorldAnimMirrorWorstNanos = took;
-        }
+        return this.textureMirrorCoordinator.announceAnimatedUpload(data, width, height, x, y);
     }
 
     public void invalidateTexture(int glTextureId) {
-        this.lastInvalidationOrigin = "invalidateTexture";
-        // Who invalidates what, named once per texture. Three hooks have failed to catch the light map's writes, and the
-        // alternative to naming a fourth is asking the code that performs the invalidation to say where it came from.
-        if (this.invalidationOrigins.size() < 12 && this.invalidationOrigins.add(glTextureId)) {
-            StringBuilder stack = new StringBuilder();
-            StackTraceElement[] frames = Thread.currentThread().getStackTrace();
-            for (int i = 2; i < Math.min(frames.length, 9); i++) {
-                StackTraceElement frame = frames[i];
-                stack.append(frame.getClassName().replaceAll(".*\\.", "")).append('.')
-                        .append(frame.getMethodName()).append(" (").append(frame.getLineNumber()).append(") <- ");
-            }
-            System.out.println("[Facet] FACET_INVALIDATE_ORIGIN glTexture=" + glTextureId
-                    + " lightmapGlId=" + this.lightmapSourceGlId + " atlasGlId=" + this.atlasSourceGlId
-                    + " stack=" + stack);
-        }
-        // Animated sprites re-upload every frame; dropping the mirror makes the next draw re-read the GL texture.
-        // The registry is created lazily, and Minecraft uploads textures - it registers them - before any world draw:
-        // invalidating through a registry that does not exist yet is what made the first attempt crash during
-        // "Registering texture".
-        //
-        // That contract assumes there is a GL texture to re-read, and in the GL-less configuration there is not: the
-        // registry's image is the only source of pixels, so dropping it leaves every draw that samples the texture with
-        // nothing. It was measured rather than reasoned about - the GUI panels and slot backgrounds were submitted and
-        // accepted (the per-format histogram has id6 accepted, the group bounds put the JEI slot cells at the panel's
-        // own NDC) and produced no pixels, because the upload hook announces the image and then invalidates it, and the
-        // re-read the invalidation relies on cannot happen. Keeping the mirror is the correct behaviour there: the
-        // announcement that arrives with the upload is the new content.
-        // Textures are uploaded while the game registers them, which is before any frame target exists, so the
-        // registry's image is the only source of pixels for the uploads that matter.
-        // The control switch is what separates the two candidate causes of a missing format-6 draw; see
-        // GLESS_KEEPS_INVALIDATIONS.
-        if (GLESS_KEEPS_INVALIDATIONS) {
-            this.textureInvalidationsKeptGlless++;
-            // The upload hook announces the image it just wrote, so the raw-write check owes this texture nothing.
-            facet$noteMirrorCurrent(glTextureId);
-            facet$reportGllessInvalidation(glTextureId);
-            return;
-        }
-        if (this.textureRegistry != null) {
-            this.textureRegistry.invalidate(glTextureId);
-        }
-        // The terrain atlas and the light map are held directly rather than through the registry, so an animation that
-        // re-uploads one of them would leave this renderer drawing the old content forever (audit S16). They are refreshed
-        // here, in place, which keeps their view and generation - and therefore every descriptor key - unchanged.
-        if (this.owner.atlasTexture != null && glTextureId == this.atlasSourceGlId) {
-            try {
-                // The announcement first: if the write that triggered this invalidation handed its pixels over, the mirror can
-                // be filled from them and the readback is unnecessary - which is the whole stream this path was. The backlog
-                // check is what keeps an over-budget texture from starving here: while any glTexSubImage2D patch waits
-                // unapplied, skipping the re-read would leave those writes on the floor forever - the case that held the
-                // E2E atlas's mirror at the announced 40% while 37,143 captured patches sat pending.
-                if (this.textureRegistry != null && this.textureRegistry.canSkipReadback(glTextureId)
-                        && !VulkanTextureRegistry.captureStore().textureHasPendingPatches(glTextureId, 0)) {
-                    // The write that invalidated this mirror handed its pixels over, and they went into this image.
-                    this.textureRegistry.consumeReadback(glTextureId);
-                    this.textureStats.noteDirectMirrorFromAnnouncement();
-                    this.readbackSkippedAfterAnnouncement++;
-                } else if (this.textureRegistry != null
-                        && !VulkanTextureRegistry.captureStore().textureHasPendingPatches(glTextureId, 0)
-                        && this.textureRegistry.applyAnnouncedTo(this.owner.atlasTexture, glTextureId)) {
-                    this.textureStats.noteDirectMirrorFromAnnouncement();
-                } else {
-                    this.owner.atlasTexture.uploadFromGlTexture(glTextureId, org.lwjgl.opengl.GL11C.GL_TEXTURE_2D);
-                    if (this.textureRegistry != null) {
-                        this.textureRegistry.markFullyInitialized(glTextureId);
-                    }
-                }
-                this.directMirrorRefreshes++;
-            } catch (RuntimeException | LinkageError error) {
-                this.reports.record("atlas re-upload failed: " + describe(error));
-            }
-        }
-        if (this.lightmapTexture != null && glTextureId == this.lightmapSourceGlId) {
-            try {
-                if (this.textureRegistry != null && this.textureRegistry.canSkipReadback(glTextureId)) {
-                    this.textureRegistry.consumeReadback(glTextureId);
-                    this.textureStats.noteDirectMirrorFromAnnouncement();
-                    this.readbackSkippedAfterAnnouncement++;
-                } else if (this.textureRegistry != null
-                        && this.textureRegistry.applyAnnouncedTo(this.lightmapTexture, glTextureId)) {
-                    this.textureStats.noteDirectMirrorFromAnnouncement();
-                } else {
-                    this.lightmapTexture.uploadFromGlTexture(glTextureId, org.lwjgl.opengl.GL11C.GL_TEXTURE_2D);
-                    if (this.textureRegistry != null) {
-                        this.textureRegistry.markFullyInitialized(glTextureId);
-                    }
-                }
-                this.directMirrorRefreshes++;
-            } catch (RuntimeException | LinkageError error) {
-                this.reports.record("light map re-upload failed: " + describe(error));
-            }
-        }
-        if (this.textureRegistry != null) {
-            this.textureRegistry.origin(this.lastInvalidationOrigin);
-        }
-        this.immediateTextureInvalidations++;
+        return this.textureMirrorCoordinator.invalidateTexture(glTextureId);
     }
 
+    void facet$reportGllessInvalidation(int glTextureId) {
+        return this.textureMirrorCoordinator.facet$reportGllessInvalidation(glTextureId);
+    }
+
+    void facet$noteMirrorCurrent(int texture) {
+        return this.textureMirrorCoordinator.facet$noteMirrorCurrent(texture);
+    }
+
+    void ensureLightmapMirror() {
+        return this.textureMirrorCoordinator.ensureLightmapMirror();
+    }
+
+    static java.nio.ByteBuffer facet$argbToRgba(int[] pixels) {
+        return Lane2TextureMirrorCoordinator.facet$argbToRgba(pixels);
+    }
+
+    void facet$lightmapStage(String stage) {
+        return this.textureMirrorCoordinator.facet$lightmapStage(stage);
+    }
+
+    boolean facet$uploadLightmapOwnerPixels(org.soutalab.facet.vulkan.VulkanGlTexture image, int[] pixels, int side) {
+        return this.textureMirrorCoordinator.facet$uploadLightmapOwnerPixels(image, pixels, side);
+    }
+
+    boolean facet$supplyMirrorForModel(int glTextureId) {
+        return this.textureMirrorCoordinator.facet$supplyMirrorForModel(glTextureId);
+    }
+
+    boolean facet$supplyMirror(int glTextureId, VulkanGlTexture existing) {
+        return this.textureMirrorCoordinator.facet$supplyMirror(glTextureId, existing);
+    }
+
+    void facet$noteMirrorDeferred(int glTextureId, String why) {
+        return this.textureMirrorCoordinator.facet$noteMirrorDeferred(glTextureId, why);
+    }
+
+    static boolean facet$supplyFailureDropsMirror(boolean entryPreExisted, boolean mirrorHasFullContent) {
+        return Lane2TextureMirrorCoordinator.facet$supplyFailureDropsMirror(entryPreExisted, mirrorHasFullContent);
+    }
+
+    void facet$debugMirrorRequest() {
+        return this.textureMirrorCoordinator.facet$debugMirrorRequest();
+    }
 
     /**
      * Establishes the whole image for a directly sampled texture - the atlas or the light map - exactly once per generation.
@@ -6033,51 +5750,6 @@ public final class Lane2ImmediateRecorder {
     }
 
 
-    /**
-     * Names what the GL-less invalidation did, on a gate that can actually fire there.
-     * <p>
-     * The texture summary line ({@code FACET_ANIM}) is gated on {@code directMirrorRefreshes} changing, and this
-     * branch is what stops that counter from moving: with the stub installed the line prints once at startup, when the
-     * registry does not exist yet, so everything it says about mirrors - the kept-invalidation count, the fills by
-     * source and the stub's own capture census - was unreachable in exactly the configuration it was written for. This
-     * prints the same facts from the branch itself, bounded to the first and then every five hundredth invalidation so
-     * an animated texture cannot flood the log.
-     * <p>
-     * {@code unconverted} in the capture census is the number that matters here: it counts uploads the stub could not
-     * turn into pixels (a compressed payload, a format/type pair it does not model), and each of those is a texture
-     * whose mirror has no source except the announcement. A non-zero value is the measurement that justifies keeping
-     * announcements alive across a delete-and-reallocate.
-     * <p>
-     * The mirror economy is on the same line, because the question the GUI raised is answered by three numbers and not
-     * by one: {@code cost}'s {@code glLess[fromAnnouncement, fromCapture, noContent]} says which source filled a
-     * mirror and how often none could, {@code lazySupply} says how often a batch had to hand the whole image over
-     * before the preflight (a mirror that never reports whole content is supplied again and again), and
-     * {@code partialRefusals} is the format-5 gate that refuses exactly that state. Printed on the first and then
-     * every hundredth kept invalidation, so a run that reaches the world carries them without an animated texture
-     * flooding the log.
-     */
-    void facet$reportGllessInvalidation(int glTextureId) {
-        int kept = this.textureInvalidationsKeptGlless;
-        if (kept != 1 && (!PeriodicLog.enabled() || kept % 100 != 0)) {
-            return;
-        }
-        System.out.println("[Facet] FACET_GLESS_INVALIDATE kept=" + kept + " glTexture=" + glTextureId
-                + " atlasGlId=" + this.atlasSourceGlId + " lightmapGlId=" + this.lightmapSourceGlId
-                + " lazySupply=" + this.lazyMirrorSupplies + "/" + this.lazyMirrorFailures
-                + " lazyDeferred=" + this.lazyMirrorDeferrals
-                + " rawWriteRefreshes=" + this.rawWriteRefreshes
-                + "/" + this.lazyMirrorRetrySkips
-                + " lastLazyFailure=[" + this.lastLazyMirrorFailure + "]"
-                + " partialRefusals=" + this.immediateStatistics.partialMirrorRefusals() + " partialCompleted=" + this.immediateStatistics.partialMirrorsCompleted()
-                + (this.textureRegistry == null ? " registry=none"
-                        : " retainedAnnouncements=" + this.textureRegistry.retainedAnnouncements()
-                        + " fills=[" + this.textureRegistry.mirrorSourceSummary() + "]"
-                        + " cost=[" + this.textureRegistry.patchCostSummary() + "]")
-                + " " + VulkanTextureRegistry.captureStore().textureCaptureSummary()
-                + " (no GL readback exists under the stub: a mirror is refreshed from the announced image the game"
-                + " handed over, which now survives the texture's own delete-and-reallocate, and otherwise from the"
-                + " upload the stub captured)");
-    }
 
     public void setTexture2dEnabled(boolean enabled) {
         this.immediateState.texture2dEnabled(enabled);
@@ -12297,20 +11969,6 @@ this.frame.frameBufferOpen = false;
     }
 
 
-    /**
-     * {@return whether a failed lazy supply must drop the mirror it just created}.
-     * <p>
-     * The supply creates the registry entry before it reads the capture, and the read can refuse (the capture-miss
-     * for a level no upload ever wrote game pixels into). A mirror that was already there holds real partial state
-     * its owner may still complete, and one the failed upload nevertheless filled is not the failure's to undo; only
-     * the entry this attempt created, still holding no full content, goes back, so the name returns to the
-     * unmirrored state the lookup's deferral describes instead of answering every later lookup with an empty
-     * wrapper. Package-private and static so the rule can be pinned without a device, like
-     * {@link #facet$supplyMayReplaceWrapper}.
-     */
-    static boolean facet$supplyFailureDropsMirror(boolean entryPreExisted, boolean mirrorHasFullContent) {
-        return !entryPreExisted && !mirrorHasFullContent;
-    }
 
 
     /**
@@ -12547,20 +12205,6 @@ this.frame.frameBufferOpen = false;
 
 
     /** Records that the mirror already holds every write up to now - after a supply, or an announced upload. */
-    void facet$noteMirrorCurrent(int texture) {
-        if (texture <= 0) {
-            return;
-        }
-        if (texture >= RAW_WRITE_TRACKED_IDS) {
-            return;
-        }
-        if (texture >= this.rawWriteSerialApplied.length) {
-            int grown = Math.min(RAW_WRITE_TRACKED_IDS, Math.max(texture + 1, this.rawWriteSerialApplied.length * 2));
-            this.rawWriteEpochChecked = java.util.Arrays.copyOf(this.rawWriteEpochChecked, grown);
-            this.rawWriteSerialApplied = java.util.Arrays.copyOf(this.rawWriteSerialApplied, grown);
-        }
-        this.rawWriteSerialApplied[texture] = VulkanTextureRegistry.captureStore().textureUploadSerial(texture, 0);
-    }
 
 
     /** {@return whether a 4x4 float matrix is the identity}, within a float's rounding of one. */
@@ -14185,224 +13829,17 @@ this.frame.frameBufferOpen = false;
     }
 
 
-    /**
-     * Takes the light map mirror again when its GL id is known but the mirror is missing.
-     * <p>
-     * One full supply per id, the same rule the textures follow: the mirror is dropped when its id is reallocated, and a
-     * batch arriving before the next announcement had no way to take it again. Both the batch preparation and the
-     * descriptor decision call this, because the decision runs first and used to refuse instead (measured: 798 format-5
-     * refusals per run, with the light map supply sitting below the decision that turned the batch away).
-     */
-    void ensureLightmapMirror() {
-        // "The field holds an image" is not "the mirror is established". The other route to this field (refreshTextures)
-        // used to assign the image before its supply ran, and the supply it used cannot succeed for the light map: the
-        // stub's captured level is the NULL-data allocation, which readCapturedLevel refuses as "allocated with no data
-        // and no upload ever wrote pixels". The content-less image it left behind switched this method off - it is the
-        // only route with the owner's pixels as a source - while the terrain pass, which tests the same field for null,
-        // kept drawing with it. Testing the content, not the object, is what reopens the one route that can fill it.
-        if (this.lightmapTexture != null && this.lightmapTexture.hasFullContent()) {
-            return;
-        }
-        int resource = LightmapIdSource.lightmapTextureId();
-        if (resource > 0) this.lightmapGlId = resource;
-        if (this.lightmapGlId <= 0) {
-            return;
-        }
-        // The registry may already hold this name's whole content without this backend ever having supplied it: the
-        // light map's DynamicTexture announces its pixels on every update, and announceFullPixels establishes and fills
-        // the mirror from them. Adopting that image is the same economy the direct supply's "announcement-skip" arm
-        // uses, and it is the only source left when the owner's pixel supplier is not installed. It is checked before
-        // the content gate below, because an announcement is a registry write that moves no stub serial - a gate
-        // recorded against "nothing can fill this" would otherwise hide the very pixels it is waiting for.
-        org.soutalab.facet.vulkan.VulkanGlTexture announced = this.owner.facet$registry().get(this.lightmapGlId);
-        if (announced != null && announced.hasFullContent()) {
-            this.lightmapTexture = announced;
-            this.lightmapSourceGlId = this.lightmapGlId;
-            this.lightmapSupplyAttempts.forget(this.lightmapGlId);
-            this.lightmapReestablished++;
-            this.lightmapSuppliedOnDemand++;
-            return;
-        }
-        long contentSerial = VulkanTextureRegistry.captureStore()
-                .textureUploadSerial(this.lightmapGlId, 0);
-        if (this.lightmapSupplyAttempts.isCurrent(this.lightmapGlId, contentSerial)) {
-            // The same answer about the same content. This is what keeps a name nothing can fill from costing a refused
-            // readback on every pass: a write to the level moves the serial and the question is asked again.
-            this.lightmapSupplyRetrySkips++;
-            return;
-        }
-        try {
-            int[] stubSize = textureSize(this.lightmapGlId);
-            int[] ownerPixels = LightmapIdSource.lightmapPixels();
-            int ownerSide = LightmapExtent.squareSide(ownerPixels);
-            int[] size = LightmapExtent.resolve(stubSize[0], stubSize[1], ownerSide);
-            if (ownerSide > 0 && stubSize[0] < LightmapExtent.MINIMUM_SIDE) {
-                // The size came from the pixels, not from a recorded allocation: the light map's write path is the one
-                // the state manager can skip, so a leg has to be able to tell this from the ordinary case.
-                if (this.lightmapExtentFromOwner++ == 0) {
-                    System.out.println("[Facet] FACET_LIGHTMAP_EXTENT id=" + this.lightmapGlId
-                            + " owner=" + ownerSide + "x" + ownerSide
-                            + " stubRecorded=" + stubSize[0] + "x" + stubSize[1]
-                            + " (the level's own pixels answer what the stub did not record)");
-                }
-            }
-            // Bounded report of the decision this block makes. Leg gv-cohort-lm2 learned the id (18) and still left
-            // lightmapSuppliedOnDemand at zero with no failure recorded, which means one of the silent conditions here
-            // is the one that fires; the size, the source that answered it and the id together say which.
-            if (facet$lightmapReports++ < 8) {
-                System.out.println("[Facet] FACET_LIGHTMAP id=" + this.lightmapGlId
-                        + " size=" + size[0] + "x" + size[1]
-                        + " stub=" + stubSize[0] + "x" + stubSize[1]
-                        + " ownerSide=" + ownerSide
-                        + " texture=" + (this.lightmapTexture == null ? "null"
-                                : this.lightmapTexture.width() + "x" + this.lightmapTexture.height()
-                                        + " full=" + this.lightmapTexture.hasFullContent()));
-            }
-            if (size[0] < LightmapExtent.MINIMUM_SIDE || size[1] < LightmapExtent.MINIMUM_SIDE) {
-                // Nothing answers the size: no record and no whole-level array. The decision is recorded against this
-                // content so the pass does not ask again until a write lands; the mirror stays absent, which is what
-                // the caller's pass-skip guard reads, instead of an image created at a placeholder extent.
-                this.lastLightmapSupplyFailure = "no extent for the light map: the stub recorded " + stubSize[0] + "x"
-                        + stubSize[1] + " and the owner's array " + (ownerPixels == null ? "was absent"
-                                : "is " + ownerPixels.length + " texels, not a square level-0 image");
-                this.lightmapSupplyAttempts.note(this.lightmapGlId, contentSerial);
-                return;
-            }
-            boolean captureHasPixels = VulkanTextureRegistry.captureStore()
-                    .textureLevelHasGamePixels(this.lightmapGlId, 0);
-            if (!captureHasPixels && ownerSide < LightmapExtent.MINIMUM_SIDE) {
-                // No source at all: the stub's level holds only the NULL-data allocation and the owner has no whole
-                // image to offer. Creating the mirror anyway is what rounds 5 and 6 removed from the registry's own
-                // door - an image nothing can fill existed, so every later lookup was a plain hit that never asked
-                // again, and the pixels that arrived later stayed invisible.
-                this.lastLightmapSupplyFailure = "no source for the light map: the captured level has no game pixels"
-                        + " and the owner's array " + (ownerPixels == null ? "was absent"
-                                : "is " + ownerPixels.length + " texels, not a square level-0 image");
-                this.lightmapSupplyAttempts.note(this.lightmapGlId, contentSerial);
-                return;
-            }
-            // Bounded stage marker. Leg gv-cohort-lm3 showed valid inputs (id=18, size=256x256) and still left the
-            // mirror null with no failure recorded, so the question is which of these four calls is where it stops -
-            // the report's counters are a single early heartbeat and cannot say.
-            facet$lightmapStage("imageFor");
-            org.soutalab.facet.vulkan.VulkanGlTexture established =
-                    this.owner.facet$registry().imageFor(this.lightmapGlId, size[0], size[1], false);
-            boolean supplied = false;
-            if (captureHasPixels) {
-                facet$lightmapStage("upload");
-                try {
-                    established.uploadFromGlTexture(this.lightmapGlId, org.lwjgl.opengl.GL11C.GL_TEXTURE_2D);
-                } catch (IllegalStateException captureMiss) {
-                    // The level has game pixels but the capture still cannot deliver them (a partial record, a level
-                    // re-allocated under the same name). The owner's array describes the whole image either way.
-                }
-                supplied = established.hasFullContent();
-            }
-            if (!supplied) {
-                // The level exists only as the NULL-data allocation, which is the light map's documented shape: there
-                // is nothing to read, and asking would throw on every establishment. The DynamicTexture's array is the
-                // same content GL is given, so it is supplied directly instead of through a rejection known in advance
-                // (measured on leg gv-cohort-lm5, where the readback threw on every attempt).
-                supplied = facet$uploadLightmapOwnerPixels(established, ownerPixels, ownerSide);
-            }
-            if (!supplied) {
-                this.lastLightmapSupplyFailure = "no source for the light map: the captured level "
-                        + (captureHasPixels ? "could not be read" : "has no game pixels")
-                        + " and the owner's array did not fill the mirror";
-                this.lightmapSupplyAttempts.note(this.lightmapGlId, contentSerial);
-                return;
-            }
-            facet$lightmapStage("markInitialized");
-            this.owner.facet$registry().markFullyInitialized(this.lightmapGlId);
-            facet$lightmapStage("assigned");
-            this.lightmapTexture = established;
-            // The id the mirror was taken for, so the per-write refresh path recognises it. It used to be set only by
-            // refreshTextures, which is the route that could not establish this mirror at all.
-            this.lightmapSourceGlId = this.lightmapGlId;
-            this.lightmapSupplyAttempts.forget(this.lightmapGlId);
-            this.lightmapReestablished++;
-            this.lightmapSuppliedOnDemand++;
-        } catch (RuntimeException | LinkageError error) {
-            this.lastLightmapSupplyFailure = String.valueOf(error);
-            this.lightmapSupplyAttempts.note(this.lightmapGlId, contentSerial);
-            // The failure was only ever readable through the heartbeat, which prints once, so leg gv-cohort-lm4
-            // showed the upload being entered and the loop restarting without ever naming the exception. Bounded,
-            // and at the moment it happens.
-            if (facet$lightmapFailures++ < 4) {
-                System.out.println("[Facet] FACET_LIGHTMAP_FAILURE id=" + this.lightmapGlId
-                        + " error=" + error);
-                error.printStackTrace(System.out);
-            }
-        }
-    }
-
-
-    /**
-     * Uploads the owner's whole-level pixels into the light map mirror.
-     * <p>
-     * The upload's size is the array's own square side, not a hardcoded 16: the image was created at exactly this
-     * extent (see {@link LightmapExtent}), so the copy cannot recreate its resources behind the registry entry's
-     * record. A {@code false} return from {@code uploadFromImage} is not a failure - it means the image already holds
-     * these exact pixels, which is the state a second attempt in the same frame finds (leg gv-cohort-lm7) - so the
-     * image's own content flag is what answers.
-     *
-     * @return whether the mirror now holds the light map's whole content
-     */
-    boolean facet$uploadLightmapOwnerPixels(org.soutalab.facet.vulkan.VulkanGlTexture image,
-            int[] pixels, int side) {
-        boolean usable = image != null && side >= LightmapExtent.MINIMUM_SIDE
-                && image.width() == side && image.height() == side;
-        if (usable) {
-            try {
-                image.uploadFromImage(side, side, facet$argbToRgba(pixels));
-            } catch (RuntimeException | LinkageError error) {
-                this.lastLightmapSupplyFailure = "the owner's light map pixels would not upload: " + error;
-                usable = false;
-            }
-        }
-        if (facet$lightmapFallbacks++ < 4) {
-            System.out.println("[Facet] FACET_LIGHTMAP_FALLBACK pixels="
-                    + (pixels == null ? "null" : String.valueOf(pixels.length))
-                    + " side=" + side + " usable=" + usable
-                    + " image=" + (image == null ? "none" : image.width() + "x" + image.height())
-                    + " full=" + (image != null && image.hasFullContent()));
-        }
-        return image != null && image.hasFullContent();
-    }
 
 
 
 
-    /**
-     * {@return the game's ARGB light map pixels as the RGBA bytes the mirror's upload takes}.
-     * <p>
-     * 1.12.2's DynamicTexture keeps its pixels as ARGB ints, and every Vulkan upload here is RGBA8, so the two
-     * channels swap. The alpha byte is left as the game's own: the light map is opaque, and inventing an alpha
-     * would change what the shader multiplies.
-     */
-    static java.nio.ByteBuffer facet$argbToRgba(int[] pixels) {
-        java.nio.ByteBuffer buffer = org.lwjgl.BufferUtils.createByteBuffer(pixels.length * 4);
-        for (int pixel : pixels) {
-            buffer.put((byte) ((pixel >> 16) & 0xFF));
-            buffer.put((byte) ((pixel >> 8) & 0xFF));
-            buffer.put((byte) (pixel & 0xFF));
-            buffer.put((byte) ((pixel >>> 24) & 0xFF));
-        }
-        buffer.flip();
-        return buffer;
-    }
+
+
 
     /** Bounded stage marker for the light map mirror's establishment. */
-    void facet$lightmapStage(String stage) {
-        if (facet$lightmapStages++ < 12) {
-            System.out.println("[Facet] FACET_LIGHTMAP_STAGE stage=" + stage
-                    + " id=" + this.lightmapGlId + " count=" + facet$lightmapStages);
-        }
-    }
 
 
     /** Bounded stage counter for the light map mirror. */
-    int facet$lightmapStages;
 
 
     /** Bounded failure counter for the light map mirror. */
@@ -16224,124 +15661,10 @@ this.frame.frameBufferOpen = false;
     }
 
 
-    /**
-     * Supplies a full mirror for a texture no upload hook announced, at most once per content change.
-     * <p>
-     * The immediate path has always done this before its refusal; the model replay, which samples skins and mod atlases
-     * bound around a display list, refused instead - and a model whose texture no hook saw was therefore invisible. The
-     * per-texture write serial is the change signal: an attempt that failed keeps failing until new content arrives.
-     *
-     * @return whether a mirror exists for the texture after the attempt
-     */
-    boolean facet$supplyMirrorForModel(int glTextureId) {
-        if (glTextureId <= 0 || this.textureRegistry == null) {
-            return false;
-        }
-        return facet$supplyMirror(glTextureId, this.textureRegistry.get(glTextureId));
-    }
 
 
-    /**
-     * The supply itself, for callers that already resolved {@code existing}. {@return whether a mirror exists for the
-     * texture afterwards}.
-     */
-    boolean facet$supplyMirror(int glTextureId, VulkanGlTexture existing) {
-        if (existing != null && existing.hasFullContent()) {
-            return true;
-        }
-        long writeSerial = VulkanTextureRegistry.captureStore().textureUploadSerial(glTextureId, 0);
-        if (glTextureId < this.lazySupplySerialByTexture.length && this.lazySupplySerialRecorded[glTextureId]
-                && this.lazySupplySerialByTexture[glTextureId] == writeSerial) {
-            this.lazyMirrorRetrySkips++;
-            // Nothing between the caller's lookup and here mutates the registry, so the answer is the one the caller
-            // already holds. It used to be asked again - a full registry lookup (memo miss included) per retry skip,
-            // on a path the accept census puts at 1.8 us per slow-path offer.
-            return existing != null;
-        }
-        if (glTextureId >= this.lazySupplySerialByTexture.length) {
-            int grown = Math.max(glTextureId + 1, this.lazySupplySerialByTexture.length * 2);
-            this.lazySupplySerialByTexture = java.util.Arrays.copyOf(this.lazySupplySerialByTexture, grown);
-            this.lazySupplySerialRecorded = java.util.Arrays.copyOf(this.lazySupplySerialRecorded, grown);
-        }
-        this.lazySupplySerialByTexture[glTextureId] = writeSerial;
-        this.lazySupplySerialRecorded[glTextureId] = true;
-        // One pass over the two capture maps for the whole decision. The three predicates this replaces read the same
-        // two records - the level's capture and its patch backlog - through nine map lookups between them.
-        int decision = VulkanTextureRegistry.captureStore().facet$supplyDecision(glTextureId, 0);
-        // The registry defers a name that stands for a framebuffer's colour attachment in both of its lookup branches;
-        // this direct imageFor() was the one path that built the empty mirror first, then asked the capture for pixels
-        // the stub does not hold. The image and its sampler are superseded (and retired) when the owner publishes, and
-        // the failed upload was counted as a supply failure although there was nothing a supply could read. Deferring
-        // here makes the answer the same one the lookups give; the serial recorded above means the decision is asked
-        // once per content change, and a real game upload or patch backlog still supplies as before.
-        if (decision == TextureCaptureStore.SUPPLY_WAIT_FRAMEBUFFER) {
-            this.lazyMirrorDeferrals++;
-            facet$noteMirrorDeferred(glTextureId,
-                    "the stub holds no captured pixels for it; the owner publishes it");
-            return existing != null;
-        }
-        // The same decision for the name that is not a known framebuffer attachment: no captured record and no patch
-        // backlog means the upload has nothing to read, and asking anyway throws the capture-miss. The serial recorded
-        // above makes the question once per content change, so a real upload or a patch backlog still supplies.
-        if (decision == TextureCaptureStore.SUPPLY_NOTHING_TO_READ) {
-            this.lazyMirrorEmptyDeferrals++;
-            facet$noteMirrorDeferred(glTextureId,
-                    "the stub holds no captured record and no patch backlog for level 0");
-            return existing != null;
-        }
-        int[] size = textureSize(glTextureId);
-        if (size[0] > 0 && size[1] > 0) {
-            // Read before imageFor can create the entry: whether this attempt is the one that creates the name's
-            // mirror decides what a failure below may undo. The registry half of the check stays inside the try, so
-            // a caller that reaches here before the registry exists fails exactly as the imageFor below it would.
-            boolean entryPreExisted = existing != null;
-            VulkanGlTexture created = null;
-            try {
-                entryPreExisted |= this.textureRegistry.hasMirrorEntry(glTextureId);
-                created = this.textureRegistry.imageFor(glTextureId, size[0], size[1], true);
-                created.uploadFromGlTexture(glTextureId, org.lwjgl.opengl.GL11C.GL_TEXTURE_2D);
-                this.textureRegistry.markFullyInitialized(glTextureId);
-                facet$noteMirrorCurrent(glTextureId);
-                this.lazyMirrorSupplies++;
-                if (existing != null) {
-                    this.immediateStatistics.notePartialMirrorsCompleted();
-                }
-                // The upload succeeded, so the registry holds this name: the lookup that used to follow is the answer
-                // this branch already has.
-                return true;
-            } catch (RuntimeException | LinkageError error) {
-                this.lazyMirrorFailures++;
-                this.lazyMirrorSupplyFailures++;
-                this.lastLazyMirrorFailure = glTextureId + ": " + error;
-                if (created != null
-                        && facet$supplyFailureDropsMirror(entryPreExisted, created.hasFullContent())) {
-                    // The entry this attempt created must not stay behind as an empty mirror: left in place it
-                    // answers every later lookup as a plain hit, the preflight refuses with "no complete native
-                    // image" forever, and the retry above stays gated on a write serial that never moves for a
-                    // name whose content arrives by announcement. Dropping it returns the name to the unmirrored
-                    // state, where the lookup defers and a later announcement or upload fills it as designed.
-                    this.textureRegistry.dropUnfilledMirror(glTextureId, created);
-                }
-            }
-        }
-        return existing != null;
-    }
 
 
-    /**
-     * The bounded deferred-mirror notice, with the extent read only when the line will print.
-     * <p>
-     * The deferral creates nothing, so the size is not part of the decision - it is a column of a line that prints six
-     * times in a run. Reading it on every attempt cost two stub map lookups and a fresh {@code int[2]} on the accept
-     * path's supply bracket.
-     */
-    void facet$noteMirrorDeferred(int glTextureId, String why) {
-        if (this.textureRegistry == null || !this.textureRegistry.wantsMirrorDeferredLine()) {
-            return;
-        }
-        int[] size = textureSize(glTextureId);
-        this.textureRegistry.noteMirrorDeferred(glTextureId, size[0], size[1], why);
-    }
 
 
     /** Moves the open group into the flush list together with the matrices it was built with. */
@@ -19406,135 +18729,11 @@ this.frame.frameBufferOpen = false;
 
     static final boolean DEBUG_ATLAS_QUAD = DebugProps.bool("facet.debug.drawAtlasQuad");
 
-    boolean debugAnnounceDone;
-
-    int debugGrowthStep;
-
-    int debugRepeatDone;
-
-    static java.awt.image.BufferedImage debugRepeatImage;
-
-    boolean debugAtlasQuadDone;
 
     public static void facet$requestDebugMirror(int glTextureId) {
         DEBUG_MIRROR_GL_ID = glTextureId;
     }
 
-    void facet$debugMirrorRequest() {
-        if (!DEBUG_ANNOUNCE_ANY && DEBUG_MIRROR_GL_ID <= 0) {
-            return;
-        }
-        String repeat = DEBUG_ANNOUNCE_REPEAT;
-        if (repeat != null && !repeat.isEmpty()) {
-            // Memory pressure: announce one atlas-sized image a frame until N of them exist, so the mirror path runs
-            // while the device's memory is short. -Dfacet.debug.announceRepeat=32
-            int target;
-            try {
-                target = Integer.parseInt(repeat.trim());
-            } catch (NumberFormatException ignored) {
-                target = 0;
-            }
-            if (this.debugRepeatDone < target) {
-                this.debugRepeatDone++;
-                try {
-                    // One image, reused: a fresh 66 MiB BufferedImage a frame exhausted the Java heap before the device
-                    // saw any pressure (measured: heap space, exit 255), which would make this probe measure the JVM.
-                    if (debugRepeatImage == null) {
-                        debugRepeatImage = new java.awt.image.BufferedImage(4096, 4224,
-                                java.awt.image.BufferedImage.TYPE_INT_ARGB);
-                    }
-                    java.awt.image.BufferedImage image = debugRepeatImage;
-                    System.out.println("[Facet] FACET_DEBUG_REPEAT n=" + this.debugRepeatDone);
-                    this.owner.facet$registry().announceImage(9000 + this.debugRepeatDone, image);
-                } catch (RuntimeException | LinkageError error) {
-                    System.out.println("[Facet] FACET_DEBUG_REPEAT refused n=" + this.debugRepeatDone + ": " + error);
-                }
-            }
-        }
-        String growth = DEBUG_ANNOUNCE_GROWTH;
-        if (growth != null && !growth.isEmpty()) {
-            // The tester's atlas is announced once at its final size, but the mirror that loses the device may be the one
-            // recreated from an earlier, smaller image. This grows one texture across frames (small first, then the
-            // atlas size) so the recreate-while-frames-are-queued window is exercised.
-            //   -Dfacet.debug.announceGrowth=512x512,4096x4224
-            String[] steps = growth.toLowerCase(java.util.Locale.ROOT).split(",");
-            if (this.debugGrowthStep < steps.length) {
-                String[] parts = steps[this.debugGrowthStep].trim().split("x");
-                this.debugGrowthStep++;
-                try {
-                    int width = Integer.parseInt(parts[0].trim());
-                    int height = Integer.parseInt(parts[1].trim());
-                    java.awt.image.BufferedImage image = new java.awt.image.BufferedImage(width, height,
-                            java.awt.image.BufferedImage.TYPE_INT_ARGB);
-                    System.out.println("[Facet] FACET_DEBUG_GROWTH step=" + this.debugGrowthStep + " size=" + width
-                            + "x" + height);
-                    this.owner.facet$registry().announceImage(9998, image);
-                    System.out.println("[Facet] FACET_DEBUG_GROWTH step=" + this.debugGrowthStep + " done");
-                } catch (RuntimeException | LinkageError error) {
-                    System.out.println("[Facet] FACET_DEBUG_GROWTH refused: " + error);
-                }
-            }
-        }
-        String large = DEBUG_ANNOUNCE_LARGE;
-        if (large != null && !large.isEmpty() && !this.debugAnnounceDone) {
-            // The tester's atlas arrives as an announced image; this is the same announcement, at the same 4096x4224 the
-            // font atlas has, so the 66 MiB transfer and its image can be exercised on a leg whose menus never sample
-            // the atlas. -Dfacet.debug.announceLarge=4096x4224
-            this.debugAnnounceDone = true;
-            try {
-                String[] parts = large.toLowerCase(java.util.Locale.ROOT).split("x");
-                int width = Integer.parseInt(parts[0].trim());
-                int height = Integer.parseInt(parts[1].trim());
-                java.awt.image.BufferedImage image =
-                        new java.awt.image.BufferedImage(width, height, java.awt.image.BufferedImage.TYPE_INT_ARGB);
-                System.out.println("[Facet] FACET_DEBUG_ANNOUNCE id=9999 size=" + width + "x" + height);
-                this.owner.facet$registry().announceImage(9999, image);
-                System.out.println("[Facet] FACET_DEBUG_ANNOUNCE done");
-            } catch (RuntimeException | LinkageError error) {
-                System.out.println("[Facet] FACET_DEBUG_ANNOUNCE refused: " + error);
-            }
-        }
-        int id = DEBUG_MIRROR_GL_ID;
-        if (id <= 0) {
-            return;
-        }
-        DEBUG_MIRROR_GL_ID = 0;
-        if (DEBUG_ATLAS_QUAD && !this.debugAtlasQuadDone) {
-            // The tester's crash needs a draw that samples the atlas through the guest path. This is that draw, once:
-            // the atlas name is bound and one screen-space quad is submitted through the stub, so the same group is
-            // captured, the same mirror resolved, and the same texture sampled. -Dfacet.debug.drawAtlasQuad=true
-            this.debugAtlasQuadDone = true;
-            try {
-                org.lwjgl.opengl.GL11.glBindTexture(org.lwjgl.opengl.GL11.GL_TEXTURE_2D, id);
-                org.lwjgl.opengl.GL11.glBegin(org.lwjgl.opengl.GL11.GL_QUADS);
-                org.lwjgl.opengl.GL11.glTexCoord2f(0.0F, 0.0F);
-                org.lwjgl.opengl.GL11.glVertex2f(-1.0F, -1.0F);
-                org.lwjgl.opengl.GL11.glTexCoord2f(1.0F, 0.0F);
-                org.lwjgl.opengl.GL11.glVertex2f(1.0F, -1.0F);
-                org.lwjgl.opengl.GL11.glTexCoord2f(1.0F, 1.0F);
-                org.lwjgl.opengl.GL11.glVertex2f(1.0F, 1.0F);
-                org.lwjgl.opengl.GL11.glTexCoord2f(0.0F, 1.0F);
-                org.lwjgl.opengl.GL11.glVertex2f(-1.0F, 1.0F);
-                org.lwjgl.opengl.GL11.glEnd();
-                System.out.println("[Facet] FACET_DEBUG_ATLAS_QUAD drawn texture=" + id);
-            } catch (RuntimeException | LinkageError error) {
-                System.out.println("[Facet] FACET_DEBUG_ATLAS_QUAD refused: " + error);
-            }
-        }
-        try {
-            VulkanGlTexture texture = this.owner.facet$registry().get(id, false);
-            if (texture == null) {
-                System.out.println("[Facet] FACET_DEBUG_MIRROR id=" + id + " no wrapper");
-                return;
-            }
-            System.out.println("[Facet] FACET_DEBUG_MIRROR id=" + id + " size=" + texture.width() + "x"
-                    + texture.height() + " image=" + Long.toHexString(texture.image()));
-            texture.uploadFromGlTexture(id, org.lwjgl.opengl.GL11C.GL_TEXTURE_2D);
-            System.out.println("[Facet] FACET_DEBUG_MIRROR id=" + id + " uploaded");
-        } catch (RuntimeException | LinkageError error) {
-            System.out.println("[Facet] FACET_DEBUG_MIRROR id=" + id + " refused: " + error);
-        }
-    }
 
     void facet$runDrawBench() {
         if (DRAW_BENCH <= 0 || this.drawBenchDone >= 8 || this.lastDrawnMesh == null || this.frame.commandBuffer == null) {
