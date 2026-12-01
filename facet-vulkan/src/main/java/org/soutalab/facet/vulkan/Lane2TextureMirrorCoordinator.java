@@ -260,7 +260,7 @@ final class Lane2TextureMirrorCoordinator {
         // announced against something else and its refreshes will keep reading back.
         if (this.host.animatedAnnounceDiagnostics < 5) {
             this.host.animatedAnnounceDiagnostics++;
-            System.out.println("[Facet] Lane2ImmediateRecorder.FACET_ANIM_ANNOUNCE bound=" + bound + " target=" + target
+            System.out.println("[Facet] FACET_ANIM_ANNOUNCE bound=" + bound + " target=" + target
                     + " region=" + width + "x" + height
                     + " at " + x + "," + y + " lightmapGlId=" + this.host.lightmapSourceGlId
                     + " atlasGlId=" + this.host.atlasSourceGlId);
@@ -323,7 +323,7 @@ final class Lane2TextureMirrorCoordinator {
                 stack.append(frame.getClassName().replaceAll(".*\\.", "")).append('.')
                         .append(frame.getMethodName()).append(" (").append(frame.getLineNumber()).append(") <- ");
             }
-            System.out.println("[Facet] Lane2ImmediateRecorder.FACET_INVALIDATE_ORIGIN glTexture=" + glTextureId
+            System.out.println("[Facet] FACET_INVALIDATE_ORIGIN glTexture=" + glTextureId
                     + " lightmapGlId=" + this.host.lightmapSourceGlId + " atlasGlId=" + this.host.atlasSourceGlId
                     + " stack=" + stack);
         }
@@ -526,7 +526,7 @@ final class Lane2TextureMirrorCoordinator {
                 // The size came from the pixels, not from a recorded allocation: the light map's write path is the one
                 // the state manager can skip, so a leg has to be able to tell this from the ordinary case.
                 if (this.host.lightmapExtentFromOwner++ == 0) {
-                    System.out.println("[Facet] Lane2ImmediateRecorder.FACET_LIGHTMAP_EXTENT id=" + this.host.lightmapGlId
+                    System.out.println("[Facet] FACET_LIGHTMAP_EXTENT id=" + this.host.lightmapGlId
                             + " owner=" + ownerSide + "x" + ownerSide
                             + " stubRecorded=" + stubSize[0] + "x" + stubSize[1]
                             + " (the level's own pixels answer what the stub did not record)");
@@ -536,7 +536,7 @@ final class Lane2TextureMirrorCoordinator {
             // lightmapSuppliedOnDemand at zero with no failure recorded, which means one of the silent conditions here
             // is the one that fires; the size, the source that answered it and the id together say which.
             if (facet$lightmapReports++ < 8) {
-                System.out.println("[Facet] Lane2ImmediateRecorder.FACET_LIGHTMAP id=" + this.host.lightmapGlId
+                System.out.println("[Facet] FACET_LIGHTMAP id=" + this.host.lightmapGlId
                         + " size=" + size[0] + "x" + size[1]
                         + " stub=" + stubSize[0] + "x" + stubSize[1]
                         + " ownerSide=" + ownerSide
@@ -615,7 +615,7 @@ final class Lane2TextureMirrorCoordinator {
             // showed the upload being entered and the loop restarting without ever naming the exception. Bounded,
             // and at the moment it happens.
             if (facet$lightmapFailures++ < 4) {
-                System.out.println("[Facet] Lane2ImmediateRecorder.FACET_LIGHTMAP_FAILURE id=" + this.host.lightmapGlId
+                System.out.println("[Facet] FACET_LIGHTMAP_FAILURE id=" + this.host.lightmapGlId
                         + " error=" + error);
                 error.printStackTrace(System.out);
             }
@@ -672,7 +672,7 @@ final class Lane2TextureMirrorCoordinator {
             }
         }
         if (facet$lightmapFallbacks++ < 4) {
-            System.out.println("[Facet] Lane2ImmediateRecorder.FACET_LIGHTMAP_FALLBACK pixels="
+            System.out.println("[Facet] FACET_LIGHTMAP_FALLBACK pixels="
                     + (pixels == null ? "null" : String.valueOf(pixels.length))
                     + " side=" + side + " usable=" + usable
                     + " image=" + (image == null ? "none" : image.width() + "x" + image.height())
@@ -837,10 +837,10 @@ final class Lane2TextureMirrorCoordinator {
                                 java.awt.image.BufferedImage.TYPE_INT_ARGB);
                     }
                     java.awt.image.BufferedImage image = debugRepeatImage;
-                    System.out.println("[Facet] Lane2ImmediateRecorder.FACET_DEBUG_REPEAT n=" + this.debugRepeatDone);
+                    System.out.println("[Facet] FACET_DEBUG_REPEAT n=" + this.debugRepeatDone);
                     this.host.owner.facet$registry().announceImage(9000 + this.debugRepeatDone, image);
                 } catch (RuntimeException | LinkageError error) {
-                    System.out.println("[Facet] Lane2ImmediateRecorder.FACET_DEBUG_REPEAT refused n=" + this.debugRepeatDone + ": " + error);
+                    System.out.println("[Facet] FACET_DEBUG_REPEAT refused n=" + this.debugRepeatDone + ": " + error);
                 }
             }
         }
@@ -859,12 +859,12 @@ final class Lane2TextureMirrorCoordinator {
                     int height = Integer.parseInt(parts[1].trim());
                     java.awt.image.BufferedImage image = new java.awt.image.BufferedImage(width, height,
                             java.awt.image.BufferedImage.TYPE_INT_ARGB);
-                    System.out.println("[Facet] Lane2ImmediateRecorder.FACET_DEBUG_GROWTH step=" + this.debugGrowthStep + " size=" + width
+                    System.out.println("[Facet] FACET_DEBUG_GROWTH step=" + this.debugGrowthStep + " size=" + width
                             + "x" + height);
                     this.host.owner.facet$registry().announceImage(9998, image);
-                    System.out.println("[Facet] Lane2ImmediateRecorder.FACET_DEBUG_GROWTH step=" + this.debugGrowthStep + " done");
+                    System.out.println("[Facet] FACET_DEBUG_GROWTH step=" + this.debugGrowthStep + " done");
                 } catch (RuntimeException | LinkageError error) {
-                    System.out.println("[Facet] Lane2ImmediateRecorder.FACET_DEBUG_GROWTH refused: " + error);
+                    System.out.println("[Facet] FACET_DEBUG_GROWTH refused: " + error);
                 }
             }
         }
@@ -880,11 +880,11 @@ final class Lane2TextureMirrorCoordinator {
                 int height = Integer.parseInt(parts[1].trim());
                 java.awt.image.BufferedImage image =
                         new java.awt.image.BufferedImage(width, height, java.awt.image.BufferedImage.TYPE_INT_ARGB);
-                System.out.println("[Facet] Lane2ImmediateRecorder.FACET_DEBUG_ANNOUNCE id=9999 size=" + width + "x" + height);
+                System.out.println("[Facet] FACET_DEBUG_ANNOUNCE id=9999 size=" + width + "x" + height);
                 this.host.owner.facet$registry().announceImage(9999, image);
-                System.out.println("[Facet] Lane2ImmediateRecorder.FACET_DEBUG_ANNOUNCE done");
+                System.out.println("[Facet] FACET_DEBUG_ANNOUNCE done");
             } catch (RuntimeException | LinkageError error) {
-                System.out.println("[Facet] Lane2ImmediateRecorder.FACET_DEBUG_ANNOUNCE refused: " + error);
+                System.out.println("[Facet] FACET_DEBUG_ANNOUNCE refused: " + error);
             }
         }
         int id = Lane2ImmediateRecorder.DEBUG_MIRROR_GL_ID;
@@ -909,23 +909,23 @@ final class Lane2TextureMirrorCoordinator {
                 org.lwjgl.opengl.GL11.glTexCoord2f(0.0F, 1.0F);
                 org.lwjgl.opengl.GL11.glVertex2f(-1.0F, 1.0F);
                 org.lwjgl.opengl.GL11.glEnd();
-                System.out.println("[Facet] Lane2ImmediateRecorder.FACET_DEBUG_ATLAS_QUAD drawn texture=" + id);
+                System.out.println("[Facet] FACET_DEBUG_ATLAS_QUAD drawn texture=" + id);
             } catch (RuntimeException | LinkageError error) {
-                System.out.println("[Facet] Lane2ImmediateRecorder.FACET_DEBUG_ATLAS_QUAD refused: " + error);
+                System.out.println("[Facet] FACET_DEBUG_ATLAS_QUAD refused: " + error);
             }
         }
         try {
             VulkanGlTexture texture = this.host.owner.facet$registry().get(id, false);
             if (texture == null) {
-                System.out.println("[Facet] Lane2ImmediateRecorder.FACET_DEBUG_MIRROR id=" + id + " no wrapper");
+                System.out.println("[Facet] FACET_DEBUG_MIRROR id=" + id + " no wrapper");
                 return;
             }
-            System.out.println("[Facet] Lane2ImmediateRecorder.FACET_DEBUG_MIRROR id=" + id + " size=" + texture.width() + "x"
+            System.out.println("[Facet] FACET_DEBUG_MIRROR id=" + id + " size=" + texture.width() + "x"
                     + texture.height() + " image=" + Long.toHexString(texture.image()));
             texture.uploadFromGlTexture(id, org.lwjgl.opengl.GL11C.GL_TEXTURE_2D);
-            System.out.println("[Facet] Lane2ImmediateRecorder.FACET_DEBUG_MIRROR id=" + id + " uploaded");
+            System.out.println("[Facet] FACET_DEBUG_MIRROR id=" + id + " uploaded");
         } catch (RuntimeException | LinkageError error) {
-            System.out.println("[Facet] Lane2ImmediateRecorder.FACET_DEBUG_MIRROR id=" + id + " refused: " + error);
+            System.out.println("[Facet] FACET_DEBUG_MIRROR id=" + id + " refused: " + error);
         }
     }
 }
