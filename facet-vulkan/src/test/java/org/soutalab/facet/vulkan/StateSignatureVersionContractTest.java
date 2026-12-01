@@ -265,22 +265,26 @@ class StateSignatureVersionContractTest {
         uf.setAccessible(true);
         sun.misc.Unsafe unsafe = (sun.misc.Unsafe) uf.get(null);
         Lane2ImmediateRecorder b = (Lane2ImmediateRecorder) unsafe.allocateInstance(Lane2ImmediateRecorder.class);
+        Lane2GlStateForwarder forwarder =
+                (Lane2GlStateForwarder) unsafe.allocateInstance(Lane2GlStateForwarder.class);
+        setForwarderField(forwarder, "host", b);
+        setBackendField(b, "glStateForwarder", forwarder);
         Lane2ImmediateState state = new Lane2ImmediateState();
         setBackendField(b, "immediateState", state);
         setBackendField(b, "targetRegistry", new RenderTargetRegistry());
         setBackendField(b, "immediateStatistics", new ImmediateStatistics());
         setBackendField(b, "colorMaskHistogram", new long[16]);
-        setBackendField(b, "facet$signatureCache", new int[ModelReplayFastPath.SIGNATURE]);
-        setBackendField(b, "facet$stateSignature", new int[ModelReplayFastPath.SIGNATURE]);
+        setForwarderField(forwarder, "facet$signatureCache", new int[ModelReplayFastPath.SIGNATURE]);
+        setForwarderField(forwarder, "facet$stateSignature", new int[ModelReplayFastPath.SIGNATURE]);
         int[] scratch = new int[16];
         setBackendField(b, "facet$stateScratch", scratch);
-        setBackendField(b, "facet$keyCacheKeys", new long[16]);
-        setBackendField(b, "facet$keyCacheStates", new long[16]);
-        setBackendField(b, "facet$keyCacheEnvironments", new long[16]);
-        setBackendField(b, "facet$keyCacheWindowTargets", new int[16]);
-        setBackendField(b, "facet$keyCacheFormats", new int[16]);
-        setBackendField(b, "facet$keyCacheValids", new boolean[16]);
-        setBackendField(b, "facet$keyCacheSignatures", new int[16][ModelReplayFastPath.SIGNATURE]);
+        setForwarderField(forwarder, "facet$keyCacheKeys", new long[16]);
+        setForwarderField(forwarder, "facet$keyCacheStates", new long[16]);
+        setForwarderField(forwarder, "facet$keyCacheEnvironments", new long[16]);
+        setForwarderField(forwarder, "facet$keyCacheWindowTargets", new int[16]);
+        setForwarderField(forwarder, "facet$keyCacheFormats", new int[16]);
+        setForwarderField(forwarder, "facet$keyCacheValids", new boolean[16]);
+        setForwarderField(forwarder, "facet$keyCacheSignatures", new int[16][ModelReplayFastPath.SIGNATURE]);
 
         // Initial miss with blend=false
         state.blendEnabled(false);
@@ -313,6 +317,12 @@ class StateSignatureVersionContractTest {
 
     private static void setBackendField(Object target, String name, Object value) throws Exception {
         java.lang.reflect.Field field = Lane2ImmediateRecorder.class.getDeclaredField(name);
+        field.setAccessible(true);
+        field.set(target, value);
+    }
+
+    private static void setForwarderField(Object target, String name, Object value) throws Exception {
+        java.lang.reflect.Field field = Lane2GlStateForwarder.class.getDeclaredField(name);
         field.setAccessible(true);
         field.set(target, value);
     }
