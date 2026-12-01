@@ -460,11 +460,11 @@ final class Lane2TextureMirrorCoordinator {
         if (texture <= 0) {
             return;
         }
-        if (texture >= RAW_WRITE_TRACKED_IDS) {
+        if (texture >= Lane2ImmediateRecorder.RAW_WRITE_TRACKED_IDS) {
             return;
         }
         if (texture >= this.host.rawWriteSerialApplied.length) {
-            int grown = Math.min(RAW_WRITE_TRACKED_IDS, Math.max(texture + 1, this.host.rawWriteSerialApplied.length * 2));
+            int grown = Math.min(Lane2ImmediateRecorder.RAW_WRITE_TRACKED_IDS, Math.max(texture + 1, this.host.rawWriteSerialApplied.length * 2));
             this.host.rawWriteEpochChecked = java.util.Arrays.copyOf(this.host.rawWriteEpochChecked, grown);
             this.host.rawWriteSerialApplied = java.util.Arrays.copyOf(this.host.rawWriteSerialApplied, grown);
         }
@@ -535,7 +535,7 @@ final class Lane2TextureMirrorCoordinator {
             // Bounded report of the decision this block makes. Leg gv-cohort-lm2 learned the id (18) and still left
             // lightmapSuppliedOnDemand at zero with no failure recorded, which means one of the silent conditions here
             // is the one that fires; the size, the source that answered it and the id together say which.
-            if (facet$lightmapReports++ < 8) {
+            if (this.host.facet$lightmapReports++ < 8) {
                 System.out.println("[Facet] FACET_LIGHTMAP id=" + this.host.lightmapGlId
                         + " size=" + size[0] + "x" + size[1]
                         + " stub=" + stubSize[0] + "x" + stubSize[1]
@@ -614,7 +614,7 @@ final class Lane2TextureMirrorCoordinator {
             // The failure was only ever readable through the heartbeat, which prints once, so leg gv-cohort-lm4
             // showed the upload being entered and the loop restarting without ever naming the exception. Bounded,
             // and at the moment it happens.
-            if (facet$lightmapFailures++ < 4) {
+            if (this.host.facet$lightmapFailures++ < 4) {
                 System.out.println("[Facet] FACET_LIGHTMAP_FAILURE id=" + this.host.lightmapGlId
                         + " error=" + error);
                 error.printStackTrace(System.out);
@@ -671,7 +671,7 @@ final class Lane2TextureMirrorCoordinator {
                 usable = false;
             }
         }
-        if (facet$lightmapFallbacks++ < 4) {
+        if (this.host.facet$lightmapFallbacks++ < 4) {
             System.out.println("[Facet] FACET_LIGHTMAP_FALLBACK pixels="
                     + (pixels == null ? "null" : String.valueOf(pixels.length))
                     + " side=" + side + " usable=" + usable

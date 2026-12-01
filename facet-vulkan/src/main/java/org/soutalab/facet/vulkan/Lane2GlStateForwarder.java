@@ -1,5 +1,11 @@
 package org.soutalab.facet.vulkan;
 
+import org.lwjgl.system.MemoryStack;
+import org.soutalab.facet.core.DebugProps;
+import org.soutalab.facet.vulkan.lane2.Lane2ImmediateState;
+
+import static org.lwjgl.vulkan.VK10.*;
+
 /**
  * The GL-state forwarding surface of {@link Lane2ImmediateRecorder}: the matrix stack operations,
  * the state signature / offer-key caches, the pending raw-write application and the group
@@ -139,9 +145,9 @@ final class Lane2GlStateForwarder {
                     java.nio.FloatBuffer glMv = org.lwjgl.system.MemoryUtil.memAllocFloat(16);
                     try {
                         org.lwjgl.opengl.GL11.glGetFloatv(org.lwjgl.opengl.GL11.GL_MODELVIEW_MATRIX, glMv);
-                        this.host.trace.add("C" + this.host.framesSeen + "[mirror " + fmt3(mvBefore[12]) + "," + fmt3(mvBefore[13]) + ","
-                                + fmt3(mvBefore[14]) + " gl " + fmt3(glMv.get(12)) + "," + fmt3(glMv.get(13)) + ","
-                                + fmt3(glMv.get(14)) + "]");
+                        this.host.trace.add("C" + this.host.framesSeen + "[mirror " + Lane2ImmediateRecorder.fmt3(mvBefore[12]) + "," + Lane2ImmediateRecorder.fmt3(mvBefore[13]) + ","
+                                + Lane2ImmediateRecorder.fmt3(mvBefore[14]) + " gl " + Lane2ImmediateRecorder.fmt3(glMv.get(12)) + "," + Lane2ImmediateRecorder.fmt3(glMv.get(13)) + ","
+                                + Lane2ImmediateRecorder.fmt3(glMv.get(14)) + "]");
                     } finally {
                         org.lwjgl.system.MemoryUtil.memFree(glMv);
                     }
@@ -170,10 +176,10 @@ final class Lane2GlStateForwarder {
     }
 
     public void loadIdentity() {
-        facet$fontMatrixBoundary();
+        this.host.facet$fontMatrixBoundary();
         if (this.host.trace.size() < 40) {
             float[] v = this.host.immediateState.peekMatrix(Lane2ImmediateState.MATRIX_MODE_MODELVIEW);
-            this.host.trace.add("L" + this.host.framesSeen + "[mv " + fmt3(v[12]) + "," + fmt3(v[13]) + "," + fmt3(v[14]) + "]");
+            this.host.trace.add("L" + this.host.framesSeen + "[mv " + Lane2ImmediateRecorder.fmt3(v[12]) + "," + Lane2ImmediateRecorder.fmt3(v[13]) + "," + Lane2ImmediateRecorder.fmt3(v[14]) + "]");
         }
         this.host.mirrorMidSetup = true;
         this.host.loadIdentityByMode[this.host.lastMatrixMode == 5889 ? 0 : this.host.lastMatrixMode == 5888 ? 1 : 2]++;
@@ -187,7 +193,7 @@ final class Lane2GlStateForwarder {
     }
 
     public void ortho(double left, double right, double bottom, double top, double near, double far) {
-        facet$fontMatrixBoundary();
+        this.host.facet$fontMatrixBoundary();
         // The GUI's projection arrives through this call. If it stops arriving, every GUI batch is drawn with whatever
         // perspective the world pass left in the mirror - which is a huge quad where the HUD should be.
         if (this.host.orthoCalls < 6) {
@@ -198,7 +204,7 @@ final class Lane2GlStateForwarder {
         this.host.worldPassActive = false;
         this.host.matricesDirty = true;
         float[] matrix = this.host.matrixScratch;
-        if (scratchZeroWanted("ortho")) {
+        if (this.host.scratchZeroWanted("ortho")) {
             java.util.Arrays.fill(matrix, 0.0F);
         }
         // The OpenGL ortho matrix, written column-major, exactly as glOrtho builds it.
@@ -214,10 +220,10 @@ final class Lane2GlStateForwarder {
     }
 
     public void translate(double x, double y, double z) {
-        facet$fontMatrixBoundary();
+        this.host.facet$fontMatrixBoundary();
         this.host.translateCalls++;
         if (this.host.trace.size() < 40) {
-            this.host.trace.add("T" + this.host.framesSeen + "(" + fmt3(x) + "," + fmt3(y) + "," + fmt3(z) + ")");
+            this.host.trace.add("T" + this.host.framesSeen + "(" + Lane2ImmediateRecorder.fmt3(x) + "," + Lane2ImmediateRecorder.fmt3(y) + "," + Lane2ImmediateRecorder.fmt3(z) + ")");
         }
         if (y == 0.0D && z == 0.0D && x == 0.0D) {
             this.host.translateZeroCalls++;
@@ -228,27 +234,27 @@ final class Lane2GlStateForwarder {
     }
 
     public void rotate(float angle, float x, float y, float z) {
-        facet$fontMatrixBoundary();
+        this.host.facet$fontMatrixBoundary();
         this.host.matricesDirty = true;
-        if (GROUP_BOUNDS_DIAGNOSTICS) {
-            while (this.host.rotationLog.size() >= ROTATION_LOG_LIMIT) {
+        if (Lane2ImmediateRecorder.GROUP_BOUNDS_DIAGNOSTICS) {
+            while (this.host.rotationLog.size() >= Lane2ImmediateRecorder.ROTATION_LOG_LIMIT) {
                 this.host.rotationLog.poll();
             }
-            this.host.rotationLog.add(fmt3(angle) + "@" + fmt3(x) + "," + fmt3(y) + "," + fmt3(z));
+            this.host.rotationLog.add(Lane2ImmediateRecorder.fmt3(angle) + "@" + Lane2ImmediateRecorder.fmt3(x) + "," + Lane2ImmediateRecorder.fmt3(y) + "," + Lane2ImmediateRecorder.fmt3(z));
         }
         this.host.immediateState.rotate(angle, x, y, z);
         this.host.immediateStatistics.noteImmediateStateCalls();
     }
 
     public void scale(float x, float y, float z) {
-        facet$fontMatrixBoundary();
+        this.host.facet$fontMatrixBoundary();
         this.host.matricesDirty = true;
         this.host.immediateState.scale(x, y, z);
         this.host.immediateStatistics.noteImmediateStateCalls();
     }
 
     public void perspective(float fovDegrees, float aspect, float near, float far) {
-        facet$fontMatrixBoundary();
+        this.host.facet$fontMatrixBoundary();
         if (aspect == 0.0f || near == far) {
             return;
         }
@@ -358,12 +364,12 @@ final class Lane2GlStateForwarder {
             return;
         }
         float[] after = this.host.immediateState.matrix(Lane2ImmediateState.MATRIX_MODE_PROJECTION);
-        System.out.println("[Facet] FACET_GLUPERSPECTIVE fov=" + round3(fovDegrees) + " aspect=" + round3(aspect)
-                + " near=" + round3(near) + " far=" + round3(far)
-                + " after=[m00=" + round3(after[0]) + ",m11=" + round3(after[5]) + ",m22=" + round3(after[10])
-                + ",m23=" + round3(after[11]) + ",m32=" + round3(after[14]) + ",m33=" + round3(after[15]) + "]"
-                + " before=[m00=" + round3(before[0]) + ",m11=" + round3(before[5]) + ",m22=" + round3(before[10])
-                + ",m23=" + round3(before[11]) + ",m32=" + round3(before[14]) + ",m33=" + round3(before[15]) + "]"
+        System.out.println("[Facet] FACET_GLUPERSPECTIVE fov=" + Lane2ImmediateRecorder.round3(fovDegrees) + " aspect=" + Lane2ImmediateRecorder.round3(aspect)
+                + " near=" + Lane2ImmediateRecorder.round3(near) + " far=" + Lane2ImmediateRecorder.round3(far)
+                + " after=[m00=" + Lane2ImmediateRecorder.round3(after[0]) + ",m11=" + Lane2ImmediateRecorder.round3(after[5]) + ",m22=" + Lane2ImmediateRecorder.round3(after[10])
+                + ",m23=" + Lane2ImmediateRecorder.round3(after[11]) + ",m32=" + Lane2ImmediateRecorder.round3(after[14]) + ",m33=" + Lane2ImmediateRecorder.round3(after[15]) + "]"
+                + " before=[m00=" + Lane2ImmediateRecorder.round3(before[0]) + ",m11=" + Lane2ImmediateRecorder.round3(before[5]) + ",m22=" + Lane2ImmediateRecorder.round3(before[10])
+                + ",m23=" + Lane2ImmediateRecorder.round3(before[11]) + ",m32=" + Lane2ImmediateRecorder.round3(before[14]) + ",m33=" + Lane2ImmediateRecorder.round3(before[15]) + "]"
                 + " site=[" + site + "]");
     }
 
@@ -376,8 +382,8 @@ final class Lane2GlStateForwarder {
         if (this.host.gluPerspectiveSkips.size() >= 8 || !this.host.gluPerspectiveSkips.add(site)) {
             return;
         }
-        System.out.println("[Facet] FACET_GLUPERSPECTIVE_SKIP fov=" + round3(fovDegrees) + " aspect="
-                + round3(aspect) + " near=" + round3(near) + " far=" + round3(far) + " reason=[" + reason
+        System.out.println("[Facet] FACET_GLUPERSPECTIVE_SKIP fov=" + Lane2ImmediateRecorder.round3(fovDegrees) + " aspect="
+                + Lane2ImmediateRecorder.round3(aspect) + " near=" + Lane2ImmediateRecorder.round3(near) + " far=" + Lane2ImmediateRecorder.round3(far) + " reason=[" + reason
                 + "] site=[" + gluPerspectiveSite() + "]");
     }
 
@@ -403,7 +409,7 @@ final class Lane2GlStateForwarder {
     }
 
     public void frustum(double left, double right, double bottom, double top, double near, double far) {
-        facet$fontMatrixBoundary();
+        this.host.facet$fontMatrixBoundary();
         double width = right - left;
         double height = top - bottom;
         double depth = far - near;
@@ -413,7 +419,7 @@ final class Lane2GlStateForwarder {
         // BH3-4: same missing dirty mark as perspective() - see there.
         this.host.matricesDirty = true;
         float[] matrix = this.host.matrixScratch;
-        if (scratchZeroWanted("frustum")) {
+        if (this.host.scratchZeroWanted("frustum")) {
             java.util.Arrays.fill(matrix, 0.0F);
         }
         matrix[0] = (float) ((2.0 * near) / width);
@@ -432,7 +438,7 @@ final class Lane2GlStateForwarder {
     }
 
     public void multiplyMatrix(java.nio.FloatBuffer buffer) {
-        facet$fontMatrixBoundary();
+        this.host.facet$fontMatrixBoundary();
         this.host.matricesDirty = true;
         this.host.immediateState.multiplyMatrixBuffer(buffer);
         this.host.immediateStatistics.noteImmediateStateCalls();
@@ -465,14 +471,14 @@ final class Lane2GlStateForwarder {
     }
 
     public void pushMatrix() {
-        facet$fontMatrixBoundary();
+        this.host.facet$fontMatrixBoundary();
         this.host.matricesDirty = true;
         this.host.immediateState.pushMatrix();
         this.host.immediateStatistics.noteImmediateStateCalls();
     }
 
     public void popMatrix() {
-        facet$fontMatrixBoundary();
+        this.host.facet$fontMatrixBoundary();
         this.host.matricesDirty = true;
         this.host.immediateState.popMatrix();
         this.host.immediateStatistics.noteImmediateStateCalls();
@@ -568,7 +574,7 @@ final class Lane2GlStateForwarder {
         int alphaOp = blend ? Lane2ImmediateRecorder.glBlendEquationToVk(signature[Lane2ImmediateRecorder.SIGNATURE_EQ_ALPHA]) : 0;
         int writeMask = signature[Lane2ImmediateRecorder.SIGNATURE_COLOR_MASK];
         // Comparison switch, default on: forcing the threshold to zero isolates alpha testing in one build.
-        boolean alphaTest = ALPHA_TEST_ENABLED && signature[Lane2ImmediateRecorder.SIGNATURE_ALPHA_TEST] != 0;
+        boolean alphaTest = Lane2ImmediateRecorder.ALPHA_TEST_ENABLED && signature[Lane2ImmediateRecorder.SIGNATURE_ALPHA_TEST] != 0;
         float alphaReference = alphaTest ? Float.intBitsToFloat(signature[Lane2ImmediateRecorder.SIGNATURE_ALPHA_REF]) : 0.0f;
         int alphaFunction = alphaTest ? signature[Lane2ImmediateRecorder.SIGNATURE_ALPHA_FUNC] : 0;
         // The one-flag controls. Each keeps the captured state but substitutes the value the pipeline baked before the
@@ -576,15 +582,15 @@ final class Lane2GlStateForwarder {
         // against another build's picture - the difference between the legs is then the state and nothing else. The
         // census keeps reading the captured values (see facet$noteStateStatistics), because a control leg has to
         // report the same "the game asked for this" numbers as the fixed leg.
-        if (!IMMEDIATE_BLEND_ALPHA) {
+        if (!Lane2ImmediateRecorder.IMMEDIATE_BLEND_ALPHA) {
             sourceAlpha = org.lwjgl.vulkan.VK10.VK_BLEND_FACTOR_ONE;
             destinationAlpha = org.lwjgl.vulkan.VK10.VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
         }
-        if (!IMMEDIATE_BLEND_EQUATION) {
+        if (!Lane2ImmediateRecorder.IMMEDIATE_BLEND_EQUATION) {
             colorOp = org.lwjgl.vulkan.VK10.VK_BLEND_OP_ADD;
             alphaOp = org.lwjgl.vulkan.VK10.VK_BLEND_OP_ADD;
         }
-        if (!IMMEDIATE_COLOR_MASK) {
+        if (!Lane2ImmediateRecorder.IMMEDIATE_COLOR_MASK) {
             writeMask = VulkanColorBlendState.allChannels();
         }
         // The delivered frame stands in for GL's default framebuffer, which has no alpha bits: a draw's alpha write is
@@ -596,8 +602,8 @@ final class Lane2GlStateForwarder {
         if (signature[Lane2ImmediateRecorder.SIGNATURE_WINDOW_TARGET] != 0) {
             writeMask &= ~0x8;
         }
-        if (alphaFunction != 0 && ALPHA_FUNC_OVERRIDE != 0) {
-            alphaFunction = ALPHA_FUNC_OVERRIDE;
+        if (alphaFunction != 0 && Lane2ImmediateRecorder.ALPHA_FUNC_OVERRIDE != 0) {
+            alphaFunction = Lane2ImmediateRecorder.ALPHA_FUNC_OVERRIDE;
         }
         state[0] = blend ? 1 : 0;
         state[1] = source < 0 ? org.lwjgl.vulkan.VK10.VK_BLEND_FACTOR_SRC_ALPHA : source;
@@ -873,7 +879,7 @@ final class Lane2GlStateForwarder {
     }
 
     void facet$applyPendingRawWrites() {
-        if (!COALESCE_RAW_WRITES || this.host.pendingRawWrites.isEmpty()) {
+        if (!Lane2ImmediateRecorder.COALESCE_RAW_WRITES || this.host.pendingRawWrites.isEmpty()) {
             return;
         }
         if (org.soutalab.facet.vulkan.CrashBreadcrumbs.enabled()) {
@@ -915,7 +921,7 @@ final class Lane2GlStateForwarder {
         // and that check is not free. Measured on leg r34b-census (`facet-world-accept`, 188 mods, AMD RX 6400):
         // 62,564 calls that uploaded nothing (`mirrorUploads[count=62564 bytes=0 skips=0]`) at 7.2 us each, 0.107 ms
         // of a 2.59 ms world frame - 4% of the frame spent proving there was nothing to do. Every one of them was a
-        // GL name past RAW_WRITE_TRACKED_IDS, which has no per-name memo and therefore asks on every offer that binds
+        // GL name past Lane2ImmediateRecorder.RAW_WRITE_TRACKED_IDS, which has no per-name memo and therefore asks on every offer that binds
         // it; GregTech's bloom allocates a texture a frame and lands there. Asking the mirror first is the same
         // question the upload asks, one call earlier, and it is the only place that knows the answer for a name the
         // arrays do not cover.
@@ -938,16 +944,16 @@ final class Lane2GlStateForwarder {
         // lands before its own draw has nothing queued to order against, and the flush that used to run anyway was
         // measured at twenty-nine windows a frame on a world scene whose writes are mostly a mod copying a framebuffer
         // into a texture it samples later.
-        if (facet$queuedWorkSamples(texture)) {
-            facet$noteFlushSite(5);
-            if (COALESCE_RAW_WRITES) {
+        if (this.host.facet$queuedWorkSamples(texture)) {
+            this.host.facet$noteFlushSite(5);
+            if (Lane2ImmediateRecorder.COALESCE_RAW_WRITES) {
                 // Ordered against queued work: record the write and let the next point that records those groups copy
                 // it after them. The serial is marked applied by the caller; a later write replaces this entry, and the
                 // upload reads the texture's newest captured content either way.
                 this.host.pendingRawWrites.put(texture, new PendingRawWrite(mirror));
                 return true;
             }
-            facet$flushPendingForGlDrawCause(GlDrawWindowCensus.CAUSE_RAW_WRITE_GATE);
+            this.host.facet$flushPendingForGlDrawCause(GlDrawWindowCensus.CAUSE_RAW_WRITE_GATE);
         }
         try {
             mirror.uploadFromGlTexture(texture, org.lwjgl.opengl.GL11C.GL_TEXTURE_2D);
@@ -964,8 +970,8 @@ final class Lane2GlStateForwarder {
     /**
      * {@return the identity of one drawing state: a 64-bit hash of the format and the captured state array}.
      * <p>
-     * The hash never sets {@link #TOPOLOGY_KEY_BITS}. Those bits are flags the accept path adds ({@code stateKey |=
-     * LINE_KEY_BIT} for a line batch, {@code POINT_KEY_BIT} for a point batch) and the prepare path reads to pick the
+     * The hash never sets {@link #Lane2ImmediateRecorder.TOPOLOGY_KEY_BITS}. Those bits are flags the accept path adds ({@code stateKey |=
+     * Lane2ImmediateRecorder.LINE_KEY_BIT} for a line batch, {@code Lane2ImmediateRecorder.POINT_KEY_BIT} for a point batch) and the prepare path reads to pick the
      * line-list or point-list pipeline, so a hash that happened to set one turned
      * a triangle batch into three line segments - and half of all states do, because the bit is as likely as any other.
      * Measured on the creative inventory (leg r24d): the hovered slot's half-white highlight ({@code POSITION_COLOR},
@@ -982,7 +988,7 @@ final class Lane2GlStateForwarder {
         for (int value : state) {
             key = (key * 31) + value;
         }
-        return key & ~TOPOLOGY_KEY_BITS;
+        return key & ~Lane2ImmediateRecorder.TOPOLOGY_KEY_BITS;
     }
 
     /**
@@ -1028,7 +1034,7 @@ final class Lane2GlStateForwarder {
         int scissorY = rect[5];
         int scissorWidth = rect[6];
         int scissorHeight = rect[7];
-        if (facet$currentTargetFlipped()) {
+        if (this.host.facet$currentTargetFlipped()) {
             // P21: the rectangle is GL order (facet$viewportScissorRect) and the borrowed image
             // is display order: the issued viewport flips to a negative height at the converted
             // origin, and the scissor converts to display rows. The trackers below hold the
@@ -1091,7 +1097,7 @@ final class Lane2GlStateForwarder {
         // which is legal and rasterizes nothing.
         int[] clip = group.scissorBox;
         boolean clipEnabled = group.scissorEnabled;
-        if (!GROUP_SCISSOR) {
+        if (!Lane2ImmediateRecorder.GROUP_SCISSOR) {
             // The measurement control: the pre-fix shape read the live record here, so a group that spanned a
             // rectangle change was clipped by whatever the game had set by the time the group was flushed.
             clip = this.host.rasterState.scissorBox();

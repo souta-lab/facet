@@ -276,5 +276,4 @@ final class Lane2FontBridge {
         }
     }
 
-    boolean fontCensusExitHookInstalled;
 }

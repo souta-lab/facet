@@ -1,5 +1,7 @@
 package org.soutalab.facet.vulkan;
 
+import org.soutalab.facet.vulkan.RenderTargetRegistry.TargetFormatClass;
+
 /**
  * The render-pass variant cache of {@link Lane2ImmediateRecorder}: the standalone UI pass, the
  * chain-pair passes and their format-class variants, and the frame variant passes, created lazily
@@ -232,6 +234,6 @@ final class Lane2RenderPassCache {
         if (image == this.host.passAttachedDepthImage) {
             return true;
         }
-        return facet$passAttachesColorImage(image);
+        return this.host.facet$passAttachesColorImage(image);
     }
 }

@@ -1158,13 +1158,13 @@ public final class VulkanBackendAdapter implements VulkanRenderer, PackStageStat
             this.funnel.cachedTerrainBeginArea.free();
             this.funnel.cachedTerrainBeginArea = null;
         }
-        if (this.funnel.groupViewportScratch != null) {
-            this.funnel.groupViewportScratch.free();
-            this.funnel.groupViewportScratch = null;
+        if (this.funnel.glStateForwarder.groupViewportScratch != null) {
+            this.funnel.glStateForwarder.groupViewportScratch.free();
+            this.funnel.glStateForwarder.groupViewportScratch = null;
         }
-        if (this.funnel.groupScissorScratch != null) {
-            this.funnel.groupScissorScratch.free();
-            this.funnel.groupScissorScratch = null;
+        if (this.funnel.glStateForwarder.groupScissorScratch != null) {
+            this.funnel.glStateForwarder.groupScissorScratch.free();
+            this.funnel.glStateForwarder.groupScissorScratch = null;
         }
         if (this.fullyDeleted) {
             // The full teardown already ran to its end once: nothing here is left to release, and running

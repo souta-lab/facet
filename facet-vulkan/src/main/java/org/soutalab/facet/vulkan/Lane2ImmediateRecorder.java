@@ -5433,11 +5433,11 @@ public final class Lane2ImmediateRecorder {
 
 
     public void announceDynamicTexture(int glTextureId, int[] pixels, int width, int height) {
-        return this.textureMirrorCoordinator.announceDynamicTexture(glTextureId, pixels, width, height);
+        this.textureMirrorCoordinator.announceDynamicTexture(glTextureId, pixels, width, height);
     }
 
     public void announceDynamicTexture(int glTextureId, int[] pixels, int width, int height, boolean fromSplash) {
-        return this.textureMirrorCoordinator.announceDynamicTexture(glTextureId, pixels, width, height, fromSplash);
+        this.textureMirrorCoordinator.announceDynamicTexture(glTextureId, pixels, width, height, fromSplash);
     }
 
     boolean queuedGroupUsesTexture(int glTextureId) {
@@ -5449,15 +5449,15 @@ public final class Lane2ImmediateRecorder {
     }
 
     public void announceTextureUpload(int glTextureId, java.awt.image.BufferedImage image) {
-        return this.textureMirrorCoordinator.announceTextureUpload(glTextureId, image);
+        this.textureMirrorCoordinator.announceTextureUpload(glTextureId, image);
     }
 
     public void beginAnimationUploads(int glTextureId) {
-        return this.textureMirrorCoordinator.beginAnimationUploads(glTextureId);
+        this.textureMirrorCoordinator.beginAnimationUploads(glTextureId);
     }
 
     public void endAnimationUploads() {
-        return this.textureMirrorCoordinator.endAnimationUploads();
+        this.textureMirrorCoordinator.endAnimationUploads();
     }
 
     int animationAnnounceTarget(int bound) {
@@ -5465,23 +5465,23 @@ public final class Lane2ImmediateRecorder {
     }
 
     public void announceAnimatedUpload(int[][] data, int width, int height, int x, int y) {
-        return this.textureMirrorCoordinator.announceAnimatedUpload(data, width, height, x, y);
+        this.textureMirrorCoordinator.announceAnimatedUpload(data, width, height, x, y);
     }
 
     public void invalidateTexture(int glTextureId) {
-        return this.textureMirrorCoordinator.invalidateTexture(glTextureId);
+        this.textureMirrorCoordinator.invalidateTexture(glTextureId);
     }
 
     void facet$reportGllessInvalidation(int glTextureId) {
-        return this.textureMirrorCoordinator.facet$reportGllessInvalidation(glTextureId);
+        this.textureMirrorCoordinator.facet$reportGllessInvalidation(glTextureId);
     }
 
     void facet$noteMirrorCurrent(int texture) {
-        return this.textureMirrorCoordinator.facet$noteMirrorCurrent(texture);
+        this.textureMirrorCoordinator.facet$noteMirrorCurrent(texture);
     }
 
     void ensureLightmapMirror() {
-        return this.textureMirrorCoordinator.ensureLightmapMirror();
+        this.textureMirrorCoordinator.ensureLightmapMirror();
     }
 
     static java.nio.ByteBuffer facet$argbToRgba(int[] pixels) {
@@ -5489,7 +5489,7 @@ public final class Lane2ImmediateRecorder {
     }
 
     void facet$lightmapStage(String stage) {
-        return this.textureMirrorCoordinator.facet$lightmapStage(stage);
+        this.textureMirrorCoordinator.facet$lightmapStage(stage);
     }
 
     boolean facet$uploadLightmapOwnerPixels(org.soutalab.facet.vulkan.VulkanGlTexture image, int[] pixels, int side) {
@@ -5505,7 +5505,7 @@ public final class Lane2ImmediateRecorder {
     }
 
     void facet$noteMirrorDeferred(int glTextureId, String why) {
-        return this.textureMirrorCoordinator.facet$noteMirrorDeferred(glTextureId, why);
+        this.textureMirrorCoordinator.facet$noteMirrorDeferred(glTextureId, why);
     }
 
     static boolean facet$supplyFailureDropsMirror(boolean entryPreExisted, boolean mirrorHasFullContent) {
@@ -5513,7 +5513,7 @@ public final class Lane2ImmediateRecorder {
     }
 
     void facet$debugMirrorRequest() {
-        return this.textureMirrorCoordinator.facet$debugMirrorRequest();
+        this.textureMirrorCoordinator.facet$debugMirrorRequest();
     }
 
     /**
@@ -5826,31 +5826,31 @@ public final class Lane2ImmediateRecorder {
 
 
     public void matrixMode(int glMode) {
-        return this.glStateForwarder.matrixMode(glMode);
+        this.glStateForwarder.matrixMode(glMode);
     }
 
     public void loadIdentity() {
-        return this.glStateForwarder.loadIdentity();
+        this.glStateForwarder.loadIdentity();
     }
 
     public void ortho(double left, double right, double bottom, double top, double near, double far) {
-        return this.glStateForwarder.ortho(left, right, bottom, top, near, far);
+        this.glStateForwarder.ortho(left, right, bottom, top, near, far);
     }
 
     public void translate(double x, double y, double z) {
-        return this.glStateForwarder.translate(x, y, z);
+        this.glStateForwarder.translate(x, y, z);
     }
 
     public void rotate(float angle, float x, float y, float z) {
-        return this.glStateForwarder.rotate(angle, x, y, z);
+        this.glStateForwarder.rotate(angle, x, y, z);
     }
 
     public void scale(float x, float y, float z) {
-        return this.glStateForwarder.scale(x, y, z);
+        this.glStateForwarder.scale(x, y, z);
     }
 
     public void perspective(float fovDegrees, float aspect, float near, float far) {
-        return this.glStateForwarder.perspective(fovDegrees, aspect, near, far);
+        this.glStateForwarder.perspective(fovDegrees, aspect, near, far);
     }
 
     public boolean mirrorGluPerspective(float fovDegrees, float aspect, float near, float far) {
@@ -5858,11 +5858,11 @@ public final class Lane2ImmediateRecorder {
     }
 
     void reportGluPerspective(float fovDegrees, float aspect, float near, float far, float[] before) {
-        return this.glStateForwarder.reportGluPerspective(fovDegrees, aspect, near, far, before);
+        this.glStateForwarder.reportGluPerspective(fovDegrees, aspect, near, far, before);
     }
 
     void reportSkippedGluPerspective(float fovDegrees, float aspect, float near, float far) {
-        return this.glStateForwarder.reportSkippedGluPerspective(fovDegrees, aspect, near, far);
+        this.glStateForwarder.reportSkippedGluPerspective(fovDegrees, aspect, near, far);
     }
 
     static String gluPerspectiveSite() {
@@ -5870,19 +5870,19 @@ public final class Lane2ImmediateRecorder {
     }
 
     public void frustum(double left, double right, double bottom, double top, double near, double far) {
-        return this.glStateForwarder.frustum(left, right, bottom, top, near, far);
+        this.glStateForwarder.frustum(left, right, bottom, top, near, far);
     }
 
     public void multiplyMatrix(java.nio.FloatBuffer buffer) {
-        return this.glStateForwarder.multiplyMatrix(buffer);
+        this.glStateForwarder.multiplyMatrix(buffer);
     }
 
     public void pushMatrix() {
-        return this.glStateForwarder.pushMatrix();
+        this.glStateForwarder.pushMatrix();
     }
 
     public void popMatrix() {
-        return this.glStateForwarder.popMatrix();
+        this.glStateForwarder.popMatrix();
     }
 
     /**
@@ -11651,19 +11651,19 @@ this.frame.frameBufferOpen = false;
     }
 
     void facet$stateSignature(int[] out) {
-        return this.glStateForwarder.facet$stateSignature(out);
+        this.glStateForwarder.facet$stateSignature(out);
     }
 
     void facet$stateSignature(int[] out, long stateVersion, NativeTextureEnvironment currentEnvironment, long environmentVersion, int windowTarget) {
-        return this.glStateForwarder.facet$stateSignature(out, stateVersion, currentEnvironment, environmentVersion, windowTarget);
+        this.glStateForwarder.facet$stateSignature(out, stateVersion, currentEnvironment, environmentVersion, windowTarget);
     }
 
     static void facet$stateFromSignature(int[] signature, int[] state) {
-        return Lane2GlStateForwarder.facet$stateFromSignature(signature, state);
+        Lane2GlStateForwarder.facet$stateFromSignature(signature, state);
     }
 
     void facet$noteStateStatistics(int[] state, int rawColorMask) {
-        return this.glStateForwarder.facet$noteStateStatistics(state, rawColorMask);
+        this.glStateForwarder.facet$noteStateStatistics(state, rawColorMask);
     }
 
     int[] facet$captureState() {
@@ -11683,11 +11683,11 @@ this.frame.frameBufferOpen = false;
     }
 
     void facet$materializeOfferState() {
-        return this.glStateForwarder.facet$materializeOfferState();
+        this.glStateForwarder.facet$materializeOfferState();
     }
 
     void facet$materializeSignature(int[] signature, long started) {
-        return this.glStateForwarder.facet$materializeSignature(signature, started);
+        this.glStateForwarder.facet$materializeSignature(signature, started);
     }
 
     String facet$stateKeyCacheSummary() {
@@ -11699,7 +11699,7 @@ this.frame.frameBufferOpen = false;
     }
 
     void facet$applyPendingRawWrites() {
-        return this.glStateForwarder.facet$applyPendingRawWrites();
+        this.glStateForwarder.facet$applyPendingRawWrites();
     }
 
     boolean facet$applyRawWrites(int texture, org.soutalab.facet.vulkan.VulkanGlTexture mirror) {
@@ -11711,7 +11711,7 @@ this.frame.frameBufferOpen = false;
     }
 
     void facet$closePipelinePrewarm() {
-        return this.glStateForwarder.facet$closePipelinePrewarm();
+        this.glStateForwarder.facet$closePipelinePrewarm();
     }
 
     /**
@@ -21400,11 +21400,11 @@ this.frame.frameBufferOpen = false;
 
 
     void facet$issueViewportScissor(int[] rect) {
-        return this.glStateForwarder.facet$issueViewportScissor(rect);
+        this.glStateForwarder.facet$issueViewportScissor(rect);
     }
 
     void facet$setGroupViewport(MemoryStack stack, ImmediateGroup group, int areaWidth, int areaHeight) {
-        return this.glStateForwarder.facet$setGroupViewport(stack, group, areaWidth, areaHeight);
+        this.glStateForwarder.facet$setGroupViewport(stack, group, areaWidth, areaHeight);
     }
 
     /**
