@@ -1,5 +1,7 @@
 package org.soutalab.facet.vulkan;
 
+import org.soutalab.facet.vulkan.RenderTargetRegistry.TargetFormatClass;
+
 /**
  * The offscreen-FBO router of {@link Lane2ImmediateRecorder}: raw framebuffer registration and
  * adoption, the framebuffer bind, colour/depth publication of raw targets and the terrain pass
