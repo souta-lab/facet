@@ -107,9 +107,9 @@ class PackLane2WindowUniformContractTest {
 
     @Test
     void theCaptureStampsTheDrawsOwnLightmapAndEntityId() throws IOException {
-        String recorder = source("org/soutalab/facet/vulkan/Lane2ImmediateRecorder.java");
-        String capture = bodyBetween(recorder,
-                "private void facet$captureLane2Input(", "private boolean facet$holdForCapture()");
+        String bridge = source("org/soutalab/facet/vulkan/Lane2PackCaptureBridge.java");
+        String capture = bodyBetween(bridge,
+                "void facet$captureLane2Input(", "void facet$flushCapturedUpTo(");
         assertTrue(capture.contains("facet$lightmapForCapture()"),
                 "the capture does not read the draw's captured light-map coordinate");
         assertTrue(capture.contains("facet$currentEntityId()"),
@@ -125,9 +125,9 @@ class PackLane2WindowUniformContractTest {
 
     @Test
     void theCaptureStampsTheOpenRenderedItemBracket() throws IOException {
-        String recorder = source("org/soutalab/facet/vulkan/Lane2ImmediateRecorder.java");
-        String capture = bodyBetween(recorder,
-                "private void facet$captureLane2Input(", "private boolean facet$holdForCapture()");
+        String bridge = source("org/soutalab/facet/vulkan/Lane2PackCaptureBridge.java");
+        String capture = bodyBetween(bridge,
+                "void facet$captureLane2Input(", "void facet$flushCapturedUpTo(");
         assertTrue(capture.contains("facet$currentRenderedItemId()"),
                 "the capture does not read the open rendered-item bracket:"
                         + " currentRenderedItemId stays the frame constant -1");

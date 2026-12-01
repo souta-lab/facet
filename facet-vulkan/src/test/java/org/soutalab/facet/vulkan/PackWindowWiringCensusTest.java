@@ -215,9 +215,10 @@ class PackWindowWiringCensusTest {
         String recorder = read(VULKAN + "Lane2ImmediateRecorder.java");
         assertTrue(recorder.contains("facet$captureLane2Input(formatId, vertexAddress, vertexCount, drawMode)"),
                 "the submit head registers offered batches into the capture");
-        assertTrue(recorder.contains("FramePassTimings.skySectionActive()"),
+        String bridge = read(VULKAN + "Lane2PackCaptureBridge.java");
+        assertTrue(bridge.contains("FramePassTimings.skySectionActive()"),
                 "the capture classification reads the world-section brackets");
-        assertTrue(recorder.contains("FramePassTimings.skySubStage()"),
+        assertTrue(bridge.contains("FramePassTimings.skySubStage()"),
                 "the capture classification reads the sky sub-stage beside the kind"
                         + " (render-stage subdivision, EXE-08)");
         assertTrue(occurrences(recorder, "facet$holdForCapture()") >= 3,

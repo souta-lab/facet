@@ -54,6 +54,7 @@ class FrameBoundaryDrainOtherTargetsTest {
         Lane2ImmediateRecorder backend =
                 (Lane2ImmediateRecorder) unsafe.allocateInstance(Lane2ImmediateRecorder.class);
 
+        setField(backend, "packCaptureBridge", new Lane2PackCaptureBridge(backend));
         setField(backend, "targetRegistry", new RenderTargetRegistry());
         setField(backend, "immediateStatistics", new ImmediateStatistics());
         setField(backend, "targetStatistics", new TargetStatistics());
@@ -203,19 +204,20 @@ class FrameBoundaryDrainOtherTargetsTest {
     @Test
     void bothBoundariesDrainBeforeTheyDropAndTheServeRestoresInAFinally() throws IOException {
         String recorder = readRecorder();
+        String bridge = readBridge();
 
-        int snapshot = recorder.indexOf("public void captureWorldSnapshot()");
+        int snapshot = bridge.indexOf("public void captureWorldSnapshot()");
         assertTrue(snapshot >= 0, "the world boundary seat is present");
-        int worldDrain = recorder.indexOf("facet$drainUnflushedTargetGroups();", snapshot);
-        int worldDrop = recorder.indexOf(
+        int worldDrain = bridge.indexOf("facet$drainUnflushedTargetGroups();", snapshot);
+        int worldDrop = bridge.indexOf(
                 "facet$dropUnflushedTargetGroups(\"world frame boundary\")", snapshot);
         assertTrue(worldDrain > snapshot && worldDrop > worldDrain,
                 "the world boundary drains before it drops");
 
-        int boundary = recorder.indexOf("public void facet$frameBoundary()");
+        int boundary = bridge.indexOf("public void facet$frameBoundary()");
         assertTrue(boundary >= 0, "the menu boundary seat is present");
-        int menuDrain = recorder.indexOf("facet$drainUnflushedTargetGroups();", boundary);
-        int menuDrop = recorder.indexOf(
+        int menuDrain = bridge.indexOf("facet$drainUnflushedTargetGroups();", boundary);
+        int menuDrop = bridge.indexOf(
                 "facet$dropUnflushedTargetGroups(\"menu frame boundary\")", boundary);
         assertTrue(menuDrain > boundary && menuDrop > menuDrain,
                 "the menu boundary drains before it drops");
@@ -229,6 +231,21 @@ class FrameBoundaryDrainOtherTargetsTest {
         int bindBack = serveBody.indexOf("noteBind(boundIdentity, boundIsMain");
         assertTrue(bindIn >= 0 && flush > bindIn && finallyAt > flush && bindBack > finallyAt,
                 "the serve binds through noteBind, flushes, and restores the frame's bind in a finally");
+    }
+
+    private static String readBridge() throws IOException {
+        String repoRelative =
+                "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2PackCaptureBridge.java";
+        Path direct = Paths.get(repoRelative);
+        if (Files.exists(direct)) {
+            return Files.readString(direct);
+        }
+        Path fromModule = Paths.get("..").resolve(repoRelative);
+        if (Files.exists(fromModule)) {
+            return Files.readString(fromModule);
+        }
+        throw new IllegalStateException(
+                "cannot locate " + repoRelative + " from " + Paths.get("").toAbsolutePath());
     }
 
     private static String readRecorder() throws IOException {

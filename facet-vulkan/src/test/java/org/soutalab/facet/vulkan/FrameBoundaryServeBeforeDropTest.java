@@ -45,6 +45,7 @@ class FrameBoundaryServeBeforeDropTest {
         Lane2ImmediateRecorder backend =
                 (Lane2ImmediateRecorder) unsafe.allocateInstance(Lane2ImmediateRecorder.class);
 
+        setField(backend, "packCaptureBridge", new Lane2PackCaptureBridge(backend));
         setField(backend, "targetRegistry", new RenderTargetRegistry());
         setField(backend, "immediateStatistics", new ImmediateStatistics());
         setField(backend, "targetStatistics", new TargetStatistics());

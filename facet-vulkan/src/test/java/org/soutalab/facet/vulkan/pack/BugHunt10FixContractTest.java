@@ -29,8 +29,8 @@ class BugHunt10FixContractTest {
 
     @Test
     void batchCaptureReadsTheLiveLightmapDecision() throws IOException {
-        String recorder = source("org/soutalab/facet/vulkan/Lane2ImmediateRecorder.java");
-        assertTrue(recorder.contains("this.owner.facet$lightmapForCapture()"),
+        String bridge = source("org/soutalab/facet/vulkan/Lane2PackCaptureBridge.java");
+        assertTrue(bridge.contains("this.host.owner.facet$lightmapForCapture()"),
                 "BH10-1: the batch capture seat reads the live lightmap decision");
         String adapter = source("org/soutalab/facet/vulkan/VulkanBackendAdapter.java");
         assertTrue(adapter.contains("facet$lightmapForCapture()"),
@@ -49,10 +49,10 @@ class BugHunt10FixContractTest {
                 "BH10-2: the world-border depth is answerable at the capture seat");
         assertTrue(timings.contains("renderLastSectionActive()"),
                 "BH10-2: the RenderWorldLast depth is answerable at the capture seat");
-        String recorder = source("org/soutalab/facet/vulkan/Lane2ImmediateRecorder.java");
-        assertTrue(recorder.contains("InputKind.DESTROY"),
+        String bridge = source("org/soutalab/facet/vulkan/Lane2PackCaptureBridge.java");
+        assertTrue(bridge.contains("InputKind.DESTROY"),
                 "BH10-2: destroy-progress batches classify as DESTROY");
-        assertTrue(recorder.contains("InputKind.WORLD_BORDER"),
+        assertTrue(bridge.contains("InputKind.WORLD_BORDER"),
                 "BH10-2: world-border batches classify as WORLD_BORDER");
         String compiler = source("org/soutalab/facet/shader/compiler/FacetPackCompiler.java");
         assertTrue(compiler.contains("ProgramId.DamagedBlock"),

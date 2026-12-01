@@ -31,6 +31,7 @@ class PackFrameIdConsistencyContractTest {
     private static final String ROOT = "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/";
     private static final String COORDINATOR = ROOT + "FrameCoordinator.java";
     private static final String RECORDER = ROOT + "Lane2ImmediateRecorder.java";
+    private static final String BRIDGE = ROOT + "Lane2PackCaptureBridge.java";
 
     /** A sink that only records what the seat asked of it. */
     private static final class StubSink implements PackFrameSink {
@@ -127,7 +128,7 @@ class PackFrameIdConsistencyContractTest {
         String recorder = read(RECORDER);
         assertEquals(0, occurrences(recorder, "frame.frameId++"),
                 "no direct counter advance survives in the recorder");
-        assertEquals(1, occurrences(recorder, "this.frame.advanceFrameIdAtSnapshot();"),
+        assertEquals(1, occurrences(read(BRIDGE), "this.host.frame.advanceFrameIdAtSnapshot();"),
                 "the snapshot boundary advances through the coordinator's one seat");
 
         String coordinator = read(COORDINATOR);
