@@ -91,7 +91,9 @@ class Bh09LateScissorRemovalContractTest {
         // the scissor disabled therefore reaches the draw unclipped however the live
         // scissor moved afterwards - the sidebar-label draw sequence cannot lose its
         // group to a rectangle it was never offered under.
-        String recorder = read(VULKAN + "Lane2ImmediateRecorder.java");
+        // The draw seat (facet$setGroupViewport) lives on the GL-state forwarder since
+        // the monolith split (Phase A3); the pinned body text is unchanged.
+        String recorder = read(VULKAN + "Lane2GlStateForwarder.java");
         assertTrue(recorder.contains("int[] clip = group.scissorBox;"),
                 "the draw reads the group's captured rectangle");
         assertTrue(recorder.contains("boolean clipEnabled = group.scissorEnabled;"),
