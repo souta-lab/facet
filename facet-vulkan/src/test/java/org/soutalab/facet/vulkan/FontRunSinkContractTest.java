@@ -16,7 +16,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * the backoff, the re-entry guard - live in {@link FontBatch} and carry behavioural tests of their
  * own ({@link FontRunRetentionTest}, {@link FontBatchRetainedOrderTest},
  * {@link FontBatchFlushOrderTest}). What those tests cannot see is the sink itself,
- * {@code Lane2ImmediateRecorder.facet$submitFontRun}: the batch retains a run only when the
+ * {@code Lane2FontBridge.facet$submitFontRun} (the recorder's delegation target since the
+ * monolith split Phase A1): the batch retains a run only when the
  * sink answers {@code false} or throws, so the whole retention side stands on this one method's
  * return value, and the state it borrows (texture unit, alpha test, matrices,
  * {@code matricesDirty}) has to come back exactly as it was or the next batch draws contaminated.
@@ -32,6 +33,11 @@ class FontRunSinkContractTest {
     private static String backendSource() throws IOException {
         return readSource(
                 "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2ImmediateRecorder.java");
+    }
+
+    private static String fontBridgeSource() throws IOException {
+        return readSource(
+                "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2FontBridge.java");
     }
 
     private static String groupSource() throws IOException {
@@ -96,9 +102,9 @@ class FontRunSinkContractTest {
     /** Section 3-7 point 1: a refused run comes back as false and is counted, never answered true. */
     @Test
     void refusalReturnsFalseAndIsCounted() throws IOException {
-        String sink = sinkRegion(backendSource());
+        String sink = sinkRegion(fontBridgeSource());
         int submit = sink.indexOf(
-                "boolean accepted = submitImmediateBatch(run.format, run.stride, run.formatId, run.address,");
+                "boolean accepted = this.host.submitImmediateBatch(run.format, run.stride, run.formatId, run.address,");
         int refusal = sink.indexOf("if (!accepted) {", submit);
         assertTrue(submit >= 0 && refusal > submit,
                 "the submission's own verdict drives the refusal branch");
@@ -113,7 +119,7 @@ class FontRunSinkContractTest {
     /** Section 3-7 point 1, thrown form: a submission that throws is also a refusal, counted the same way. */
     @Test
     void thrownSubmissionReturnsFalseAndIsCounted() throws IOException {
-        String caught = catchRegion(sinkRegion(backendSource()));
+        String caught = catchRegion(sinkRegion(fontBridgeSource()));
         assertTrue(caught.contains("this.fontRunRefusals++;"),
                 "a thrown submission is counted as a refusal");
         assertTrue(caught.contains("return false;"),
@@ -123,53 +129,53 @@ class FontRunSinkContractTest {
     /** Section 3-7 point 5, the save half: every borrowed value is read before the try opens. */
     @Test
     void stateIsSavedBeforeTheSubmission() throws IOException {
-        String saved = saveRegion(sinkRegion(backendSource()));
-        assertTrue(saved.contains("int savedTexture = this.immediateState.boundTextureName();"),
+        String saved = saveRegion(sinkRegion(fontBridgeSource()));
+        assertTrue(saved.contains("int savedTexture = this.host.immediateState.boundTextureName();"),
                 "the bound texture is saved");
-        assertTrue(saved.contains("boolean savedTexture2d = this.immediateState.texture2dEnabled();"),
+        assertTrue(saved.contains("boolean savedTexture2d = this.host.immediateState.texture2dEnabled();"),
                 "the texture-2d enable is saved");
-        assertTrue(saved.contains("boolean savedAlphaTest = this.immediateState.alphaTestEnabled();"),
+        assertTrue(saved.contains("boolean savedAlphaTest = this.host.immediateState.alphaTestEnabled();"),
                 "the alpha-test enable is saved");
-        assertTrue(saved.contains("float savedAlphaRef = this.immediateState.alphaFuncReference();"),
+        assertTrue(saved.contains("float savedAlphaRef = this.host.immediateState.alphaFuncReference();"),
                 "the alpha-test reference is saved");
         assertTrue(saved.contains(
-                        "System.arraycopy(this.glProjection, 0, this.fontRunProjectionScratch, 0, 16);"),
+                        "System.arraycopy(this.host.glProjection, 0, this.fontRunProjectionScratch, 0, 16);"),
                 "the projection matrix is saved");
         assertTrue(saved.contains(
-                        "System.arraycopy(this.glModelView, 0, this.fontRunModelViewScratch, 0, 16);"),
+                        "System.arraycopy(this.host.glModelView, 0, this.fontRunModelViewScratch, 0, 16);"),
                 "the model-view matrix is saved");
-        assertTrue(saved.contains("int savedUnit = this.immediateState.activeTextureUnit();"),
+        assertTrue(saved.contains("int savedUnit = this.host.immediateState.activeTextureUnit();"),
                 "the active texture unit is saved");
-        assertTrue(saved.contains("boolean savedMatricesDirty = this.matricesDirty;"),
+        assertTrue(saved.contains("boolean savedMatricesDirty = this.host.matricesDirty;"),
                 "the matrices-dirty flag is saved");
-        assertTrue(saved.contains("boolean savedFontRunSubmitting = this.fontRunSubmitting;"),
+        assertTrue(saved.contains("boolean savedFontRunSubmitting = this.host.fontRunSubmitting;"),
                 "the sink-in-flight flag is saved, so a nested submission cannot leak the mark");
     }
 
     /** Section 3-7 point 5, the install half: the run's own state is in place before it is submitted. */
     @Test
     void runStateIsInstalledBeforeTheSubmission() throws IOException {
-        String body = tryRegion(sinkRegion(backendSource()));
-        int submit = body.indexOf("boolean accepted = submitImmediateBatch(");
-        int unitZero = body.indexOf("this.immediateState.activeTextureUnit(0);");
-        int bind = body.indexOf("this.immediateState.bindTexture(run.texture);");
+        String body = tryRegion(sinkRegion(fontBridgeSource()));
+        int submit = body.indexOf("boolean accepted = this.host.submitImmediateBatch(");
+        int unitZero = body.indexOf("this.host.immediateState.activeTextureUnit(0);");
+        int bind = body.indexOf("this.host.immediateState.bindTexture(run.texture);");
         assertTrue(unitZero >= 0 && bind > unitZero && submit > bind,
                 "the run's texture is bound on unit 0 - the unit the group's shader reads - before submitting");
         int directBind = body.indexOf("org.lwjgl.opengl.GL11.GL_TEXTURE_2D, run.texture);");
         assertTrue(directBind >= 0 && submit > directBind,
                 "the run's texture is also bound through the direct-GL route the submission reads");
-        int alphaOn = body.indexOf("this.immediateState.alphaTestEnabled(run.alphaTest);");
-        int alphaRef = body.indexOf("this.immediateState.alphaFuncReference(run.alphaRef);");
+        int alphaOn = body.indexOf("this.host.immediateState.alphaTestEnabled(run.alphaTest);");
+        int alphaRef = body.indexOf("this.host.immediateState.alphaFuncReference(run.alphaRef);");
         assertTrue(alphaOn >= 0 && alphaRef >= 0 && submit > alphaOn && submit > alphaRef,
                 "the run's alpha test and reference are installed before submitting");
-        int projection = body.indexOf("System.arraycopy(run.projection, 0, this.glProjection, 0, 16);");
-        int modelView = body.indexOf("System.arraycopy(run.modelView, 0, this.glModelView, 0, 16);");
+        int projection = body.indexOf("System.arraycopy(run.projection, 0, this.host.glProjection, 0, 16);");
+        int modelView = body.indexOf("System.arraycopy(run.modelView, 0, this.host.glModelView, 0, 16);");
         assertTrue(projection >= 0 && modelView >= 0 && submit > projection && submit > modelView,
                 "the run is submitted under the matrices it was appended under");
-        int dirty = body.indexOf("this.matricesDirty = false;");
+        int dirty = body.indexOf("this.host.matricesDirty = false;");
         assertTrue(dirty >= 0 && submit > dirty,
                 "the dirty flag is cleared for the submission, so the live matrices cannot be re-captured over the run's");
-        int flag = body.indexOf("this.fontRunSubmitting = true;");
+        int flag = body.indexOf("this.host.fontRunSubmitting = true;");
         assertTrue(flag >= 0 && submit > flag,
                 "the provenance flag stands for the whole submission, so its groups close font-stamped");
     }
@@ -177,27 +183,27 @@ class FontRunSinkContractTest {
     /** Section 3-7 point 5, the restore half: the finally hands every borrowed value back. */
     @Test
     void stateIsRestoredInTheFinallyBlock() throws IOException {
-        String restored = finallyRegion(sinkRegion(backendSource()));
-        assertTrue(restored.contains("this.fontRunSubmitting = savedFontRunSubmitting;"),
+        String restored = finallyRegion(sinkRegion(fontBridgeSource()));
+        assertTrue(restored.contains("this.host.fontRunSubmitting = savedFontRunSubmitting;"),
                 "the provenance flag is restored");
-        int unitZero = restored.indexOf("this.immediateState.activeTextureUnit(0);");
-        int bindSaved = restored.indexOf("this.immediateState.bindTexture(savedTexture);");
-        int unitBack = restored.indexOf("this.immediateState.activeTextureUnit(savedUnit);");
+        int unitZero = restored.indexOf("this.host.immediateState.activeTextureUnit(0);");
+        int bindSaved = restored.indexOf("this.host.immediateState.bindTexture(savedTexture);");
+        int unitBack = restored.indexOf("this.host.immediateState.activeTextureUnit(savedUnit);");
         assertTrue(unitZero >= 0 && bindSaved > unitZero && unitBack > bindSaved,
                 "the saved texture is restored on unit 0 before the active unit itself is handed back");
-        assertTrue(restored.contains("this.immediateState.texture2dEnabled(savedTexture2d);"),
+        assertTrue(restored.contains("this.host.immediateState.texture2dEnabled(savedTexture2d);"),
                 "the texture-2d enable is restored");
         assertTrue(restored.contains("org.lwjgl.opengl.GL11.GL_TEXTURE_2D, savedTexture);"),
                 "the saved texture is restored through the direct-GL route as well");
-        assertTrue(restored.contains("this.immediateState.alphaTestEnabled(savedAlphaTest);"),
+        assertTrue(restored.contains("this.host.immediateState.alphaTestEnabled(savedAlphaTest);"),
                 "the alpha-test enable is restored");
-        assertTrue(restored.contains("this.immediateState.alphaFuncReference(savedAlphaRef);"),
+        assertTrue(restored.contains("this.host.immediateState.alphaFuncReference(savedAlphaRef);"),
                 "the alpha-test reference is restored");
-        assertTrue(restored.contains("System.arraycopy(savedProjection, 0, this.glProjection, 0, 16);"),
+        assertTrue(restored.contains("System.arraycopy(savedProjection, 0, this.host.glProjection, 0, 16);"),
                 "the projection matrix is restored");
-        assertTrue(restored.contains("System.arraycopy(savedModelView, 0, this.glModelView, 0, 16);"),
+        assertTrue(restored.contains("System.arraycopy(savedModelView, 0, this.host.glModelView, 0, 16);"),
                 "the model-view matrix is restored");
-        assertTrue(restored.contains("this.matricesDirty = savedMatricesDirty;"),
+        assertTrue(restored.contains("this.host.matricesDirty = savedMatricesDirty;"),
                 "the matrices-dirty flag comes back exactly as it was");
     }
 
@@ -215,7 +221,7 @@ class FontRunSinkContractTest {
     /** The refusal census reaches the retention summary a leg reads; its disappearance is a stop condition (T5). */
     @Test
     void refusalsReachTheRetentionCensus() throws IOException {
-        String source = backendSource();
+        String source = fontBridgeSource();
         int start = source.indexOf("public String facet$fontRetentionSummary() {");
         assertTrue(start >= 0, "the retention summary is located");
         assertTrue(source.substring(start, start + 500).contains(" fontRunRefusals=\" + this.fontRunRefusals;"),
