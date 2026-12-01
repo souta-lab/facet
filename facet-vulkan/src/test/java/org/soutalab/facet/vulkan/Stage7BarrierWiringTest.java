@@ -37,6 +37,7 @@ class Stage7BarrierWiringTest {
     private static final String FRONTEND =
             "facet-vulkan/src/main/java/org/soutalab/facet/glcompat/capture/DirectGlCaptureEntry.java";
     private static final String BACKEND = ROOT + "Lane2ImmediateRecorder.java";
+    private static final String EMITTER = ROOT + "Lane2BatchEmitter.java";
     private static final String ROUTER = ROOT + "Lane2OffscreenFboRouter.java";
     private static final String COPY_SIDE = ROOT + "CopyReadSide.java";
     private static final String COPY_SERVICE = ROOT + "TextureCopyService.java";
@@ -152,7 +153,7 @@ class Stage7BarrierWiringTest {
     @Test
     @DisplayName("batch segments are confirmed at the funnel's far side")
     void batchSegmentsAreConfirmed() throws IOException {
-        String backend = read(BACKEND);
+        String backend = read(BACKEND) + read(EMITTER);
         assertTrue(backend.contains("boolean facet$flushBatchSegment()"),
                 "the segment confirmation receiver exists");
         assertTrue(backend.contains("private final class BatchDrawSink implements"),

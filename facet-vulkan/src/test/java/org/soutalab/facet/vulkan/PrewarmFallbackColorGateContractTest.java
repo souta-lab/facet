@@ -77,7 +77,7 @@ class PrewarmFallbackColorGateContractTest {
     private static String resolveMethodBody(String source) {
         int start = source.indexOf("Object facet$resolveImmediatePipeline");
         assertTrue(start >= 0, "the resolution method exists");
-        int end = source.indexOf("\n    private ", start);
+        int end = source.indexOf("\n    void facet$requestImmediatePipelinePrewarm", start);
         assertTrue(end > start, "the method body is delimited by the next member");
         return source.substring(start, end);
     }

@@ -110,7 +110,8 @@ class LineWidthHonourContractTest {
     // state key names.
     @Test
     void widthRidesTheGroupFromAcceptToDraw() throws IOException {
-        String recorder = read(VULKAN + "Lane2ImmediateRecorder.java");
+        String recorder = read(VULKAN + "Lane2ImmediateRecorder.java")
+                + read(VULKAN + "Lane2BatchEmitter.java");
         assertTrue(recorder.contains("drawnLineWidth = facet$effectiveLineWidth(askedWidth"),
                 "the accept path computes the drawn width where the ask is read");
         assertFalse(recorder.contains("drawn=1.0 (device maximum"),
@@ -136,7 +137,8 @@ class LineWidthHonourContractTest {
     // it at state changes and re-issues it when a line twin binds.
     @Test
     void widthIsIssuedAtTheDrainAndInTheBatchSink() throws IOException {
-        String recorder = read(VULKAN + "Lane2ImmediateRecorder.java");
+        String recorder = read(VULKAN + "Lane2ImmediateRecorder.java")
+                + read(VULKAN + "Lane2BatchEmitter.java");
         assertTrue(occurrences(recorder, "vkCmdSetLineWidth") >= 3,
                 "the width is set at the drain helper and at the sink's two seats");
         assertEquals(2, occurrences(recorder, "facet$issueGroupLineWidth(group, prepared);"),

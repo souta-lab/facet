@@ -130,7 +130,7 @@ class DynamicStateIssuanceContractTest {
     // set up the violation. The issue must sit inside the line-twin guard.
     @Test
     void batchSinkIssuesLineWidthOnlyUnderTheLineTwinGuard() throws IOException {
-        String body = methodBody(read(VULKAN + "Lane2ImmediateRecorder.java"),
+        String body = methodBody(read(VULKAN + "Lane2BatchEmitter.java"),
                 "void bindState(int stateKey)");
         int call = body.indexOf("vkCmdSetLineWidth(");
         assertTrue(call >= 0, "the batch sink still issues the state's line width");

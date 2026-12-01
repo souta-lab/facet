@@ -43,7 +43,7 @@ class Lane2BatchDistanceKeyContractTest {
         // A quad centred ten units in front of the camera: squared distance 100, key 25.
         ByteBuffer stream = vertices(16, 0, new float[][]{
                 {-1, -1, -10}, {1, -1, -10}, {1, 1, -10}, {-1, 1, -10}});
-        assertEquals(25, Lane2ImmediateRecorder.facet$batchDistanceKey(
+        assertEquals(25, Lane2BatchEmitter.facet$batchDistanceKey(
                 identity(), stream, 4, 16, 0));
     }
 
@@ -55,7 +55,7 @@ class Lane2BatchDistanceKeyContractTest {
         modelView[12] = 3.0f;
         modelView[13] = 4.0f;
         ByteBuffer stream = vertices(16, 0, new float[][]{{-1, 0, 0}, {1, 0, 0}});
-        assertEquals(6, Lane2ImmediateRecorder.facet$batchDistanceKey(
+        assertEquals(6, Lane2BatchEmitter.facet$batchDistanceKey(
                 modelView, stream, 2, 16, 0));
     }
 
@@ -67,7 +67,7 @@ class Lane2BatchDistanceKeyContractTest {
         modelView[0] = -1.0f;
         modelView[10] = -1.0f;
         ByteBuffer stream = vertices(16, 0, new float[][]{{4, 0, 0}, {6, 0, 0}});
-        assertEquals(6, Lane2ImmediateRecorder.facet$batchDistanceKey(
+        assertEquals(6, Lane2BatchEmitter.facet$batchDistanceKey(
                 modelView, stream, 2, 16, 0));
     }
 
@@ -76,20 +76,20 @@ class Lane2BatchDistanceKeyContractTest {
         // The particle population's form: vertices already in camera space, the matrix
         // carries no translation. Centroid (0, 0, -101): squared 10201, key 2550.
         ByteBuffer stream = vertices(16, 0, new float[][]{{0, 0, -100}, {0, 0, -102}});
-        assertEquals(2550, Lane2ImmediateRecorder.facet$batchDistanceKey(
+        assertEquals(2550, Lane2BatchEmitter.facet$batchDistanceKey(
                 identity(), stream, 2, 16, 0));
     }
 
     @Test
     void strideAndPositionOffsetAreRespected() {
         ByteBuffer stream = vertices(24, 8, new float[][]{{2, 0, 0}, {4, 0, 0}});
-        assertEquals(2, Lane2ImmediateRecorder.facet$batchDistanceKey(
+        assertEquals(2, Lane2BatchEmitter.facet$batchDistanceKey(
                 identity(), stream, 2, 24, 8));
     }
 
     @Test
     void anEmptyStreamCarriesNoDistance() {
-        assertEquals(DrawSortKey.NO_DISTANCE, Lane2ImmediateRecorder.facet$batchDistanceKey(
+        assertEquals(DrawSortKey.NO_DISTANCE, Lane2BatchEmitter.facet$batchDistanceKey(
                 identity(), ByteBuffer.allocate(0), 0, 16, 0));
     }
 }

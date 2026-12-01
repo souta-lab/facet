@@ -24,6 +24,8 @@ class Stage5Stage3WiringTest {
 
     private static final String BACKEND =
             "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2ImmediateRecorder.java";
+    private static final String EMITTER =
+            "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2BatchEmitter.java";
     private static final String COORDINATOR =
             "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/FrameCoordinator.java";
     private static final String ADAPTER =
@@ -126,12 +128,12 @@ class Stage5Stage3WiringTest {
     /** Section 3.2: the indirect run's store is the unified store, selected per window. */
     @Test
     void recordsStoreIsTheUnifiedStore() throws IOException {
-        String backend = read(BACKEND) + read(COORDINATOR) + read(ADAPTER);
+        String backend = read(BACKEND) + read(COORDINATOR) + read(ADAPTER) + read(EMITTER);
         assertTrue(backend.contains("InstanceDataStore.create(this.context)"),
                 "the store is created through the unified store's factory");
-        assertTrue(backend.contains("this.drawRecords.selectSlot(this.frame.frameSlot)"),
+        assertTrue(backend.contains("this.host.drawRecords.selectSlot(this.host.frame.frameSlot)"),
                 "each window selects the frame slot being built");
-        assertTrue(backend.contains("this.drawRecords.bindLightmap("),
+        assertTrue(backend.contains("this.host.drawRecords.bindLightmap("),
                 "the frame's lightmap is bound into the unified set 1");
         assertFalse(backend.contains("new ImmediateDrawRecords(this.context)"),
                 "the single-buffer store's production construction is gone");

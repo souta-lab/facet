@@ -29,6 +29,8 @@ class SelectionDiagonalFadeFixWiringTest {
             "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/RetainedGeometryCache.java";
     private static final String EMITTER =
             "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/batch/NonQuadImmediateEmitter.java";
+    private static final String BATCH_EMITTER =
+            "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2BatchEmitter.java";
 
     private static String read(String repoRelative) throws IOException {
         // Whitespace-collapsed, so a pin survives a call being wrapped across lines.
@@ -82,7 +84,7 @@ class SelectionDiagonalFadeFixWiringTest {
 
     @Test
     void theNonQuadReExpansionReadsTheGroupsLayout() throws IOException {
-        String recorder = read(RECORDER);
+        String recorder = read(BATCH_EMITTER);
         String emitter = read(EMITTER);
 
         assertTrue(recorder.contains("VulkanImmediateFormats.alphaOffset(group.formatId)"),

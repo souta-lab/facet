@@ -27,6 +27,7 @@ class Stage6MigrationWiringTest {
 
     private static final String ROOT = "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/";
     private static final String BACKEND = ROOT + "Lane2ImmediateRecorder.java";
+    private static final String EMITTER = ROOT + "Lane2BatchEmitter.java";
     private static final String HOST = ROOT + "ImmediateRecordsPipelines.java";
     private static final String MODEL_REPLAY = ROOT + "ModelReplay.java";
 
@@ -131,7 +132,7 @@ class Stage6MigrationWiringTest {
     @Test
     @DisplayName("the capture population is the twin population with the shared-quad shape, not the stage-4 populations")
     void capturePopulationIsTheTwinPopulation() throws IOException {
-        String backend = read(BACKEND);
+        String backend = read(EMITTER);
         int eligible = backend.indexOf("boolean facet$batchEligible(");
         assertTrue(eligible >= 0, "the eligibility decision exists");
         int end = backend.indexOf("static boolean facet$batchOrderFree", eligible);
@@ -151,7 +152,7 @@ class Stage6MigrationWiringTest {
     @Test
     @DisplayName("the translucent rule widens the order classification with the UI/font guard kept")
     void translucentRuleShape() throws IOException {
-        String backend = read(BACKEND);
+        String backend = read(EMITTER);
         assertTrue(backend.contains("boolean ordered = particle ? !facet$batchOrderFree(group)"),
                 "a particle group is ordered unless its order is free");
         assertTrue(backend.contains(
@@ -162,7 +163,7 @@ class Stage6MigrationWiringTest {
     @Test
     @DisplayName("a capture that fills the segment retries once after a mid-flush, with the same record")
     void captureRetriesAfterAMidFlush() throws IOException {
-        String backend = read(BACKEND);
+        String backend = read(EMITTER);
         assertEquals(2, occurrences(backend,
                         "this.batchBatcher.captureQuads(0, pipelineKey, stateKey, 0, textureSlot,"),
                 "the capture call appears twice in the wiring: the attempt and the mid-flush retry");
@@ -184,7 +185,7 @@ class Stage6MigrationWiringTest {
     @Test
     @DisplayName("the drain fallback chain is particle fallback, non-quad emitter, direct twin draw")
     void drainFallbackChain() throws IOException {
-        String backend = read(BACKEND);
+        String backend = read(EMITTER);
         int drain = backend.indexOf("void drawPendingImmediate(Long onlyTarget)");
         assertTrue(drain >= 0, "the drain exists");
         String body = backend.substring(drain, Math.min(backend.length(), drain + 120000));
@@ -193,9 +194,9 @@ class Stage6MigrationWiringTest {
         int direct = body.indexOf("facet$drawGroupDirect(group, mesh, prepared, push);");
         assertTrue(particle >= 0 && emitter > particle && direct > emitter,
                 "an uncaptured group reaches exactly one of the three fallbacks, in this order");
-        assertFalse(backend.contains("facet$tryEnqueueIndirect"),
+        assertFalse((backend + read(BACKEND)).contains("facet$tryEnqueueIndirect"),
                 "the indirect try is deleted from the drain");
-        assertFalse(backend.contains("facet$flushIndirectRun"),
+        assertFalse((backend + read(BACKEND)).contains("facet$flushIndirectRun"),
                 "no indirect flush remains in the backend");
         assertFalse(read(MODEL_REPLAY).contains("facet$flushIndirectRun"),
                 "the model replay's flush call is severed with the run");

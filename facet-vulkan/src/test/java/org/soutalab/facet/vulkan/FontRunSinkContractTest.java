@@ -35,6 +35,11 @@ class FontRunSinkContractTest {
                 "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2ImmediateRecorder.java");
     }
 
+    private static String emitterSource() throws IOException {
+        return readSource(
+                "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2BatchEmitter.java");
+    }
+
     private static String fontBridgeSource() throws IOException {
         return readSource(
                 "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2FontBridge.java");
@@ -249,10 +254,10 @@ class FontRunSinkContractTest {
      */
     @Test
     void fontGroupsAreABatchPopulation() throws IOException {
-        assertFalse(eligibilityRegion(backendSource())
+        assertFalse(eligibilityRegion(emitterSource())
                         .contains("if (!group.closedInUiBracket && !group.fromFontRun) {"),
                 "stage 6 eligibility no longer gates on the stamps: the population is the twin population");
-        assertTrue(captureRegion(backendSource())
+        assertTrue(captureRegion(emitterSource())
                         .contains("(group.closedInUiBracket || group.fromFontRun)"),
                 "a font-stamped group is captured ordered, as a UI-bracket group is");
     }
@@ -265,7 +270,7 @@ class FontRunSinkContractTest {
      */
     @Test
     void captureFailureFallsBackWithoutTouchingTheRefusalCensus() throws IOException {
-        String capture = captureRegion(backendSource());
+        String capture = captureRegion(emitterSource());
         assertTrue(capture.contains(
                         "boolean captured = this.batchBatcher.captureQuads(0, pipelineKey, stateKey, 0, textureSlot,"),
                 "the group is offered to the batcher at the drain");

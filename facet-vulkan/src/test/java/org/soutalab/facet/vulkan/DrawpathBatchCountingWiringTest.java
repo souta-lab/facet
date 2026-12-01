@@ -23,6 +23,7 @@ class DrawpathBatchCountingWiringTest {
 
     private static final String ROOT = "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/";
     private static final String BACKEND = ROOT + "Lane2ImmediateRecorder.java";
+    private static final String EMITTER = ROOT + "Lane2BatchEmitter.java";
     private static final String DIAGNOSTICS = ROOT + "BackendDiagnostics.java";
     private static final String TARGET_STATISTICS = ROOT + "TargetStatistics.java";
 
@@ -50,13 +51,13 @@ class DrawpathBatchCountingWiringTest {
     @Test
     @DisplayName("DP-12: the twin fallbacks return false on a drop, true only on a draw")
     void fallbacksReturnFalseOnDrop() throws IOException {
-        String backend = read(BACKEND);
+        String backend = read(EMITTER);
         assertFalse(backend.contains("@return always true: the group is consumed here"),
                 "no fallback still promises success on a drop");
-        assertEquals(2, occurrences(backend, "this.batchDroppedDraws++;\n            return false;"),
+        assertEquals(2, occurrences(backend, "this.host.batchDroppedDraws++;\n            return false;"),
                 "the particle and direct fallbacks count the drop and return false");
         String emitter = methodBody(backend, "boolean facet$emitNonQuadGroup(");
-        int refusal = emitter.indexOf("this.batchDroppedDraws++;");
+        int refusal = emitter.indexOf("this.host.batchDroppedDraws++;");
         assertTrue(refusal >= 0 && emitter.indexOf("return false;", refusal) > refusal,
                 "the emitter's record refusal returns false");
         String particle = methodBody(backend, "boolean facet$drawParticleGroupFallback(");
@@ -72,7 +73,7 @@ class DrawpathBatchCountingWiringTest {
     @Test
     @DisplayName("DP-12: the drain gates the drawn accounting and the sky census on groupDrew")
     void drainGatesDrawnAccountingOnGroupDrew() throws IOException {
-        String backend = read(BACKEND);
+        String backend = read(EMITTER);
         int drain = backend.indexOf("void drawPendingImmediate(Long onlyTarget)");
         assertTrue(drain >= 0, "the drain exists");
         String body = backend.substring(drain, Math.min(backend.length(), drain + 120000));
@@ -83,15 +84,15 @@ class DrawpathBatchCountingWiringTest {
         assertTrue(body.contains("if (skyGroup && groupDrew) {"),
                 "the sky census counts only groups that drew");
         int gate = body.indexOf("if (groupDrew) {");
-        int recorded = body.indexOf("this.immediateStatistics.addImmediateRecordedBatches(batches);");
-        int drawn = body.indexOf("this.immediateStatistics.noteImmediateGroupsDrawn();");
-        int flushed = body.indexOf("this.immediateStatistics.noteImmediateGroupsFlushed();");
+        int recorded = body.indexOf("this.host.immediateStatistics.addImmediateRecordedBatches(batches);");
+        int drawn = body.indexOf("this.host.immediateStatistics.noteImmediateGroupsDrawn();");
+        int flushed = body.indexOf("this.host.immediateStatistics.noteImmediateGroupsFlushed();");
         assertTrue(gate >= 0 && recorded > gate && drawn > gate,
                 "the recorded/drawn counters sit inside the gate");
         assertTrue(flushed > drawn,
                 "the flushed counter remains, after the gate");
         String gateBody = body.substring(gate, flushed);
-        assertTrue(gateBody.contains("this.drawnByFormat[group.formatId] += batches;"),
+        assertTrue(gateBody.contains("this.host.drawnByFormat[group.formatId] += batches;"),
                 "the per-format drawn row is gated too");
         assertFalse(gateBody.contains("noteImmediateGroupsFlushed"),
                 "the flushed counter is not inside the gate: the group was flushed either way");

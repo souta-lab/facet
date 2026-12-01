@@ -24,10 +24,11 @@ class NonQuadModeCensusWiringTest {
 
     private static final String ROOT = "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/";
     private static final String BACKEND = ROOT + "Lane2ImmediateRecorder.java";
+    private static final String EMITTER = ROOT + "Lane2BatchEmitter.java";
     private static final String DIAGNOSTICS = ROOT + "BackendDiagnostics.java";
 
-    private static final String OFFERED_INCREMENT = "this.nonQuadOfferedByMode[group.drawMode]++;";
-    private static final String EMITTED_INCREMENT = "this.nonQuadEmittedByMode[group.drawMode]++;";
+    private static final String OFFERED_INCREMENT = "this.host.nonQuadOfferedByMode[group.drawMode]++;";
+    private static final String EMITTED_INCREMENT = "this.host.nonQuadEmittedByMode[group.drawMode]++;";
 
     private static String read(String repoRelative) throws IOException {
         return Files.readString(findRepoFile(repoRelative)).replace("\r\n", "\n");
@@ -58,7 +59,7 @@ class NonQuadModeCensusWiringTest {
     @Test
     @DisplayName("offered counts at the drain's non-quad branch, before the emitter call")
     void offeredCountsAtTheDrainBranch() throws IOException {
-        String backend = read(BACKEND);
+        String backend = read(EMITTER);
         assertEquals(1, occurrences(backend, OFFERED_INCREMENT),
                 "the offered increment has exactly one site");
         int drain = backend.indexOf("void drawPendingImmediate(Long onlyTarget)");
@@ -74,14 +75,14 @@ class NonQuadModeCensusWiringTest {
     @Test
     @DisplayName("emitted counts only on the emitter's own draw path")
     void emittedCountsOnlyOnTheEmittersOwnDraw() throws IOException {
-        String backend = read(BACKEND);
+        String backend = read(EMITTER);
         assertEquals(1, occurrences(backend, EMITTED_INCREMENT),
                 "the emitted increment has exactly one site");
         int start = backend.indexOf("boolean facet$emitNonQuadGroup(");
         assertTrue(start >= 0, "the emitter exists");
         int end = backend.indexOf("return true;\n    }", start);
         String body = backend.substring(start, end);
-        int refused = body.indexOf("this.batchDroppedDraws++;");
+        int refused = body.indexOf("this.host.batchDroppedDraws++;");
         int draw = body.indexOf("vkCmdDrawIndexed");
         int increment = body.indexOf(EMITTED_INCREMENT);
         assertTrue(refused >= 0 && increment > refused,
@@ -96,9 +97,9 @@ class NonQuadModeCensusWiringTest {
     @Test
     @DisplayName("delegated and dropped count at the delegation helper and the emitter's refusal")
     void delegatedAndDroppedCountAtTheirSeats() throws IOException {
-        String backend = read(BACKEND);
-        String delegated = "this.nonQuadDelegatedByMode[group.drawMode]++;";
-        String dropped = "this.nonQuadDroppedByMode[group.drawMode]++;";
+        String backend = read(EMITTER);
+        String delegated = "this.host.nonQuadDelegatedByMode[group.drawMode]++;";
+        String dropped = "this.host.nonQuadDroppedByMode[group.drawMode]++;";
         assertEquals(1, occurrences(backend, delegated),
                 "the delegated increment has exactly one site");
         assertEquals(2, occurrences(backend, dropped),

@@ -54,7 +54,7 @@ class SiblingEvictedDescriptorRebuildTest {
 
     @Test
     void drawLoopAdmitsTheSiblingCaseToTheSameEvictedTerm() throws IOException {
-        String source = backendSource();
+        String source = source("Lane2BatchEmitter.java");
         int evicted = source.indexOf("boolean evicted = !forced && currentTexture != null");
         assertTrue(evicted >= 0, "the draw loop computes the eviction case");
         int textureQuery = source.indexOf(
@@ -88,12 +88,12 @@ class SiblingEvictedDescriptorRebuildTest {
 
     @Test
     void rebuildBranchCanRebuildBlockAndParticleGroups() throws IOException {
-        String source = backendSource();
+        String source = source("Lane2BatchEmitter.java");
         int dispatch = source.indexOf("} else if (prepared.pipeline instanceof VulkanImmediateItemRecordsPipeline itemPipeline) {");
         assertTrue(dispatch >= 0, "the rebuild dispatch is present");
-        int block = source.indexOf("blockPipeline.descriptorSetFor(currentTexture, this.lightmapTexture)", dispatch);
+        int block = source.indexOf("blockPipeline.descriptorSetFor(currentTexture, this.host.lightmapTexture)", dispatch);
         assertTrue(block > dispatch, "a block group is rebuilt with its texture and the light map");
-        int particle = source.indexOf("particlePipeline.descriptorSetFor(currentTexture, this.lightmapTexture)", dispatch);
+        int particle = source.indexOf("particlePipeline.descriptorSetFor(currentTexture, this.host.lightmapTexture)", dispatch);
         assertTrue(particle > dispatch, "a particle group is rebuilt with its texture and the light map");
     }
 

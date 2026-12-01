@@ -27,6 +27,8 @@ class ParticleRecordsTwinContractTest {
 
     private static final String BACKEND =
             "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2ImmediateRecorder.java";
+    private static final String EMITTER =
+            "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2BatchEmitter.java";
     private static final String HOST =
             "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/ImmediateRecordsPipelines.java";
     private static final String TWIN =
@@ -175,27 +177,27 @@ class ParticleRecordsTwinContractTest {
     @Test
     @DisplayName("an opaque particle group (no blend, depth test on, depth writes on) is order-free")
     void opaqueParticleOrderIsFree() {
-        assertTrue(Lane2ImmediateRecorder.facet$batchOrderFree(groupWithState(0, 1, 1)));
+        assertTrue(Lane2BatchEmitter.facet$batchOrderFree(groupWithState(0, 1, 1)));
     }
 
     @Test
     @DisplayName("a blended particle group is not order-free and keeps its capture order")
     void blendedParticleOrderIsNotFree() {
-        assertFalse(Lane2ImmediateRecorder.facet$batchOrderFree(groupWithState(1, 1, 1)));
+        assertFalse(Lane2BatchEmitter.facet$batchOrderFree(groupWithState(1, 1, 1)));
     }
 
     @Test
     @DisplayName("a group that does not write depth is not order-free")
     void depthWriteOffIsNotFree() {
-        assertFalse(Lane2ImmediateRecorder.facet$batchOrderFree(groupWithState(0, 1, 0)));
-        assertFalse(Lane2ImmediateRecorder.facet$batchOrderFree(groupWithState(0, 0, 1)),
+        assertFalse(Lane2BatchEmitter.facet$batchOrderFree(groupWithState(0, 1, 0)));
+        assertFalse(Lane2BatchEmitter.facet$batchOrderFree(groupWithState(0, 0, 1)),
                 "and neither is one that does not test depth");
     }
 
     @Test
     @DisplayName("the classification is what the capture hands the batcher as its ordered flag")
     void classificationFeedsTheCapture() throws IOException {
-        String backend = read(BACKEND);
+        String backend = read(EMITTER);
         // Stage 5 stage 6 widened the classification to every family's capture, with the
         // UI/font guard kept: the particle term of the rule is the one this contract pins.
         assertTrue(backend.contains("boolean ordered = particle ? !facet$batchOrderFree(group)"),

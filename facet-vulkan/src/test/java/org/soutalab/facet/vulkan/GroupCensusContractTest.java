@@ -32,6 +32,8 @@ class GroupCensusContractTest {
 
     private static final String BACKEND =
             "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2ImmediateRecorder.java";
+    private static final String EMITTER =
+            "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2BatchEmitter.java";
     private static final String FRAME_STATS =
             "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/FrameStatsReport.java";
 
@@ -57,15 +59,15 @@ class GroupCensusContractTest {
     @Test
     @DisplayName("the counting site keeps the family-times-four index the boundary is computed from")
     void countingSiteKeepsTheIndexForm() throws IOException {
-        assertTrue(read(BACKEND).contains(
-                        "this.groupCensusCounts[family * 4 + (blends ? 2 : 0) + (depthWrites ? 1 : 0)]++;"),
+        assertTrue(read(EMITTER).contains(
+                        "this.host.groupCensusCounts[family * 4 + (blends ? 2 : 0) + (depthWrites ? 1 : 0)]++;"),
                 "the drain counts at family * 4 + blend bit + depth-write bit");
     }
 
     @Test
     @DisplayName("the classification still returns the five families the buckets are sized for")
     void classificationKeepsFiveFamilies() throws IOException {
-        String backend = read(BACKEND);
+        String backend = read(EMITTER);
         assertTrue(backend.contains("censusPipeline instanceof VulkanImmediateTextureRecordsPipeline ? 0"),
                 "family 0 is the texture pipeline");
         assertTrue(backend.contains("? (itemState2.lit() ? 1 : 2)"),
@@ -77,7 +79,7 @@ class GroupCensusContractTest {
     @Test
     @DisplayName("both print sites name all five families and derive family and state from the bucket index")
     void printSitesNameAllFiveFamilies() throws IOException {
-        for (String source : new String[] {read(BACKEND), read(FRAME_STATS)}) {
+        for (String source : new String[] {read(EMITTER), read(FRAME_STATS)}) {
             assertTrue(source.contains("{\"texture\", \"litItem\", \"unlitItem\", \"colour\", \"other\"}"),
                     "the label table names the five families the counting side can produce");
             assertTrue(source.contains("int family = i / 4;") && source.contains("int state = i % 4;"),

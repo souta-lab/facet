@@ -36,7 +36,7 @@ class DsPerfAppendsSeatPinTest {
     @Test
     void batchBindingMapsArePrimitiveKeyed() throws IOException {
         String source = Files.readString(findRepoFile(
-                "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2ImmediateRecorder.java"));
+                "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2BatchEmitter.java"));
         assertTrue(source.contains("Int2ObjectOpenHashMap<BatchTwinBinding> batchTwinBindings"),
                 "the twin binding map is int-keyed");
         assertTrue(source.contains("Int2ObjectOpenHashMap<BatchTextureBinding> batchTextureBindings"),

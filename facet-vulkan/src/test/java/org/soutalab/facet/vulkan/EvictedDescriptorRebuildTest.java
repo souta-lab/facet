@@ -31,7 +31,7 @@ class EvictedDescriptorRebuildTest {
 
     private static String backendSource() throws IOException {
         return Files.readString(findRepoFile(
-                "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2ImmediateRecorder.java"));
+                "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2BatchEmitter.java"));
     }
 
     @Test
@@ -62,7 +62,7 @@ class EvictedDescriptorRebuildTest {
         String source = backendSource();
         int rebuilt = source.indexOf("if (rebuilt != 0L) {");
         assertTrue(rebuilt >= 0, "the rebuild success block is present");
-        int counted = source.indexOf("this.immediateStatistics.noteEvictedSetDescriptorsRebuilt();", rebuilt);
+        int counted = source.indexOf("this.host.immediateStatistics.noteEvictedSetDescriptorsRebuilt();", rebuilt);
         assertTrue(counted > rebuilt, "a successful rebuild on the eviction path raises the dedicated counter");
     }
 

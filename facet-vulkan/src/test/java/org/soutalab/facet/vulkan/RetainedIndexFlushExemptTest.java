@@ -30,6 +30,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class RetainedIndexFlushExemptTest {
 
+    private static String emitterSource() throws IOException {
+        return Files.readString(findRepoFile(
+                "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2BatchEmitter.java"));
+    }
+
     private static String backendSource() throws IOException {
         return Files.readString(findRepoFile(
                 "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2ImmediateRecorder.java"));
@@ -85,7 +90,7 @@ class RetainedIndexFlushExemptTest {
 
     @Test
     void theDrawSubtractionAdmitsTheExemptCase() throws IOException {
-        String source = backendSource();
+        String source = emitterSource();
         int call = source.indexOf("group.modelRun != null || group.indexFlushExempt");
         assertTrue(call >= 0,
                 "the draw side passes model runs and exempt groups to the subtraction as never-counted");
@@ -93,8 +98,8 @@ class RetainedIndexFlushExemptTest {
 
     @Test
     void theRecomputeUsesTheCountingPredicate() throws IOException {
-        String source = backendSource();
-        int use = source.indexOf("if (facet$countsTowardPendingIndices(kept)) {");
+        String source = emitterSource();
+        int use = source.indexOf("if (Lane2ImmediateRecorder.facet$countsTowardPendingIndices(kept)) {");
         assertTrue(use >= 0, "the flush-end recompute counts a kept group only through the predicate");
     }
 

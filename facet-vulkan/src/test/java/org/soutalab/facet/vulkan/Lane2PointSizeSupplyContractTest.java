@@ -90,7 +90,8 @@ class Lane2PointSizeSupplyContractTest {
     @Test
     void theRecorderSuppliesThePadFromTheGroupsSize() throws IOException {
         String backend = read(BACKEND);
-        assertTrue(backend.contains("push.putFloat(208, facet$recordPointSize(group));"),
+        String emitter = read(EMITTER);
+        assertTrue(emitter.contains("push.putFloat(208, this.host.facet$recordPointSize(group));"),
                 "the push block writer writes the group's clamped size at the record pad's offset");
         assertTrue(backend.contains("VulkanDirectGlSink.clampPointSize(group.pointSize,"),
                 "the supply clamps through the direct route's clamp, not a second implementation");
@@ -130,6 +131,8 @@ class Lane2PointSizeSupplyContractTest {
 
     private static final String BACKEND =
             "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2ImmediateRecorder.java";
+    private static final String EMITTER =
+            "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2BatchEmitter.java";
 
     private static String read(String repoRelative) throws IOException {
         return Files.readString(findRepoFile(repoRelative));

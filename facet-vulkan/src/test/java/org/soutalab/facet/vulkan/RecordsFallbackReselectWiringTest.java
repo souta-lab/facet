@@ -27,7 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class RecordsFallbackReselectWiringTest {
 
     private static final String BACKEND =
-            "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2ImmediateRecorder.java";
+            "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2BatchEmitter.java";
     private static final String STORE =
             "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/InstanceDataStore.java";
 
@@ -80,7 +80,7 @@ class RecordsFallbackReselectWiringTest {
         // segment - the order the method's own mid-flush retry already uses.
         int capture = backend.indexOf("boolean facet$tryCaptureBatchGroup");
         int flush = backend.indexOf("facet$flushBatchSegment();", capture);
-        int reselect = backend.indexOf("this.drawRecords.reselectFallback()", capture);
+        int reselect = backend.indexOf("this.host.drawRecords.reselectFallback()", capture);
         assertTrue(capture >= 0 && flush > capture && reselect > flush,
                 "inside the capture, a segment flush precedes the fallback reselection");
     }

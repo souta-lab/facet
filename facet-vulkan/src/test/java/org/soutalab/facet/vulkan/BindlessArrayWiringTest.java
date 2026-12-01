@@ -23,7 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class BindlessArrayWiringTest {
 
     private static final String BACKEND =
-            "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2ImmediateRecorder.java";
+            "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2BatchEmitter.java";
     private static final String PIPELINE =
             "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanImmediateTextureRecordsPipeline.java";
     private static final String HOST =
@@ -115,11 +115,11 @@ class BindlessArrayWiringTest {
         int intern = backend.indexOf("int facet$internBatchState(", capture);
         assertTrue(capture >= 0 && intern > capture, "the capture region is located");
         String body = backend.substring(capture, intern);
-        assertTrue(body.contains("facet$bindlessIndex(this.owner.facet$registry().get(textureSlot), textureSlot)"),
+        assertTrue(body.contains("facet$bindlessIndex(this.host.owner.facet$registry().get(textureSlot), textureSlot)"),
                 "the index is resolved at capture through the pure lookup");
         assertTrue(body.contains("facet$arrayPipelineForBatch(recordsTwin,"),
                 "the array twin is resolved from the prepared twin");
-        assertTrue(body.contains("this.drawRecords.record(push, arrayIndex)"),
+        assertTrue(body.contains("this.host.drawRecords.record(push, arrayIndex)"),
                 "the record write carries the resolved index (-1 on the per-texture form)");
         // The needle carries the stage-3 distance argument the call gained: the flag and
         // the distance must reach the batcher in both attempts alike.
@@ -142,7 +142,7 @@ class BindlessArrayWiringTest {
                 "the batcher holds no frame-wide bindless flag");
         assertTrue(read(EXECUTOR).contains("public int execute(BatchPlan plan, DrawSink sink)"),
                 "the executor takes no frame-wide shape argument");
-        assertTrue(read(BACKEND).contains("int acceptedDraws = this.batchExecutor.execute(plan, new BatchDrawSink(stack));"),
+        assertTrue(read(BACKEND).contains("int acceptedDraws = this.host.batchExecutor.execute(plan, new BatchDrawSink(stack));"),
                 "the flush hands the executor the plan and the sink only, and accounts by its verdict");
     }
 
