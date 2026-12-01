@@ -995,7 +995,7 @@ final class Lane2TextureMirrorCoordinator {
                     + "/" + this.host.lightmapReestablished
                     + (this.host.textureRegistry == null ? ""
                             : " invalidationsKeptNoGl=" + this.host.textureInvalidationsKeptGlless
-                            + " " + Lane2ImmediateState.perUnitBindCensus()
+                            + " " + org.soutalab.facet.vulkan.lane2.Lane2ImmediateState.perUnitBindCensus()
                             + " mirrorSources=[" + this.host.textureRegistry.mirrorSourceSummary() + "]"
                             + " " + VulkanTextureRegistry.captureStore().textureCaptureSummary()
                             + " cost=[" + this.host.textureRegistry.patchCostSummary() + "]"));
