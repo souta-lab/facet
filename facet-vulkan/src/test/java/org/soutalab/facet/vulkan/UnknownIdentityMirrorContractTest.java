@@ -33,6 +33,7 @@ class UnknownIdentityMirrorContractTest {
 
     private static final String ROOT = "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/";
     private static final String RECORDER = ROOT + "Lane2ImmediateRecorder.java";
+    private static final String COORDINATOR = ROOT + "Lane2TextureMirrorCoordinator.java";
     private static final String DIAGNOSTICS = ROOT + "BackendDiagnostics.java";
 
     @Test
@@ -76,8 +77,8 @@ class UnknownIdentityMirrorContractTest {
         assertTrue(recorder.contains(
                         "facet$noteUnknownIdentityMirrorFallback(boundTexture, \"group-open\")"),
                 "the group-open gate must count the residue the adoption could not record");
-        assertTrue(recorder.contains(
-                        "unknownIdentityMirrorFallbacks=\" + this.unknownIdentityMirrorFallbacks"),
+        assertTrue(read(COORDINATOR).contains(
+                        "unknownIdentityMirrorFallbacks=\" + this.host.unknownIdentityMirrorFallbacks"),
                 "the recorder's verification line must carry the tally");
         assertTrue(read(DIAGNOSTICS).contains(
                         "unknownIdentityMirrorFallbacks=\" + funnel.unknownIdentityMirrorFallbacks"),

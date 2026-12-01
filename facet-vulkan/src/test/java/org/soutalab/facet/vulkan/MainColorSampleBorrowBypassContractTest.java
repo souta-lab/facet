@@ -36,17 +36,17 @@ class MainColorSampleBorrowBypassContractTest {
     /** The frame-image route notes the sampling demand and closes the live-borrow frame. */
     @Test
     void theFrameImageRouteNotesTheDemandAndClosesOverALiveBorrow() throws IOException {
-        String source = backendSource();
+        String source = routerSource();
         int branch = source.indexOf("if (\"frame-image\".equals(route)) {");
         assertTrue(branch >= 0, "the frame-image publication branch is present");
-        int branchEnd = source.indexOf("image = this.frameTarget.colorImage();", branch);
+        int branchEnd = source.indexOf("image = this.host.frameTarget.colorImage();", branch);
         assertTrue(branchEnd > branch, "the branch resolves the frame image after the closure");
         String body = source.substring(branch, branchEnd);
-        assertTrue(body.contains("this.mainColorSampled = true;"),
+        assertTrue(body.contains("this.host.mainColorSampled = true;"),
                 "the route notes the main-sampling demand on the backend latch");
         assertTrue(body.contains("hasLivePresentBorrow()"),
                 "the closure is conditioned on a live present borrow");
-        int closed = body.indexOf("this.mainColorSampledBorrowClosedFrame = this.frame.frameId;");
+        int closed = body.indexOf("this.host.mainColorSampledBorrowClosedFrame = this.host.frame.frameId;");
         assertTrue(closed >= 0, "the closure records the frame it closed");
         assertTrue(body.indexOf("return false;", closed) > closed,
                 "the publication is refused on the closed frame, after recording it");
@@ -60,9 +60,10 @@ class MainColorSampleBorrowBypassContractTest {
                 "the latch is a backend field beside the post chain executor");
         assertTrue(source.contains("long mainColorSampledBorrowClosedFrame = Long.MIN_VALUE;"),
                 "the closed frame starts at the no-frame sentinel");
-        assertEquals(1, source.split("this\\.mainColorSampled = true;", -1).length - 1,
+        String router = routerSource();
+        assertEquals(1, router.split("this\\.host\\.mainColorSampled = true;", -1).length - 1,
                 "one site notes the demand: the frame-image publication route");
-        assertEquals(1, source.split("this\\.mainColorSampledBorrowClosedFrame = this\\.frame\\.frameId;", -1).length - 1,
+        assertEquals(1, router.split("this\\.host\\.mainColorSampledBorrowClosedFrame = this\\.host\\.frame\\.frameId;", -1).length - 1,
                 "one site records a closed frame: the live-borrow refusal in the same route");
     }
 
@@ -103,6 +104,11 @@ class MainColorSampleBorrowBypassContractTest {
     private static String backendSource() throws IOException {
         return Files.readString(findRepoFile(
                 "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2ImmediateRecorder.java"));
+    }
+
+    private static String routerSource() throws IOException {
+        return Files.readString(findRepoFile(
+                "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2OffscreenFboRouter.java"));
     }
 
     /** Test working directories differ between the module gate and a repo-root run; both shapes are tried. */

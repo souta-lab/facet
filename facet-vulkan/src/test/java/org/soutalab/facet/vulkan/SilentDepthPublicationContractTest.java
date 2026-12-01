@@ -32,6 +32,7 @@ class SilentDepthPublicationContractTest {
 
     private static final String ROOT = "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/";
     private static final String RECORDER = ROOT + "Lane2ImmediateRecorder.java";
+    private static final String COORDINATOR = ROOT + "Lane2TextureMirrorCoordinator.java";
     private static final String SWAPCHAIN = ROOT + "PresentSwapchain.java";
     private static final String DIAGNOSTICS = ROOT + "BackendDiagnostics.java";
 
@@ -117,11 +118,11 @@ class SilentDepthPublicationContractTest {
 
     @Test
     void bothTalliesRideBothVerificationLines() throws IOException {
-        String recorder = read(RECORDER);
-        assertTrue(recorder.contains(
-                        "publishFrameDepthTextureRefusals=\" + this.publishFrameDepthTextureRefusals"),
+        String coordinator = read(COORDINATOR);
+        assertTrue(coordinator.contains(
+                        "publishFrameDepthTextureRefusals=\" + this.host.publishFrameDepthTextureRefusals"),
                 "the recorder's verification line must carry the depth-guard tally");
-        assertTrue(recorder.contains("publishRegistryRefusals=\" + this.publishRegistryRefusals"),
+        assertTrue(coordinator.contains("publishRegistryRefusals=\" + this.host.publishRegistryRefusals"),
                 "the recorder's verification line must carry the registry tally");
         String diagnostics = read(DIAGNOSTICS);
         assertTrue(diagnostics.contains(

@@ -37,6 +37,7 @@ class Stage7BarrierWiringTest {
     private static final String FRONTEND =
             "facet-vulkan/src/main/java/org/soutalab/facet/glcompat/capture/DirectGlCaptureEntry.java";
     private static final String BACKEND = ROOT + "Lane2ImmediateRecorder.java";
+    private static final String ROUTER = ROOT + "Lane2OffscreenFboRouter.java";
     private static final String COPY_SIDE = ROOT + "CopyReadSide.java";
     private static final String COPY_SERVICE = ROOT + "TextureCopyService.java";
 
@@ -176,9 +177,9 @@ class Stage7BarrierWiringTest {
     @Test
     @DisplayName("framebuffer binds stamp their ordering cause at the funnel")
     void bindsStampTheOrderingCause() throws IOException {
-        String backend = read(BACKEND);
-        String bindFlush = segment(backend, "facet$flushPendingForGlDrawCause(this.flushEntryHint",
-                "this.pendingGlDrawLeavingMainToDefault = previousLeavingMainToDefault;");
+        String backend = read(ROUTER);
+        String bindFlush = segment(backend, "facet$flushPendingForGlDrawCause(this.host.flushEntryHint",
+                "this.host.pendingGlDrawLeavingMainToDefault = previousLeavingMainToDefault;");
         assertTrue(bindFlush.contains("GlDrawWindowCensus.CAUSE_BIND_FRAMEBUFFER_RAW")
                         && bindFlush.contains("GlDrawWindowCensus.CAUSE_BIND_FRAMEBUFFER_MAIN")
                         && bindFlush.contains("GlDrawWindowCensus.CAUSE_BIND_FRAMEBUFFER_TARGET"),

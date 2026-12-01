@@ -72,10 +72,10 @@ class FrameImageSamplingInitContractTest {
     /** The publication route calls the bootstrap after its refusals and before it takes the handles. */
     @Test
     void theFrameImageRouteInitializesBeforeItTakesTheImage() throws IOException {
-        String source = backendSource();
+        String source = routerSource();
         int branch = source.indexOf("if (\"frame-image\".equals(route)) {");
         assertTrue(branch >= 0, "the frame-image publication branch is present");
-        int branchEnd = source.indexOf("image = this.frameTarget.colorImage();", branch);
+        int branchEnd = source.indexOf("image = this.host.frameTarget.colorImage();", branch);
         assertTrue(branchEnd > branch, "the branch resolves the frame image at its end");
         String body = source.substring(branch, branchEnd);
         int init = body.indexOf("gllessTarget.initializeFrameImageForSampling();");
@@ -83,7 +83,7 @@ class FrameImageSamplingInitContractTest {
         int nullRefusal = body.indexOf("reason=frame-target-null");
         assertTrue(nullRefusal >= 0 && init > nullRefusal,
                 "the bootstrap stands after the frame-target-null refusal, on a live target");
-        int closure = body.indexOf("this.mainColorSampledBorrowClosedFrame = this.frame.frameId;");
+        int closure = body.indexOf("this.host.mainColorSampledBorrowClosedFrame = this.host.frame.frameId;");
         assertTrue(closure >= 0 && init > closure,
                 "the bootstrap stands after the live-borrow closure: it never runs over a borrow");
         assertEquals(1, source.split("initializeFrameImageForSampling\\(\\)", -1).length - 1,
@@ -119,6 +119,11 @@ class FrameImageSamplingInitContractTest {
     private static String backendSource() throws IOException {
         return Files.readString(findRepoFile(
                 "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2ImmediateRecorder.java"));
+    }
+
+    private static String routerSource() throws IOException {
+        return Files.readString(findRepoFile(
+                "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2OffscreenFboRouter.java"));
     }
 
     /** Test working directories differ between the module gate and a repo-root run; both shapes are tried. */

@@ -129,7 +129,7 @@ class RepublishSamplingInitContractTest {
         String source = routerSource();
         int branch = source.indexOf("if (\"chain-pair\".equals(route)) {");
         assertTrue(branch >= 0, "the chain-pair publication branch is present");
-        int branchEnd = source.indexOf("this.owner.facet$publishFrameTexture", branch);
+        int branchEnd = source.indexOf("this.host.owner.facet$publishFrameTexture", branch);
         assertTrue(branchEnd > branch, "the branch publishes at its end");
         String body = source.substring(branch, branchEnd);
         assertTrue(body.contains("offTarget.initializeChainPairForSampling(identity);"),
