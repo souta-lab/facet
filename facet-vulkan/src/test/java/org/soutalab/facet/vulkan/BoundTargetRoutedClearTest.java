@@ -71,7 +71,7 @@ class BoundTargetRoutedClearTest {
     @Test
     void theConsumeConsultsTheRoutedAllowance() throws IOException {
         String source = Files.readString(findRepoFile(
-                "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2ImmediateRecorder.java"));
+                "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2ClearCoordinator.java"));
         int consume = source.indexOf("void facet$consumeRoutedTargetClear(");
         assertTrue(consume >= 0, "the consume is declared");
         String body = source.substring(consume, consume + 4000);
