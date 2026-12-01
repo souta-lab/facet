@@ -14,7 +14,9 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-BACKEND = ROOT / 'facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2ImmediateRecorder.java'
+# The drain moved to the batch emitter in the monolith split's Phase B4; the
+# recorder keeps only a one-line delegation under the same signature.
+BACKEND = ROOT / 'facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2BatchEmitter.java'
 MESH = ROOT / 'facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanDynamicMesh.java'
 
 
@@ -58,8 +60,10 @@ def brace_body(src, start):
 def main():
     src = BACKEND.read_text(encoding='utf-8')
     begin = src.index('void drawPendingImmediate(Long onlyTarget)')
-    end = src.index('boolean groupViewportNarrowed', begin)
-    method = src[begin:end]
+    # The region runs to the end of the file: the drain's phase helpers follow
+    # it in the emitter, and the draw-count accounting the last check orders
+    # against the group frame lives in the census-tail helper there.
+    method = src[begin:]
     checks = []
 
     def require(label, ok):
@@ -107,7 +111,7 @@ def main():
     require('no control-flow exits inside group scope can bypass close',
             'continue;' not in body and 'return;' not in body)
     require('group frame closes before draw-count accounting',
-            method.index('if (BATCH_TIMINGS) this.immediateStatistics.addGroupDrawNanos') > body_end)
+            method.index('if (Lane2ImmediateRecorder.BATCH_TIMINGS) this.host.immediateStatistics.addGroupDrawNanos') > body_end)
     mesh = MESH.read_text(encoding='utf-8')
     require('mesh bind arrays still allocate from the current stack frame (the pattern the scope bounds)',
             'MemoryStack.stackGet()' in mesh and 'stack.longs(' in mesh)
