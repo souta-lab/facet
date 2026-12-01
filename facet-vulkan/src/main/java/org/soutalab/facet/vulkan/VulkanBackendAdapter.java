@@ -1290,9 +1290,9 @@ public final class VulkanBackendAdapter implements VulkanRenderer, PackStageStat
             this.lane1.delete();
             this.lane1 = null;
         }
-        if (this.funnel.uiRenderPass != 0) {
-            org.lwjgl.vulkan.VK10.vkDestroyRenderPass(this.context.device(), this.funnel.uiRenderPass, null);
-            this.funnel.uiRenderPass = 0;
+        if (this.funnel.renderPassCache.uiRenderPass != 0) {
+            org.lwjgl.vulkan.VK10.vkDestroyRenderPass(this.context.device(), this.funnel.renderPassCache.uiRenderPass, null);
+            this.funnel.renderPassCache.uiRenderPass = 0;
         }
         for (long retiredPass : this.retiredUiRenderPasses) {
             if (retiredPass != 0) {
@@ -1300,30 +1300,30 @@ public final class VulkanBackendAdapter implements VulkanRenderer, PackStageStat
             }
         }
         this.retiredUiRenderPasses.clear();
-        if (this.funnel.chainPairRenderPass != 0) {
-            org.lwjgl.vulkan.VK10.vkDestroyRenderPass(this.context.device(), this.funnel.chainPairRenderPass, null);
-            this.funnel.chainPairRenderPass = 0;
+        if (this.funnel.renderPassCache.chainPairRenderPass != 0) {
+            org.lwjgl.vulkan.VK10.vkDestroyRenderPass(this.context.device(), this.funnel.renderPassCache.chainPairRenderPass, null);
+            this.funnel.renderPassCache.chainPairRenderPass = 0;
         }
-        for (int count = 2; count < this.funnel.chainPairRenderPassesByCount.length; count++) {
-            if (this.funnel.chainPairRenderPassesByCount[count] != 0) {
+        for (int count = 2; count < this.funnel.renderPassCache.chainPairRenderPassesByCount.length; count++) {
+            if (this.funnel.renderPassCache.chainPairRenderPassesByCount[count] != 0) {
                 org.lwjgl.vulkan.VK10.vkDestroyRenderPass(this.context.device(),
-                        this.funnel.chainPairRenderPassesByCount[count], null);
-                this.funnel.chainPairRenderPassesByCount[count] = 0;
+                        this.funnel.renderPassCache.chainPairRenderPassesByCount[count], null);
+                this.funnel.renderPassCache.chainPairRenderPassesByCount[count] = 0;
             }
         }
-        for (long variantPass : this.funnel.chainPairVariantPasses.values()) {
+        for (long variantPass : this.funnel.renderPassCache.chainPairVariantPasses.values()) {
             if (variantPass != 0) {
                 org.lwjgl.vulkan.VK10.vkDestroyRenderPass(this.context.device(), variantPass, null);
             }
         }
-        this.funnel.chainPairVariantPasses.clear();
-        for (long framePass : this.funnel.frameVariantPasses.values()) {
+        this.funnel.renderPassCache.chainPairVariantPasses.clear();
+        for (long framePass : this.funnel.renderPassCache.frameVariantPasses.values()) {
             if (framePass != 0) {
                 org.lwjgl.vulkan.VK10.vkDestroyRenderPass(this.context.device(), framePass, null);
             }
         }
-        this.funnel.frameVariantPasses.clear();
-        this.funnel.chainPairVariantColorCounts.clear();
+        this.funnel.renderPassCache.frameVariantPasses.clear();
+        this.funnel.renderPassCache.chainPairVariantColorCounts.clear();
         for (int slot = 0; slot < this.formatClassPipelinePasses.length; slot++) {
             if (this.formatClassPipelinePasses[slot] != 0) {
                 org.lwjgl.vulkan.VK10.vkDestroyRenderPass(this.context.device(),
