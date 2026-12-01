@@ -928,4 +928,77 @@ final class Lane2TextureMirrorCoordinator {
             System.out.println("[Facet] FACET_DEBUG_MIRROR id=" + id + " refused: " + error);
         }
     }
+
+    int lastReportedDirectRefreshes = -1;
+
+    /** Reports the animation-driven mirror refreshes on stdout: the debug list is capped and would drop them. */
+    void reportDirectMirrorRefreshes() {
+        if (this.host.directMirrorRefreshes != this.lastReportedDirectRefreshes) {
+            this.lastReportedDirectRefreshes = this.host.directMirrorRefreshes;
+            System.out.println("[Facet] FACET_GROUPS queued=" + this.host.immediateGroups.size()
+                    + " recorded=" + this.host.frame.recordedImmediateGroups.size()
+                    + " retired=" + this.host.frame.retiredImmediateGroups.size()
+                    + " staleTargetGeneration=" + this.host.immediateStatistics.groupsStaleTargetGeneration()
+                    + " targetGeneration=" + this.host.targetRegistry.generation()
+                    + " staleWorldEpoch=" + this.host.immediateStatistics.groupsStaleWorldEpoch()
+                    + " worldEpoch=" + this.host.worldEpoch
+                    + " worldTeardownDiscards=" + this.host.immediateStatistics.groupsDiscardedAtWorldTeardown()
+                    + " fullTeardownDiscards=" + this.host.immediateStatistics.groupsDiscardedAtFullTeardown()
+                    + " submitted=" + this.host.immediateStatistics.immediateSubmittedBatches() + " completed=" + this.host.immediateStatistics.immediateCompletedBatches()
+                    + " discarded=" + this.host.immediateStatistics.immediateGroupsDiscarded()
+                    + " keptForOtherTargets=" + this.host.immediateStatistics.immediateGroupsKeptForOtherTargets()
+                    + " presentSucceeded=" + (this.host.swapchain != null && this.host.swapchain.lastPresentSucceeded())
+                    + " lightmapSuppliedOnDemand=" + this.host.lightmapSuppliedOnDemand
+                    + " lightmapExtentFromOwner=" + this.host.lightmapExtentFromOwner
+                    + " lightmapSupplyRetrySkips=" + this.host.lightmapSupplyRetrySkips
+                    + " lightmapSupplyFailure=[" + this.host.lastLightmapSupplyFailure + "]"
+                    + " lineBatchesNative=" + this.host.lineBatchesNative
+                    + " lineBatchesRefusedForWidth=" + this.host.lineBatchesRefusedForWidth
+                    + " maxLineWidth=" + this.host.maxLineWidth
+                    + " presentHookCalls=" + this.host.frame.presentHookCalls
+                    + " presentSkipReason=[" + this.host.presentSkipReason + "]"
+                    + " presentedFromVulkan=" + this.host.owner.framePresentedFromVulkan
+                    + " glCompositesSkipped=" + this.host.glCompositesSkipped
+                    + " defaultFramebufferCompositesTaken=" + this.host.defaultFramebufferCompositesTaken
+                    + " gameFramebufferIsShared=" + this.host.gameFramebufferIsShared
+                    + " gameFramebufferAdopted=" + this.host.gameFramebufferAdopted
+                    + " firstGlError=[" + this.host.firstGlErrorWhere + ":0x"
+                    + Integer.toHexString(this.host.firstGlErrorCode) + "]"
+                    + " frameEntryGlError=[" + (this.host.frameTarget == null ? "no-target"
+                    : String.valueOf(this.host.frameTarget.firstEntryGlError())) + "]"
+                    + " glSwapsSkipped=" + this.host.glSwapsSkipped
+                    // Why the present path last declined, on a line that is known to surface. The resize left the counter
+                    // at a third of its usual rate with no refusal naming a size anywhere, so the reason has to be read
+                    // where it is set rather than inferred from the outcome.
+                    + " presentSkipReason=[" + this.host.presentSkipReason + "]"
+                    + " presentAttempts=" + this.host.presentAttempts
+                    + " presentFailures=" + this.host.presentFailures
+                    + " presentResult=[" + this.host.lastPresentResult + "]"
+                    + " lazyMirrorSupplies=" + this.host.lazyMirrorSupplies
+                    + " lazyMirrorFailures=" + this.host.lazyMirrorFailures
+                    + " lazyMirrorDeferrals=" + this.host.lazyMirrorDeferrals
+                    + " lazyMirrorRetrySkips=" + this.host.lazyMirrorRetrySkips
+                    + " prepareDescriptorFailures=" + this.host.prepareDescriptorFailures
+                    + " unknownIdentityMirrorFallbacks=" + this.host.unknownIdentityMirrorFallbacks
+                    + " noPassRefusals=" + this.host.prepareNoPassRefusals
+                    + " noPassFrames=" + this.host.prepareNoPassFirstFrame + ".." + this.host.prepareNoPassLastFrame
+                    + " slotPublishRefusals=" + this.host.slotPublishRefusals
+                    + " publishFrameTextureRefusals=" + this.host.publishFrameTextureRefusals
+                    + " lastPrepareFailure=[" + this.host.lastPrepareFailure + "]"
+                    + " publishFrameDepthTextureRefusals=" + this.host.publishFrameDepthTextureRefusals
+                    + " publishRegistryRefusals=" + this.host.publishRegistryRefusals);
+            System.out.println("[Facet] FACET_ANIM directMirrorRefreshes=" + this.host.directMirrorRefreshes
+                    + " readbacksSkipped=" + this.host.readbackSkippedAfterAnnouncement
+                    + " invalidations=" + this.host.immediateTextureInvalidations + " atlasGlId=" + this.host.atlasSourceGlId
+                    + " lightmapGlId=" + this.host.lightmapSourceGlId
+                    + " deletions=" + this.host.glTextureDeletions + " reestablished=" + this.host.atlasReestablished
+                    + "/" + this.host.lightmapReestablished
+                    + (this.host.textureRegistry == null ? ""
+                            : " invalidationsKeptNoGl=" + this.host.textureInvalidationsKeptGlless
+                            + " " + Lane2ImmediateState.perUnitBindCensus()
+                            + " mirrorSources=[" + this.host.textureRegistry.mirrorSourceSummary() + "]"
+                            + " " + VulkanTextureRegistry.captureStore().textureCaptureSummary()
+                            + " cost=[" + this.host.textureRegistry.patchCostSummary() + "]"));
+        }
+    }
 }

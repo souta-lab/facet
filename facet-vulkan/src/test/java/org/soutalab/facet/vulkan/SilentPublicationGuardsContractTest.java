@@ -33,6 +33,8 @@ class SilentPublicationGuardsContractTest {
 
     private static final String ROOT = "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/";
     private static final String RECORDER = ROOT + "Lane2ImmediateRecorder.java";
+    private static final String ROUTER = ROOT + "Lane2OffscreenFboRouter.java";
+    private static final String COORDINATOR = ROOT + "Lane2TextureMirrorCoordinator.java";
     private static final String SWAPCHAIN = ROOT + "PresentSwapchain.java";
     private static final String DIAGNOSTICS = ROOT + "BackendDiagnostics.java";
 
@@ -91,12 +93,12 @@ class SilentPublicationGuardsContractTest {
 
     @Test
     void slotGateDerivesCountsAndNamesItsRefusal() throws IOException {
-        String recorder = read(RECORDER);
-        assertTrue(recorder.contains("facet$slotPublishRefusalReason(offTarget != null, slot)"),
+        String router = read(ROUTER);
+        assertTrue(router.contains("facet$slotPublishRefusalReason(offTarget != null, slot)"),
                 "the extra-slot gate must derive its refusal from the pure decision");
-        assertTrue(recorder.contains("this.slotPublishRefusals++"),
+        assertTrue(router.contains("this.host.slotPublishRefusals++"),
                 "the extra-slot gate must count its refusals");
-        assertFalse(recorder.contains("if (offTarget == null || slot <= 0)"),
+        assertFalse(router.contains("if (offTarget == null || slot <= 0)"),
                 "the silent early return must not survive beside the counted form");
     }
 
@@ -118,11 +120,11 @@ class SilentPublicationGuardsContractTest {
 
     @Test
     void bothTalliesRideBothVerificationLines() throws IOException {
-        String recorder = read(RECORDER);
-        assertTrue(recorder.contains("slotPublishRefusals=\" + this.slotPublishRefusals"),
+        String coordinator = read(COORDINATOR);
+        assertTrue(coordinator.contains("slotPublishRefusals=\" + this.host.slotPublishRefusals"),
                 "the recorder's verification line must carry the slot tally");
-        assertTrue(recorder.contains(
-                        "publishFrameTextureRefusals=\" + this.publishFrameTextureRefusals"),
+        assertTrue(coordinator.contains(
+                        "publishFrameTextureRefusals=\" + this.host.publishFrameTextureRefusals"),
                 "the recorder's verification line must carry the swapchain tally");
         String diagnostics = read(DIAGNOSTICS);
         assertTrue(diagnostics.contains("slotPublishRefusals=\" + funnel.slotPublishRefusals"),

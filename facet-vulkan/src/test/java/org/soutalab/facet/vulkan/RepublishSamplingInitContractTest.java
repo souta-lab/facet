@@ -126,7 +126,7 @@ class RepublishSamplingInitContractTest {
     /** The first-publication routes keep their established bootstraps, and the slot seat falls back. */
     @Test
     void theFirstPublicationRoutesAreUnchangedAndTheSlotSeatFallsBack() throws IOException {
-        String source = recorderSource();
+        String source = routerSource();
         int branch = source.indexOf("if (\"chain-pair\".equals(route)) {");
         assertTrue(branch >= 0, "the chain-pair publication branch is present");
         int branchEnd = source.indexOf("this.owner.facet$publishFrameTexture", branch);
@@ -141,7 +141,7 @@ class RepublishSamplingInitContractTest {
         assertTrue(seatEnd > seat, "the seat body is delimited");
         String seatBody = source.substring(seat, seatEnd);
         int inBuffer = seatBody.indexOf(
-                "offTarget.initializeExtraColorIfUndefined(identity, slot, this.frame.commandBuffer);");
+                "offTarget.initializeExtraColorIfUndefined(identity, slot, this.host.frame.commandBuffer);");
         assertTrue(inBuffer >= 0,
                 "the seat still initializes into the frame's command buffer when it has a recording seat");
         int fallback = seatBody.indexOf("offTarget.initializeChainPairColorForSampling(identity, slot);");
@@ -151,7 +151,7 @@ class RepublishSamplingInitContractTest {
         assertTrue(seatBody.contains("} else if (image != 0L && view != 0L) {"),
                 "the fallback stands only where an image exists to publish");
         assertEquals(1, source.split("initializeChainPairColorForSampling", -1).length - 1,
-                "one bootstrap call site in the recorder: the slot seat's fallback");
+                "one bootstrap call site in the router: the slot seat's fallback");
     }
 
     private static String presentSource() throws IOException {
@@ -159,9 +159,9 @@ class RepublishSamplingInitContractTest {
                 "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/PresentSwapchain.java"));
     }
 
-    private static String recorderSource() throws IOException {
+    private static String routerSource() throws IOException {
         return Files.readString(findRepoFile(
-                "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2ImmediateRecorder.java"));
+                "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2OffscreenFboRouter.java"));
     }
 
     /** Test working directories differ between the module gate and a repo-root run; both shapes are tried. */
