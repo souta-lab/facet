@@ -1561,12 +1561,28 @@ final class DirectGlDrawAssembler {
      * in the family's form (a generic constant, no shadow, a non-ubyte
      * column, an out-of-range span) is noted in the unreadable form instead
      * of being skipped silently.
+     *
+     * <p>The first run of this census (DIAG-R287-DROPCENSUS run 2) printed
+     * nothing at all for a scene whose family draws demonstrably reached
+     * this seat (the glprobe UV readout on the same seat printed the
+     * family's location-2 column: buffer 120, offset 4, stride 12), so the
+     * name check failed silently somewhere the log could not see. The seat
+     * now states each program's shape once through
+     * {@link LightLevelDump#noteShape} - compiled list present or not, the
+     * declared names it carried, the resolved columns, and the
+     * identification used - and when the names are absent it falls back to
+     * the family's established encoding on the resolved columns themselves
+     * (an integer divisor-fed column at location 0, a normalized ubyte pair
+     * at location 2), so the census cannot again come back empty without
+     * the log saying why.
      */
     private void noteLightLevel(DirectGlRecords.Program program,
                                 java.util.List<ResolvedAttrib> attribs,
                                 boolean indexed, int baseVertex,
                                 int rangeStart, int rangeCount, int firstInstance) {
+        int prog = this.shell.programStore.currentProgram;
         if (program.compiled == null) {
+            LightLevelDump.noteShape(prog, "compiled=0");
             return;
         }
         Integer lightLocation = null;
@@ -1579,19 +1595,38 @@ final class DirectGlDrawAssembler {
                 tileLocation = attribute.location();
             }
         }
-        if (lightLocation == null || tileLocation == null) {
-            return;
-        }
         ResolvedAttrib light = null;
         ResolvedAttrib tile = null;
-        for (ResolvedAttrib attrib : attribs) {
-            if (attrib.index() == lightLocation) {
-                light = attrib;
-            } else if (attrib.index() == tileLocation) {
-                tile = attrib;
+        String via;
+        if (lightLocation != null && tileLocation != null) {
+            via = "name";
+            for (ResolvedAttrib attrib : attribs) {
+                if (attrib.index() == lightLocation) {
+                    light = attrib;
+                } else if (attrib.index() == tileLocation) {
+                    tile = attrib;
+                }
             }
+        } else {
+            for (ResolvedAttrib attrib : attribs) {
+                if (attrib.index() == 0 && attrib.integer() && attrib.divisor() >= 1) {
+                    tile = attrib;
+                } else if (attrib.index() == 2 && attrib.type() == GL_UNSIGNED_BYTE
+                        && attrib.size() >= 2 && attrib.normalized()) {
+                    light = attrib;
+                }
+            }
+            if (tile == null || light == null) {
+                if (LightLevelDump.shapeWanted(prog)) {
+                    LightLevelDump.noteShape(prog, lightLevelShape(program, attribs, "none"));
+                }
+                return;
+            }
+            via = "signature";
         }
-        int prog = this.shell.programStore.currentProgram;
+        if (LightLevelDump.shapeWanted(prog)) {
+            LightLevelDump.noteShape(prog, lightLevelShape(program, attribs, via));
+        }
         int pass = this.pendingIndirectBase >= 0 ? (int) (this.pendingIndirectBase / 20) : -1;
         int level = -2;
         int tileX = 0;
@@ -1631,6 +1666,32 @@ final class DirectGlDrawAssembler {
             return;
         }
         LightLevelDump.noteDraw(prog, pass, level, tileX, tileZ, scan[0], scan[1], scan[2], scan[3]);
+    }
+
+    /** The LightLevelDump shape string for one program: what the seat could see of it. */
+    private String lightLevelShape(DirectGlRecords.Program program,
+                                   java.util.List<ResolvedAttrib> attribs, String via) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("compiled=1 attrs=[");
+        String sep = "";
+        for (org.soutalab.facet.vulkan.shader.ModGlslTranslator.Attribute attribute
+                : program.compiled.attributes()) {
+            sb.append(sep).append(attribute.name()).append('@').append(attribute.location());
+            sep = ",";
+        }
+        sb.append("] resolved=[");
+        sep = "";
+        for (ResolvedAttrib attrib : attribs) {
+            sb.append(sep).append(attrib.index())
+                    .append(":t").append(Integer.toHexString(attrib.type()))
+                    .append("/s").append(attrib.size())
+                    .append(attrib.normalized() ? "/n" : "")
+                    .append(attrib.integer() ? "/i" : "")
+                    .append("/d").append(attrib.divisor());
+            sep = ",";
+        }
+        sb.append("] via=").append(via);
+        return sb.toString();
     }
 
     /**

@@ -2,6 +2,7 @@ package org.soutalab.facet.glcompat.backend;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -103,6 +104,16 @@ class LightLevelDumpTest {
     void detailLineCarriesTheTileCoordinates() {
         assertEquals("prog=41 pass=0 level=2 tile=10,-3 verts=64 dark=64 darkPct=100.0",
                 LightLevelDump.detailLine(41, 0, 2, 10, -3, 64, 64));
+    }
+
+    @Test
+    void shapeLineIsOwedOncePerProgram() {
+        assertTrue(LightLevelDump.shapeWanted(41));
+        LightLevelDump.noteShape(41, "compiled=1 attrs=[] resolved=[] via=none");
+        assertFalse(LightLevelDump.shapeWanted(41));
+        assertTrue(LightLevelDump.shapeWanted(42));
+        LightLevelDump.setEnabledForTest(false);
+        assertFalse(LightLevelDump.shapeWanted(43));
     }
 
     @Test

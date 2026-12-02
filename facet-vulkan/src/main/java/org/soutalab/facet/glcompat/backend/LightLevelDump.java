@@ -44,6 +44,16 @@ import org.soutalab.facet.core.DebugProps;
  * {@link #MAX_LINES} process bound, and the first suppression prints one
  * {@code FACET_LIGHTLEVEL_CAP} marker.
  *
+ * <p>The seat also reports each program's shape once (a
+ * {@code FACET_LIGHTLEVEL_SHAPE} line: whether the compiled attribute list
+ * was there to read, the declared names and locations it carried, the
+ * resolved columns of the draw, and which identification the census used),
+ * so a family the name check cannot see is a stated fact in the log, never
+ * a silent zero. When the names are absent but the resolved columns carry
+ * the family's established encoding (an integer divisor-fed column at
+ * location 0 and a normalized ubyte pair at location 2), the census falls
+ * back to that signature and the shape line says so.
+ *
  * <p>Armed by {@code -Dfacet.debug.lightLevelDump=true}, default off; the
  * bound is {@code -Dfacet.debug.lightLevelDumpLimit} when set (values below
  * 1 fall back to {@value #DEFAULT_MAX_LINES}). The lines pass through the
@@ -79,6 +89,9 @@ public final class LightLevelDump {
     private static final int A_UNREADABLE = 5;
     private static final int A_SLOTS = 6;
 
+    /** Programs whose shape line may still print. */
+    static final int SHAPE_PROGRAMS = 32;
+
     private static volatile boolean enabled = DebugProps.bool("facet.debug.lightLevelDump");
     private static int lines;
     private static int suppressed;
@@ -86,6 +99,7 @@ public final class LightLevelDump {
     private static long familyDraws;
     private static int detailLines;
     private static final Map<Long, long[]> TABLE = new HashMap<>();
+    private static final java.util.Set<Integer> SHAPES = new java.util.HashSet<>();
 
     private LightLevelDump() {}
 
@@ -100,6 +114,28 @@ public final class LightLevelDump {
     /** Bucket key: program, pass (-1 for non-indirect draws), level (-2 when unreadable). */
     static long key(int prog, int pass, int level) {
         return ((long) (prog & 0xFFFFFF) << 24) | ((long) (pass + 2 & 0xFFF) << 12) | (level + 2 & 0xFFF);
+    }
+
+    /** Whether the seat still owes this program its one shape line. */
+    public static synchronized boolean shapeWanted(int prog) {
+        return enabled && !SHAPES.contains(prog) && SHAPES.size() < SHAPE_PROGRAMS;
+    }
+
+    /** The program's one shape line; later calls for the same program print nothing. */
+    public static synchronized void noteShape(int prog, String shape) {
+        if (!enabled || !SHAPES.add(prog)) {
+            return;
+        }
+        if (lines >= MAX_LINES) {
+            suppressed++;
+            if (!capMarked) {
+                capMarked = true;
+                System.out.println("[Facet] FACET_LIGHTLEVEL_CAP limit=" + MAX_LINES);
+            }
+            return;
+        }
+        lines++;
+        System.out.println("[Facet] FACET_LIGHTLEVEL_SHAPE prog=" + prog + " " + shape);
     }
 
     /**
@@ -238,6 +274,7 @@ public final class LightLevelDump {
         familyDraws = 0;
         detailLines = 0;
         TABLE.clear();
+        SHAPES.clear();
     }
 
     static synchronized Map<Long, long[]> tableForTest() {
