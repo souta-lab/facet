@@ -75,11 +75,15 @@ allprojects {
     tasks.withType<JavaCompile>().configureEach {
         // RFG's patched-Minecraft compile (compilePatchedMcJava) runs on a JDK 8 compiler,
         // which rejects -Xlint:removal (the category exists since JDK 9). Those sources are
-        // Minecraft's own, not Facet code, so they are outside the census scope anyway:
-        // gate the flags on the task's compiler version instead of the task name.
-        val compilerMajor = runCatching { javaCompiler.get().metadata.languageVersion.asInt() }.getOrElse { 25 }
-        if (compilerMajor >= 9) {
-            options.compilerArgs.addAll(listOf("-Xlint:deprecation", "-Xlint:removal", "-Xmaxwarns", "100000"))
+        // Minecraft's own, not Facet code, so they are outside the census scope anyway.
+        // The compiler version is read at execution time (doFirst): reading javaCompiler
+        // during configuration finalizes the property and breaks RFG's own configuration.
+        val compileTask = this
+        doFirst {
+            val compilerMajor = runCatching { compileTask.javaCompiler.get().metadata.languageVersion.asInt() }.getOrElse { 25 }
+            if (compilerMajor >= 9) {
+                compileTask.options.compilerArgs.addAll(listOf("-Xlint:deprecation", "-Xlint:removal", "-Xmaxwarns", "100000"))
+            }
         }
     }
 }
