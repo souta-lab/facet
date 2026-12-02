@@ -89,11 +89,11 @@ class LightLevelDumpTest {
         Map<Long, long[]> table = LightLevelDump.tableForTest();
         assertEquals(4, LightLevelDump.familyDrawsForTest());
         long[] surface = table.get(LightLevelDump.key(41, 0, 2));
-        assertArrayEquals(new long[]{2, 200, 60, 80, 70, 0}, surface);
+        assertArrayEquals(new long[]{2, 200, 60, 80, 70, 0, 0, 0}, surface);
         long[] otherPass = table.get(LightLevelDump.key(41, 1, 2));
-        assertArrayEquals(new long[]{1, 50, 0, 0, 0, 0}, otherPass);
+        assertArrayEquals(new long[]{1, 50, 0, 0, 0, 0, 0, 0}, otherPass);
         long[] unreadable = table.get(LightLevelDump.key(41, 0, 5));
-        assertArrayEquals(new long[]{1, 0, 0, 0, 0, 1}, unreadable);
+        assertArrayEquals(new long[]{1, 0, 0, 0, 0, 1, 0, 0}, unreadable);
     }
 
     @Test
@@ -108,7 +108,7 @@ class LightLevelDumpTest {
 
     @Test
     void tableLineReportsNoPercentageWithoutVertices() {
-        long[] bucket = new long[]{1, 0, 0, 0, 0, 1};
+        long[] bucket = new long[]{1, 0, 0, 0, 0, 1, 0, 0};
         assertTrue(LightLevelDump.tableLine(41, -1, -2, bucket)
                 .contains("darkPct=n/a"));
     }
