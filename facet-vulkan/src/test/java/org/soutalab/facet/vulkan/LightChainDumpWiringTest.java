@@ -15,10 +15,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * The light-chain dump's source wiring, pinned the way the house pins its
  * instruments (see {@code BlockBatchTraceWiringTest}): the gate is one
  * default-off property read on the dump class itself, the sink touches the
- * dump only behind {@code ENABLED} guards at its three seats, and the
+ * dump only behind {@code ENABLED} guards at its seats (the submitDraw
+ * layout and sampler seats, the program-set block seat, and the two
+ * executor-push seats the assembler-submitted draws pass), and the
  * program-set builder - shared by draws and compute dispatches - carries the
- * handle its block seat needs. The gate-off cost claim (three boolean checks
- * on hot paths) is exactly the count this test pins.
+ * handle its block seat needs. The gate-off cost claim (one boolean check
+ * per seat on the hot paths) is exactly the count this test pins. The
+ * assembler seats are pinned by {@code LightChainDumpAsmWiringTest}.
  */
 class LightChainDumpWiringTest {
 
@@ -92,17 +95,30 @@ class LightChainDumpWiringTest {
                 "both resolution branches guard their seat with the gate");
     }
 
+    @Test void executorPushSeatsCarryTheSamplerAndBlockReadouts() {
+        String ops = slice(sinkSource(), "public void setProgramSamplerTextures(",
+                "public long uploadUniformRange(");
+        assertTrue(ops.contains("if (LightChainDump.ENABLED) {\n"
+                        + "                VulkanDirectGlSink.this.dumpLightChainSamplersPushed(programHandle, rec, textures);"),
+                "the sampler push resolves the pushed ids behind the gate");
+        assertTrue(ops.contains("if (LightChainDump.ENABLED) {\n"
+                        + "                VulkanDirectGlSink.this.dumpLightChainBlocksPushed(programHandle, rec, buffers);"),
+                "the block push reads the resolved guest buffers behind the gate");
+    }
+
     @Test void sinkTouchesTheDumpOnlyBehindTheGate() {
         String sink = sinkSource();
-        assertEquals(14, occurrences(sink, "LightChainDump."),
-                "every dump touch in the sink: 3 ENABLED seat guards, 2 helper accepts"
-                        + " filters, 4 note calls, the head-size constant, the helper"
-                        + " guard itself and 3 javadoc mentions - nothing unguarded");
+        assertEquals(22, occurrences(sink, "LightChainDump."),
+                "every dump touch in the sink: 6 ENABLED seat guards, 5 helper accepts"
+                        + " filters, 4 note calls, the head-size constant and 6 javadoc"
+                        + " mentions - nothing unguarded");
         String helpers = slice(sink, "private void dumpLightChainLayout(",
                 "private static BlockBufferDesc resolvedBlockBuffer(");
         assertTrue(helpers.contains("LightChainDump.noteLayout("), "the layout helper reports");
         assertTrue(helpers.contains("LightChainDump.noteSamplers("), "the sampler helper reports");
         assertTrue(helpers.contains("LightChainDump.noteBlock("), "the block helper reports");
+        assertTrue(helpers.contains("LightChainDump.noteSamplersResolved("),
+                "the sampler push helper reports the resolution it was handed");
         assertTrue(helpers.contains("attribByteSize(layout[i].vkFormat())"),
                 "the layout helper walks the same cumulative offsets createPipeline assigns");
         assertFalse(helpers.contains("vkCmd"), "observation only: the helpers record nothing");

@@ -68,6 +68,51 @@ import java.util.Set;
  * {@code FacetLogLimiter}'s per-tag bound like every {@code [Facet]} line, so
  * an armed leg raises {@code -Dfacet.debug.logLinesPerTag} as usual.
  *
+ * <p><b>The second seat family (the discrimination leg's carry-over).</b> The
+ * first discrimination leg (record LEG-LIGHTCHAIN-DISCRIM-2026-12-02) ran the
+ * three readouts above over the fp2 scene and got zero lines for the terrain
+ * family (GL programs 36 + 30, 79,698 draws): the sink seats above sit behind
+ * the draw's pipeline/descriptor resolution, and the family's draws never
+ * produced a line there - while the assembler's DRAW_UV readout, taken in
+ * {@code DirectGlDrawAssembler} beside the span the draw is submitted with,
+ * observed every one of them. The readouts therefore gained seats on the path
+ * the family provably travels:
+ *
+ * <ul>
+ *   <li>{@code FACET_LIGHTCHAIN_LAYOUT_ASM}, at the assembler's DRAW_UV seat:
+ *       the converted layout handed to the sink with the span (location,
+ *       VkFormat, class, normalized flag, the cumulative offsets the sink's
+ *       own walk assigns) printed beside the guest's own resolution of the
+ *       same locations (buffer, offset, stride, GL type, size, normalized) -
+ *       the (b) comparison in one line, with no cross-referencing between
+ *       readouts. The line names both program numbers ({@code prog} is the
+ *       GL program the DRAW_UV lines and the shader dumps use, {@code
+ *       sinkProg} the sink handle the sink seats print), and the target
+ *       filter accepts either number at this seat;</li>
+ *   <li>{@code FACET_LIGHTCHAIN_LIGHT}, at the same seat: the value census
+ *       sub-candidate (a) was missing - for a program that declares an {@code
+ *       in_light} vertex attribute, the values of that attribute's column
+ *       over the vertex pool the draw consumes, read from the source
+ *       shadow the assembler itself reads: per-component raw min/max (and
+ *       the normalized range for a normalized type), the count of vertices
+ *       whose components are all zero (dark), and the first vertex's raw
+ *       components;</li>
+ *   <li>the SAMPLERS and BLOCK/GLSTATE readouts additionally print at the
+ *       sink's two executor-push seats ({@code setProgramSamplerTextures} /
+ *       {@code setProgramBlockBuffers}), which every assembler-submitted
+ *       draw passes on its way to {@code submitDraw}: the sampler push
+ *       resolves the pushed texture-table ids against the sink's own
+ *       registry, and the block push reads the resolved guest buffers'
+ *       mapped heads exactly as the program-set seat does. A push whose
+ *       texture id names no mirror prints the unit with zeroed identity -
+ *       the unresolved form, never a guess at another unit's mirror.</li>
+ * </ul>
+ *
+ * <p>The known limit stands: no seat reads lightmap <i>texel</i> values (the
+ * sink retains no CPU texels; the LIGHT census reads vertex data, not the
+ * texture). If (c) survives as "the right mirror is bound and its content is
+ * black", the next seat is a lightmap readback, not another line here.
+ *
  * <p>Switches: {@code -Dfacet.debug.lightChainDump=true} (default off).
  * While off, the sink seats pay one read of the static-final {@link #ENABLED}
  * each - the layout, sampler and block hooks all sit behind
@@ -109,6 +154,27 @@ public final class LightChainDump {
     /** Whether this program is inside the dump's target filter. */
     static boolean accepts(long programHandle) {
         return TARGET_PROGRAM < 0L || TARGET_PROGRAM == programHandle;
+    }
+
+    /**
+     * Whether either of a draw's two program numbers is inside the target
+     * filter: the assembler seats know a draw by its GL program and its sink
+     * handle both, and the leg aiming the filter at the family may hold
+     * either number (the shader dumps and DRAW_UV lines use the GL number,
+     * the sink seats the handle), so the assembler seats accept a match on
+     * either.
+     */
+    public static boolean acceptsEither(long first, long second) {
+        return TARGET_PROGRAM < 0L || TARGET_PROGRAM == first || TARGET_PROGRAM == second;
+    }
+
+    /**
+     * Emits one prebuilt line under its key: the assembler seats build their
+     * lines beside the span (where the values live) and hand them over at the
+     * submit that consumes them, the DRAW_UV line's own discipline.
+     */
+    public static boolean emitKeyed(String key, String line) {
+        return emitNew(key, line);
     }
 
     /**
@@ -187,6 +253,20 @@ public final class LightChainDump {
             formats[i] = textures[i].format();
             fullContent[i] = textures[i].hasFullContent();
         }
+        noteSamplersResolved(programHandle, glTextureIds, views, images,
+                widths, heights, formats, fullContent);
+    }
+
+    /**
+     * Notes one sampler resolution in already-extracted facts: the push
+     * seat's form, where the sink resolved the executor's pushed texture ids
+     * itself and a unit whose id names no mirror arrives as zeroed identity
+     * (extent 0x0, format 0, {@code full=0}) - the unresolved form, printed
+     * as itself rather than skipped, so a unit the resolution lost stays
+     * visible in the readout.
+     */
+    static void noteSamplersResolved(long programHandle, long[] glTextureIds, long[] views, long[] images,
+                                     int[] widths, int[] heights, int[] formats, boolean[] fullContent) {
         String line = samplersLine(programHandle, glTextureIds, views, images,
                 widths, heights, formats, fullContent);
         emitNew("S|" + line, line);
@@ -400,6 +480,297 @@ public final class LightChainDump {
         names.put(VK10.VK_FORMAT_D24_UNORM_S8_UINT, "D24_UNORM_S8_UINT");
         names.put(VK10.VK_FORMAT_R16G16B16A16_SFLOAT, "R16G16B16A16_SFLOAT");
         return names;
+    }
+
+    // -- the assembler seats: the converted layout beside the guest's own -----
+
+    /**
+     * The byte size of one attribute in a converted format: the same table
+     * the sink's cumulative-offset walk ({@code VulkanDirectGlSink}'s
+     * {@code attribByteSize}) applies when it builds a pipeline's vertex
+     * input state, mirrored here so the assembler seat can print the offsets
+     * the pipeline will use without reaching into the sink. The sink seat's
+     * LAYOUT line stays the authority for a pipeline that exists; this table
+     * is pinned against the format vocabulary by the contract test.
+     */
+    public static int formatByteSize(int vkFormat) {
+        return switch (vkFormat) {
+            case VK10.VK_FORMAT_R8_UNORM, VK10.VK_FORMAT_R8_SNORM,
+                    VK10.VK_FORMAT_R8_UINT, VK10.VK_FORMAT_R8_SINT,
+                    VK10.VK_FORMAT_R8_USCALED, VK10.VK_FORMAT_R8_SSCALED -> 1;
+            case VK10.VK_FORMAT_R8G8_UNORM, VK10.VK_FORMAT_R8G8_SNORM,
+                    VK10.VK_FORMAT_R8G8_UINT, VK10.VK_FORMAT_R8G8_SINT,
+                    VK10.VK_FORMAT_R8G8_USCALED, VK10.VK_FORMAT_R8G8_SSCALED,
+                    VK10.VK_FORMAT_R16_UNORM, VK10.VK_FORMAT_R16_SNORM,
+                    VK10.VK_FORMAT_R16_UINT, VK10.VK_FORMAT_R16_SINT,
+                    VK10.VK_FORMAT_R16_USCALED, VK10.VK_FORMAT_R16_SSCALED,
+                    VK10.VK_FORMAT_R16_SFLOAT -> 2;
+            case VK10.VK_FORMAT_R8G8B8_UNORM, VK10.VK_FORMAT_R8G8B8_SNORM,
+                    VK10.VK_FORMAT_R8G8B8_UINT, VK10.VK_FORMAT_R8G8B8_SINT,
+                    VK10.VK_FORMAT_R8G8B8_USCALED, VK10.VK_FORMAT_R8G8B8_SSCALED -> 3;
+            case VK10.VK_FORMAT_R8G8B8A8_UNORM,
+                    VK10.VK_FORMAT_R8G8B8A8_SNORM,
+                    VK10.VK_FORMAT_R8G8B8A8_UINT,
+                    VK10.VK_FORMAT_R8G8B8A8_SINT,
+                    VK10.VK_FORMAT_R8G8B8A8_USCALED,
+                    VK10.VK_FORMAT_R8G8B8A8_SSCALED,
+                    VK10.VK_FORMAT_R16G16_UNORM, VK10.VK_FORMAT_R16G16_SNORM,
+                    VK10.VK_FORMAT_R16G16_UINT, VK10.VK_FORMAT_R16G16_SINT,
+                    VK10.VK_FORMAT_R16G16_USCALED, VK10.VK_FORMAT_R16G16_SSCALED,
+                    VK10.VK_FORMAT_R16G16_SFLOAT,
+                    VK10.VK_FORMAT_R32_SFLOAT, VK10.VK_FORMAT_R32_UINT, VK10.VK_FORMAT_R32_SINT -> 4;
+            case VK10.VK_FORMAT_R16G16B16_UNORM, VK10.VK_FORMAT_R16G16B16_SNORM,
+                    VK10.VK_FORMAT_R16G16B16_UINT, VK10.VK_FORMAT_R16G16B16_SINT,
+                    VK10.VK_FORMAT_R16G16B16_USCALED, VK10.VK_FORMAT_R16G16B16_SSCALED,
+                    VK10.VK_FORMAT_R16G16B16_SFLOAT -> 6;
+            case VK10.VK_FORMAT_R16G16B16A16_UNORM, VK10.VK_FORMAT_R16G16B16A16_SNORM,
+                    VK10.VK_FORMAT_R16G16B16A16_UINT, VK10.VK_FORMAT_R16G16B16A16_SINT,
+                    VK10.VK_FORMAT_R16G16B16A16_USCALED, VK10.VK_FORMAT_R16G16B16A16_SSCALED,
+                    VK10.VK_FORMAT_R16G16B16A16_SFLOAT,
+                    VK10.VK_FORMAT_R32G32_SFLOAT,
+                    VK10.VK_FORMAT_R32G32_UINT, VK10.VK_FORMAT_R32G32_SINT,
+                    VK10.VK_FORMAT_R64_SFLOAT -> 8;
+            case VK10.VK_FORMAT_R32G32B32_SFLOAT,
+                    VK10.VK_FORMAT_R32G32B32_UINT, VK10.VK_FORMAT_R32G32B32_SINT -> 12;
+            case VK10.VK_FORMAT_R32G32B32A32_SFLOAT,
+                    VK10.VK_FORMAT_R32G32B32A32_UINT, VK10.VK_FORMAT_R32G32B32A32_SINT,
+                    VK10.VK_FORMAT_R64G64_SFLOAT -> 16;
+            case VK10.VK_FORMAT_R64G64B64_SFLOAT -> 24;
+            case VK10.VK_FORMAT_R64G64B64A64_SFLOAT -> 32;
+            default -> 16;
+        };
+    }
+
+    /**
+     * Builds the assembler seat's layout line: the converted layout the span
+     * hands the sink (in the sink walk's own cumulative offsets) followed by
+     * the guest segment the assembler built from its resolution of the same
+     * draw - one line carrying both sides of the (b) conversion, keyed by
+     * both program numbers.
+     */
+    public static String layoutAsmLine(long glProgram, long sinkProgram, boolean canonical,
+                                       int strideBytes, int[] locations, int[] formats, int[] offsets,
+                                       String guestSegment) {
+        StringBuilder text = new StringBuilder(384);
+        text.append("[Facet] FACET_LIGHTCHAIN_LAYOUT_ASM prog=").append(glProgram)
+                .append(" sinkProg=").append(sinkProgram)
+                .append(" form=").append(canonical ? "canonical" : "repack")
+                .append(" stride=").append(strideBytes)
+                .append(" attribs=").append(locations.length);
+        for (int i = 0; i < locations.length; i++) {
+            text.append(" loc").append(locations[i]).append('=')
+                    .append(formatName(formats[i])).append('(').append(formats[i]).append(')')
+                    .append('/').append(formatClass(formats[i]))
+                    .append("/norm=").append(formatNormalized(formats[i]) ? 1 : 0)
+                    .append("/off=").append(offsets[i]);
+        }
+        text.append(" guest:").append(guestSegment);
+        return text.toString();
+    }
+
+    // -- the assembler seat: the in_light value census (sub-candidate (a)) ----
+
+    // The GL attribute type enums the census reads, by their GL values (the
+    // assembler hands the guest's declared type through unchanged).
+    private static final int GL_BYTE = 0x1400;
+    private static final int GL_UNSIGNED_BYTE = 0x1401;
+    private static final int GL_SHORT = 0x1402;
+    private static final int GL_UNSIGNED_SHORT = 0x1403;
+    private static final int GL_INT = 0x1404;
+    private static final int GL_UNSIGNED_INT = 0x1405;
+    private static final int GL_FLOAT = 0x1406;
+    private static final int GL_HALF_FLOAT = 0x140B;
+
+    /** The name of a GL attribute type enum, or {@code GL_TYPE_<value>} outside the named set. */
+    public static String glTypeName(int glType) {
+        return switch (glType) {
+            case GL_BYTE -> "GL_BYTE";
+            case GL_UNSIGNED_BYTE -> "GL_UNSIGNED_BYTE";
+            case GL_SHORT -> "GL_SHORT";
+            case GL_UNSIGNED_SHORT -> "GL_UNSIGNED_SHORT";
+            case GL_INT -> "GL_INT";
+            case GL_UNSIGNED_INT -> "GL_UNSIGNED_INT";
+            case GL_FLOAT -> "GL_FLOAT";
+            case 0x140A -> "GL_DOUBLE";
+            case GL_HALF_FLOAT -> "GL_HALF_FLOAT";
+            default -> "GL_TYPE_" + glType;
+        };
+    }
+
+    /** The byte size of one component of a GL attribute type the census reads; -1 when it reads none. */
+    private static int glTypeSize(int glType) {
+        return switch (glType) {
+            case GL_BYTE, GL_UNSIGNED_BYTE -> 1;
+            case GL_SHORT, GL_UNSIGNED_SHORT, GL_HALF_FLOAT -> 2;
+            case GL_INT, GL_UNSIGNED_INT, GL_FLOAT -> 4;
+            default -> -1;
+        };
+    }
+
+    /**
+     * The value census of one attribute column over the vertex pool a draw
+     * consumes: how many vertices were read, how many are dark (every
+     * component's effective value - the normalized value for a normalized
+     * type, the value itself otherwise - is zero), the raw per-component
+     * min/max, the normalized per-component min/max (null for a type that
+     * does not normalize), and the first vertex's raw components.
+     */
+    public record LightCensus(int verts, int dark, double[] rawMin, double[] rawMax,
+                              double[] nrmMin, double[] nrmMax, double[] first) {
+    }
+
+    /**
+     * Reads the census from a shadow: vertex {@code v}'s component {@code c}
+     * sits at {@code base + v * stride + c * typeSize}, in the shadow's own
+     * byte order (the caller duplicates and order-corrects, the DRAW_UV
+     * readout's discipline). Returns null when the type is one the census
+     * does not read, the count is not positive, or any byte of the range
+     * would fall outside the shadow - the caller reports the form instead of
+     * a partial census.
+     */
+    public static LightCensus censusLight(ByteBuffer shadow, long base, int stride,
+                                          int glType, int size, boolean normalized, int count) {
+        int typeSize = glTypeSize(glType);
+        if (typeSize < 0 || count <= 0 || size < 1) {
+            return null;
+        }
+        int components = Math.min(size, 4);
+        long end = base + (long) (count - 1) * stride + (long) components * typeSize;
+        if (base < 0 || end > shadow.capacity()) {
+            return null;
+        }
+        double[] rawMin = new double[components];
+        double[] rawMax = new double[components];
+        double[] nrmMin = normalized ? new double[components] : null;
+        double[] nrmMax = normalized ? new double[components] : null;
+        double[] first = new double[components];
+        for (int c = 0; c < components; c++) {
+            rawMin[c] = Double.POSITIVE_INFINITY;
+            rawMax[c] = Double.NEGATIVE_INFINITY;
+            if (normalized) {
+                nrmMin[c] = Double.POSITIVE_INFINITY;
+                nrmMax[c] = Double.NEGATIVE_INFINITY;
+            }
+        }
+        int dark = 0;
+        for (int v = 0; v < count; v++) {
+            long at = base + (long) v * stride;
+            boolean allZero = true;
+            for (int c = 0; c < components; c++) {
+                double raw = readComponent(shadow, at + (long) c * typeSize, glType);
+                if (v == 0) {
+                    first[c] = raw;
+                }
+                rawMin[c] = Math.min(rawMin[c], raw);
+                rawMax[c] = Math.max(rawMax[c], raw);
+                double effective = raw;
+                if (normalized) {
+                    effective = normalizeComponent(raw, glType);
+                    nrmMin[c] = Math.min(nrmMin[c], effective);
+                    nrmMax[c] = Math.max(nrmMax[c], effective);
+                }
+                if (effective != 0.0) {
+                    allZero = false;
+                }
+            }
+            if (allZero) {
+                dark++;
+            }
+        }
+        return new LightCensus(count, dark, rawMin, rawMax, nrmMin, nrmMax, first);
+    }
+
+    private static double readComponent(ByteBuffer shadow, long at, int glType) {
+        int offset = (int) at;
+        return switch (glType) {
+            case GL_BYTE -> shadow.get(offset);
+            case GL_UNSIGNED_BYTE -> shadow.get(offset) & 0xFFL;
+            case GL_SHORT -> shadow.getShort(offset);
+            case GL_UNSIGNED_SHORT -> shadow.getShort(offset) & 0xFFFFL;
+            case GL_INT -> shadow.getInt(offset);
+            case GL_UNSIGNED_INT -> shadow.getInt(offset) & 0xFFFFFFFFL;
+            case GL_FLOAT -> shadow.getFloat(offset);
+            case GL_HALF_FLOAT -> Float.float16ToFloat(shadow.getShort(offset));
+            default -> 0.0;
+        };
+    }
+
+    /** The GL normalization of one raw component: unsigned over its max, signed clamped to [-1, 1]. */
+    private static double normalizeComponent(double raw, int glType) {
+        return switch (glType) {
+            case GL_UNSIGNED_BYTE -> raw / 255.0;
+            case GL_UNSIGNED_SHORT -> raw / 65535.0;
+            case GL_UNSIGNED_INT -> raw / 4294967295.0;
+            case GL_BYTE -> Math.max(raw / 127.0, -1.0);
+            case GL_SHORT -> Math.max(raw / 32767.0, -1.0);
+            case GL_INT -> Math.max(raw / 2147483647.0, -1.0);
+            default -> raw;
+        };
+    }
+
+    /**
+     * Builds the LIGHT line for a draw whose in_light column was censused:
+     * the attribute's guest declaration, the source range read, and the
+     * census itself.
+     */
+    public static String lightLine(long glProgram, long sinkProgram, int location, int buffer,
+                                   int glType, int size, boolean normalized,
+                                   long srcStart, int srcCount, LightCensus census) {
+        StringBuilder text = new StringBuilder(320);
+        text.append("[Facet] FACET_LIGHTCHAIN_LIGHT prog=").append(glProgram)
+                .append(" sinkProg=").append(sinkProgram)
+                .append(" name=in_light loc=").append(location)
+                .append(" buf=").append(buffer)
+                .append(" type=").append(glTypeName(glType)).append('(').append(glType).append(')')
+                .append("/size=").append(size)
+                .append("/norm=").append(normalized ? 1 : 0)
+                .append(" src=[").append(srcStart).append(",+").append(srcCount).append(')')
+                .append(" verts=").append(census.verts())
+                .append(" dark=").append(census.dark());
+        for (int c = 0; c < census.rawMin().length; c++) {
+            text.append(" c").append(c).append("=[")
+                    .append(d(census.rawMin()[c])).append(',').append(d(census.rawMax()[c])).append(']');
+        }
+        if (census.nrmMin() != null) {
+            for (int c = 0; c < census.nrmMin().length; c++) {
+                text.append(" n").append(c).append("=[")
+                        .append(d(census.nrmMin()[c])).append(',').append(d(census.nrmMax()[c])).append(']');
+            }
+        }
+        text.append(" first=(");
+        for (int c = 0; c < census.first().length; c++) {
+            if (c > 0) {
+                text.append(',');
+            }
+            text.append(d(census.first()[c]));
+        }
+        text.append(')');
+        return text.toString();
+    }
+
+    /**
+     * Builds the LIGHT line for a draw whose in_light column could not be
+     * censused, naming the form instead: {@code generic} (the draw feeds the
+     * location a synthesized constant column), {@code noshadow} (the source
+     * buffer has no CPU shadow to read), {@code outofrange} (the range would
+     * leave the shadow) or {@code unsupported} (a type the census does not
+     * read). The form is the finding - the line exists so the seat's silence
+     * is never mistaken for the column's health.
+     */
+    public static String lightFormLine(long glProgram, long sinkProgram, int location, int buffer,
+                                       int glType, int size, boolean normalized, String form) {
+        return "[Facet] FACET_LIGHTCHAIN_LIGHT prog=" + glProgram
+                + " sinkProg=" + sinkProgram
+                + " name=in_light loc=" + location
+                + " buf=" + buffer
+                + " type=" + glTypeName(glType) + "(" + glType + ")"
+                + "/size=" + size
+                + "/norm=" + (normalized ? 1 : 0)
+                + " src=" + form;
+    }
+
+    private static String d(double value) {
+        return Double.toString(value);
     }
 
     // -- test seams (the flags are process properties; tests drive the state directly) --

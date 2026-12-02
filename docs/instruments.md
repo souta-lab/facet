@@ -2,7 +2,7 @@
 
 生成: `python3 scripts/instrument-index.py`。手で編集しない。
 
-システムプロパティの読み取りキー **314 個**／文字列内マーカー **578 個**。
+システムプロパティの読み取りキー **314 個**／文字列内マーカー **580 個**。
 機能設定・故障注入も含む。すべてが計測用スイッチという意味ではない。
 
 名前を検索してリンク先の実装を読む。既定値・有効条件・出力上限は推測で掲載しない。
@@ -119,9 +119,9 @@
 | `facet.debug.itemCensus` | `DebugProps.bool` | [Lane2ImmediateRecorder.java:19546](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2ImmediateRecorder.java#L19546>) |
 | `facet.debug.itemCensusLimit` | `Integer.getInteger` | [Lane2ImmediateRecorder.java:19548](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2ImmediateRecorder.java#L19548>) |
 | `facet.debug.lane1SinkTrace` | `System.getProperty` | [Lane1SinkTrace.java:59](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/terrain/lane1/Lane1SinkTrace.java#L59>), [Lane1SinkTrace.java:384](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/terrain/lane1/Lane1SinkTrace.java#L384>) |
-| `facet.debug.lightChainDump` | `DebugProps.bool` | [LightChainDump.java:80](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/LightChainDump.java#L80>) |
-| `facet.debug.lightChainDumpLimit` | `Integer.getInteger` | [LightChainDump.java:86](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/LightChainDump.java#L86>) |
-| `facet.debug.lightChainDumpProgram` | `Long.getLong` | [LightChainDump.java:89](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/LightChainDump.java#L89>) |
+| `facet.debug.lightChainDump` | `DebugProps.bool` | [LightChainDump.java:125](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/LightChainDump.java#L125>) |
+| `facet.debug.lightChainDumpLimit` | `Integer.getInteger` | [LightChainDump.java:131](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/LightChainDump.java#L131>) |
+| `facet.debug.lightChainDumpProgram` | `Long.getLong` | [LightChainDump.java:134](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/LightChainDump.java#L134>) |
 | `facet.debug.lineNoDepth` | `DebugProps.bool` | [Lane2ImmediateRecorder.java:809](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2ImmediateRecorder.java#L809>) |
 | `facet.debug.lineStreamDump` | `DebugProps.bool` | [LineStreamDump.java:39](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/LineStreamDump.java#L39>) |
 | `facet.debug.logLinesPerTag` | `Integer.getInteger`, `System.getProperty` | [FacetLogLimiter.java:32](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/FacetLogLimiter.java#L32>), [FacetLogLimiter.java:48](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/FacetLogLimiter.java#L48>), [FacetLogLimiter.java:58](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/FacetLogLimiter.java#L58>) |
@@ -839,11 +839,13 @@
 | `FACET_LARGE_WINDOWS` | [BackendDiagnostics.java:1294](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/BackendDiagnostics.java#L1294>) |
 | `FACET_LAYOUT_TRACE` | [VulkanGlTexture.java:5010](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanGlTexture.java#L5010>), [VulkanGlTexture.java:5013](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanGlTexture.java#L5013>), [VulkanGlTexture.java:5015](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanGlTexture.java#L5015>) |
 | `FACET_LIFECYCLE` | [VulkanTextureRegistry.java:1292](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanTextureRegistry.java#L1292>), [VulkanTextureRegistry.java:2513](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanTextureRegistry.java#L2513>) |
-| `FACET_LIGHTCHAIN_BLOCK` | [LightChainDump.java:239](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/LightChainDump.java#L239>) |
-| `FACET_LIGHTCHAIN_CAP` | [LightChainDump.java:128](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/LightChainDump.java#L128>) |
-| `FACET_LIGHTCHAIN_GLSTATE` | [LightChainDump.java:262](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/LightChainDump.java#L262>) |
-| `FACET_LIGHTCHAIN_LAYOUT` | [LightChainDump.java:154](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/LightChainDump.java#L154>) |
-| `FACET_LIGHTCHAIN_SAMPLERS` | [LightChainDump.java:198](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/LightChainDump.java#L198>) |
+| `FACET_LIGHTCHAIN_BLOCK` | [LightChainDump.java:319](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/LightChainDump.java#L319>) |
+| `FACET_LIGHTCHAIN_CAP` | [LightChainDump.java:194](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/LightChainDump.java#L194>) |
+| `FACET_LIGHTCHAIN_GLSTATE` | [LightChainDump.java:342](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/LightChainDump.java#L342>) |
+| `FACET_LIGHTCHAIN_LAYOUT` | [LightChainDump.java:220](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/LightChainDump.java#L220>) |
+| `FACET_LIGHTCHAIN_LAYOUT_ASM` | [LightChainDump.java:555](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/LightChainDump.java#L555>) |
+| `FACET_LIGHTCHAIN_LIGHT` | [LightChainDump.java:720](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/LightChainDump.java#L720>), [LightChainDump.java:762](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/LightChainDump.java#L762>) |
+| `FACET_LIGHTCHAIN_SAMPLERS` | [LightChainDump.java:278](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/LightChainDump.java#L278>) |
 | `FACET_LIGHTCOORD` | [Lane2ImmediateRecorder.java:10258](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2ImmediateRecorder.java#L10258>) |
 | `FACET_LIGHTMAP` | [Lane2ImmediateRecorder.java:15126](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2ImmediateRecorder.java#L15126>) |
 | `FACET_LIGHTMAP_EXTENT` | [Lane2ImmediateRecorder.java:15116](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2ImmediateRecorder.java#L15116>) |

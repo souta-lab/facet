@@ -1890,9 +1890,6 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
     private void dumpLightChainBlock(long programHandle, ProgramRec program,
                                      DirectGlBlockPlan.Binding binding, BufferRec guest,
                                      long sinkBufferId, long offset, long range, boolean dummy) {
-        if (!LightChainDump.accepts(programHandle)) {
-            return;
-        }
         String name = null;
         if (program.blocks != null) {
             for (BlockDesc block : program.blocks) {
@@ -1901,6 +1898,23 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
                     break;
                 }
             }
+        }
+        dumpLightChainBlock(programHandle, binding.binding(), name, binding.storage(),
+                guest, sinkBufferId, offset, range, dummy);
+    }
+
+    /**
+     * The block seat's core, shared with the executor-push seat below: one
+     * resolved block - its declared name and storage class, the guest buffer
+     * it names (or the zero stand-in, {@code dummy}), and the head of the
+     * buffer's mapped contents at the descriptor's offset. Called behind the
+     * {@code LightChainDump.ENABLED} guard.
+     */
+    private void dumpLightChainBlock(long programHandle, int binding, String name, boolean storage,
+                                     BufferRec guest, long sinkBufferId, long offset, long range,
+                                     boolean dummy) {
+        if (!LightChainDump.accepts(programHandle)) {
+            return;
         }
         byte[] head = null;
         if (!dummy && guest != null && guest.buffer.mappedAddress() != 0L) {
@@ -1913,8 +1927,78 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
                         .toArray(java.lang.foreign.ValueLayout.JAVA_BYTE);
             }
         }
-        LightChainDump.noteBlock(programHandle, binding.binding(), name, binding.storage(),
+        LightChainDump.noteBlock(programHandle, binding, name, storage,
                 sinkBufferId, dummy ? 0L : guest.buffer.buffer(), offset, range, dummy, head);
+    }
+
+    /**
+     * The light-chain dump's push seat for samplers: the executor pushes a
+     * program's resolved sampler textures before every draw it submits, so
+     * this seat sits on the submission path itself - the seat the fp2
+     * terrain family's draws provably pass (the discrimination leg's
+     * carry-over: the program-set seat above never fired for that family).
+     * The pushed ids are texture-table ids; each is resolved against the
+     * sink's own registry, and an id naming no mirror prints as zeroed
+     * identity, the unresolved form. Called behind the
+     * {@code LightChainDump.ENABLED} guard.
+     */
+    private void dumpLightChainSamplersPushed(long programHandle, ProgramRec rec, long[] pushed) {
+        if (rec == null || pushed == null || !LightChainDump.accepts(programHandle)) {
+            return;
+        }
+        long[] views = new long[pushed.length];
+        long[] images = new long[pushed.length];
+        int[] widths = new int[pushed.length];
+        int[] heights = new int[pushed.length];
+        int[] formats = new int[pushed.length];
+        boolean[] fullContent = new boolean[pushed.length];
+        for (int i = 0; i < pushed.length; i++) {
+            VulkanGlTexture texture = pushed[i] == 0L ? null : this.textures.existing((int) pushed[i]);
+            if (texture != null) {
+                views[i] = texture.view();
+                images[i] = texture.image();
+                widths[i] = texture.width();
+                heights[i] = texture.height();
+                formats[i] = texture.format();
+                fullContent[i] = texture.hasFullContent();
+            }
+        }
+        LightChainDump.noteSamplersResolved(programHandle, pushed, views, images,
+                widths, heights, formats, fullContent);
+    }
+
+    /**
+     * The light-chain dump's push seat for blocks: the executor resolves a
+     * program's named blocks against the bindings as they stand for each
+     * draw and pushes the resolution here, so the GLSTATE values a draw
+     * actually multiplies by are read at the push that names them for that
+     * draw - the same values the program-set seat reads when a set is built,
+     * on the path every submitted draw travels. Called behind the
+     * {@code LightChainDump.ENABLED} guard.
+     */
+    private void dumpLightChainBlocksPushed(long programHandle, ProgramRec rec,
+                                            BlockBufferDesc[] buffers) {
+        if (rec == null || buffers == null || rec.blocks == null
+                || !LightChainDump.accepts(programHandle)) {
+            return;
+        }
+        for (BlockBufferDesc desc : buffers) {
+            if (desc == null || desc.blockIndex() < 0 || desc.blockIndex() >= rec.blocks.length) {
+                continue;
+            }
+            BlockDesc block = rec.blocks[desc.blockIndex()];
+            BufferRec guest = desc.bufferHandle() == 0L ? null : this.buffers.get(desc.bufferHandle());
+            if (guest == null || desc.offsetBytes() < 0 || desc.offsetBytes() >= guest.size) {
+                dumpLightChainBlock(programHandle, block.binding(), block.name(), block.storage(),
+                        null, 0L, 0L, 0L, true);
+            } else {
+                long range = desc.sizeBytes() > 0
+                        ? Math.min(desc.sizeBytes(), guest.size - desc.offsetBytes())
+                        : guest.size - desc.offsetBytes();
+                dumpLightChainBlock(programHandle, block.binding(), block.name(), block.storage(),
+                        guest, desc.bufferHandle(), desc.offsetBytes(), range, false);
+            }
+        }
     }
 
     /** The executor's resolved buffer for the block at one set-0 binding, or null when unbound. */
@@ -2750,6 +2834,9 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
         public void setProgramSamplerTextures(long programHandle, long[] textures) {
             ProgramRec rec = VulkanDirectGlSink.this.programs.get(programHandle);
             if (rec != null && textures.length == rec.samplerCount) rec.samplerTextures = textures;
+            if (LightChainDump.ENABLED) {
+                VulkanDirectGlSink.this.dumpLightChainSamplersPushed(programHandle, rec, textures);
+            }
         }
 
         @Override
@@ -2768,6 +2855,9 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
             ProgramRec rec = VulkanDirectGlSink.this.programs.get(programHandle);
             if (rec != null && buffers != null && buffers.length == rec.blocks.length && rec.blocks.length > 0) {
                 rec.blockBuffers = buffers.clone();
+            }
+            if (LightChainDump.ENABLED) {
+                VulkanDirectGlSink.this.dumpLightChainBlocksPushed(programHandle, rec, buffers);
             }
         }
 

@@ -29,6 +29,8 @@ import org.soutalab.facet.core.state.RenderStateKey;
 import org.soutalab.facet.glcompat.GLSMMatrices;
 import org.soutalab.facet.shader.features.PackCompilerCapabilities;
 import org.soutalab.facet.vulkan.FramebufferBindings;
+import org.soutalab.facet.vulkan.LightChainDump;
+import org.soutalab.facet.vulkan.shader.ModGlslTranslator;
 import static org.soutalab.facet.glcompat.backend.DirectGlRuntime.*;
 
 /**
@@ -80,6 +82,11 @@ final class DirectGlDrawAssembler {
     // The armed GlProbeDrawUvLog line for the draw being assembled, built beside the
     // span and consumed by submit() so the line only prints for a draw that submits.
     private String pendingDrawUvLine;
+    // The armed LightChainDump lines for the draw being assembled (the layout and
+    // in_light readouts at the assembler's seat), as key/line pairs built beside
+    // the span and consumed by submit() under the same discipline as the DRAW_UV
+    // line: they only print for a draw that submits.
+    private String[][] pendingLightChainLines;
     // The attribute the most recent repack() failed on, for the drop census context;
     // -1 when that failure was not an attribute bounds failure.
     private int lastRepackAttribIndex = -1;
@@ -1133,6 +1140,7 @@ final class DirectGlDrawAssembler {
                               long indexOffset, ByteBuffer clientIndices, int instanceCount,
                               int baseVertex, int firstInstance, boolean indirectOriginated) {
         this.pendingDrawUvLine = null;
+        this.pendingLightChainLines = null;
         DirectGlRecords.Program program = this.shell.programStore.programs.get(this.shell.programStore.currentProgram);
         // The head gate, one check per drop reason: this is the seat a draw reaches when
         // program resolution upstream named a program that cannot draw (a foreign or zero
@@ -1330,6 +1338,10 @@ final class DirectGlDrawAssembler {
         if (GlProbeDrawUvLog.enabled()) {
             this.pendingDrawUvLine = describeDrawUv(attribs, rangeStart, rangeCount);
         }
+        if (LightChainDump.ENABLED) {
+            this.pendingLightChainLines = describeLightChain(program, attribs, layout, span,
+                    canonical, indexed, baseVertex, rangeStart, rangeCount);
+        }
 
         IndexSpan indexSpan = null;
         DrawCommand command;
@@ -1510,6 +1522,12 @@ final class DirectGlDrawAssembler {
             GlProbeDrawUvLog.drawLine(this.pendingDrawUvLine);
             this.pendingDrawUvLine = null;
         }
+        if (this.pendingLightChainLines != null) {
+            for (String[] pair : this.pendingLightChainLines) {
+                LightChainDump.emitKeyed(pair[0], pair[1]);
+            }
+            this.pendingLightChainLines = null;
+        }
     }
 
     /**
@@ -1577,6 +1595,127 @@ final class DirectGlDrawAssembler {
                 .append(" v=[").append(vMin).append(',').append(vMax).append(']')
                 .append(" verts=").append(rangeCount);
         return sb.toString();
+    }
+
+    /**
+     * Builds the light-chain dump's assembler-seat lines for this draw: the
+     * layout the span hands the sink, with the guest's own resolution of the
+     * same locations beside it (the (b) comparison in one line), and - for a
+     * program that declares an {@code in_light} vertex attribute - the value
+     * census of that attribute's column over the vertex pool this draw
+     * consumes (the (a) readout). Returns null when the target filter does
+     * not name this draw's program under either of its numbers (the GL
+     * program the DRAW_UV lines use, the sink handle the sink seats print).
+     * The lines are built beside the span and consumed by submit(), the
+     * DRAW_UV line's discipline: they only print for a draw that submits.
+     */
+    private String[][] describeLightChain(DirectGlRecords.Program program,
+                                          java.util.List<ResolvedAttrib> attribs,
+                                          DirectGlVulkanSink.AttribDesc[] layout,
+                                          VertexBindingSpan span, boolean canonical,
+                                          boolean indexed, int baseVertex,
+                                          int rangeStart, int rangeCount) {
+        long glProgram = this.state.currentProgram;
+        if (!LightChainDump.acceptsEither(glProgram, program.sinkHandle)) {
+            return null;
+        }
+        int[] locations = new int[layout.length];
+        int[] formats = new int[layout.length];
+        int[] offsets = new int[layout.length];
+        int cumulative = 0;
+        for (int i = 0; i < layout.length; i++) {
+            locations[i] = layout[i].location();
+            formats[i] = layout[i].vkFormat();
+            offsets[i] = cumulative;
+            cumulative += LightChainDump.formatByteSize(layout[i].vkFormat());
+        }
+        StringBuilder guest = new StringBuilder(160);
+        for (ResolvedAttrib attrib : attribs) {
+            guest.append(" loc").append(attrib.index())
+                    .append("=buf").append(attrib.buffer())
+                    .append('/').append(LightChainDump.glTypeName(attrib.type()))
+                    .append('(').append(attrib.type()).append(')')
+                    .append("/sz=").append(attrib.size())
+                    .append("/norm=").append(attrib.normalized() ? 1 : 0)
+                    .append("/off=").append(attrib.offset())
+                    .append("/stride=").append(attrib.effectiveStride())
+                    .append(attrib.generic() ? "/generic" : "");
+        }
+        String layoutLine = LightChainDump.layoutAsmLine(glProgram, program.sinkHandle, canonical,
+                span.strideBytes(), locations, formats, offsets, guest.toString());
+        java.util.List<String[]> lines = new java.util.ArrayList<>(2);
+        lines.add(new String[]{"LA|" + layoutLine, layoutLine});
+        String lightLine = describeLightValues(program, attribs, indexed, baseVertex,
+                rangeStart, rangeCount);
+        if (lightLine != null) {
+            lines.add(new String[]{"V|" + lightLine, lightLine});
+        }
+        return lines.toArray(new String[0][]);
+    }
+
+    /**
+     * The in_light census for one draw, or null when the program declares no
+     * {@code in_light} vertex attribute at all (the attribute is found by its
+     * declared name - the family's defining trait). A draw that feeds the
+     * location a synthesized constant column, whose source buffer has no CPU
+     * shadow, or whose column the census cannot read gets the form line
+     * instead of silence, so a seat that cannot see the values says so.
+     */
+    private String describeLightValues(DirectGlRecords.Program program,
+                                       java.util.List<ResolvedAttrib> attribs,
+                                       boolean indexed, int baseVertex,
+                                       int rangeStart, int rangeCount) {
+        if (program.compiled == null) {
+            return null;
+        }
+        Integer location = null;
+        for (ModGlslTranslator.Attribute attribute : program.compiled.attributes()) {
+            if ("in_light".equals(attribute.name())) {
+                location = attribute.location();
+                break;
+            }
+        }
+        if (location == null) {
+            return null;
+        }
+        ResolvedAttrib light = null;
+        for (ResolvedAttrib attrib : attribs) {
+            if (attrib.index() == location) {
+                light = attrib;
+                break;
+            }
+        }
+        long glProgram = this.state.currentProgram;
+        if (light == null) {
+            // The program declares the attribute but this draw's resolution
+            // holds no column for it at all.
+            return LightChainDump.lightFormLine(glProgram, program.sinkHandle, location,
+                    -1, 0, 0, false, "nocolumn");
+        }
+        if (light.generic()) {
+            return LightChainDump.lightFormLine(glProgram, program.sinkHandle, location,
+                    light.buffer(), light.type(), light.size(), light.normalized(), "generic");
+        }
+        DirectGlResourceStore.BufferRec record =
+                this.shell.resourceStore.buffers.get(light.buffer());
+        if (record == null || record.shadow == null) {
+            return LightChainDump.lightFormLine(glProgram, program.sinkHandle, location,
+                    light.buffer(), light.type(), light.size(), light.normalized(), "noshadow");
+        }
+        ByteBuffer shadow = record.shadow.duplicate();
+        shadow.order(record.shadow.order());
+        int stride = light.effectiveStride();
+        long srcStart = (long) rangeStart + (indexed ? baseVertex : 0L);
+        long base = light.offset() + srcStart * stride;
+        LightChainDump.LightCensus census = LightChainDump.censusLight(shadow, base, stride,
+                light.type(), light.size(), light.normalized(), rangeCount);
+        if (census == null) {
+            return LightChainDump.lightFormLine(glProgram, program.sinkHandle, location,
+                    light.buffer(), light.type(), light.size(), light.normalized(), "outofrange");
+        }
+        return LightChainDump.lightLine(glProgram, program.sinkHandle, location,
+                light.buffer(), light.type(), light.size(), light.normalized(),
+                srcStart, rangeCount, census);
     }
 
     private boolean isCanonical(java.util.List<ResolvedAttrib> attribs, int canonicalStride) {
