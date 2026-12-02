@@ -397,9 +397,9 @@ public final class ArenaCensus {
     }
 
     /** Decodes {@code corners} consecutive vertices starting at vertex index {@code firstVertex} and tests them. */
-    static void testPrimitive(int seat, long drawId, int primitive, float[] matrix,
-                              long vertexBaseAddress, int stride, int positionOffset,
-                              long firstVertex, int corners) {
+    static String testPrimitive(int seat, long drawId, int primitive, float[] matrix,
+                                long vertexBaseAddress, int stride, int positionOffset,
+                                long firstVertex, int corners) {
         float[] px = new float[corners];
         float[] py = new float[corners];
         float[] pz = new float[corners];
@@ -409,7 +409,7 @@ public final class ArenaCensus {
             py[c] = MemoryUtil.memGetFloat(at + 4L);
             pz[c] = MemoryUtil.memGetFloat(at + 8L);
         }
-        testPrimitive(seat, drawId, primitive, matrix, px, py, pz, corners);
+        return testPrimitive(seat, drawId, primitive, matrix, px, py, pz, corners);
     }
 
     /**
