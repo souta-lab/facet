@@ -18,6 +18,7 @@ import org.lwjgl.vulkan.VK10;
 import org.soutalab.facet.core.glcompat.ComputeProgramHandle;
 import org.soutalab.facet.core.glcompat.DirectGlDrawState;
 import org.soutalab.facet.core.glcompat.DirectGlVulkanSink;
+import org.soutalab.facet.core.glcompat.DirectGlVulkanSink.BlockBufferDesc;
 import org.soutalab.facet.core.glcompat.DirectGlVulkanSink.BlitRegion;
 import org.soutalab.facet.core.glcompat.DirectGlVulkanSink.ClearSpec;
 import org.soutalab.facet.core.glcompat.DrawCommand;
@@ -1506,8 +1507,15 @@ final class DirectGlDrawAssembler {
             // The block seat beside the sampler push: the guest buffers feeding the
             // program's named blocks are resolved against the bindings as they stand
             // for this draw, so a rebind since the last draw is what the sink sees.
-            this.shell.sink().shaderOps().setProgramBlockBuffers(program.sinkHandle,
-                    DirectGlBlockBuffers.resolve(program, this.shell.resourceStore));
+            BlockBufferDesc[] blockBuffers =
+                    DirectGlBlockBuffers.resolve(program, this.shell.resourceStore);
+            this.shell.sink().shaderOps().setProgramBlockBuffers(program.sinkHandle, blockBuffers);
+            if (GlStateUboDump.enabled()) {
+                // The R-287 readout observes the same resolve result; disarmed it
+                // costs the enabled() read only and retains nothing.
+                GlStateUboDump.noteDraw(this.shell.programStore.currentProgram, program,
+                        this.shell.resourceStore, blockBuffers);
+            }
         }
         DirectGlDrawState state = new DirectGlDrawState(this.shell.stateTracker.stateKey(), program.sinkHandle, topology,
                 renderTargetId);
