@@ -30,6 +30,7 @@ import org.soutalab.facet.glcompat.GLSMMatrices;
 import org.soutalab.facet.shader.features.PackCompilerCapabilities;
 import org.soutalab.facet.vulkan.FramebufferBindings;
 import org.soutalab.facet.vulkan.LightChainDump;
+import org.soutalab.facet.vulkan.LightmapReadback;
 import org.soutalab.facet.vulkan.shader.ModGlslTranslator;
 import static org.soutalab.facet.glcompat.backend.DirectGlRuntime.*;
 
@@ -1643,25 +1644,30 @@ final class DirectGlDrawAssembler {
         }
         String layoutLine = LightChainDump.layoutAsmLine(glProgram, program.sinkHandle, canonical,
                 span.strideBytes(), locations, formats, offsets, guest.toString());
-        java.util.List<String[]> lines = new java.util.ArrayList<>(2);
+        java.util.List<String[]> lines = new java.util.ArrayList<>(3);
         lines.add(new String[]{"LA|" + layoutLine, layoutLine});
-        String lightLine = describeLightValues(program, attribs, indexed, baseVertex,
+        String[] lightLines = describeLightValues(program, attribs, indexed, baseVertex,
                 rangeStart, rangeCount);
-        if (lightLine != null) {
-            lines.add(new String[]{"V|" + lightLine, lightLine});
+        if (lightLines != null) {
+            lines.add(new String[]{"V|" + lightLines[0], lightLines[0]});
+            if (lightLines[1] != null) {
+                lines.add(new String[]{"U|" + lightLines[1], lightLines[1]});
+            }
         }
         return lines.toArray(new String[0][]);
     }
 
     /**
-     * The in_light census for one draw, or null when the program declares no
-     * {@code in_light} vertex attribute at all (the attribute is found by its
-     * declared name - the family's defining trait). A draw that feeds the
-     * location a synthesized constant column, whose source buffer has no CPU
-     * shadow, or whose column the census cannot read gets the form line
-     * instead of silence, so a seat that cannot see the values says so.
+     * The in_light census for one draw - the LIGHT line and, while the
+     * lightmap readback is armed, its UV footprint line beside it - or
+     * null when the program declares no {@code in_light} vertex attribute
+     * at all (the attribute is found by its declared name - the family's
+     * defining trait). A draw that feeds the location a synthesized
+     * constant column, whose source buffer has no CPU shadow, or whose
+     * column the census cannot read gets the form line instead of
+     * silence, so a seat that cannot see the values says so.
      */
-    private String describeLightValues(DirectGlRecords.Program program,
+    private String[] describeLightValues(DirectGlRecords.Program program,
                                        java.util.List<ResolvedAttrib> attribs,
                                        boolean indexed, int baseVertex,
                                        int rangeStart, int rangeCount) {
@@ -1689,18 +1695,18 @@ final class DirectGlDrawAssembler {
         if (light == null) {
             // The program declares the attribute but this draw's resolution
             // holds no column for it at all.
-            return LightChainDump.lightFormLine(glProgram, program.sinkHandle, location,
-                    -1, 0, 0, false, "nocolumn");
+            return new String[]{LightChainDump.lightFormLine(glProgram, program.sinkHandle, location,
+                    -1, 0, 0, false, "nocolumn"), null};
         }
         if (light.generic()) {
-            return LightChainDump.lightFormLine(glProgram, program.sinkHandle, location,
-                    light.buffer(), light.type(), light.size(), light.normalized(), "generic");
+            return new String[]{LightChainDump.lightFormLine(glProgram, program.sinkHandle, location,
+                    light.buffer(), light.type(), light.size(), light.normalized(), "generic"), null};
         }
         DirectGlRecords.Buffer record =
                 this.shell.resourceStore.buffers.get(light.buffer());
         if (record == null || record.shadow == null) {
-            return LightChainDump.lightFormLine(glProgram, program.sinkHandle, location,
-                    light.buffer(), light.type(), light.size(), light.normalized(), "noshadow");
+            return new String[]{LightChainDump.lightFormLine(glProgram, program.sinkHandle, location,
+                    light.buffer(), light.type(), light.size(), light.normalized(), "noshadow"), null};
         }
         ByteBuffer shadow = record.shadow.duplicate();
         shadow.order(record.shadow.order());
@@ -1710,12 +1716,42 @@ final class DirectGlDrawAssembler {
         LightChainDump.LightCensus census = LightChainDump.censusLight(shadow, base, stride,
                 light.type(), light.size(), light.normalized(), rangeCount);
         if (census == null) {
-            return LightChainDump.lightFormLine(glProgram, program.sinkHandle, location,
-                    light.buffer(), light.type(), light.size(), light.normalized(), "outofrange");
+            return new String[]{LightChainDump.lightFormLine(glProgram, program.sinkHandle, location,
+                    light.buffer(), light.type(), light.size(), light.normalized(), "outofrange"), null};
         }
-        return LightChainDump.lightLine(glProgram, program.sinkHandle, location,
+        String lightLine = LightChainDump.lightLine(glProgram, program.sinkHandle, location,
                 light.buffer(), light.type(), light.size(), light.normalized(),
                 srcStart, rangeCount, census);
+        return new String[]{lightLine, describeLightUv(program, glProgram, location, light,
+                shadow, base, stride, rangeCount)};
+    }
+
+    /**
+     * The UV footprint line for one draw - the lightmap readback's
+     * sampling-side half - or null while the readback is not armed or the
+     * column cannot be footprinted. The extent comes from the readback's
+     * registry, fed by the sink's sampler seats for this program's
+     * lightmap unit; a program no seat named an extent for gets the
+     * noextent form line instead of silence, so a missing mask is never
+     * mistaken for an empty one.
+     */
+    private String describeLightUv(DirectGlRecords.Program program, long glProgram, int location,
+                                   ResolvedAttrib light, ByteBuffer shadow, long base, int stride,
+                                   int rangeCount) {
+        if (!LightmapReadback.ENABLED) {
+            return null;
+        }
+        int[] extent = LightmapReadback.boundUnitExtent(program.sinkHandle, LightmapReadback.TARGET_UNIT);
+        if (extent == null) {
+            return LightChainDump.uvFormLine(glProgram, program.sinkHandle, location, "noextent");
+        }
+        LightChainDump.UvFootprint footprint = LightChainDump.censusLightUv(shadow, base, stride,
+                light.type(), light.size(), light.normalized(), rangeCount, extent[0], extent[1]);
+        if (footprint == null) {
+            return null;
+        }
+        return LightChainDump.uvLine(glProgram, program.sinkHandle, location,
+                extent[0], extent[1], footprint);
     }
 
     private boolean isCanonical(java.util.List<ResolvedAttrib> attribs, int canonicalStride) {

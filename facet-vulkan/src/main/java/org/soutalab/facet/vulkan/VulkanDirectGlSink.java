@@ -155,6 +155,9 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
     private final VulkanTextureRegistry textures;
     private final TransientAttachmentSlab attachmentSlab;
 
+    /** The lightmap readback's probe, created lazily at its first armed seat; null while never armed. */
+    private LightmapReadback.Probe lightmapReadbackProbe;
+
     private final Map<Long, BufferRec> buffers = new HashMap<>();
     private final Map<Long, TextureRec> textureRecs = new HashMap<>();
     private final Map<Long, FboRec> framebuffers = new HashMap<>();
@@ -305,6 +308,9 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
                 samplerSet = samplers == null ? VK_NULL_HANDLE : allocateSamplerSet(stack, samplers);
                 if (LightChainDump.ENABLED && samplers != null) {
                     dumpLightChainSamplers(state.programHandle(), program, samplers);
+                }
+                if (LightmapReadback.ENABLED && samplers != null) {
+                    noteLightmapReadback(state.programHandle(), program, samplers);
                 }
             } catch (RuntimeException | LinkageError failure) {
                 refuseDraw(descriptorStageReason(failure), failure.toString());
@@ -2015,6 +2021,64 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
         return null;
     }
 
+    // -- lightmap readback seats ------------------------------------------------
+
+    /**
+     * The lightmap readback's submitDraw seat: the target unit's resolved
+     * mirror, named against the program's own sampler table (the GL names
+     * the SAMPLERS readout prints). Called only behind the readback's
+     * gate, with samplers non-null.
+     */
+    private void noteLightmapReadback(long programHandle, ProgramRec program, VulkanGlTexture[] samplers) {
+        int unit = LightmapReadback.TARGET_UNIT;
+        if (program == null || unit < 0 || unit >= samplers.length) {
+            return;
+        }
+        VulkanGlTexture texture = samplers[unit];
+        if (texture == null) {
+            return;
+        }
+        LightmapReadback.noteBoundUnitExtent(programHandle, unit, texture.width(), texture.height());
+        long glId = program.samplerTextures == null || unit >= program.samplerTextures.length
+                ? 0L : program.samplerTextures[unit];
+        if (glId != 0L) {
+            lightmapReadbackProbe().consider(programHandle, unit, glId, texture);
+        }
+    }
+
+    /**
+     * The lightmap readback's executor-push seat: the pushed texture id
+     * at the target unit, resolved against the sink's own registry the
+     * way the SAMPLERS push readout resolves it. An id that names no
+     * mirror is this seat's silence by construction - the submitDraw
+     * seat still observes the draw's own resolution.
+     */
+    private void noteLightmapReadbackPushed(long programHandle, long[] textures) {
+        int unit = LightmapReadback.TARGET_UNIT;
+        if (textures == null || unit < 0 || unit >= textures.length) {
+            return;
+        }
+        long glId = textures[unit];
+        if (glId == 0L) {
+            return;
+        }
+        VulkanGlTexture texture = this.textures.existing((int) glId);
+        if (texture == null) {
+            return;
+        }
+        LightmapReadback.noteBoundUnitExtent(programHandle, unit, texture.width(), texture.height());
+        lightmapReadbackProbe().consider(programHandle, unit, glId, texture);
+    }
+
+    private LightmapReadback.Probe lightmapReadbackProbe() {
+        LightmapReadback.Probe probe = this.lightmapReadbackProbe;
+        if (probe == null) {
+            probe = new LightmapReadback.Probe(this.context);
+            this.lightmapReadbackProbe = probe;
+        }
+        return probe;
+    }
+
     // -- texture ops -------------------------------------------------------------
 
     private final TextureOps textureOps = new TextureOps() {
@@ -2837,6 +2901,9 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
             if (LightChainDump.ENABLED) {
                 VulkanDirectGlSink.this.dumpLightChainSamplersPushed(programHandle, rec, textures);
             }
+            if (LightmapReadback.ENABLED) {
+                VulkanDirectGlSink.this.noteLightmapReadbackPushed(programHandle, textures);
+            }
         }
 
         @Override
@@ -2961,6 +3028,10 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
     }
 
     private void destroyShaderResourcesIdle() {
+        if (this.lightmapReadbackProbe != null) {
+            this.lightmapReadbackProbe.destroy();
+            this.lightmapReadbackProbe = null;
+        }
         for (long pipeline : this.pipelineCache.values()) VK10.vkDestroyPipeline(this.device, pipeline, null);
         this.pipelineCache.clear();
         for (ProgramRec program : this.programs.values()) {

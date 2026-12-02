@@ -106,12 +106,21 @@ import java.util.Set;
  *       mapped heads exactly as the program-set seat does. A push whose
  *       texture id names no mirror prints the unit with zeroed identity -
  *       the unresolved form, never a guess at another unit's mirror.</li>
+ *   <li>{@code FACET_LIGHTCHAIN_UV}, at the same assembler seat, built
+ *       only while the lightmap readback is also armed: the texel
+ *       footprint the in_light values name against the extent the
+ *       readback's registry recorded for the program's lightmap unit -
+ *       the sampling side of the third seat, whose content side is the
+ *       readback itself. A draw whose program has no recorded extent
+ *       gets the {@code noextent} form line instead of silence.</li>
  * </ul>
  *
- * <p>The known limit stands: no seat reads lightmap <i>texel</i> values (the
- * sink retains no CPU texels; the LIGHT census reads vertex data, not the
- * texture). If (c) survives as "the right mirror is bound and its content is
- * black", the next seat is a lightmap readback, not another line here.
+ * <p>The texel-content seat this dump's first record named as the next
+ * step now exists as {@link LightmapReadback}: the second discrimination
+ * leg (record LEG-LIGHTCHAIN-DISCRIM-2-2026-12-02) excluded (b) and (c)
+ * and left the bound mirror's texel content and the sampling coordinates
+ * as the remaining candidates, and the readback reads the first while
+ * the UV line above reads the second.
  *
  * <p>Switches: {@code -Dfacet.debug.lightChainDump=true} (default off).
  * While off, the sink seats pay one read of the static-final {@link #ENABLED}
@@ -771,6 +780,145 @@ public final class LightChainDump {
 
     private static String d(double value) {
         return Double.toString(value);
+    }
+
+    /**
+     * The texel footprint of one in_light column against one bound
+     * extent (the lightmap readback's registry supplies the extent): the
+     * effective (normalized for a normalized type, raw otherwise) range
+     * of the first two components, the texel index range each component
+     * names under the direct mapping {@code texel = floor(value *
+     * extent)} clamped into the extent, the set of distinct texel pairs
+     * as a bitmask (bit {@code ty * width + tx}), and the distinct-pair
+     * count. The mask is null when the extent is too large to hold one
+     * (over 1024 texels) and the count is then -1.
+     */
+    public record UvFootprint(int verts, double[] nrmMin, double[] nrmMax,
+                              int[] texelMin, int[] texelMax, long[] mask, int distinct) {
+    }
+
+    /**
+     * Reads the footprint census from a shadow, in the same walk and
+     * byte discipline as {@link #censusLight}. Returns null when the
+     * column has fewer than two components, the type is one the census
+     * does not read, the count is not positive, the extent is not
+     * positive, or any byte of the range would fall outside the shadow.
+     */
+    public static UvFootprint censusLightUv(ByteBuffer shadow, long base, int stride,
+                                            int glType, int size, boolean normalized, int count,
+                                            int extentW, int extentH) {
+        int typeSize = glTypeSize(glType);
+        if (typeSize < 0 || count <= 0 || size < 2 || extentW <= 0 || extentH <= 0) {
+            return null;
+        }
+        long end = base + (long) (count - 1) * stride + 2L * typeSize;
+        if (base < 0 || end > shadow.capacity()) {
+            return null;
+        }
+        double[] nrmMin = {Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY};
+        double[] nrmMax = {Double.NEGATIVE_INFINITY, Double.NEGATIVE_INFINITY};
+        int[] texelMin = {Integer.MAX_VALUE, Integer.MAX_VALUE};
+        int[] texelMax = {Integer.MIN_VALUE, Integer.MIN_VALUE};
+        long bits = (long) extentW * (long) extentH;
+        long[] mask = bits <= 1024 ? new long[(int) ((bits + 63) / 64)] : null;
+        for (int v = 0; v < count; v++) {
+            long at = base + (long) v * stride;
+            double[] uv = new double[2];
+            for (int c = 0; c < 2; c++) {
+                double raw = readComponent(shadow, at + (long) c * typeSize, glType);
+                uv[c] = normalized ? normalizeComponent(raw, glType) : raw;
+                nrmMin[c] = Math.min(nrmMin[c], uv[c]);
+                nrmMax[c] = Math.max(nrmMax[c], uv[c]);
+            }
+            int tx = clampTexel(uv[0], extentW);
+            int ty = clampTexel(uv[1], extentH);
+            texelMin[0] = Math.min(texelMin[0], tx);
+            texelMax[0] = Math.max(texelMax[0], tx);
+            texelMin[1] = Math.min(texelMin[1], ty);
+            texelMax[1] = Math.max(texelMax[1], ty);
+            if (mask != null) {
+                int bit = ty * extentW + tx;
+                mask[bit >>> 6] |= 1L << (bit & 63);
+            }
+        }
+        int distinct = -1;
+        if (mask != null) {
+            distinct = 0;
+            for (long word : mask) {
+                distinct += Long.bitCount(word);
+            }
+        }
+        return new UvFootprint(count, nrmMin, nrmMax, texelMin, texelMax, mask, distinct);
+    }
+
+    private static int clampTexel(double value, int extent) {
+        int texel = (int) Math.floor(value * extent);
+        return texel < 0 ? 0 : Math.min(texel, extent - 1);
+    }
+
+    /**
+     * Builds the UV line for a draw whose in_light column was footprinted:
+     * the extent the footprint was taken against, the effective component
+     * ranges, the texel ranges, and the distinct-texel mask - one hex
+     * group per row, the row's value reading left to right as texel x
+     * ascending (the most significant bit is x = 0), so a leg can overlay
+     * the mask on the readback's grid rows directly.
+     */
+    public static String uvLine(long glProgram, long sinkProgram, int location,
+                                int extentW, int extentH, UvFootprint footprint) {
+        StringBuilder text = new StringBuilder(320);
+        text.append("[Facet] FACET_LIGHTCHAIN_UV prog=").append(glProgram)
+                .append(" sinkProg=").append(sinkProgram)
+                .append(" loc=").append(location)
+                .append(" extent=").append(extentW).append('x').append(extentH)
+                .append(" verts=").append(footprint.verts())
+                .append(" uv0=[").append(d(footprint.nrmMin()[0])).append(',')
+                .append(d(footprint.nrmMax()[0])).append(']')
+                .append(" uv1=[").append(d(footprint.nrmMin()[1])).append(',')
+                .append(d(footprint.nrmMax()[1])).append(']')
+                .append(" texelX=[").append(footprint.texelMin()[0]).append("..")
+                .append(footprint.texelMax()[0]).append(']')
+                .append(" texelY=[").append(footprint.texelMin()[1]).append("..")
+                .append(footprint.texelMax()[1]).append(']')
+                .append(" distinct=").append(footprint.distinct() < 0
+                        ? "na" : Integer.toString(footprint.distinct()))
+                .append(" maskRows=");
+        if (footprint.mask() == null) {
+            text.append("na");
+        } else {
+            int digits = Math.max(1, (extentW + 3) / 4);
+            for (int y = 0; y < extentH; y++) {
+                if (y > 0) {
+                    text.append(',');
+                }
+                long rowValue = 0L;
+                for (int x = 0; x < extentW; x++) {
+                    int bit = y * extentW + x;
+                    if ((footprint.mask()[bit >>> 6] & (1L << (bit & 63))) != 0L) {
+                        rowValue |= 1L << (extentW - 1 - x);
+                    }
+                }
+                String hex = Long.toHexString(rowValue);
+                for (int pad = hex.length(); pad < digits; pad++) {
+                    text.append('0');
+                }
+                text.append(hex);
+            }
+        }
+        return text.toString();
+    }
+
+    /**
+     * Builds the UV line for a draw whose footprint could not be taken,
+     * naming the form: {@code noextent} (no sampler seat recorded a bound
+     * extent for the program's lightmap unit, so there is no texel space
+     * to name) - the form is the finding, as with the LIGHT forms.
+     */
+    public static String uvFormLine(long glProgram, long sinkProgram, int location, String form) {
+        return "[Facet] FACET_LIGHTCHAIN_UV prog=" + glProgram
+                + " sinkProg=" + sinkProgram
+                + " loc=" + location
+                + " form=" + form;
     }
 
     // -- test seams (the flags are process properties; tests drive the state directly) --

@@ -4092,6 +4092,16 @@ public final class VulkanGlTexture {
         return levelWrites(level);
     }
 
+    /**
+     * Submits any patch batch still held open against this image, for a
+     * reader that must observe the newest content (the lightmap
+     * readback's queue-ordering discipline, the same first step
+     * {@link #facet$readLevel} takes).
+     */
+    void facet$flushDeferredPatches() {
+        if (this.deferredCount > 0 || this.patchBatch != null) submitPatchBatch();
+    }
+
     /** {@return whether one level's last write predates the newest level-0 write}, for the readback's line. */
     boolean facet$levelBehind(int level) {
         return levelBehind(level);
