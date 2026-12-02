@@ -8,7 +8,9 @@ import org.lwjgl.vulkan.VkBufferImageCopy;
 import org.lwjgl.vulkan.VkCommandBuffer;
 import org.lwjgl.vulkan.VkDevice;
 import org.lwjgl.vulkan.VkImageCreateInfo;
+import org.lwjgl.vulkan.VkDependencyInfo;
 import org.lwjgl.vulkan.VkImageMemoryBarrier;
+import org.lwjgl.vulkan.VkImageMemoryBarrier2;
 import org.lwjgl.vulkan.VkImageViewCreateInfo;
 import org.lwjgl.vulkan.VkMemoryRequirements;
 import org.lwjgl.vulkan.VkSamplerCreateInfo;
@@ -657,22 +659,26 @@ final class PackTextures implements AutoCloseable {
         long image = owned.image;
         submitter.submitAndWait("storage placeholder layout", cmd -> {
             try (MemoryStack stack = MemoryStack.stackPush()) {
-                VkImageMemoryBarrier.Buffer barrier = VkImageMemoryBarrier.calloc(1, stack);
+                VkImageMemoryBarrier2.Buffer barrier = VkImageMemoryBarrier2.calloc(1, stack);
                 barrier.get(0)
-                        .sType(VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER)
+                        .sType$Default()
+                        .srcStageMask(org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT)
+                        .srcAccessMask(0)
+                        .dstStageMask(org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT
+                                | org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT)
+                        .dstAccessMask(VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT)
                         .oldLayout(VK_IMAGE_LAYOUT_UNDEFINED)
                         .newLayout(VK_IMAGE_LAYOUT_GENERAL)
                         .srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
                         .dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
-                        .image(image)
-                        .srcAccessMask(0)
-                        .dstAccessMask(VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+                        .image(image);
                 barrier.get(0).subresourceRange()
                         .aspectMask(VK_IMAGE_ASPECT_COLOR_BIT)
                         .baseMipLevel(0).levelCount(1)
                         .baseArrayLayer(0).layerCount(1);
-                vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
-                        VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, null, null, barrier);
+                VkDependencyInfo dependency = VkDependencyInfo.calloc(stack).sType$Default()
+                        .pImageMemoryBarriers(barrier);
+                org.lwjgl.vulkan.VK13.vkCmdPipelineBarrier2(cmd, dependency);
                 org.soutalab.facet.vulkan.BackendCallCounters.noteBarrier();
             }
         });

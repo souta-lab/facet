@@ -6,8 +6,9 @@ package org.soutalab.facet.vulkan.pack;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.VkBufferImageCopy;
 import org.lwjgl.vulkan.VkCommandBuffer;
+import org.lwjgl.vulkan.VkDependencyInfo;
 import org.lwjgl.vulkan.VkImageCreateInfo;
-import org.lwjgl.vulkan.VkImageMemoryBarrier;
+import org.lwjgl.vulkan.VkImageMemoryBarrier2;
 import org.lwjgl.vulkan.VkImageSubresourceRange;
 import org.lwjgl.vulkan.VkImageViewCreateInfo;
 import org.lwjgl.vulkan.VkMemoryRequirements;
@@ -20,6 +21,7 @@ import java.nio.LongBuffer;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -52,14 +54,12 @@ import static org.lwjgl.vulkan.VK13.VK_IMAGE_USAGE_STORAGE_BIT;
 import static org.lwjgl.vulkan.VK13.VK_IMAGE_USAGE_TRANSFER_DST_BIT;
 import static org.lwjgl.vulkan.VK13.VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
 import static org.lwjgl.vulkan.VK13.VK_IMAGE_VIEW_TYPE_2D;
-import static org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
 import static org.lwjgl.vulkan.VK13.VK_SAMPLE_COUNT_1_BIT;
 import static org.lwjgl.vulkan.VK13.VK_SHARING_MODE_EXCLUSIVE;
 import static org.lwjgl.vulkan.VK13.VK_SUCCESS;
 import static org.lwjgl.vulkan.VK13.vkBindImageMemory;
 import static org.lwjgl.vulkan.VK13.vkCmdCopyImage;
 import static org.lwjgl.vulkan.VK13.vkCmdCopyImageToBuffer;
-import static org.lwjgl.vulkan.VK13.vkCmdPipelineBarrier;
 import static org.lwjgl.vulkan.VK13.vkCreateImage;
 import static org.lwjgl.vulkan.VK13.vkCreateImageView;
 import static org.lwjgl.vulkan.VK13.vkDestroyImage;
@@ -147,6 +147,160 @@ final class PackAttachments implements AutoCloseable {
         for (PackExecutionPlan.RenderTargetSpec spec : plan.renderTargets()) {
             targets.put(spec.name(), new Target(spec));
         }
+        // depthtex2 is depthtex1 under its second name (P0-2): the plan seats
+        // the one depth snapshot at a single point ahead of the deferred
+        // passes, the translucent half and the hand, so the two names denote
+        // the same content by construction, and depthtex2's entry resolves to
+        // depthtex1's Target - its image, views and layout state - instead of
+        // a second full-screen depth image and a per-frame copy into it. The
+        // two specs are built identically (same kind, format and sizing), so
+        // no per-name state is lost; if a future plan ever separates the two
+        // snapshot points, this alias must go with the copy pass that returns.
+        Target depthtex1 = targets.get("depthtex1");
+        if (depthtex1 != null && targets.containsKey("depthtex2")) {
+            targets.put("depthtex2", depthtex1);
+        }
+    }
+
+    /**
+     * The distinct physical targets: an aliased name (depthtex2) shares its
+     * Target with the name it aliases, and the lifecycle loops below must
+     * create, arm and destroy each physical target once.
+     */
+    private Collection<Target> distinctTargets() {
+        return new LinkedHashSet<>(targets.values());
+    }
+
+    // ------------------------------------------------------------------
+    // Batched barriers (P0-1)
+    //
+    // Transitions no longer record a barrier each: they append to the
+    // pending list below (the tracked layout moves immediately, so the
+    // pass flow's logic reads the new state at once), and the accumulated
+    // set is recorded as ONE vkCmdPipelineBarrier2 at the next use point -
+    // the executor flushes before every rendering scope, dispatch and
+    // terrain stage, and the copy/blit seats in this class flush before
+    // their own commands. Every barrier carries the precise stage mask of
+    // the layout it leaves and enters (stageMaskForLayout), never
+    // ALL_COMMANDS: a full-pipeline drain per transition was the pack
+    // frame's largest fixed synchronization tax on integrated GPUs.
+
+    /** One accumulated image transition, in flush order. */
+    private record PendingBarrier(long image, int aspectMask, int baseMipLevel, int levelCount,
+                                  int oldLayout, int newLayout,
+                                  long srcStageMask, int srcAccessMask,
+                                  long dstStageMask, int dstAccessMask) {
+    }
+
+    private final List<PendingBarrier> pendingBarriers = new ArrayList<>();
+    private long pendingMemorySrcStage;
+    private long pendingMemorySrcAccess;
+    private long pendingMemoryDstStage;
+    private long pendingMemoryDstAccess;
+    private boolean pendingMemoryBarrier;
+
+    /**
+     * The pipeline stages that access an image in the given layout - the
+     * same family on both sides of a transition, because a layout's reads
+     * and writes happen in the stages that layout serves. Sampled reads are
+     * bounded to the shader stages that can sample (vertex texture fetch
+     * included: pack vertex programs displace from sampled targets);
+     * storage access to the fragment and compute stages that issue it.
+     * Nothing here is ALL_COMMANDS - that is the point of the table.
+     */
+    static long stageMaskForLayout(int layout) {
+        return switch (layout) {
+            case VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL ->
+                    org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+            case VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL ->
+                    org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT
+                            | org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
+            case VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL ->
+                    org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT
+                            | org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT
+                            | org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+            case VK_IMAGE_LAYOUT_GENERAL ->
+                    org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT
+                            | org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+            case VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL ->
+                    org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+            // UNDEFINED, and any layout with no recorded access pattern:
+            // nothing has touched the image in it, so the top of the pipe
+            // is the honest bound. (No target here is ever in a present
+            // layout - the swapchain image is not a plan target.)
+            default -> org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT;
+        };
+    }
+
+    /**
+     * Accumulates one plan-level memory barrier (the executor's
+     * {@code BarrierSpec} edges) into the pending set: it flushes with the
+     * image barriers of the same pass boundary, in the same
+     * {@code VkDependencyInfo}. Merging several specs unions their stage
+     * and access masks - a safe over-approximation of the sequence.
+     */
+    void accumulateMemoryBarrier(PackExecutionPlan.BarrierSpec spec) {
+        pendingMemorySrcStage |= spec.srcStageMask();
+        pendingMemorySrcAccess |= spec.srcAccessMask();
+        pendingMemoryDstStage |= spec.dstStageMask();
+        pendingMemoryDstAccess |= spec.dstAccessMask();
+        pendingMemoryBarrier = true;
+    }
+
+    /**
+     * Records every accumulated barrier as one {@code vkCmdPipelineBarrier2}
+     * and clears the set. A no-op when nothing is pending, so flush points
+     * cost nothing on passes that transition nothing.
+     */
+    void flushBarriers(VkCommandBuffer cmd) {
+        if (pendingBarriers.isEmpty() && !pendingMemoryBarrier) {
+            return;
+        }
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            VkDependencyInfo dependency = VkDependencyInfo.calloc(stack).sType$Default();
+            if (!pendingBarriers.isEmpty()) {
+                VkImageMemoryBarrier2.Buffer barriers =
+                        VkImageMemoryBarrier2.calloc(pendingBarriers.size(), stack);
+                for (int i = 0; i < pendingBarriers.size(); i++) {
+                    PendingBarrier pending = pendingBarriers.get(i);
+                    barriers.get(i)
+                            .sType$Default()
+                            .srcStageMask(pending.srcStageMask())
+                            .srcAccessMask(pending.srcAccessMask())
+                            .dstStageMask(pending.dstStageMask())
+                            .dstAccessMask(pending.dstAccessMask())
+                            .oldLayout(pending.oldLayout())
+                            .newLayout(pending.newLayout())
+                            .srcQueueFamilyIndex(org.lwjgl.vulkan.VK13.VK_QUEUE_FAMILY_IGNORED)
+                            .dstQueueFamilyIndex(org.lwjgl.vulkan.VK13.VK_QUEUE_FAMILY_IGNORED)
+                            .image(pending.image());
+                    barriers.get(i).subresourceRange()
+                            .aspectMask(pending.aspectMask())
+                            .baseMipLevel(pending.baseMipLevel())
+                            .levelCount(pending.levelCount())
+                            .baseArrayLayer(0).layerCount(1);
+                }
+                dependency.pImageMemoryBarriers(barriers);
+            }
+            if (pendingMemoryBarrier) {
+                org.lwjgl.vulkan.VkMemoryBarrier2.Buffer memory =
+                        org.lwjgl.vulkan.VkMemoryBarrier2.calloc(1, stack);
+                memory.get(0).sType$Default()
+                        .srcStageMask(pendingMemorySrcStage)
+                        .srcAccessMask(pendingMemorySrcAccess)
+                        .dstStageMask(pendingMemoryDstStage)
+                        .dstAccessMask(pendingMemoryDstAccess);
+                dependency.pMemoryBarriers(memory);
+            }
+            org.soutalab.facet.vulkan.BackendCallCounters.noteBarrier();
+            org.lwjgl.vulkan.VK13.vkCmdPipelineBarrier2(cmd, dependency);
+        }
+        pendingBarriers.clear();
+        pendingMemoryBarrier = false;
+        pendingMemorySrcStage = 0L;
+        pendingMemorySrcAccess = 0L;
+        pendingMemoryDstStage = 0L;
+        pendingMemoryDstAccess = 0L;
     }
 
     /** (Re)creates every image for the given view extent. Call only while no pack frame is in flight. */
@@ -157,7 +311,7 @@ final class PackAttachments implements AutoCloseable {
         destroyImages();
         viewWidth = newViewWidth;
         viewHeight = newViewHeight;
-        for (Target target : targets.values()) {
+        for (Target target : distinctTargets()) {
             boolean shadowSized = target.spec.kind() == PackExecutionPlan.RenderTargetSpec.Kind.SHADOW_MAP
                     || target.spec.kind() == PackExecutionPlan.RenderTargetSpec.Kind.SHADOW_COLOR;
             // Per-axis sizing: a fixed extent pins the axis, otherwise the axis
@@ -181,7 +335,7 @@ final class PackAttachments implements AutoCloseable {
         // slab to fit every image this resize will bind in one segment, and the per-image
         // claims below then fit without further growth.
         long footprint = 0L;
-        for (Target target : targets.values()) {
+        for (Target target : distinctTargets()) {
             for (TargetImage image : target.images) {
                 footprint += image.requirementSize + image.requirementAlignment;
             }
@@ -190,7 +344,7 @@ final class PackAttachments implements AutoCloseable {
             TransientAttachmentSlab.Allocation sizing = slab.acquire(footprint, 1L);
             slab.release(sizing);
         }
-        for (Target target : targets.values()) {
+        for (Target target : distinctTargets()) {
             for (TargetImage image : target.images) {
                 bindImage(target, image);
             }
@@ -310,7 +464,7 @@ final class PackAttachments implements AutoCloseable {
      * after a resize), so history content is loaded, never cleared.
      */
     void beginFrame() {
-        for (Target target : targets.values()) {
+        for (Target target : distinctTargets()) {
             if (target.spec.clear()) {
                 for (TargetImage image : target.images) {
                     image.clearArmed = true;
@@ -502,6 +656,9 @@ final class PackAttachments implements AutoCloseable {
                     VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
             int nextWidth = Math.max(1, width >> 1);
             int nextHeight = Math.max(1, height >> 1);
+            // The blit reads level-1's chain state and this level's fresh
+            // TRANSFER_DST: the accumulated transitions land first (P0-1).
+            flushBarriers(cmd);
             try (MemoryStack stack = MemoryStack.stackPush()) {
                 org.lwjgl.vulkan.VkImageBlit.Buffer blits =
                         org.lwjgl.vulkan.VkImageBlit.calloc(1, stack);
@@ -530,32 +687,23 @@ final class PackAttachments implements AutoCloseable {
         image.layout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
     }
 
-    /** One mip level's layout barrier, with the whole image's access masks. */
+    /**
+     * One mip level's layout transition, with the whole image's access
+     * masks: accumulated like every transition (P0-1) - the mip generator
+     * flushes the accumulated set before each blit that depends on it. The
+     * {@code cmd} parameter is retained for call-shape stability with the
+     * other transition seats; recording happens in {@link #flushBarriers}.
+     */
     private void barrierLevel(VkCommandBuffer cmd, Target target, TargetImage image,
                               int level, int oldLayout, int newLayout) {
         if (oldLayout == newLayout) {
             return;
         }
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            VkImageMemoryBarrier.Buffer barriers = VkImageMemoryBarrier.calloc(1, stack);
-            barriers.get(0)
-                    .sType(org.lwjgl.vulkan.VK13.VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER)
-                    .oldLayout(oldLayout)
-                    .newLayout(newLayout)
-                    .srcQueueFamilyIndex(org.lwjgl.vulkan.VK13.VK_QUEUE_FAMILY_IGNORED)
-                    .dstQueueFamilyIndex(org.lwjgl.vulkan.VK13.VK_QUEUE_FAMILY_IGNORED)
-                    .image(image.image)
-                    .srcAccessMask(accessMaskFor(oldLayout))
-                    .dstAccessMask(accessMaskFor(newLayout));
-            barriers.get(0).subresourceRange()
-                    .aspectMask(isDepth(target.spec) ? VK_IMAGE_ASPECT_DEPTH_BIT
-                            : VK_IMAGE_ASPECT_COLOR_BIT)
-                    .baseMipLevel(level).levelCount(1).baseArrayLayer(0).layerCount(1);
-            vkCmdPipelineBarrier(cmd,
-                    VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
-                    0, null, null, barriers);
-            org.soutalab.facet.vulkan.BackendCallCounters.noteBarrier();
-        }
+        pendingBarriers.add(new PendingBarrier(image.image,
+                isDepth(target.spec) ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT,
+                level, 1, oldLayout, newLayout,
+                stageMaskForLayout(oldLayout), accessMaskFor(oldLayout),
+                stageMaskForLayout(newLayout), accessMaskFor(newLayout)));
     }
 
     /** Transitions the read image of a target to GENERAL (storage image access). */
@@ -567,29 +715,21 @@ final class PackAttachments implements AutoCloseable {
         transition(cmd, target, target.read(), VK_IMAGE_LAYOUT_GENERAL);
     }
 
+    /**
+     * Accumulates one whole-image layout transition (P0-1): the tracked
+     * layout moves now, the barrier records at the next flush. The
+     * {@code cmd} parameter is retained for call-shape stability; recording
+     * happens in {@link #flushBarriers}.
+     */
     private void transition(VkCommandBuffer cmd, Target target, TargetImage image, int newLayout) {
         if (image.layout == newLayout) {
             return;
         }
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            VkImageMemoryBarrier.Buffer barriers = VkImageMemoryBarrier.calloc(1, stack);
-            barriers.get(0)
-                    .sType(org.lwjgl.vulkan.VK13.VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER)
-                    .oldLayout(image.layout)
-                    .newLayout(newLayout)
-                    .srcQueueFamilyIndex(org.lwjgl.vulkan.VK13.VK_QUEUE_FAMILY_IGNORED)
-                    .dstQueueFamilyIndex(org.lwjgl.vulkan.VK13.VK_QUEUE_FAMILY_IGNORED)
-                    .image(image.image)
-                    .srcAccessMask(accessMaskFor(image.layout))
-                    .dstAccessMask(accessMaskFor(newLayout));
-            barriers.get(0).subresourceRange()
-                    .aspectMask(isDepth(target.spec) ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT)
-                    .baseMipLevel(0).levelCount(target.mipLevels).baseArrayLayer(0).layerCount(1);
-            vkCmdPipelineBarrier(cmd,
-                    VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
-                    0, null, null, barriers);
-            org.soutalab.facet.vulkan.BackendCallCounters.noteBarrier();
-        }
+        pendingBarriers.add(new PendingBarrier(image.image,
+                isDepth(target.spec) ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT,
+                0, target.mipLevels, image.layout, newLayout,
+                stageMaskForLayout(image.layout), accessMaskFor(image.layout),
+                stageMaskForLayout(newLayout), accessMaskFor(newLayout)));
         image.layout = newLayout;
     }
 
@@ -628,6 +768,7 @@ final class PackAttachments implements AutoCloseable {
         }
         transition(cmd, source, source.read(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
         transition(cmd, dest, dest.write(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        flushBarriers(cmd);
         try (MemoryStack stack = MemoryStack.stackPush()) {
             org.lwjgl.vulkan.VkImageCopy.Buffer regions = org.lwjgl.vulkan.VkImageCopy.calloc(1, stack);
             regions.get(0).srcSubresource()
@@ -664,6 +805,7 @@ final class PackAttachments implements AutoCloseable {
         TargetImage write = target.write();
         transition(cmd, target, read, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
         transition(cmd, target, write, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        flushBarriers(cmd);
         try (MemoryStack stack = MemoryStack.stackPush()) {
             org.lwjgl.vulkan.VkImageCopy.Buffer regions = org.lwjgl.vulkan.VkImageCopy.calloc(1, stack);
             regions.get(0).srcSubresource()
@@ -729,6 +871,7 @@ final class PackAttachments implements AutoCloseable {
             return false;
         }
         transition(cmd, target, target.read(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+        flushBarriers(cmd);
         try (MemoryStack stack = MemoryStack.stackPush()) {
             VkBufferImageCopy.Buffer regions = VkBufferImageCopy.calloc(1, stack);
             regions.get(0)
@@ -769,8 +912,17 @@ final class PackAttachments implements AutoCloseable {
     }
 
     private void destroyImages() {
+        // Accumulated transitions name the images about to be destroyed:
+        // they must never reach a command buffer. Dropping them is safe -
+        // the recreated images start from UNDEFINED with fresh tracking.
+        pendingBarriers.clear();
+        pendingMemoryBarrier = false;
+        pendingMemorySrcStage = 0L;
+        pendingMemorySrcAccess = 0L;
+        pendingMemoryDstStage = 0L;
+        pendingMemoryDstAccess = 0L;
         org.lwjgl.vulkan.VkDevice device = context.device();
-        for (Target target : targets.values()) {
+        for (Target target : distinctTargets()) {
             for (TargetImage image : target.images) {
                 if (image.sampledView != 0L && image.sampledView != image.view) {
                     vkDestroyImageView(device, image.sampledView, null);

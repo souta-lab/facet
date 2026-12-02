@@ -54,6 +54,16 @@ public interface PackTerrainDriver {
                            TerrainStageProgram program, ActiveRenderTargets targets);
 
     /**
+     * Records one terrain pass's draws inside a rendering scope the caller
+     * already opened on the same stream (P0-3): the same emission
+     * {@link #recordTerrainPass} records, without the per-pass
+     * begin/end bracket, so a stage's kinds share one scope. The caller
+     * owns the bracket and the targets it declares.
+     */
+    void recordTerrainDrawsInScope(VulkanCommandStream cmd, TerrainPassKind kind,
+                                   TerrainStageProgram program);
+
+    /**
      * The terrain lane's fetch buffers for one frame slot, for the pack executor to write
      * into the terrain programs' descriptor sets (Method A, diagnosis T0-2): pack terrain
      * vertex shaders pull their vertices from the same resident slabs the lane's own

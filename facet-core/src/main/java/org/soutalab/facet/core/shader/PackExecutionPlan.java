@@ -720,10 +720,11 @@ public record PackExecutionPlan(
 
         /**
          * A whole-image copy of one target into another (the {@code depthtex0 -> depthtex1}
-         * snapshot ahead of the deferred passes and the {@code depthtex0 -> depthtex2}
-         * snapshot ahead of the hand pass). Carries no program; the executor performs
+         * snapshot ahead of the deferred passes). Carries no program; the executor performs
          * the copy through the attachment tracker's own transitions, so the barrier is
-         * ordinarily {@link BarrierSpec#NONE}. The depth textures' semantics are
+         * ordinarily {@link BarrierSpec#NONE}. {@code depthtex2} has no copy of its own:
+         * its snapshot point is depthtex1's, so the name aliases depthtex1's image in the
+         * attachment tracker (P0-2). The depth textures' semantics are
          * canonical in docs/shaderpack-semantics.md (Depth textures).
          */
         record DepthCopyPass(String name, String sourceTarget, String destinationTarget,

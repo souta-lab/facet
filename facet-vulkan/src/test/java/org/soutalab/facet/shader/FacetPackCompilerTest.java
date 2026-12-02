@@ -1007,6 +1007,23 @@ class FacetPackCompilerTest {
                 }
                 """;
         Path shaders = writeShadowPack(tempDir, shadowFsh);
+        // The terrain program samples shadowtex1 (as every real shadow pack's
+        // gbuffers programs do): an unsampled snapshot target leaves the plan
+        // entirely (P0-2), and this contract pins the directives on the spec
+        // of a target that exists.
+        Files.writeString(shaders.resolve("gbuffers_terrain.fsh"), """
+                #version 120
+                #include "/common.glsl"
+                uniform sampler2D gtexture;
+                uniform sampler2D shadowtex1;
+                uniform float myDayFactor;
+                varying vec2 texcoord;
+                varying vec4 tint;
+                void main() {
+                    gl_FragData[0] = boostColor(texture2D(gtexture, texcoord) * tint) * myDayFactor
+                            + texture2D(shadowtex1, texcoord) * 0.0;
+                }
+                """, StandardCharsets.UTF_8);
 
         FacetPackCompiler compiler = new FacetPackCompiler();
         try (CompiledShaderPack compiled = compiler.compile(
@@ -1075,10 +1092,13 @@ class FacetPackCompilerTest {
      * The shadow stage's output list is the attachment set the executor renders into:
      * exactly one depth target (shadowtex0) plus the shadow colours the pack's shadow
      * programs declare. shadowtex1 is the second sampling view of the shadow depth -
-     * it stays a render target and a gbuffer-stage input, but naming it as a second
+     * a gbuffer-stage input when a program samples it, but naming it as a second
      * shadow-stage output made the scope builder demote it to a colour attachment and
      * put a depth format at the head of the colour list both real packs died on at
-     * shadow generation time (PACK-CONFIRM-LEG-VERDICTS-2026-11-29).
+     * shadow generation time (PACK-CONFIRM-LEG-VERDICTS-2026-11-29). This pack
+     * samples it nowhere, so the plan omits the target itself (P0-2) while the
+     * gbuffer input floor keeps naming it - the executor's transitions no-op on
+     * the absent target, and a pack that does sample it keeps the target whole.
      */
     @Test
     void shadowPassOutputsCarryOneDepthAndTheDeclaredShadowColours(@TempDir Path tempDir) throws IOException {
@@ -1089,14 +1109,14 @@ class FacetPackCompilerTest {
             assertEquals(List.of("shadowtex0", "shadowcolor0"),
                     shadowPassOf(compiled).outputTargets(),
                     "one depth output plus the one declared shadow colour");
-            assertTrue(compiled.executionPlan().targetNamed("shadowtex1").isPresent(),
-                    "shadowtex1 remains a render target (the sampling side is untouched)");
+            assertTrue(compiled.executionPlan().targetNamed("shadowtex1").isEmpty(),
+                    "no program samples shadowtex1: the plan omits the snapshot target (P0-2)");
             OrderedPass.GBufferPass gbuffers = compiled.executionPlan().passes().stream()
                     .filter(p -> p instanceof OrderedPass.GBufferPass)
                     .map(p -> (OrderedPass.GBufferPass) p)
                     .findFirst().orElseThrow();
             assertTrue(gbuffers.inputTargets().contains("shadowtex1"),
-                    "the gbuffer stage still samples shadowtex1");
+                    "the gbuffer stage's input floor still names shadowtex1");
         }
     }
 
@@ -1193,12 +1213,13 @@ class FacetPackCompilerTest {
      * The depthtex2 order contract (EXE-04, snapshot placement corrected by
      * H3-07): the OptiFine depth-buffer contract defines {@code depthtex2} as
      * the scene depth with no translucent objects and no handheld objects, so
-     * the snapshot sits at the opaque boundary, beside the {@code depthtex1}
-     * snapshot - ahead of the deferred passes, the translucent G-buffer half
+     * its snapshot sits at the opaque boundary - the one snapshot point
+     * {@code depthtex1} is copied at, whose image {@code depthtex2} aliases
+     * (P0-2) - ahead of the deferred passes, the translucent G-buffer half
      * and the hand. The hand still rides in its own pass (EXE-04), seated
      * between the snapshot and the post chain - not inside the translucent
      * G-buffer half - so its depth lands in depthtex0 alone and in neither
-     * snapshot. The hand pass carries the G-buffer stage's attachment scope
+     * snapshot name. The hand pass carries the G-buffer stage's attachment scope
      * (its pipelines are the stage's) and the hand program's own sampled
      * targets as its input list, so the executor transitions and
      * feedback-isolates exactly what the hand reads.
@@ -1223,14 +1244,19 @@ class FacetPackCompilerTest {
                     p -> p instanceof OrderedPass.GBufferPass g && g.translucent());
             int snapshot = indexOfFirst(passes,
                     p -> p instanceof OrderedPass.DepthCopyPass d
-                            && d.destinationTarget().equals("depthtex2"));
+                            && d.destinationTarget().equals("depthtex1"));
             int hand = indexOfFirst(passes, p -> p instanceof OrderedPass.HandPass);
             int post = indexOfFirst(passes,
                     p -> p instanceof OrderedPass.CompositePass || p instanceof OrderedPass.FinalPass);
             assertTrue(translucent >= 0, "the translucent G-buffer half exists: " + passes);
-            assertTrue(snapshot < translucent,
-                    "the depthtex2 snapshot precedes the translucent half "
-                            + "(no translucent depth in it): " + passes);
+            assertTrue(snapshot >= 0 && snapshot < translucent,
+                    "the depth snapshot (depthtex2's content, under its depthtex1 copy) "
+                            + "precedes the translucent half (no translucent depth in it): " + passes);
+            assertTrue(passes.stream().noneMatch(p -> p instanceof OrderedPass.DepthCopyPass d
+                            && d.destinationTarget().equals("depthtex2")),
+                    "depthtex2 has no copy pass of its own - it aliases depthtex1 (P0-2)");
+            assertTrue(compiled.executionPlan().targetNamed("depthtex2").isPresent(),
+                    "depthtex2 stays a plan target - the alias's second name");
             assertTrue(hand > snapshot,
                     "the hand pass is seated after the depthtex2 snapshot: " + passes);
             assertTrue(post > hand,
@@ -1309,21 +1335,22 @@ class FacetPackCompilerTest {
     /**
      * The stage-order contract (NEON-PACK-DIAGNOSIS-2026-11-30, T0-7; depth
      * snapshots corrected by H3-07): the plan must follow the Iris/OptiFine
-     * canonical order - opaque G-buffers, the depthtex1 AND depthtex2
-     * snapshots, the deferred passes, the translucent G-buffers, composite,
-     * final. The OptiFine depth-buffer contract defines depthtex1 as the
-     * no-translucent snapshot and depthtex2 as no-translucent, no-handheld;
-     * both separations are built by snapshot placement, so both copies sit at
-     * the opaque boundary (the handheld separation is completed by the hand
-     * drawing after the snapshots, in its own pass after the translucent
-     * half). The old single GBufferPass ran the translucent kinds (water, and
-     * with them the hand/weather/particle tail) BEFORE the deferred passes,
-     * so deferred lighting overwrote them wholesale, and both depth copies
-     * trailed the whole stage, leaving depthtex1 == depthtex0 == depthtex2
-     * at composite time and the water depth (depthtex1 - depthtex0)
-     * permanently zero; the intermediate form moved only depthtex1 up and
-     * left depthtex2 trailing the translucent half, where it duplicated
-     * depthtex0 instead of excluding translucent depth (H3-07).
+     * canonical order - opaque G-buffers, the depth snapshot, the deferred
+     * passes, the translucent G-buffers, composite, final. The OptiFine
+     * depth-buffer contract defines depthtex1 as the no-translucent snapshot
+     * and depthtex2 as no-translucent, no-handheld; both separations are
+     * built by snapshot placement, so the one copy sits at the opaque
+     * boundary and depthtex2 names its image under the alias (P0-2) - the
+     * handheld separation is completed by the hand drawing after the
+     * snapshot, in its own pass after the translucent half. The old single
+     * GBufferPass ran the translucent kinds (water, and with them the
+     * hand/weather/particle tail) BEFORE the deferred passes, so deferred
+     * lighting overwrote them wholesale, and both depth copies trailed the
+     * whole stage, leaving depthtex1 == depthtex0 == depthtex2 at composite
+     * time and the water depth (depthtex1 - depthtex0) permanently zero;
+     * the intermediate form moved only depthtex1 up and left depthtex2
+     * trailing the translucent half, where it duplicated depthtex0 instead
+     * of excluding translucent depth (H3-07).
      */
     @Test
     void planSplitsTheGBufferStageAroundTheDeferredPasses(@TempDir Path tempDir) throws IOException {
@@ -1359,13 +1386,16 @@ class FacetPackCompilerTest {
             int composite = indexOfFirst(passes, p -> p instanceof OrderedPass.CompositePass);
             int last = indexOfFirst(passes, p -> p instanceof OrderedPass.FinalPass);
             assertTrue(passes.indexOf(opaque) < copy1, "opaque G-buffers precede the depthtex1 copy");
-            assertTrue(copy1 < copy2, "the depthtex2 copy sits beside the depthtex1 copy");
-            assertTrue(copy2 < deferred, "both depth copies precede the deferred passes");
+            assertEquals(-1, copy2,
+                    "depthtex2 has no copy of its own: it aliases depthtex1's image (P0-2)");
+            assertTrue(compiled.executionPlan().targetNamed("depthtex2").isPresent(),
+                    "depthtex2 stays a plan target - the alias's second name");
+            assertTrue(copy1 < deferred, "the depth snapshot precedes the deferred passes");
             assertTrue(deferred < passes.indexOf(translucent),
                     "the deferred passes precede the translucent G-buffers");
-            assertTrue(copy2 < passes.indexOf(translucent),
-                    "the depthtex2 copy precedes the translucent G-buffers (no translucent depth in it)");
-            assertTrue(copy2 < composite, "the depthtex2 copy precedes the composite passes");
+            assertTrue(copy1 < passes.indexOf(translucent),
+                    "the depth snapshot precedes the translucent G-buffers (no translucent depth in it)");
+            assertTrue(copy1 < composite, "the depth snapshot precedes the composite passes");
             assertTrue(composite < last, "the composite passes precede the final pass");
 
             OrderedPass.DepthCopyPass depthCopy = (OrderedPass.DepthCopyPass) passes.get(copy1);
@@ -1377,15 +1407,17 @@ class FacetPackCompilerTest {
     }
 
     /**
-     * The copies are structural, not deferred-driven: a pack with no deferred
-     * programs still snapshots depthtex1 and depthtex2 at the opaque boundary,
-     * between the halves (composite programs sample both). The hand pass is
+     * The copy is structural, not deferred-driven: a pack with no deferred
+     * programs still snapshots depthtex1 at the opaque boundary, between the
+     * halves, when a program samples the snapshot names (the composite
+     * program here samples both depthtex1 and depthtex2 - the second name
+     * rides the alias and needs no copy of its own, P0-2). The hand pass is
      * structural too (EXE-04): it sits between the translucent half and the
      * composite passes whether or not the pack declares a hand program, so
-     * the snapshots never carry the hand's depth.
+     * the snapshot never carries the hand's depth.
      */
     @Test
-    void planKeepsTheDepthCopiesWithoutDeferredPrograms(@TempDir Path tempDir) throws IOException {
+    void planKeepsTheDepthCopyWithoutDeferredPrograms(@TempDir Path tempDir) throws IOException {
         Path shaders = writeStageOrderPack(tempDir, false);
         FacetPackCompiler compiler = new FacetPackCompiler();
         try (CompiledShaderPack compiled = compiler.compile(
@@ -1402,10 +1434,88 @@ class FacetPackCompilerTest {
                 return p.getClass().getSimpleName();
             }).toList();
             assertEquals(List.of(
-                    "gbuffer-opaque", "copy->depthtex1", "copy->depthtex2",
+                    "gbuffer-opaque", "copy->depthtex1",
                     "gbuffer-translucent", "HandPass",
                     "CompositePass", "FinalPass"), skeleton,
-                    "the split, both copies and the hand seat survive with no deferred programs in the pack");
+                    "the split, the one snapshot copy and the hand seat survive "
+                            + "with no deferred programs in the pack");
+        }
+    }
+
+    /**
+     * The P0-2 omission: a pack whose programs sample neither depthtex1 nor
+     * depthtex2 gets no snapshot machinery at all - no copy pass and no
+     * snapshot targets - because nothing can read them (a sampler absent
+     * from a program's named bindings binds a placeholder, never the
+     * target). depthtex0, the live depth attachment, always stays. A pack
+     * sampling only depthtex2 keeps the machinery whole: the copy lands in
+     * depthtex1 and depthtex2 aliases its image.
+     */
+    @Test
+    void planOmitsTheDepthSnapshotWhenNoProgramSamplesIt(@TempDir Path tempDir) throws IOException {
+        Path plain = tempDir.resolve("plain");
+        Path shaders = writeStageOrderPack(plain, false);
+        // The stage-order fixture's composite samples both snapshot names;
+        // replace it with the plain post program so nothing samples either.
+        Files.writeString(shaders.resolve("composite.fsh"), POST_FSH, StandardCharsets.UTF_8);
+        FacetPackCompiler compiler = new FacetPackCompiler();
+        try (CompiledShaderPack compiled = compiler.compile(
+                shaders, Map.of(), PackCompilerCapabilities.DEFAULT_VULKAN_13)) {
+            PackExecutionPlan plan = compiled.executionPlan();
+            assertTrue(plan.passes().stream().noneMatch(
+                            p -> p instanceof OrderedPass.DepthCopyPass),
+                    "no depth copy pass: " + plan.passes());
+            assertTrue(plan.targetNamed("depthtex1").isEmpty(),
+                    "depthtex1 leaves the plan when unsampled");
+            assertTrue(plan.targetNamed("depthtex2").isEmpty(),
+                    "depthtex2 leaves the plan with its alias source");
+            assertTrue(plan.targetNamed("depthtex0").isPresent(),
+                    "depthtex0 is the live depth attachment and always stays");
+        }
+
+        Path onlyTwo = tempDir.resolve("onlytwo");
+        Path shaders2 = writeStageOrderPack(onlyTwo, false);
+        Files.writeString(shaders2.resolve("composite.fsh"), """
+                #version 120
+                uniform sampler2D colortex0;
+                uniform sampler2D depthtex2;
+                varying vec2 texcoord;
+                void main() {
+                    gl_FragData[0] = texture2D(colortex0, texcoord)
+                            + texture2D(depthtex2, texcoord) * 0.0;
+                }
+                """, StandardCharsets.UTF_8);
+        try (CompiledShaderPack compiled = compiler.compile(
+                shaders2, Map.of(), PackCompilerCapabilities.DEFAULT_VULKAN_13)) {
+            PackExecutionPlan plan = compiled.executionPlan();
+            assertTrue(plan.passes().stream().anyMatch(
+                            p -> p instanceof OrderedPass.DepthCopyPass copy
+                                    && copy.destinationTarget().equals("depthtex1")),
+                    "sampling depthtex2 alone keeps the snapshot copy into depthtex1");
+            assertTrue(plan.targetNamed("depthtex1").isPresent()
+                            && plan.targetNamed("depthtex2").isPresent(),
+                    "both snapshot names stay plan targets");
+        }
+    }
+
+    /**
+     * The P0-2 omission on the shadow side: shadowtex1 is the executor's
+     * snapshot of shadowtex0, taken between the opaque and translucent
+     * shadow casters. A pack sampling it nowhere keeps neither the target
+     * nor the snapshot (the executor keys the snapshot off the target's
+     * presence); shadowtex0, the shadow depth the stage renders, stays.
+     */
+    @Test
+    void planOmitsShadowtex1WhenNoProgramSamplesIt(@TempDir Path tempDir) throws IOException {
+        Path shaders = writeShadowPack(tempDir, TERRAIN_FSH);
+        FacetPackCompiler compiler = new FacetPackCompiler();
+        try (CompiledShaderPack compiled = compiler.compile(
+                shaders, Map.of(), PackCompilerCapabilities.DEFAULT_VULKAN_13)) {
+            PackExecutionPlan plan = compiled.executionPlan();
+            assertTrue(plan.targetNamed("shadowtex1").isEmpty(),
+                    "shadowtex1 leaves the plan when unsampled");
+            assertTrue(plan.targetNamed("shadowtex0").isPresent(),
+                    "shadowtex0 is the shadow stage's depth and always stays");
         }
     }
 
@@ -1435,11 +1545,25 @@ class FacetPackCompilerTest {
             Files.writeString(shaders.resolve("deferred.fsh"), POST_FSH, StandardCharsets.UTF_8);
         }
         Files.writeString(shaders.resolve("composite.vsh"), POST_VSH, StandardCharsets.UTF_8);
-        Files.writeString(shaders.resolve("composite.fsh"), POST_FSH, StandardCharsets.UTF_8);
+        Files.writeString(shaders.resolve("composite.fsh"), DEPTH_SAMPLING_POST_FSH, StandardCharsets.UTF_8);
         Files.writeString(shaders.resolve("final.vsh"), POST_VSH, StandardCharsets.UTF_8);
         Files.writeString(shaders.resolve("final.fsh"), POST_FSH, StandardCharsets.UTF_8);
         return shaders;
     }
+
+    /** A post program sampling both depth snapshot names (the stage-order packs' composite). */
+    private static final String DEPTH_SAMPLING_POST_FSH = """
+            #version 120
+            uniform sampler2D colortex0;
+            uniform sampler2D depthtex1;
+            uniform sampler2D depthtex2;
+            varying vec2 texcoord;
+            void main() {
+                gl_FragData[0] = texture2D(colortex0, texcoord)
+                        + texture2D(depthtex1, texcoord) * 0.0
+                        + texture2D(depthtex2, texcoord) * 0.0;
+            }
+            """;
 
     /**
      * The enablement contract (NEON-PACK-DIAGNOSIS T1-3): a

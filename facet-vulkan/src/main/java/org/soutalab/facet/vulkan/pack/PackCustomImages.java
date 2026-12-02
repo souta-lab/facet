@@ -9,7 +9,8 @@ import org.lwjgl.vulkan.VkCommandBuffer;
 import org.lwjgl.vulkan.VkDevice;
 import org.lwjgl.vulkan.VkFormatProperties;
 import org.lwjgl.vulkan.VkImageCreateInfo;
-import org.lwjgl.vulkan.VkImageMemoryBarrier;
+import org.lwjgl.vulkan.VkDependencyInfo;
+import org.lwjgl.vulkan.VkImageMemoryBarrier2;
 import org.lwjgl.vulkan.VkImageSubresourceRange;
 import org.lwjgl.vulkan.VkImageViewCreateInfo;
 import org.lwjgl.vulkan.VkMemoryRequirements;
@@ -81,18 +82,13 @@ import static org.lwjgl.vulkan.VK13.VK_IMAGE_VIEW_TYPE_1D;
 import static org.lwjgl.vulkan.VK13.VK_IMAGE_VIEW_TYPE_2D;
 import static org.lwjgl.vulkan.VK13.VK_IMAGE_VIEW_TYPE_3D;
 import static org.lwjgl.vulkan.VK13.VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
-import static org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
-import static org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
-import static org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_TRANSFER_BIT;
 import static org.lwjgl.vulkan.VK13.VK_SAMPLE_COUNT_1_BIT;
 import static org.lwjgl.vulkan.VK13.VK_SHARING_MODE_EXCLUSIVE;
 import static org.lwjgl.vulkan.VK13.VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
-import static org.lwjgl.vulkan.VK13.VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
 import static org.lwjgl.vulkan.VK13.VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
 import static org.lwjgl.vulkan.VK13.VK_SUCCESS;
 import static org.lwjgl.vulkan.VK13.vkBindImageMemory;
 import static org.lwjgl.vulkan.VK13.vkCmdClearColorImage;
-import static org.lwjgl.vulkan.VK13.vkCmdPipelineBarrier;
 import static org.lwjgl.vulkan.VK13.vkCreateImage;
 import static org.lwjgl.vulkan.VK13.vkCreateImageView;
 import static org.lwjgl.vulkan.VK13.vkDestroyImage;
@@ -342,24 +338,31 @@ final class PackCustomImages implements AutoCloseable {
             clear(cmd, owned);
         }
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            VkImageMemoryBarrier.Buffer barriers = VkImageMemoryBarrier.calloc(clearing.size(), stack);
+            // One batched Barrier2 for every cleared image (P0-1): the
+            // clears are transfer writes, the consumers are shader reads
+            // and writes in the fragment and compute stages - the precise
+            // stages, never ALL_COMMANDS.
+            VkImageMemoryBarrier2.Buffer barriers = VkImageMemoryBarrier2.calloc(clearing.size(), stack);
             for (int i = 0; i < clearing.size(); i++) {
                 barriers.get(i)
-                        .sType(VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER)
+                        .sType$Default()
+                        .srcStageMask(org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT)
+                        .srcAccessMask(VK_ACCESS_TRANSFER_WRITE_BIT)
+                        .dstStageMask(org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT
+                                | org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT)
+                        .dstAccessMask(VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT)
                         .oldLayout(VK_IMAGE_LAYOUT_GENERAL)
                         .newLayout(VK_IMAGE_LAYOUT_GENERAL)
                         .srcQueueFamilyIndex(org.lwjgl.vulkan.VK13.VK_QUEUE_FAMILY_IGNORED)
                         .dstQueueFamilyIndex(org.lwjgl.vulkan.VK13.VK_QUEUE_FAMILY_IGNORED)
-                        .image(clearing.get(i).image)
-                        .srcAccessMask(VK_ACCESS_TRANSFER_WRITE_BIT)
-                        .dstAccessMask(VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+                        .image(clearing.get(i).image);
                 barriers.get(i).subresourceRange()
                         .aspectMask(VK_IMAGE_ASPECT_COLOR_BIT)
                         .baseMipLevel(0).levelCount(1).baseArrayLayer(0).layerCount(1);
             }
-            vkCmdPipelineBarrier(cmd,
-                    VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
-                    0, null, null, barriers);
+            VkDependencyInfo dependency = VkDependencyInfo.calloc(stack).sType$Default()
+                    .pImageMemoryBarriers(barriers);
+            org.lwjgl.vulkan.VK13.vkCmdPipelineBarrier2(cmd, dependency);
             org.soutalab.facet.vulkan.BackendCallCounters.noteBarrier();
         }
     }
@@ -500,22 +503,25 @@ final class PackCustomImages implements AutoCloseable {
 
     private void transitionToGeneral(VkCommandBuffer cmd, Owned owned) {
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            VkImageMemoryBarrier.Buffer barriers = VkImageMemoryBarrier.calloc(1, stack);
+            VkImageMemoryBarrier2.Buffer barriers = VkImageMemoryBarrier2.calloc(1, stack);
             barriers.get(0)
-                    .sType(VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER)
+                    .sType$Default()
+                    .srcStageMask(org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT)
+                    .srcAccessMask(0)
+                    .dstStageMask(org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT
+                            | org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT)
+                    .dstAccessMask(VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT)
                     .oldLayout(VK_IMAGE_LAYOUT_UNDEFINED)
                     .newLayout(VK_IMAGE_LAYOUT_GENERAL)
                     .srcQueueFamilyIndex(org.lwjgl.vulkan.VK13.VK_QUEUE_FAMILY_IGNORED)
                     .dstQueueFamilyIndex(org.lwjgl.vulkan.VK13.VK_QUEUE_FAMILY_IGNORED)
-                    .image(owned.image)
-                    .srcAccessMask(0)
-                    .dstAccessMask(VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+                    .image(owned.image);
             barriers.get(0).subresourceRange()
                     .aspectMask(VK_IMAGE_ASPECT_COLOR_BIT)
                     .baseMipLevel(0).levelCount(1).baseArrayLayer(0).layerCount(1);
-            vkCmdPipelineBarrier(cmd,
-                    VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
-                    0, null, null, barriers);
+            VkDependencyInfo dependency = VkDependencyInfo.calloc(stack).sType$Default()
+                    .pImageMemoryBarriers(barriers);
+            org.lwjgl.vulkan.VK13.vkCmdPipelineBarrier2(cmd, dependency);
             org.soutalab.facet.vulkan.BackendCallCounters.noteBarrier();
         }
     }

@@ -38,22 +38,29 @@ page is the statement and the comment is stale.
 |---|---|
 | `depthtex0` | The live depth: the frame's depth attachment itself. A sample reads the depth of everything drawn into it so far in the frame - by the post chain, the whole scene including the hand. |
 | `depthtex1` | Opaque snapshot: a copy of `depthtex0` taken after the opaque G-buffer half (solid/cutout terrain, sky, entities) and ahead of the deferred passes. |
-| `depthtex2` | Opaque-boundary snapshot: a copy of `depthtex0` taken after the opaque G-buffer half and ahead of the deferred passes, the translucent G-buffer half and the hand pass. Neither translucent content (translucent terrain, particles, weather, clouds, translucent entities) nor the hand ever enters it. |
+| `depthtex2` | Opaque-boundary snapshot: the same snapshot as `depthtex1` - both names sit at the one snapshot point after the opaque G-buffer half, ahead of the deferred passes, the translucent G-buffer half and the hand pass, so `depthtex2` is `depthtex1`'s image under a second name (an alias in the attachment tracker, not a second copy). Neither translucent content (translucent terrain, particles, weather, clouds, translucent entities) nor the hand ever enters it. |
 
 - D1: Depth values are the Vulkan depth verbatim (`D32_SFLOAT`,
   copied without transform): 0.0 is the near plane, 1.0 is the far
   plane and the clear value; larger is farther. There is no
   reversed-Z and no value remapping between `depthtex0` and its
   snapshots.
-- D2: Both snapshots are structural plan records, emitted for every
-  pack regardless of which programs it declares: a pack with no
-  deferred programs still gets both copies, and the hand pass is
-  seated whether or not the pack declares a hand program. Pinned by
-  `FacetPackCompilerTest.planKeepsTheDepthCopiesWithoutDeferredPrograms`
-  and `FacetPackCompilerTest.handPassSitsBetweenDepthtex2SnapshotAndThePostChain`.
+- D2: The snapshot is a structural plan record: for a pack whose
+  programs sample either snapshot name, the one copy into
+  `depthtex1` is emitted at the opaque boundary regardless of which
+  pass kinds the pack declares - a pack with no deferred programs
+  still gets the copy, and the hand pass is seated whether or not
+  the pack declares a hand program. A pack whose programs sample
+  neither `depthtex1` nor `depthtex2` gets no copy and no snapshot
+  targets at all (P0-2): nothing can read them, so nothing is
+  allocated or copied. Pinned by
+  `FacetPackCompilerTest.planKeepsTheDepthCopyWithoutDeferredPrograms`,
+  `FacetPackCompilerTest.handPassSitsBetweenDepthtex2SnapshotAndThePostChain`
+  and `FacetPackCompilerTest.planOmitsTheDepthSnapshotWhenNoProgramSamplesIt`.
 - D3: `depthtex2` is translucent-free and hand-free in every frame:
-  the snapshot is taken at the opaque boundary unconditionally,
-  ahead of the deferred passes, the translucent half and the hand
-  pass, so neither translucent draws nor hand draws ever change
-  what `depthtex2` holds. No frame condition redefines `depthtex2`
-  as `depthtex1`.
+  the one snapshot both names share is taken at the opaque boundary
+  unconditionally, ahead of the deferred passes, the translucent
+  half and the hand pass, so neither translucent draws nor hand
+  draws ever change what `depthtex2` holds. The two names are one
+  image by construction (D2), never two snapshots that could drift
+  apart.

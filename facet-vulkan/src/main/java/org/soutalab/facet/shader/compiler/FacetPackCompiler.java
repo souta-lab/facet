@@ -496,6 +496,7 @@ public final class FacetPackCompiler {
                 caps, namedBindings, computeModules, computeIndirectPointers,
                 terrainDrawTargets, nonTerrainDrawTargets, renderTargetNames, uniformPacker.layout(),
                 enablement, translucentCatalogNames);
+        pruneUnreferencedSnapshots(renderTargets, passes, namedBindings);
         PackExecutionPlan executionPlan = new PackExecutionPlan(
                 renderTargets, uniformPacker.layout(), passes, buildCustomImages(pack),
                 new PackSkyWeatherDirectives(
@@ -894,6 +895,59 @@ public final class FacetPackCompiler {
         };
     }
 
+    /**
+     * Drops the snapshot machinery no program of this pack samples (P0-2).
+     * The reference oracle is the compiled programs' named bindings - the
+     * same table the executor resolves descriptor writes from, so a sampler
+     * absent from it cannot reach the target at all (it binds a placeholder)
+     * - canonicalised exactly as {@link #addSampledTargets} canonicalises
+     * (storage-image spellings fold to their target, hardware-sampler
+     * spellings to the depth target they sample).
+     * <p>
+     * The depth snapshot is referenced under either of its two names:
+     * {@code depthtex2} is {@code depthtex1}'s content under a second name
+     * (the alias in {@code PackAttachments}), so a pack sampling only
+     * {@code depthtex2} still needs the copy. When neither name is sampled,
+     * the copy pass and both targets leave the plan - no image is allocated
+     * and no per-frame copy is recorded. {@code shadowtex1} follows the same
+     * rule: unreferenced, its spec leaves the plan and the executor's shadow
+     * snapshot (which keys off the target's presence) never runs. A sampled
+     * target's spec - and with it the pack's per-buffer sampling directives
+     * the spec carries - is untouched.
+     */
+    private static void pruneUnreferencedSnapshots(
+            List<RenderTargetSpec> renderTargets, List<OrderedPass> passes,
+            Map<String, List<NamedDescriptorBinding>> namedBindings) {
+        Set<String> referenced = new LinkedHashSet<>();
+        for (List<NamedDescriptorBinding> bindings : namedBindings.values()) {
+            if (bindings == null) {
+                continue;
+            }
+            for (NamedDescriptorBinding binding : bindings) {
+                if (binding == null) {
+                    continue;
+                }
+                String targetName = org.soutalab.facet.core.shader.PackImageNames.canonical(
+                        binding.name());
+                if (binding.kind()
+                        != org.soutalab.facet.core.shader.DescriptorBindingPlan.Kind.STORAGE_IMAGE) {
+                    targetName = org.soutalab.facet.core.shader.PackImageNames
+                            .hardwareSamplerTarget(targetName);
+                }
+                referenced.add(targetName);
+            }
+        }
+        if (!referenced.contains("depthtex1") && !referenced.contains("depthtex2")) {
+            passes.removeIf(pass -> pass instanceof OrderedPass.DepthCopyPass copy
+                    && copy.destinationTarget().equals("depthtex1"));
+            renderTargets.removeIf(spec -> spec.name().equals("depthtex1")
+                    || spec.name().equals("depthtex2"));
+        }
+        if (!referenced.contains("shadowtex1")) {
+            renderTargets.removeIf(spec -> spec.name().equals("shadowtex1"));
+        }
+    }
+
     private List<OrderedPass> buildOrderedPasses(
             ProgramSet programSet,
             PackDirectives directives,
@@ -1124,16 +1178,22 @@ public final class FacetPackCompiler {
         gbufferOutputs.add("depthtex0");
         // The Iris/OptiFine canonical stage order (T0-7): the G-buffer stage splits
         // around the deferred passes. The opaque half (solid/cutout terrain, sky,
-        // entities) renders first; depthtex0 is then snapshotted into depthtex1
-        // AND depthtex2, so the deferred passes - and everything after them - read
-        // the depth of the opaque scene only: depthtex1 is the no-translucent
-        // snapshot and depthtex2 the no-translucent, no-handheld one (the
-        // OptiFine depth-buffer contract, H3-07; both separations are built by
-        // snapshot placement, never by withholding depth writes). The deferred
+        // entities) renders first; depthtex0 is then snapshotted into depthtex1,
+        // so the deferred passes - and everything after them - read the depth of
+        // the opaque scene only: depthtex1 is the no-translucent snapshot and
+        // depthtex2 the no-translucent, no-handheld one (the OptiFine
+        // depth-buffer contract, H3-07; both separations are built by snapshot
+        // placement, never by withholding depth writes). The two names sit at
+        // the same placement point, so they denote the same content by
+        // construction: the plan carries ONE copy (into depthtex1) and
+        // PackAttachments aliases depthtex2 onto depthtex1's image instead of
+        // paying a second full-screen copy for a bit-identical result (P0-2;
+        // if a future placement change ever seats the hand between the two
+        // snapshot points, depthtex2 needs its own copy pass back). The deferred
         // passes light that scene; and only then does the translucent half
         // (water terrain, weather/particle tail) draw over it, its depth landing
         // in depthtex0 alone, followed by the hand in its own pass (EXE-04):
-        // the hand is seated after both snapshots, so it leaks into neither.
+        // the hand is seated after the snapshot, so it leaks into neither name.
         // The halves share the output list - the stage's attachment scope is one
         // contract, split in time - while their input lists are split per half
         // (O-3, above). The depthtex semantics this order implements are
@@ -1147,8 +1207,6 @@ public final class FacetPackCompiler {
                 false));
         passes.add(new OrderedPass.DepthCopyPass(
                 "depthtex1-copy", "depthtex0", "depthtex1", BarrierSpec.NONE));
-        passes.add(new OrderedPass.DepthCopyPass(
-                "depthtex2-copy", "depthtex0", "depthtex2", BarrierSpec.NONE));
 
         // Deferred passes, each followed by its own compute companions.
         ProgramSource[] deferredSources = programSet.getDeferred();

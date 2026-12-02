@@ -271,8 +271,9 @@ class PackWindowWiringCensusTest {
         assertTrue(windows.contains("stageWindowVertices") && windows.contains("windowDrawSet"),
                 "window draws are per draw: staged vertices and their own descriptor set");
         String executor = read(VULKAN + "pack/PackFrameExecutor.java");
-        assertTrue(executor.contains("runSkyWindow"),
-                "the executor seats the sky window on the gbuffers opaque side");
+        assertTrue(executor.contains("env.lane2().drawMainSky(cmd, stageTarget(\"gbuffers\", clear, slot))"),
+                "the executor seats the sky window on the gbuffers opaque side "
+                        + "(a direct draw inside the half's single scope since P0-3)");
         assertTrue(executor.contains("beginWindowFrame(slot, windowDrawDemand)"),
                 "the executor resets the per-slot window rings per frame, sized to the frame's demand");
     }

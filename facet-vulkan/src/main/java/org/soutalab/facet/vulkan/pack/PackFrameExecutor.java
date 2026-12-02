@@ -523,6 +523,10 @@ public final class PackFrameExecutor implements AutoCloseable {
      */
     private void beginRendering(VkCommandBuffer cmd, MemoryStack stack,
                                   ActiveRenderTargets targets, float[][] clearColors, int colorLayout) {
+        // Every accumulated transition lands before the scope opens (P0-1):
+        // the scope's attachments and sampled inputs are in their layouts
+        // from this point, and no barrier is ever recorded inside a scope.
+        attachments.flushBarriers(cmd);
         VulkanDynamicRendering.beginRendering(cmd, stack, targets, clearColors, 1.0f, 0,
                 colorLayout, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, false);
         renderingDepth++;
@@ -836,6 +840,11 @@ public final class PackFrameExecutor implements AutoCloseable {
             int stageEndQuery = writeTimestamp(cmd, slot);
             recordStageSpan(stage, stageStartQuery, stageEndQuery);
         }
+        // Nothing pending may outlive the pass list (P0-1): the probes and
+        // the Lane 2 tail below record their own commands, and a barrier
+        // left accumulated would land in the NEXT frame's command buffer,
+        // ahead of uses it was never ordered against.
+        attachments.flushBarriers(cmd);
         if (setupRanThisFrame) {
             // The frame recorded through its setup passes: setup is done at
             // this extent until the extent changes. A frame that threw out of
@@ -997,49 +1006,48 @@ public final class PackFrameExecutor implements AutoCloseable {
         ActiveRenderTargets load = attachments.activeTargets(pass.outputTargets(), false);
         Lane1CommandStream stream = newLane1Stream(cmd, pass.outputTargets(), slot, env,
                 seatFrameId, seatFrameSlot, PackStageSlice.SHADOW, clear.width(), clear.height());
-        boolean first = true;
-        boolean windowDone = false;
-        for (TerrainPassKind kind : pass.terrainKinds()) {
-            if (kind == TerrainPassKind.SHADOW_TRANSLUCENT && !windowDone) {
-                first = runShadowWindowAroundSnapshot(cmd, first, clear, load, slot, env,
-                        first ? clearColorsOf(pass.outputTargets()) : null, pass);
-                windowDone = true;
+        // One rendering scope per snapshot segment (P0-3): the opaque
+        // casters - the opaque terrain kinds and the shadow window's opaque
+        // phase - draw in the first scope, which carries the stage clear;
+        // the shadowtex1 snapshot copies between the scopes (a copy cannot
+        // sit inside a scope); the translucent casters - the window's
+        // translucent phase and the translucent kind - draw in the second.
+        // The draw order is exactly the order the per-kind and per-window
+        // scopes used to produce; only the brackets merged, from up to five
+        // scopes to two.
+        attachments.flushBarriers(cmd);
+        stream.beginRendering(clear);
+        try {
+            for (TerrainPassKind kind : pass.terrainKinds()) {
+                if (kind == TerrainPassKind.SHADOW_TRANSLUCENT) {
+                    continue;
+                }
+                var program = pack.terrainPrograms().programFor(kind);
+                if (program.isPresent()) {
+                    terrainDriver.recordTerrainDrawsInScope(stream, kind, program.get());
+                }
             }
-            var program = pack.terrainPrograms().programFor(kind);
-            if (program.isEmpty()) {
-                continue;
-            }
-            terrainDriver.recordTerrainPass(stream, kind, program.get(), first ? clear : load);
-            first = false;
+            drawShadowWindow(cmd, load, slot, env, pass, false);
+        } finally {
+            stream.endRendering();
         }
-        if (!windowDone) {
-            runShadowWindowAroundSnapshot(cmd, first, clear, load, slot, env,
-                    first ? clearColorsOf(pass.outputTargets()) : null, pass);
-        }
-    }
-
-    /**
-     * The shadow window in its two phases around the shadowtex1 snapshot
-     * (BH10-3): the opaque casters draw, the snapshot copies shadowtex0 into
-     * shadowtex1 - the copy the compiler's contract defines as opaque depth -
-     * and only then do the translucent casters draw, so their depth cannot
-     * reach shadowtex1. The order mirrors the terrain side's, whose snapshot
-     * likewise precedes its SHADOW_TRANSLUCENT kind; both window phases keep
-     * the seat the single window had, ahead of that kind. Returns the first
-     * flag after the window: the opaque phase takes the stage clear when it
-     * is the stage's first writer, the translucent phase always loads.
-     */
-    private boolean runShadowWindowAroundSnapshot(VkCommandBuffer cmd, boolean first,
-                                                  ActiveRenderTargets clear,
-                                                  ActiveRenderTargets load,
-                                                  int slot, PackFrameEnvironment env,
-                                                  float[][] clearColors,
-                                                  PackExecutionPlan.OrderedPass.ShadowPass pass) {
-        runShadowWindow(cmd, first ? clear : load, slot, env,
-                first ? clearColors : null, pass, false);
         snapshotShadowDepth(cmd);
-        runShadowWindow(cmd, load, slot, env, null, pass, true);
-        return false;
+        attachments.flushBarriers(cmd);
+        stream.beginRendering(load);
+        try {
+            drawShadowWindow(cmd, load, slot, env, pass, true);
+            for (TerrainPassKind kind : pass.terrainKinds()) {
+                if (kind != TerrainPassKind.SHADOW_TRANSLUCENT) {
+                    continue;
+                }
+                var program = pack.terrainPrograms().programFor(kind);
+                if (program.isPresent()) {
+                    terrainDriver.recordTerrainDrawsInScope(stream, kind, program.get());
+                }
+            }
+        } finally {
+            stream.endRendering();
+        }
     }
 
     private void snapshotShadowDepth(VkCommandBuffer cmd) {
@@ -1050,10 +1058,20 @@ public final class PackFrameExecutor implements AutoCloseable {
         }
     }
 
-    private void runShadowWindow(VkCommandBuffer cmd, ActiveRenderTargets targets,
-                                 int slot, PackFrameEnvironment env, float[][] clearColors,
-                                 PackExecutionPlan.OrderedPass.ShadowPass pass,
-                                 boolean translucentPhase) {
+    /**
+     * The shadow window's draw, inside the caller's segment scope (P0-3):
+     * the block-entity gather (opaque phase only) and the Lane 2 shadow
+     * draw. The window's two phases keep their seats around the shadowtex1
+     * snapshot (BH10-3) - the opaque casters draw, the snapshot copies
+     * shadowtex0 into shadowtex1, and only then do the translucent casters
+     * draw, so their depth cannot reach shadowtex1. The targets argument
+     * only shapes the stage target's pipelines; the scope's own targets
+     * govern the attachments, so both phases pass the load set.
+     */
+    private void drawShadowWindow(VkCommandBuffer cmd, ActiveRenderTargets targets,
+                                  int slot, PackFrameEnvironment env,
+                                  PackExecutionPlan.OrderedPass.ShadowPass pass,
+                                  boolean translucentPhase) {
         // The gather is a world walk for the census pair the window reports;
         // it belongs to the opaque phase's call alone - the window reads only
         // the gathered count, and reports it on that call (BH10-3) - and to a
@@ -1073,15 +1091,8 @@ public final class PackFrameExecutor implements AutoCloseable {
                     (x, y, z, typeId) -> entities.add(
                             new PackFrameEnvironment.ShadowBlockEntity(x, y, z, typeId)));
         }
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            beginRendering(cmd, stack, targets, clearColors);
-            try {
-                env.lane2().drawShadow(cmd,
-                        stageTarget("shadow", targets, slot), entities, translucentPhase);
-            } finally {
-                endRendering(cmd);
-            }
-        }
+        env.lane2().drawShadow(cmd,
+                stageTarget("shadow", targets, slot), entities, translucentPhase);
     }
 
     private void runGBufferStage(VkCommandBuffer cmd, PackExecutionPlan.OrderedPass.GBufferPass pass,
@@ -1120,56 +1131,51 @@ public final class PackFrameExecutor implements AutoCloseable {
         ActiveRenderTargets load = attachments.activeTargets(pass.outputTargets(), false, alternateOutputs);
         Lane1CommandStream stream = newLane1Stream(cmd, pass.outputTargets(), slot, env,
                 seatFrameId, seatFrameSlot, PackStageSlice.GBUFFER, clear.width(), clear.height());
-        // The split stage's two halves (T0-7): the opaque half owns the sky window,
-        // the stage clear and the entity window; the translucent half owns only its
-        // terrain kinds and the translucent tail window, and never clears - it draws
-        // over the deferred-lit opaque scene. Seeding entitiesDone for the
-        // translucent half keeps the entity window (and its in-loop seat ahead of
-        // the translucent kind) on the opaque side, where Iris puts it.
+        // The split stage's two halves (T0-7), one rendering scope per half
+        // (P0-3): the opaque half owns the sky window, the stage clear and
+        // the entity window; the translucent half owns only its terrain
+        // kind and the translucent tail window, and never clears - it draws
+        // over the deferred-lit opaque scene. The windows and the terrain
+        // kinds used to open a scope each (four brackets on the opaque
+        // side, two on the translucent side); they now draw inside the
+        // half's single scope, in the same order - sky, terrain kinds,
+        // entities on the opaque side, where Iris puts them; the scope
+        // itself carries the clear, so a half with no draws at all still
+        // clears exactly as the old empty clear scope did.
         boolean translucent = pass.translucent();
-        boolean first = !translucent;
-        boolean entitiesDone = translucent;
-        if (!translucent && env.lane2() != PackFrameEnvironment.Lane2Windows.NONE) {
-            // The sky window (Sol ruling, SOL-LANE2WINDOWS-RULING-2026-11-29): ahead of
-            // every terrain kind on the opaque side, taking the stage's clear - the sky
-            // is the frame's first writer, as in the fixed path's order. With the NONE
-            // windows (no capture session bound) the seat does not exist and the first
-            // terrain kind keeps the clear, exactly as before this window was added.
-            runSkyWindow(cmd, clear, slot, env, clearColorsOf(pass.outputTargets()));
-            first = false;
-        }
-        for (TerrainPassKind kind : pass.terrainKinds()) {
-            if (!translucent && kind == TerrainPassKind.MAIN_TRANSLUCENT && !entitiesDone) {
-                if (first) {
-                    clearTargets(cmd, clear, pass.outputTargets());
-                    first = false;
+        attachments.flushBarriers(cmd);
+        stream.beginRendering(translucent ? load : clear);
+        try {
+            if (!translucent && env.lane2() != PackFrameEnvironment.Lane2Windows.NONE) {
+                // The sky window (Sol ruling, SOL-LANE2WINDOWS-RULING-2026-11-29):
+                // ahead of every terrain kind on the opaque side - the sky is
+                // the frame's first writer, as in the fixed path's order. With
+                // the NONE windows (no capture session bound) the seat does
+                // not exist.
+                env.lane2().drawMainSky(cmd, stageTarget("gbuffers", clear, slot));
+            }
+            for (TerrainPassKind kind : pass.terrainKinds()) {
+                var program = pack.terrainPrograms().programFor(kind);
+                if (program.isPresent()) {
+                    terrainDriver.recordTerrainDrawsInScope(stream, kind, program.get());
                 }
-                runLane2Window(cmd, load, slot, env, true);
-                entitiesDone = true;
             }
-            var program = pack.terrainPrograms().programFor(kind);
-            if (program.isEmpty()) {
-                continue;
+            if (!translucent) {
+                env.lane2().drawMainEntities(cmd, stageTarget("gbuffers", load, slot));
+            } else {
+                env.lane2().drawMainTranslucentTail(cmd, stageTarget("gbuffers", load, slot));
             }
-            terrainDriver.recordTerrainPass(stream, kind, program.get(), first ? clear : load);
-            first = false;
-        }
-        if (first) {
-            clearTargets(cmd, clear, pass.outputTargets());
-        }
-        if (!entitiesDone) {
-            runLane2Window(cmd, load, slot, env, true);
-        }
-        if (translucent) {
-            runLane2Window(cmd, load, slot, env, false);
+        } finally {
+            stream.endRendering();
         }
         alternateOutputs.forEach(attachments::flip);
 
-        // The depth snapshots (depthtex1 and depthtex2, both ahead of the
-        // deferred passes - the no-translucent snapshots of the OptiFine depth
-        // contract, depthtex2 additionally ahead of the hand pass) are plan
-        // records now (DepthCopyPass, T0-7): the executor runs them at their
-        // plan positions, not as this stage's tail.
+        // The depth snapshot (depthtex1, ahead of the deferred passes - the
+        // no-translucent snapshot of the OptiFine depth contract; depthtex2
+        // names the same image under its alias and is fixed at the same
+        // point, additionally ahead of the hand pass) is a plan record now
+        // (DepthCopyPass, T0-7): the executor runs it at its plan position,
+        // not as this stage's tail.
     }
 
     /**
@@ -1207,42 +1213,6 @@ public final class PackFrameExecutor implements AutoCloseable {
             beginRendering(cmd, stack, targets, null);
             try {
                 env.lane2().drawMainHand(cmd, stageTarget("gbuffers", targets, slot));
-            } finally {
-                endRendering(cmd);
-            }
-        }
-    }
-
-    private void clearTargets(VkCommandBuffer cmd, ActiveRenderTargets targets, List<String> outputs) {
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            beginRendering(cmd, stack, targets, clearColorsOf(outputs));
-            endRendering(cmd);
-        }
-    }
-
-    private void runSkyWindow(VkCommandBuffer cmd, ActiveRenderTargets targets,
-                              int slot, PackFrameEnvironment env, float[][] clearColors) {
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            beginRendering(cmd, stack, targets, clearColors);
-            try {
-                env.lane2().drawMainSky(cmd, stageTarget("gbuffers", targets, slot));
-            } finally {
-                endRendering(cmd);
-            }
-        }
-    }
-
-    private void runLane2Window(VkCommandBuffer cmd, ActiveRenderTargets targets,
-                                int slot, PackFrameEnvironment env, boolean entities) {
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            beginRendering(cmd, stack, targets, null);
-            try {
-                NonTerrainPackTarget target = stageTarget("gbuffers", targets, slot);
-                if (entities) {
-                    env.lane2().drawMainEntities(cmd, target);
-                } else {
-                    env.lane2().drawMainTranslucentTail(cmd, target);
-                }
             } finally {
                 endRendering(cmd);
             }
@@ -1613,6 +1583,8 @@ public final class PackFrameExecutor implements AutoCloseable {
         for (String output : outputs) {
             attachments.noteStorageWrite(output);
         }
+        // The dispatch consumes the transitions above: they land first (P0-1).
+        attachments.flushBarriers(cmd);
 
         IndirectPointer pointer = pack.computeIndirectPointers().get(passName);
         if (pointer != null) {
@@ -1684,13 +1656,20 @@ public final class PackFrameExecutor implements AutoCloseable {
         }
     }
 
+    /**
+     * Accumulates one pass-boundary memory barrier into the attachments'
+     * pending set (P0-1): it records with the boundary's image transitions
+     * as one {@code vkCmdPipelineBarrier2} at the next flush point, instead
+     * of a standalone global barrier per pass edge. The {@code cmd}
+     * parameter is retained for call-shape stability; the flush points
+     * (rendering scopes, dispatches, terrain stages, copies) do the
+     * recording.
+     */
     private void applyBarrier(VkCommandBuffer cmd, PackExecutionPlan.BarrierSpec barrier) {
         if (barrier == null || barrier.equals(PackExecutionPlan.BarrierSpec.NONE)) {
             return;
         }
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            VulkanDynamicRendering.pipelineBarrier2Memory(cmd, stack, barrier);
-        }
+        attachments.accumulateMemoryBarrier(barrier);
     }
 
     // ------------------------------------------------------------------ descriptors

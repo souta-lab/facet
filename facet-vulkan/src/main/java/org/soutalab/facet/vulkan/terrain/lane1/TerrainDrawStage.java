@@ -282,6 +282,23 @@ public final class TerrainDrawStage implements PackTerrainDriver {
     @Override
     public void recordTerrainPass(VulkanCommandStream cmd, TerrainPassKind kind,
                                   TerrainStageProgram program, ActiveRenderTargets targets) {
+        cmd.beginRendering(targets);
+        try {
+            recordTerrainDrawsInScope(cmd, kind, program);
+        } finally {
+            cmd.endRendering();
+        }
+    }
+
+    /**
+     * The pass emission itself, scope-free (P0-3): {@link #recordTerrainPass}
+     * brackets it in its own rendering scope; the pack executor's stage
+     * scopes call this entry directly so a whole stage segment draws inside
+     * one bracket.
+     */
+    @Override
+    public void recordTerrainDrawsInScope(VulkanCommandStream cmd, TerrainPassKind kind,
+                                          TerrainStageProgram program) {
         FrustumPlanes frustum = kind.isShadow() ? world.shadowFrustum() : world.mainFrustum();
         if (frustum == null) {
             throw new IllegalStateException("terrain pass " + kind + " recorded before its view "
@@ -452,32 +469,27 @@ public final class TerrainDrawStage implements PackTerrainDriver {
             System.arraycopy(packed, cacheCount * 4, packed, count * 4, generalCount * 4);
             count += generalCount;
         }
-        cmd.beginRendering(targets);
-        try {
-            TerrainStageProgram generalVariant = program.generalStreamVariant();
-            if (generalVariant == null) {
-                cmd.bindTerrainProgram(program);
-                drawSink.draw(cmd, kind, packed, 0, count);
-            } else {
-                // Method A (diagnosis T0-2): the axis and general streams unpack
-                // through different fetch programs, so the variant is bound per
-                // maximal same-stream run group and the sink draws each group under
-                // its own binding. Grouped kinds cost at most two binds; translucent
-                // kinds keep their back-to-front section order, one bind per run group.
-                int start = 0;
-                while (start < count) {
-                    boolean general = packed[start * 4 + 3] != 0;
-                    int end = start + 1;
-                    while (end < count && (packed[end * 4 + 3] != 0) == general) {
-                        end++;
-                    }
-                    cmd.bindTerrainProgram(general ? generalVariant : program);
-                    drawSink.draw(cmd, kind, packed, start, end - start);
-                    start = end;
+        TerrainStageProgram generalVariant = program.generalStreamVariant();
+        if (generalVariant == null) {
+            cmd.bindTerrainProgram(program);
+            drawSink.draw(cmd, kind, packed, 0, count);
+        } else {
+            // Method A (diagnosis T0-2): the axis and general streams unpack
+            // through different fetch programs, so the variant is bound per
+            // maximal same-stream run group and the sink draws each group under
+            // its own binding. Grouped kinds cost at most two binds; translucent
+            // kinds keep their back-to-front section order, one bind per run group.
+            int start = 0;
+            while (start < count) {
+                boolean general = packed[start * 4 + 3] != 0;
+                int end = start + 1;
+                while (end < count && (packed[end * 4 + 3] != 0) == general) {
+                    end++;
                 }
+                cmd.bindTerrainProgram(general ? generalVariant : program);
+                drawSink.draw(cmd, kind, packed, start, end - start);
+                start = end;
             }
-        } finally {
-            cmd.endRendering();
         }
         lastVisibleSections = cacheCount;
         lastDrawnQuads = quads;
