@@ -23,9 +23,9 @@ import org.soutalab.facet.core.DebugProps;
  * matching the GROUP_BOUNDS observation, or the instrument is not seeing the path it claims to.
  */
 final class GroupDecayCensus {
-    static final boolean ENABLED = DebugProps.bool("facet.vulkan.groupDecayCensus");
+    static final boolean ENABLED = org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.vulkan.groupDecayCensus");
     private static final int MAX_FRAMES =
-            Integer.getInteger("facet.vulkan.groupDecayCensusFrames", 900).intValue();
+            org.soutalab.facet.core.FacetDebugFlags.probeInt("facet.vulkan.groupDecayCensusFrames", 900).intValue();
 
     /** Groups closed while the world pass was active, since the last printed frame. */
     private static long closedWorld;

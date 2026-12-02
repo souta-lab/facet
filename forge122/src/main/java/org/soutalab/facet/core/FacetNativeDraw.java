@@ -12,6 +12,9 @@ public final class FacetNativeDraw {
     /** Bounded prints for refused skips: the census counts every one, the log names the first few reasons. */
     private static int refusalPrints;
 
+    /** Bounded prints for no-backend skips: the census counts every one, the log names the state. */
+    private static int noBackendPrints;
+
     private FacetNativeDraw() {
     }
 
@@ -26,8 +29,11 @@ public final class FacetNativeDraw {
      * enters the same submission and is refused for the same reason. What a refusal may not do is throw: the
      * one caller ({@code VertexBufferMixin}) sits inside {@code VertexBuffer.drawArrays}, whose vanilla and
      * Forge callers hold no catch, and the stall case's history (issue #425) is exactly that propagation
-     * killing the client. Only the no-Vulkan-backend invariant still throws: there a loud failure beats a
-     * silently black screen, because no draw of any kind is possible.
+     * killing the client. The no-backend case belongs to the same family, and no longer throws either:
+     * backend absence is a designed state (window renderer creation fails closed with its reasons printed
+     * at that seat and is retried by the creation mixin), so a draw that arrives with no backend installed
+     * degrades to the counted skip below - the batch is missing from the picture, as with every refusal -
+     * instead of killing the client at a seat that names the wrong cause.
      * <p>
      * One refusal kind has a real second route (DP-02's exit, Fix B): the custom-program shutter. A batch
      * offered with a guest program bound is Lane 3's work, never Lane 2's, so when the shutter refuses the
@@ -61,10 +67,27 @@ public final class FacetNativeDraw {
      *         vanilla body run as the Lane 3 excursion
      */
     public static boolean vertexBuffer(NativeGeometryBuffer geometry, int mode) {
-        if (!(FacetBackends.current() instanceof VulkanBackendAdapter)) {
-            throw new IllegalStateException("native VertexBuffer draw without an active Vulkan backend");
+        if (!(FacetBackends.current() instanceof VulkanBackendAdapter backend)) {
+            // No backend at all: window renderer creation failed closed (its reasons are printed at
+            // that seat, FACET_WINDOW_RENDERER created=false) or has not run yet. That state is
+            // reachable by design - the factory returns null rather than a half-created renderer,
+            // the creation mixin retries, and every other seat that reads the holder treats empty
+            // as survivable (FacetBackends' stated fail-safe, the stub's counted refusals,
+            // FacetLoadingProgress' quiet return). This entry used to throw here, on the theory
+            // that a loud failure beats a black screen; measured on 2026-12-02 (LEG-FP2-B2-
+            // REACCEPT-2), the throw landed not at the failure but after world entry, in
+            // RenderGlobal's sky draw, and killed a client the rest of the system was keeping
+            // alive degraded. The failure is already loud at its own seat; here the batch is
+            // simply missing from the picture, counted apart so a leg can tell "no renderer
+            // existed" from "a live renderer declined".
+            NativeDrawSkipCensus.noteNoBackendSkip();
+            if (noBackendPrints < 3) {
+                noBackendPrints++;
+                System.out.println("[Facet] FACET_NATIVE_DRAW_NO_BACKEND (no Vulkan backend is installed; "
+                        + "the draw is skipped and counted in nativeDrawSkips)");
+            }
+            return true;
         }
-        VulkanBackendAdapter backend = (VulkanBackendAdapter) FacetBackends.current();
         if (backend.submitRetainedGeometry(geometry, mode)) {
             return true;
         }

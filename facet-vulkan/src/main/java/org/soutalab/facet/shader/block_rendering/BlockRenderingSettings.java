@@ -30,6 +30,15 @@ public final class BlockRenderingSettings {
 
     public static final int UNMAPPED_ID = -1;
 
+    /**
+     * Highest block id the 16-bit {@code mc_Entity} packing represents without loss:
+     * {@code ((id + 1) << 1) | fluid} must fit in 16 unsigned bits, so the lossless
+     * id range is [{@link #UNMAPPED_ID}, {@code MAX_PACKABLE_ID}]. Ids outside it are
+     * clamped to {@link #UNMAPPED_ID} at packing time instead of wrapping silently
+     * (design ruling: NEON-MCENTITY-RULING-2026-12-02, form B).
+     */
+    public static final int MAX_PACKABLE_ID = 32766;
+
     private final Map<NamespacedId, Int2IntMap> blockMetaIds;
     private final Object2IntMap<NamespacedId> defaultBlockIds;
     private final Map<NamespacedId, TerrainPassKind> blockPassOverrides;
@@ -169,11 +178,24 @@ public final class BlockRenderingSettings {
         return defaultBlockIds.getInt(blockId);
     }
 
-    /** Packs a resolved block ID into the 16-bit {@code mc_Entity} auxiliary column value. */
+    /**
+     * Packs a resolved block ID into the 16-bit {@code mc_Entity} auxiliary column value.
+     *
+     * <p>Specification (form B): a block the pack does not map resolves to
+     * {@link #UNMAPPED_ID}, so its packed value carries only the fluid bit. A resolved
+     * id outside the lossless range [{@link #UNMAPPED_ID}, {@link #MAX_PACKABLE_ID}]
+     * (a pack declaring an extreme id, or a legacy-map quirk value below -1) is clamped
+     * to {@link #UNMAPPED_ID} here - the single packing funnel - rather than wrapping
+     * modulo 32768 into an unrelated low id.
+     */
     public short packMcEntityShort(NamespacedId blockId, int metadata, boolean isFluid) {
-        int id = resolveBlockId(blockId, metadata);
+        int id = clampPackableId(resolveBlockId(blockId, metadata));
         int packed = ((id + 1) << 1) | (isFluid ? 1 : 0);
         return (short) (packed & 0xFFFF);
+    }
+
+    static int clampPackableId(int id) {
+        return (id < UNMAPPED_ID || id > MAX_PACKABLE_ID) ? UNMAPPED_ID : id;
     }
 
     @Nullable

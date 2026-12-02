@@ -695,6 +695,47 @@ class ModGlslTranslatorTest {
     }
 
     @Test
+    void carriesDoubleAndNonSquareInitializersAsDefaults() {
+        // R-261: double-precision and non-square members price in std140
+        // and evaluate their constant initializers like any other member -
+        // a dmat3's single-scalar constructor is its diagonal, a mat2x3's
+        // arguments fill column by column over its six components.
+        String vertex = """
+                #version 120
+                uniform double gain = 0.5;
+                uniform dvec3 anchor = dvec3(1.5, 2.5, 3.5);
+                uniform mat2x3 basis = mat2x3(1.0, 2.0, 3.0, 4.0, 5.0, 6.0);
+                uniform dmat3 frame = dmat3(2.0);
+                attribute vec2 position;
+                void main() {
+                    dvec3 p = frame * anchor + dvec3(basis * vec2(1.0, 1.0));
+                    gl_Position = vec4(position, 0.0, 1.0)
+                            + vec4(vec3(p) * float(gain) * 0.0000001, 0.0);
+                }
+                """;
+        String fragment = """
+                #version 120
+                void main() { gl_FragColor = vec4(1.0); }
+                """;
+        ModGlslTranslator.Result result = ModGlslTranslator.translate(vertex, fragment);
+        assertNull(result.failure(), () -> "unexpected failure: " + result.failure());
+        assertEquals(List.of(
+                new ModGlslTranslator.UniformMember("gain", "double", 0, 0, 8),
+                new ModGlslTranslator.UniformMember("anchor", "dvec3", 0, 32, 24),
+                new ModGlslTranslator.UniformMember("basis", "mat2x3", 0, 64, 32),
+                new ModGlslTranslator.UniformMember("frame", "dmat3", 0, 96, 96)),
+                result.uniforms());
+        assertArrayEquals(new float[] {0.5f}, result.uniformDefaults().get("gain"));
+        assertArrayEquals(new float[] {1.5f, 2.5f, 3.5f}, result.uniformDefaults().get("anchor"));
+        assertArrayEquals(new float[] {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f},
+                result.uniformDefaults().get("basis"));
+        assertArrayEquals(new float[] {2.0f, 0.0f, 0.0f, 0.0f, 2.0f, 0.0f, 0.0f, 0.0f, 2.0f},
+                result.uniformDefaults().get("frame"));
+        assertCompiles(result.vertex(), Shaderc.shaderc_vertex_shader);
+        assertCompiles(result.fragment(), Shaderc.shaderc_fragment_shader);
+    }
+
+    @Test
     void carriesScalarAndSiblingInitializers() {
         String vertex = """
                 #version 120

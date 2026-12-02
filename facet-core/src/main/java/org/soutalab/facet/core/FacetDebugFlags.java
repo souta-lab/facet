@@ -1,0 +1,160 @@
+package org.soutalab.facet.core;
+
+import java.util.Set;
+
+/**
+ * Central registry and minimal-set gate for {@code -Dfacet.*} JVM properties (R-352).
+ * <p>
+ * Direct JVM system properties are capped at {@link #MAX_DIRECT_PROPERTIES} (50) and must be
+ * listed in {@link #REGISTERED_PROPERTIES}. Internal diagnostic probes that are not part of the
+ * operational or test/script surface are consolidated under the single {@link #PROBES_PROPERTY}
+ * switch ({@code -Dfacet.debug.probes=name1,name2=value}).
+ */
+public final class FacetDebugFlags {
+
+    /** Hard upper bound on distinct direct {@code -Dfacet.*} JVM system properties in {@code src/main}. */
+    public static final int MAX_DIRECT_PROPERTIES = 50;
+
+    /** Single consolidated property for opt-in internal diagnostic probes ({@code k1,k2=val}). */
+    public static final String PROBES_PROPERTY = "facet.debug.probes";
+
+    /**
+     * Authoritative set of direct {@code -Dfacet.*} JVM properties allowed in production sources.
+     * Enforced by {@code FacetDebugFlagsContractTest} (size <= 50, zero unregistered keys).
+     */
+    public static final Set<String> REGISTERED_PROPERTIES = Set.of(
+            PROBES_PROPERTY,
+            // Operational & user-facing switches
+            "facet.allowCompetitors",
+            "facet.dynamicLights",
+            "facet.f3.fullSummary",
+            "facet.releaseTextureCpuData",
+            "facet.vulkan.frameSlots",
+            "facet.vulkan.swapchainImages",
+            "facet.vulkan.paceToRefresh",
+            "facet.lane1.gpuCull",
+            "facet.lane1.hiZ",
+            "facet.terrain.greedy",
+            "facet.shaderc.timeoutMs",
+            "facet.spirvCache.dir",
+            "facet.spirvCache.enabled",
+            // Active test / script / verification-traps switches
+            "facet.debug.bindlessSlotDump",
+            "facet.debug.faceTableWatch",
+            "facet.debug.flickerArm",
+            "facet.debug.flickerDump",
+            "facet.debug.flickerSample",
+            "facet.debug.glprobeDrawUv",
+            "facet.debug.groupCensus",
+            "facet.debug.guiDrawCensus",
+            "facet.debug.lineNoDepth",
+            "facet.debug.lineStreamDump",
+            "facet.debug.logLinesPerTag",
+            "facet.debug.mirrorSourceLogLimit",
+            "facet.debug.mirrorSourceWatch",
+            "facet.debug.modelPerCommandDraw",
+            "facet.debug.packAttachmentReadback",
+            "facet.debug.packAttachmentReadbackDumpLimit",
+            "facet.debug.packAttachmentReadbackFrame",
+            "facet.debug.packAttachmentReadbackFrames",
+            "facet.debug.packAttachmentReadbackPoints",
+            "facet.debug.packAttachmentReadbackRegions",
+            "facet.debug.packAttachmentReadbackTargets",
+            "facet.debug.periodicLogs",
+            "facet.debug.skipDrawCalls",
+            "facet.glless.census",
+            "facet.vulkan.atlasReadback",
+            "facet.vulkan.failFenceWait",
+            "facet.vulkan.fractionalPowGuard",
+            "facet.vulkan.mirrorDump",
+            "facet.vulkan.packFaultInject",
+            "facet.vulkan.packFinalPoison",
+            "facet.vulkan.passSplit",
+            "facet.vulkan.presentMarker",
+            "facet.vulkan.recordsDedicatedPool",
+            "facet.vulkan.terrainToBoundTarget"
+    );
+
+    private FacetDebugFlags() {
+    }
+
+    /** Looks up a single probe token inside {@code -Dfacet.debug.probes}, or returns {@code null}. */
+    static String lookupProbeToken(String rawList, String key) {
+        if (rawList == null || rawList.isEmpty() || key == null || key.isEmpty()) {
+            return null;
+        }
+        int start = 0;
+        int len = rawList.length();
+        while (start <= len) {
+            int comma = rawList.indexOf(',', start);
+            int end = comma < 0 ? len : comma;
+            String entry = rawList.substring(start, end).trim();
+            if (!entry.isEmpty()) {
+                int eq = entry.indexOf('=');
+                if (eq < 0) {
+                    if (entry.equals(key)) {
+                        return "true";
+                    }
+                } else if (entry.substring(0, eq).trim().equals(key)) {
+                    return entry.substring(eq + 1).trim();
+                }
+            }
+            if (comma < 0) {
+                break;
+            }
+            start = comma + 1;
+        }
+        return null;
+    }
+
+    public static String probeString(String key) {
+        return lookupProbeToken(System.getProperty(PROBES_PROPERTY), key);
+    }
+
+    public static String probeString(String key, String defaultValue) {
+        String value = probeString(key);
+        return value == null ? defaultValue : value;
+    }
+
+    public static boolean probeBool(String key) {
+        return probeBool(key, false);
+    }
+
+    public static boolean probeBool(String key, boolean defaultValue) {
+        return DebugProps.parse(probeString(key), defaultValue);
+    }
+
+    public static Integer probeInt(String key) {
+        String value = probeString(key);
+        if (value == null || value.isEmpty()) {
+            return null;
+        }
+        try {
+            return Integer.decode(value);
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
+    }
+
+    public static Integer probeInt(String key, int defaultValue) {
+        Integer value = probeInt(key);
+        return value == null ? Integer.valueOf(defaultValue) : value;
+    }
+
+    public static Long probeLong(String key) {
+        String value = probeString(key);
+        if (value == null || value.isEmpty()) {
+            return null;
+        }
+        try {
+            return Long.decode(value);
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
+    }
+
+    public static Long probeLong(String key, long defaultValue) {
+        Long value = probeLong(key);
+        return value == null ? Long.valueOf(defaultValue) : value;
+    }
+}

@@ -91,6 +91,23 @@ public final class PackImageNames {
         return name != null && !name.equals(hardwareSamplerTarget(name));
     }
 
+    /**
+     * Whether {@code name} spells the block atlas (diagnosis T0-5a/5b): packs
+     * declare it {@code texture}, {@code gtexture} or {@code tex}; the
+     * pre-parse rename produces {@code iris_texture_var}; the alias
+     * deduplicator folds every spelling to {@code tex} in the final program,
+     * but every consumer answers all of them so no pipeline stage's spelling
+     * falls to the fallback. This is the one seat of the spelling set: the
+     * frame environment's resolution, the lowering's set split and the
+     * executor's material split all read it here (pack conversion audit
+     * P0-4: the atlas binding is the one descriptor whose value is per draw,
+     * so it alone moves to a window program's material set).
+     */
+    public static boolean isAtlasName(String name) {
+        return "tex".equals(name) || "texture".equals(name)
+                || "gtexture".equals(name) || "iris_texture_var".equals(name);
+    }
+
     private static String mapPrefixed(String name, String prefix, String targetPrefix,
                                       int maxIndex) {
         if (!name.startsWith(prefix)) {

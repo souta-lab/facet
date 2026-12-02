@@ -170,8 +170,9 @@ class PackTextureResolutionContractTest {
                     "gaux1 folds to colortex4: " + composite);
             assertTrue(byName(composite, "gaux1").isEmpty(),
                     "the legacy spelling itself is gone: " + composite);
-            assertTrue(byName(composite, "iris_centerDepthSmooth").isPresent(),
-                    "the centre-depth read is redirected to the injected sampler: " + composite);
+            assertTrue(byName(composite, "iris_centerDepthSmooth").isEmpty(),
+                    "P1-3 reads centerDepthSmooth directly from the std140 UBO, not a sampler: "
+                            + composite);
 
             assertTrue(byName(composite, "shadowtex0").orElseThrow().shadowSampler(),
                     "sampler2DShadow is a shadow sampler");
@@ -349,8 +350,8 @@ class PackTextureResolutionContractTest {
                 "comparison selection must not come from the name prefix (T0-5f)");
         assertTrue(executor.contains("shadowByBinding"),
                 "the executor carries the declaration-type shadow flags");
-        assertTrue(executor.contains("iris_centerDepthSmooth"),
-                "the executor supplies the centre-depth sampler (T0-5d)");
+        assertFalse(executor.contains("iris_centerDepthSmooth"),
+                "P1-3 reads centerDepthSmooth from the std140 UBO without a 1x1 sampler");
         assertTrue(executor.contains("loadNoise"),
                 "the executor registers the noise texture (T0-5c)");
         assertTrue(executor.contains("setCenterDepthSmooth"),

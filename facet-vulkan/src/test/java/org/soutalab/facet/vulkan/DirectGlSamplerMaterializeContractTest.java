@@ -41,7 +41,7 @@ class DirectGlSamplerMaterializeContractTest {
     @Test
     void resolveSamplersMaterializesBeforeRefusing() throws IOException {
         String body = methodBody(sinkSource(),
-                "private VulkanGlTexture[] resolveSamplers(", "private long allocateSamplerSet");
+                "private ResolvedSampler[] resolveSamplers(", "private long allocateSamplerSet");
         int existing = body.indexOf("this.textures.existing((int) id)");
         assertTrue(existing >= 0, "the non-creating lookup stays the first answer");
         int gate = body.indexOf("facet$isLive(texture)", existing);

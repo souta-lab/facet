@@ -49,4 +49,28 @@ class NativeDrawSkipCensusTest {
         String summary = NativeDrawSkipCensus.summary();
         assertTrue(summary.contains("excursions=" + NativeDrawSkipCensus.excursions()), summary);
     }
+
+    /**
+     * No backend installed at all is its own population: it is neither a live backend declining
+     * (refused) nor a device loss (stalled), and a leg reading the summary has to be able to tell
+     * "no renderer existed" apart from both.
+     */
+    @Test
+    void noBackendIsCountedApart() {
+        long noBackend = NativeDrawSkipCensus.noBackendSkips();
+        long stalled = NativeDrawSkipCensus.stalledSkips();
+        long refused = NativeDrawSkipCensus.refusedSkips();
+        NativeDrawSkipCensus.noteNoBackendSkip();
+        assertEquals(noBackend + 1, NativeDrawSkipCensus.noBackendSkips(), "noBackend");
+        assertEquals(stalled, NativeDrawSkipCensus.stalledSkips(),
+                "a no-backend skip must not inflate the stalled tally");
+        assertEquals(refused, NativeDrawSkipCensus.refusedSkips(),
+                "a no-backend skip must not inflate the refused tally");
+    }
+
+    @Test
+    void summaryNamesTheNoBackendSkips() {
+        String summary = NativeDrawSkipCensus.summary();
+        assertTrue(summary.contains("noBackend=" + NativeDrawSkipCensus.noBackendSkips()), summary);
+    }
 }

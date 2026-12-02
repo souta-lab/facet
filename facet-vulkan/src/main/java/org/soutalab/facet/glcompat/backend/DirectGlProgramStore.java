@@ -19,6 +19,7 @@ import org.soutalab.facet.core.glcompat.DirectGlDrawState;
 import org.soutalab.facet.core.glcompat.DirectGlVulkanSink;
 import org.soutalab.facet.core.glcompat.DirectGlVulkanSink.BlitRegion;
 import org.soutalab.facet.core.glcompat.DirectGlVulkanSink.ClearSpec;
+import org.soutalab.facet.core.glcompat.DirectGlVulkanSink.TextureDim;
 import org.soutalab.facet.core.glcompat.DrawCommand;
 import org.soutalab.facet.core.glcompat.IndexSpan;
 import org.soutalab.facet.core.glcompat.PrimitiveTopology;
@@ -296,6 +297,7 @@ final class DirectGlProgramStore {
             this.shell.sink().shaderOps().registerProgramAttribs(handle, attribDescs(rec.compiled));
             this.shell.sink().shaderOps().registerProgramResources(handle,
                     rec.compiled.samplers().size(), rec.compiled.fragmentOutputs());
+            this.shell.sink().shaderOps().registerProgramSamplers(handle, rec.samplerDims);
             this.shell.sink().shaderOps().registerProgramBlocks(handle, blockDescs(rec.compiled));
             rec.sinkHandle = handle;
             return true;
@@ -405,6 +407,7 @@ final class DirectGlProgramStore {
                 if (created == 0) throw new IllegalStateException("invalid converter program handle");
                 this.shell.sink().shaderOps().registerProgramAttribs(created, attribDescs(compiled));
                 this.shell.sink().shaderOps().registerProgramResources(created, compiled.samplers().size(), compiled.fragmentOutputs());
+                this.shell.sink().shaderOps().registerProgramSamplers(created, samplerDimsOf(compiled));
                 this.shell.sink().shaderOps().registerProgramBlocks(created, blockDescs(compiled));
                 // The newcomer is fully registered: it takes the seat, and the
                 // previous link's sink program is retired. A relink replaces
@@ -449,8 +452,11 @@ final class DirectGlProgramStore {
             }
             rec.samplerUnits = new int[compiled.samplers().size()];
             for (int i = 0; i < rec.samplerUnits.length; i++) {
-                rec.uniformLocations.put(compiled.samplers().get(i).name(), compiled.uniforms().size() + i);
+                var sampler = compiled.samplers().get(i);
+                rec.samplerUnits[i] = sampler.initialUnit();
+                rec.uniformLocations.put(sampler.name(), compiled.uniforms().size() + i);
             }
+            fillSamplerTables(rec, compiled);
             rec.gllessHashLocations.clear();
             for (Map.Entry<String, Integer> entry : rec.uniformLocations.entrySet()) {
                 // Two names can share a hash; the first name in the canonical table keeps it.
@@ -831,8 +837,84 @@ final class DirectGlProgramStore {
             case "mat4" -> 0x8B5C;
             case "sampler2D" -> 0x8B5E;
             case "samplerCube" -> 0x8B60;
+            case "sampler1D" -> 0x8B5D;
+            case "sampler3D" -> 0x8B5F;
+            case "sampler1DShadow" -> 0x8B61;
+            case "sampler2DShadow" -> 0x8B62;
+            case "isampler1D" -> 0x8DC9;
+            case "isampler2D" -> 0x8DCA;
+            case "isampler3D" -> 0x8DCB;
+            case "usampler1D" -> 0x8DD1;
+            case "usampler2D" -> 0x8DD2;
+            case "usampler3D" -> 0x8DD3;
             default -> 0x1406;
         };
+    }
+
+    /** A sampler type's base name: an array declaration's {@code [n]} suffix stripped. */
+    private static String baseSamplerType(String glslType) {
+        int bracket = glslType.indexOf('[');
+        return bracket < 0 ? glslType : glslType.substring(0, bracket);
+    }
+
+    /**
+     * The GL texture target a sampler type binds against, or 0 when the type has no
+     * sampled-image target of its own (cube samplers and non-sampler types): the draw
+     * path resolves each sampler's texture under its own target, so a sampler1D reads
+     * the GL_TEXTURE_1D binding instead of falling into the 2D slot (R-355).
+     */
+    static int samplerTargetFor(String glslType) {
+        return switch (baseSamplerType(glslType)) {
+            case "sampler1D", "isampler1D", "usampler1D", "sampler1DShadow" -> GL_TEXTURE_1D;
+            case "sampler2D", "isampler2D", "usampler2D", "sampler2DShadow" -> GL_TEXTURE_2D;
+            case "sampler3D", "isampler3D", "usampler3D" -> GL_TEXTURE_3D;
+            default -> 0;
+        };
+    }
+
+    /**
+     * The sampled-image dimension a sampler type declares, or null when it declares
+     * none the sink's guard knows: computed beside {@link #samplerTargetFor} at link
+     * time and handed to the sink once, so neither the draw path nor the sink ever
+     * re-derives a dimension from a GLSL type string.
+     */
+    static TextureDim samplerDimFor(String glslType) {
+        return switch (baseSamplerType(glslType)) {
+            case "sampler1D", "isampler1D", "usampler1D", "sampler1DShadow" ->
+                    TextureDim.TEX_1D;
+            case "sampler2D", "isampler2D", "usampler2D", "sampler2DShadow" ->
+                    TextureDim.TEX_2D;
+            case "sampler3D", "isampler3D", "usampler3D" ->
+                    TextureDim.TEX_3D;
+            default -> null;
+        };
+    }
+
+    /** A compiled program's per-sampler GL binding targets, in binding order. */
+    static int[] samplerTargetsOf(DirectGlShaderCompiler.CompiledProgram compiled) {
+        int count = compiled.samplers().size();
+        int[] targets = new int[count];
+        for (int i = 0; i < count; i++) {
+            targets[i] = samplerTargetFor(compiled.samplers().get(i).type());
+        }
+        return targets;
+    }
+
+    /** A compiled program's per-sampler declared dimensions, in binding order. */
+    static TextureDim[] samplerDimsOf(DirectGlShaderCompiler.CompiledProgram compiled) {
+        int count = compiled.samplers().size();
+        TextureDim[] dims = new TextureDim[count];
+        for (int i = 0; i < count; i++) {
+            dims[i] = samplerDimFor(compiled.samplers().get(i).type());
+        }
+        return dims;
+    }
+
+    /** Fills a linked program's per-sampler target/dimension tables from its compiled table. */
+    private static void fillSamplerTables(DirectGlRecords.Program rec,
+                                          DirectGlShaderCompiler.CompiledProgram compiled) {
+        rec.samplerTargets = samplerTargetsOf(compiled);
+        rec.samplerDims = samplerDimsOf(compiled);
     }
 
     /**

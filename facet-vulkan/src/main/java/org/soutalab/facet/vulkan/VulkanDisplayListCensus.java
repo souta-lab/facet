@@ -389,7 +389,7 @@ public final class VulkanDisplayListCensus {
      * is how the 2026-11-29 photo leg ended with proof of capture and no proof of replay.
      */
     static boolean enabled() {
-        return DebugProps.bool("facet.debug.displayListCensus") || PeriodicLog.enabled();
+        return org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.debug.displayListCensus") || PeriodicLog.enabled();
     }
 
     public static void replay(int list) {

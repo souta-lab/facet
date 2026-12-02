@@ -102,8 +102,8 @@ class Lane1SinkTraceWiringTest {
         assertEquals(1, occurrences(frontend,
                 "VK10.vkCmdDrawIndirect(cmd, indirectBuffers[slot].buffer()"),
                 "the staged-run issuance must stay exactly one call site");
-        assertEquals(1, occurrences(frontend, "VK12.vkCmdDrawIndirectCount(cmd, cullCommands[slot].buffer()"),
-                "the count-draw issuance must stay exactly one call site");
+        assertEquals(1, occurrences(frontend, "VK12.vkCmdDrawIndirectCount(cmd, cmds.buffer()"),
+                "the count-draw issuance must stay exactly one call site (main + shadow dual-cull)");
     }
 
     @Test

@@ -150,3 +150,14 @@ facet.options.shaders.state_off=No pack selected. Facet renders with its built-i
 facet.options.shaders.state_active=Running: %s is compiled and active in the pack runtime.
 facet.options.shaders.state_inactive=Not running: %s is selected but the pack runtime is not running it (activation failed or has not happened yet). See the log for the pack's compile result.
 facet.options.shaders.description_hint=Selecting a pack applies immediately. Per-pack options live behind Pack Options.
+
+key.facet.zoom=Zoom
+facet.options.groups.zoom=Zoom
+facet.options.zoom_enabled.name=Enable Zoom
+facet.options.zoom_enabled.tooltip=Enables Facet's built-in OptiFine-style FOV zoom. Off by default; bind a key in Controls to use.
+facet.options.zoom_factor.name=Zoom Factor
+facet.options.zoom_factor.tooltip=Base magnification applied while holding the Zoom key. Scroll wheel adjusts dynamically while zooming.
+facet.options.zoom_smooth.name=Smooth Zoom
+facet.options.zoom_smooth.tooltip=Smoothly interpolates FOV when entering or leaving zoom.
+facet.options.zoom_cinematic.name=Cinematic Camera
+facet.options.zoom_cinematic.tooltip=Temporarily enables smooth camera movement while holding the Zoom key.

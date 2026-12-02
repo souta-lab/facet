@@ -102,6 +102,20 @@ public class IncludeProcessor {
 		return lines;
 	}
 
+	/**
+	 * R-330 (#429 §8-5): maximum total lines permitted after recursive include
+	 * expansion for a single root shader file, preventing DAG include bombs
+	 * (exponential expansion without cycles) from exhausting heap memory.
+	 */
+	public static final int MAX_EXPANDED_LINES = 500_000;
+
+	private int maxExpandedLines = MAX_EXPANDED_LINES;
+
+	public IncludeProcessor setMaxExpandedLines(int limit) {
+		this.maxExpandedLines = Math.max(1, limit);
+		return this;
+	}
+
 	private ImmutableList<String> process(AbsolutePackPath path) {
 		FileNode fileNode = graph.getNodes().get(path);
 
@@ -113,14 +127,28 @@ public class IncludeProcessor {
 
 		ImmutableList<String> lines = fileNode.getLines();
 		ImmutableMap<Integer, AbsolutePackPath> includes = fileNode.getIncludes();
+		int expandedCount = 0;
 
 		for (int i = 0; i < lines.size(); i++) {
 			AbsolutePackPath include = includes.get(i);
 
 			if (include != null) {
 				// IncludeGraph rejects every cycle before this point, so the recursion below terminates.
-				builder.addAll(Objects.requireNonNull(getIncludedFile(include)));
+				ImmutableList<String> included = Objects.requireNonNull(getIncludedFile(include));
+				expandedCount += included.size();
+				if (expandedCount > maxExpandedLines) {
+					throw new IllegalStateException(
+							"Shader include expansion budget exceeded for " + path.getPathString()
+									+ " (" + expandedCount + " > " + maxExpandedLines + " lines)");
+				}
+				builder.addAll(included);
 			} else {
+				expandedCount++;
+				if (expandedCount > maxExpandedLines) {
+					throw new IllegalStateException(
+							"Shader include expansion budget exceeded for " + path.getPathString()
+									+ " (" + expandedCount + " > " + maxExpandedLines + " lines)");
+				}
 				builder.add(lines.get(i));
 			}
 		}

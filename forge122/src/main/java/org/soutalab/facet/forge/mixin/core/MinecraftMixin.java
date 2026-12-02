@@ -18,7 +18,7 @@ import org.soutalab.facet.FacetMod;
 public class MinecraftMixin {
     /** {@code -Dfacet.vulkan.displaySync=true} restores the game's fps-sync sleep under the GL-less renderer. */
     private static final boolean GL_LESS_SYNC_SKIPPED =
-            !DebugProps.bool("facet.vulkan.displaySync");
+            !org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.vulkan.displaySync");
 
 
     /**
@@ -29,7 +29,7 @@ public class MinecraftMixin {
      * turning one flag off is the way to tell "the pump is the fault" from "the pump is a casualty" without a build.
      */
     private static final boolean PUMP_IN_REDIRECT =
-            !"false".equalsIgnoreCase(System.getProperty("facet.vulkan.pumpInRedirect", "true"));
+            !"false".equalsIgnoreCase(org.soutalab.facet.core.FacetDebugFlags.probeString("facet.vulkan.pumpInRedirect", "true"));
 
     @org.spongepowered.asm.mixin.injection.Redirect(method = {"resize(II)V", "func_71370_a(II)V"},
             at = @At(value = "FIELD", opcode = Opcodes.PUTFIELD,

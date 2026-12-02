@@ -40,9 +40,20 @@ public record PackSkyWeatherDirectives(
         boolean renderMoon,
         boolean renderStars,
         boolean renderSkyDisc,
-        boolean renderWeather) {
+        boolean renderWeather,
+        boolean renderWeatherParticles) {
+
+    /** Backwards-compatible 5-arg constructor defaulting {@code renderWeatherParticles} to true. */
+    public PackSkyWeatherDirectives(
+            boolean renderSun,
+            boolean renderMoon,
+            boolean renderStars,
+            boolean renderSkyDisc,
+            boolean renderWeather) {
+        this(renderSun, renderMoon, renderStars, renderSkyDisc, renderWeather, true);
+    }
 
     /** The undeclared form: every vanilla sky and weather feature renders. */
     public static final PackSkyWeatherDirectives DEFAULTS =
-            new PackSkyWeatherDirectives(true, true, true, true, true);
+            new PackSkyWeatherDirectives(true, true, true, true, true, true);
 }

@@ -260,7 +260,9 @@ public final class ForgeBlockFaceData implements BlockFaceData {
     /**
      * As {@link #build(AtlasSpriteIndex)}, packing the mc_Entity column through the
      * active pack's block rendering settings (diagnosis T1-2f): a state whose block the
-     * pack renames resolves to the pack's id space instead of the raw registry id.
+     * pack renames resolves to the pack's id space instead of the raw registry id, and
+     * a block the pack does not map resolves to UNMAPPED_ID (-1) by specification
+     * (form B - no raw-registry-id fallback while a pack is active).
      * With no settings (no active pack) the column keeps the raw registry id.
      */
     public static ForgeBlockFaceData build(AtlasSpriteIndex sprites,
@@ -792,8 +794,13 @@ public final class ForgeBlockFaceData implements BlockFaceData {
      * The mc_Entity value of one state (diagnosis T1-2f): with an active pack, the
      * value the pack's own id space assigns this block (renames and layer properties
      * resolved by the pack's block.properties), in the same packed form the terrain
-     * vertex fetch decodes; without a pack - or for a block with no registry name -
-     * the raw registry id, exactly what the column held before the connection existed.
+     * vertex fetch decodes. A block the pack does not map resolves to
+     * {@code BlockRenderingSettings.UNMAPPED_ID} (-1) by specification - it does NOT
+     * fall back to the raw registry id while a pack is active (design ruling:
+     * NEON-MCENTITY-RULING-2026-12-02, form B; the pack's logical id space and the
+     * Forge registry id space must never share one scalar). The raw registry id is
+     * used only when there are no pack settings at all - or for a block with no
+     * registry name - exactly what the column held before the connection existed.
      */
     private static short packMcEntity(Block block, IBlockState state, boolean liquid,
             @org.jetbrains.annotations.Nullable

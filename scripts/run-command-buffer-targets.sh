@@ -20,7 +20,7 @@ printf '%s\n' \
   'commandBufferTargets=true' \
   "failImmediateSubmits=${3:-0}" \
   > "$harness"
-python3 scripts/prism_validation.py /home/s0u7a/.local/share/PrismLauncher/instances/cleanroom-0.6.13-alpha \
+python3 scripts/prism_validation.py "${FACET_PRISM_INSTANCE:-$HOME/.local/share/PrismLauncher/instances/cleanroom-0.6.13-alpha}" \
   --output ".facet-work/sol-command-buffer/$name-lock.json" \
   --game-dir ".facet-work/runtime/$name" \
   --mod build-1122/build/libs/2.5.12-facet.0.1.0-dev.1/facet-forge-mc1.12.2-2.5.12-facet.0.1.0-dev.1.jar \

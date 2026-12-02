@@ -13,8 +13,8 @@ package org.soutalab.facet.vulkan;
  * question this answers is whether they then refuse cleanly instead of drawing with a stale or null handle.
  */
 public final class VulkanDescriptorFault {
-    private static final long FAIL_AT = Long.getLong("facet.vulkan.failDescriptorSetAt", -1L).longValue();
-    private static final String FAIL_SITE = System.getProperty("facet.vulkan.failDescriptorSetSite", "");
+    private static final long FAIL_AT = org.soutalab.facet.core.FacetDebugFlags.probeLong("facet.vulkan.failDescriptorSetAt", -1L).longValue();
+    private static final String FAIL_SITE = org.soutalab.facet.core.FacetDebugFlags.probeString("facet.vulkan.failDescriptorSetSite", "");
     private static long requests;
     private static int injections;
     private static boolean reported;

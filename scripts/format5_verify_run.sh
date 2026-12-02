@@ -48,7 +48,7 @@ printf '%s\n' \
   'allBlocks=true' \
   > "$HARNESS"
 
-timeout 300 python3 scripts/prism_validation.py /home/s0u7a/.local/share/PrismLauncher/instances/cleanroom-0.6.13-alpha \
+timeout 300 python3 scripts/prism_validation.py "${FACET_PRISM_INSTANCE:-$HOME/.local/share/PrismLauncher/instances/cleanroom-0.6.13-alpha}" \
   --output ".facet-work/$NAME.json" --game-dir "$GD" \
   --mod "$MOD_JAR" \
   --mod "$CLIENT_JAR" \

@@ -104,7 +104,7 @@ public final class GameLoopTiming {
      * is 3.6% of the client thread on both renderers), so each batch of loops is split at its own p90 and the mean of
      * every loop component is printed for both halves.
      */
-    private static final boolean TAIL = DebugProps.bool("facet.debug.frameTail");
+    private static final boolean TAIL = org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.debug.frameTail");
     private static final int TAIL_BATCH = 2000;
     private static final String[] TAIL_PARTS = {"loop", "tick", "render", "display", "blit", "sync", "scheduled",
             "wrapper", "toast", "fmlTick"};

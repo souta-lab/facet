@@ -39,7 +39,29 @@ public final class TerrainDrawStage implements PackTerrainDriver {
 
     @FunctionalInterface
     public interface IndirectDrawSink {
+        /**
+         * Single source of truth for whether this sink can execute indirect draws (R-242 / DS PATHS 15).
+         * When {@code false}, {@link TerrainDrawStage} falls back to CPU emission instead of invoking
+         * an indirect sink that would early-return and drop terrain silently.
+         */
+        default boolean canDrawIndirect() {
+            return true;
+        }
+
         void drawPass(VulkanCommandStream stream, TerrainPassKind kind, int layer);
+
+        /**
+         * P1-1: per-stream (axis + general) indirect draw dispatch carrying the
+         * caller's pack program pair so pack ON terrain uses GPU culling and
+         * {@code vkCmdDrawIndirectCount} instead of falling back to CPU loops.
+         */
+        default void drawPass(VulkanCommandStream stream, TerrainPassKind kind, int layer,
+                              TerrainStageProgram program) {
+            if (program != null) {
+                stream.bindTerrainProgram(program);
+            }
+            drawPass(stream, kind, layer);
+        }
     }
 
     /** Compatibility for callers that consume the original per-pass list. */
@@ -204,14 +226,48 @@ public final class TerrainDrawStage implements PackTerrainDriver {
      * the stage only forwards the call the pack executor makes through
      * {@link PackTerrainDriver#supplyFrameDescriptors(int)}).
      */
+    private java.util.function.BiConsumer<Long, Integer> mainCullDispatcher;
+    private java.util.function.BiConsumer<Long, Integer> shadowCullDispatcher;
+    private long shadowIndirectFrame = -1L;
+    private boolean shadowArmed;
+
     public void setDescriptorSupply(java.util.function.IntConsumer supply) {
         this.descriptorSupply = supply;
+    }
+
+    public void setMainCullDispatcher(java.util.function.BiConsumer<Long, Integer> dispatcher) {
+        this.mainCullDispatcher = dispatcher;
+    }
+
+    public void setShadowCullDispatcher(java.util.function.BiConsumer<Long, Integer> dispatcher) {
+        this.shadowCullDispatcher = dispatcher;
     }
 
     @Override
     public void supplyFrameDescriptors(int frameSlot) {
         if (descriptorSupply != null) {
             descriptorSupply.accept(frameSlot);
+        }
+    }
+
+    @Override
+    public void recordMainCullDispatch(long nativeCommandBuffer, int frameSlot) {
+        if (mainCullDispatcher != null) {
+            mainCullDispatcher.accept(nativeCommandBuffer, frameSlot);
+        }
+    }
+
+    @Override
+    public void recordShadowCullDispatch(long nativeCommandBuffer, int frameSlot) {
+        org.soutalab.facet.core.shader.ShadowCulling culling = world.shadowCulling();
+        boolean standardShadowFrustum = shadowGateDistance < 0.0f
+                && (culling == null
+                        || (culling.frustumCulling()
+                                && culling.mode() == org.soutalab.facet.core.shader.ShadowCulling.Mode.DEFAULT));
+        if (shadowCullDispatcher != null && standardShadowFrustum) {
+            shadowCullDispatcher.accept(nativeCommandBuffer, frameSlot);
+        } else {
+            disarmShadowIndirect();
         }
     }
 
@@ -232,13 +288,23 @@ public final class TerrainDrawStage implements PackTerrainDriver {
         return armed && indirectFrame == frameId;
     }
 
+    public void armShadowIndirect(long frameId) {
+        shadowIndirectFrame = frameId;
+        shadowArmed = true;
+    }
+
+    void disarmShadowIndirect() {
+        shadowArmed = false;
+    }
+
+    public boolean shadowIndirectArmed(long frameId) {
+        return shadowArmed && shadowIndirectFrame == frameId;
+    }
+
     public void recordTerrainPassIndirect(VulkanCommandStream stream, TerrainPassKind kind,
                                           TerrainStageProgram program, ActiveRenderTargets targets) {
-        if (indirectSink == null || isTranslucent(kind)
-                || (program != null && program.generalStreamVariant() != null)) {
-            // The prebuilt GPU-cull regions bind one program for the whole pass; a
-            // program pair (Method A) needs the CPU path's per-stream binding instead.
-            // Translucent kinds also stay on the CPU path: the cull compute appends
+        if (indirectSink == null || !indirectSink.canDrawIndirect() || isTranslucent(kind)) {
+            // Translucent kinds stay on the CPU path: the cull compute appends
             // commands in atomic order, which carries no back-to-front meaning, and the
             // CPU emission is the only seat that sorts (issue #429 section 3).
             recordTerrainPass(stream, kind, program, targets);
@@ -246,10 +312,7 @@ public final class TerrainDrawStage implements PackTerrainDriver {
         }
         stream.beginRendering(targets);
         try {
-            if (program != null) {
-                stream.bindTerrainProgram(program);
-            }
-            indirectSink.drawPass(stream, kind, layerOf(kind));
+            indirectSink.drawPass(stream, kind, layerOf(kind), program);
             Lane1SinkTrace.noteIndirectPass(
                     kind.isShadow() ? world.shadowFrameId() : world.mainFrameId(), layerOf(kind));
         } finally {
@@ -282,6 +345,38 @@ public final class TerrainDrawStage implements PackTerrainDriver {
     @Override
     public void recordTerrainPass(VulkanCommandStream cmd, TerrainPassKind kind,
                                   TerrainStageProgram program, ActiveRenderTargets targets) {
+        cmd.beginRendering(targets);
+        try {
+            recordTerrainDrawsInScope(cmd, kind, program);
+        } finally {
+            cmd.endRendering();
+        }
+    }
+
+    /**
+     * The pass emission itself, scope-free (P0-3): {@link #recordTerrainPass}
+     * brackets it in its own rendering scope; the pack executor's stage
+     * scopes call this entry directly so a whole stage segment draws inside
+     * one bracket.
+     */
+    @Override
+    public void recordTerrainDrawsInScope(VulkanCommandStream cmd, TerrainPassKind kind,
+                                          TerrainStageProgram program) {
+        long activeFrameId = kind.isShadow() ? world.shadowFrameId() : world.mainFrameId();
+        // P1-1 / R-369 (§1 S5-A): dispatch GPU dual-cull indirect draw commands for BOTH
+        // main non-translucent passes AND shadow passes when their respective GPU compute
+        // culls are armed for this frame. Translucent stays on CPU back-to-front sort.
+        boolean useIndirect = indirectSink != null
+                && indirectSink.canDrawIndirect()
+                && !isTranslucent(kind)
+                && (kind.isShadow()
+                        ? shadowIndirectArmed(activeFrameId)
+                        : indirectArmed(activeFrameId));
+        if (useIndirect) {
+            indirectSink.drawPass(cmd, kind, layerOf(kind), program);
+            Lane1SinkTrace.noteIndirectPass(activeFrameId, layerOf(kind));
+            return;
+        }
         FrustumPlanes frustum = kind.isShadow() ? world.shadowFrustum() : world.mainFrustum();
         if (frustum == null) {
             throw new IllegalStateException("terrain pass " + kind + " recorded before its view "
@@ -452,32 +547,27 @@ public final class TerrainDrawStage implements PackTerrainDriver {
             System.arraycopy(packed, cacheCount * 4, packed, count * 4, generalCount * 4);
             count += generalCount;
         }
-        cmd.beginRendering(targets);
-        try {
-            TerrainStageProgram generalVariant = program.generalStreamVariant();
-            if (generalVariant == null) {
-                cmd.bindTerrainProgram(program);
-                drawSink.draw(cmd, kind, packed, 0, count);
-            } else {
-                // Method A (diagnosis T0-2): the axis and general streams unpack
-                // through different fetch programs, so the variant is bound per
-                // maximal same-stream run group and the sink draws each group under
-                // its own binding. Grouped kinds cost at most two binds; translucent
-                // kinds keep their back-to-front section order, one bind per run group.
-                int start = 0;
-                while (start < count) {
-                    boolean general = packed[start * 4 + 3] != 0;
-                    int end = start + 1;
-                    while (end < count && (packed[end * 4 + 3] != 0) == general) {
-                        end++;
-                    }
-                    cmd.bindTerrainProgram(general ? generalVariant : program);
-                    drawSink.draw(cmd, kind, packed, start, end - start);
-                    start = end;
+        TerrainStageProgram generalVariant = program.generalStreamVariant();
+        if (generalVariant == null) {
+            cmd.bindTerrainProgram(program);
+            drawSink.draw(cmd, kind, packed, 0, count);
+        } else {
+            // Method A (diagnosis T0-2): the axis and general streams unpack
+            // through different fetch programs, so the variant is bound per
+            // maximal same-stream run group and the sink draws each group under
+            // its own binding. Grouped kinds cost at most two binds; translucent
+            // kinds keep their back-to-front section order, one bind per run group.
+            int start = 0;
+            while (start < count) {
+                boolean general = packed[start * 4 + 3] != 0;
+                int end = start + 1;
+                while (end < count && (packed[end * 4 + 3] != 0) == general) {
+                    end++;
                 }
+                cmd.bindTerrainProgram(general ? generalVariant : program);
+                drawSink.draw(cmd, kind, packed, start, end - start);
+                start = end;
             }
-        } finally {
-            cmd.endRendering();
         }
         lastVisibleSections = cacheCount;
         lastDrawnQuads = quads;

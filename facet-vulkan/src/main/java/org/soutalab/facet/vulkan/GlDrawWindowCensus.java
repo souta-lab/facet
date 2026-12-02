@@ -54,7 +54,7 @@ import org.soutalab.facet.core.DebugProps;
 public final class GlDrawWindowCensus {
 
     /** The census switch; default off. */
-    static final boolean ENABLED = DebugProps.bool("facet.vulkan.glDrawWindowCensus");
+    static final boolean ENABLED = org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.vulkan.glDrawWindowCensus");
 
     /** No entrance stamped a cause: pre-terrain, frame-boundary, present and pass-end flushes. */
     public static final int CAUSE_OTHER = 0;

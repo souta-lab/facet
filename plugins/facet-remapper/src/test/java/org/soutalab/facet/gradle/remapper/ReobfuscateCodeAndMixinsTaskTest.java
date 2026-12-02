@@ -30,6 +30,7 @@ import java.util.zip.ZipOutputStream;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -165,6 +166,103 @@ class ReobfuscateCodeAndMixinsTaskTest {
                         "fixed timestamp on " + entry.getName());
             }
         }
+    }
+
+    @Test
+    void remapsMixinShadowAndInjectAnnotationsToSrgNames() throws IOException {
+        // R-321 / #453: verify TinyRemapper + MixinExtension remaps @Mixin/@Shadow/@Inject targets.
+        Path minecraftJar = dir.resolve("minecraft-mixin.jar");
+        writeJar(minecraftJar,
+                List.of(Map.entry("com/example/Deobf.class", deobfClassBytes())),
+                1_700_000_000_000L);
+        Path mappings = dir.resolve("mappings-mixin.tsrg");
+        Files.writeString(mappings, TSRG);
+
+        Path inputJar = dir.resolve("input-mixin.jar");
+        writeJar(inputJar, List.of(
+                Map.entry("com/example/Deobf.class", deobfClassBytes()),
+                Map.entry("com/example/DeobfMixin.class", mixinClassBytes())
+        ), 1_700_000_000_000L);
+
+        Path out = dir.resolve("out-mixin.jar");
+        ReobfuscateCodeAndMixinsTask.remapAndNormalize(inputJar, mappings, minecraftJar, List.of(), out);
+
+        Map<String, byte[]> entries = readEntries(out);
+        byte[] remappedMixin = entries.get("com/example/DeobfMixin.class");
+        assertNotNull(remappedMixin, "remapped mixin class must be present");
+
+        List<String> members = declaredMembers(remappedMixin);
+        assertTrue(members.contains("field field_0001_a Ljava/lang/String;"),
+                "@Shadow field must remap to SRG name: " + members);
+
+        List<String> injectTargets = new ArrayList<>();
+        new ClassReader(remappedMixin).accept(new ClassVisitor(Opcodes.ASM9) {
+            @Override
+            public MethodVisitor visitMethod(int access, String name, String descriptor,
+                                             String signature, String[] exceptions) {
+                return new MethodVisitor(Opcodes.ASM9) {
+                    @Override
+                    public org.objectweb.asm.AnnotationVisitor visitAnnotation(String desc, boolean visible) {
+                        if ("Lorg/spongepowered/asm/mixin/injection/Inject;".equals(desc)) {
+                            return new org.objectweb.asm.AnnotationVisitor(Opcodes.ASM9) {
+                                @Override
+                                public org.objectweb.asm.AnnotationVisitor visitArray(String arrName) {
+                                    if ("method".equals(arrName)) {
+                                        return new org.objectweb.asm.AnnotationVisitor(Opcodes.ASM9) {
+                                            @Override
+                                            public void visit(String n, Object value) {
+                                                injectTargets.add(String.valueOf(value));
+                                            }
+                                        };
+                                    }
+                                    return null;
+                                }
+                            };
+                        }
+                        return null;
+                    }
+                };
+            }
+        }, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+
+        assertTrue(injectTargets.stream().anyMatch(t -> t.contains("func_0002_b")),
+                "@Inject method target must remap to SRG name: " + injectTargets);
+    }
+
+    private static byte[] mixinClassBytes() {
+        ClassWriter writer = new ClassWriter(ClassWriter.COMPUTE_MAXS);
+        writer.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC | Opcodes.ACC_ABSTRACT,
+                "com/example/DeobfMixin", null, "java/lang/Object", null);
+        org.objectweb.asm.AnnotationVisitor mixinAnn =
+                writer.visitAnnotation("Lorg/spongepowered/asm/mixin/Mixin;", false);
+        org.objectweb.asm.AnnotationVisitor valueArr = mixinAnn.visitArray("value");
+        valueArr.visit(null, org.objectweb.asm.Type.getObjectType("com/example/Deobf"));
+        valueArr.visitEnd();
+        mixinAnn.visitEnd();
+
+        FieldVisitor fv = writer.visitField(Opcodes.ACC_PRIVATE, "fieldDeobf", "Ljava/lang/String;", null, null);
+        fv.visitAnnotation("Lorg/spongepowered/asm/mixin/Shadow;", false).visitEnd();
+        fv.visitEnd();
+
+        MethodVisitor mv = writer.visitMethod(Opcodes.ACC_PRIVATE, "onMethod", "()V", null, null);
+        org.objectweb.asm.AnnotationVisitor injectAnn =
+                mv.visitAnnotation("Lorg/spongepowered/asm/mixin/injection/Inject;", false);
+        org.objectweb.asm.AnnotationVisitor methodArr = injectAnn.visitArray("method");
+        methodArr.visit(null, "methodDeobf()V");
+        methodArr.visitEnd();
+        org.objectweb.asm.AnnotationVisitor atArr = injectAnn.visitArray("at");
+        org.objectweb.asm.AnnotationVisitor atAnn = atArr.visitAnnotation(null,
+                "Lorg/spongepowered/asm/mixin/injection/At;");
+        atAnn.visit("value", "HEAD");
+        atAnn.visitEnd();
+        atArr.visitEnd();
+        injectAnn.visitEnd();
+        mv.visitCode();
+        mv.visitInsn(Opcodes.RETURN);
+        mv.visitMaxs(0, 0);
+        mv.visitEnd();
+        writer.visitEnd();
+        return writer.toByteArray();
     }
 
     // Fixture construction

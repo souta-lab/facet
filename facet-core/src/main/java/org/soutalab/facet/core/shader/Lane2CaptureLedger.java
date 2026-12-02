@@ -143,7 +143,8 @@ public final class Lane2CaptureLedger {
                         ? "gbuffers_block_translucent" : "gbuffers_block";
                 case PARTICLE -> translucent
                         ? "gbuffers_particles_translucent" : "gbuffers_particles";
-                case HAND -> "gbuffers_hand";
+                case HAND -> translucent
+                        ? "gbuffers_hand_water" : "gbuffers_hand";
                 case CLOUD -> "gbuffers_clouds";
                 case WEATHER -> "gbuffers_weather";
                 case WATER -> "gbuffers_water";

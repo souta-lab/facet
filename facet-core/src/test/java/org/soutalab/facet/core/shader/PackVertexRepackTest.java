@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.lang.foreign.MemorySegment;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.List;
@@ -650,5 +651,76 @@ class PackVertexRepackTest {
         for (int v = 0; v < 3; v++) {
             assertTangent(result, v, 1f, 0f, 0f, -1f);
         }
+    }
+
+    // -------------------------------------------- direct-write form (P0-4)
+
+    @Test
+    void repackIntoWritesTheArrayFormsBytesForAQuad() {
+        List<PackVertexRepack.Attribute> attributes =
+                List.of(VERTEX4, COLOR4, UV0, UV1, ENTITY_UINT);
+        var result = PackVertexRepack.repackExpanded(itemQuad(), 4, 4,
+                PackVertexRepack.GL_QUADS, attributes, 7, NONE);
+        assertNotNull(result);
+        long byteSize = PackVertexRepack.expandedByteSize(
+                PackVertexRepack.GL_QUADS, 4, attributes);
+        assertEquals(result.vertices().length, byteSize,
+                "the precomputed size disagrees with the array form's output");
+        byte[] target = new byte[Math.toIntExact(byteSize)];
+        int written = PackVertexRepack.repackExpandedInto(itemQuad(), 4, 4,
+                PackVertexRepack.GL_QUADS, attributes, 7, NONE,
+                MemorySegment.ofArray(target), 0L);
+        assertEquals(result.vertexCount(), written);
+        assertArrayEquals(result.vertices(), target,
+                "the direct write's bytes differ from the array form's");
+    }
+
+    @Test
+    void repackIntoWritesTheArrayFormsBytesForTrianglesAtAnOffset() {
+        float[][] pos = {{0f, 0f, 0f}, {1f, 0f, 0f}, {0f, 1f, 0f}};
+        float[][] uv = {{0f, 0f}, {1f, 0f}, {0f, 1f}};
+        byte[][] nrm = {{0, 0, 127}, {0, 0, 127}, {0, 0, 127}};
+        byte[] source = itemVertices(pos, uv, nrm);
+        List<PackVertexRepack.Attribute> attributes = List.of(VERTEX4, COLOR4, UV0);
+        var result = PackVertexRepack.repackExpanded(source, 4, 3,
+                PackVertexRepack.GL_TRIANGLES, attributes, -1, NONE);
+        assertNotNull(result);
+        byte[] target = new byte[result.vertices().length + 16];
+        int written = PackVertexRepack.repackExpandedInto(source, 4, 3,
+                PackVertexRepack.GL_TRIANGLES, attributes, -1, NONE,
+                MemorySegment.ofArray(target), 16L);
+        assertEquals(result.vertexCount(), written);
+        for (int i = 0; i < 16; i++) {
+            assertEquals(0, target[i], "the write escaped its offset at byte " + i);
+        }
+        assertArrayEquals(result.vertices(),
+                java.util.Arrays.copyOfRange(target, 16, target.length),
+                "the direct write at an offset differs from the array form");
+    }
+
+    @Test
+    void repackIntoRefusesWhatTheArrayFormRefuses() {
+        List<PackVertexRepack.Attribute> attributes = List.of(VERTEX4);
+        MemorySegment room = MemorySegment.ofArray(new byte[4096]);
+        // An unknown vertex format.
+        assertEquals(-1, PackVertexRepack.repackExpandedInto(itemQuad(), 999, 4,
+                PackVertexRepack.GL_QUADS, attributes, 0, NONE, room, 0L));
+        // A draw mode with no triangle expansion.
+        assertEquals(-1, PackVertexRepack.repackExpandedInto(itemQuad(), 4, 4,
+                PackVertexRepack.GL_LINES, attributes, 0, NONE, room, 0L));
+        assertEquals(-1L, PackVertexRepack.expandedByteSize(
+                PackVertexRepack.GL_LINES, 4, attributes));
+        // An attribute list that packs to nothing.
+        assertEquals(-1, PackVertexRepack.repackExpandedInto(itemQuad(), 4, 4,
+                PackVertexRepack.GL_QUADS, List.of(), 0, NONE, room, 0L));
+        assertEquals(-1L, PackVertexRepack.expandedByteSize(
+                PackVertexRepack.GL_QUADS, 4, List.of()));
+        // A target too small for the expansion.
+        long needed = PackVertexRepack.expandedByteSize(
+                PackVertexRepack.GL_QUADS, 4, attributes);
+        assertTrue(needed > 0);
+        assertEquals(-1, PackVertexRepack.repackExpandedInto(itemQuad(), 4, 4,
+                PackVertexRepack.GL_QUADS, attributes, 0, NONE,
+                MemorySegment.ofArray(new byte[Math.toIntExact(needed) - 1]), 0L));
     }
 }

@@ -82,6 +82,10 @@ import org.soutalab.facet.core.frame.ActiveRenderTargets;
 import org.soutalab.facet.core.glcompat.ComputeProgramHandle;
 import org.soutalab.facet.core.glcompat.DirectGlDrawState;
 import org.soutalab.facet.core.glcompat.DirectGlVulkanSink;
+import org.soutalab.facet.core.glcompat.DirectGlVulkanSink.SamplerParams;
+import org.soutalab.facet.core.glcompat.DirectGlVulkanSink.TextureDim;
+import org.soutalab.facet.core.glcompat.DirectGlVulkanSink.TextureRegion;
+import org.soutalab.facet.core.glcompat.DirectGlVulkanSink.TextureSpec;
 import org.soutalab.facet.core.glcompat.DrawCommand;
 import org.soutalab.facet.core.glcompat.IndexSpan;
 import org.soutalab.facet.core.glcompat.PrimitiveTopology;
@@ -265,7 +269,7 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
             return;
         }
         boolean hasBlocks = program.blockPlan.hasBlocks();
-        VulkanGlTexture[] samplers = null;
+        ResolvedSampler[] samplers = null;
         if (program.samplerCount > 0) {
             samplers = resolveSamplers(cmd, program, fbo);
             if (samplers == null) return;
@@ -507,15 +511,48 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
         }
     }
 
-    private VulkanGlTexture[] resolveSamplers(VkCommandBuffer cmd, ProgramRec program, FboRec fbo) {
+    /**
+     * One resolved sampler seat: the descriptor triple a sampler set is written from,
+     * whether the image behind it is a registry texture or a sink-held sampled image.
+     * The resolution keeps the two families apart so the dimension guard can compare
+     * what the program declared against what is actually bound.
+     */
+    private record ResolvedSampler(long image, long imageView, long sampler, int imageLayout) {
+    }
+
+    private ResolvedSampler[] resolveSamplers(VkCommandBuffer cmd, ProgramRec program, FboRec fbo) {
         if (program.samplerCount > MAX_SAMPLERS || program.samplerTextures == null) {
             refuseDraw(SAMPLER_UNBOUND, "sampler bindings are missing or exceed the available layout");
             return null;
         }
-        VulkanGlTexture[] resolved = new VulkanGlTexture[program.samplerCount];
+        ResolvedSampler[] resolved = new ResolvedSampler[program.samplerCount];
         var main = DirectGlFrameBridge.mainImages();
         for (int i = 0; i < resolved.length; i++) {
             long id = program.samplerTextures[i];
+            TextureDim expected = program.samplerDims == null || i >= program.samplerDims.length
+                    ? null : program.samplerDims[i];
+            TextureRec rec = id == 0 ? null : this.textureRecs.get(id);
+            if (rec != null && rec.sampled != null) {
+                // A sink-held sampled image (1D/3D/BC): the dimension guard is the
+                // whole seat - a view whose type the shader does not expect is a
+                // validation error (VUID-vkCmdDraw/Dispatch-viewType-07752), so a
+                // mismatch refuses here instead of reaching the descriptor write.
+                if (expected != null && expected != rec.sampled.dim()) {
+                    refuseDraw(TARGET_INCOMPATIBLE, "sampler " + i + " declares " + expected
+                            + " but the bound image is " + rec.sampled.dim());
+                    return null;
+                }
+                long image = rec.sampled.image();
+                if ((fbo != null && fbo.namesImage(image))
+                        || (fbo == null && main != null
+                                && (main.colorImage() == image || main.depthImage() == image))) {
+                    refuseDraw(FEEDBACK, "sampler " + i + " aliases the draw attachment");
+                    return null;
+                }
+                resolved[i] = new ResolvedSampler(image, rec.sampled.view(), samplerFor(rec),
+                        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                continue;
+            }
             VulkanGlTexture texture = id == 0 ? null : this.textures.existing((int) id);
             if (!VulkanDescriptorWrites.facet$isLive(texture)) {
                 // The name can stand for pixels only the capture store holds: a guest
@@ -532,6 +569,11 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
                 refuseDraw(SAMPLER_UNBOUND, "sampler " + i + " lacks a live color texture");
                 return null;
             }
+            if (expected != null && expected != TextureDim.TEX_2D) {
+                refuseDraw(TARGET_INCOMPATIBLE, "sampler " + i + " declares " + expected
+                        + " but the bound texture is a 2D table texture");
+                return null;
+            }
             long image = texture.image();
             if ((fbo != null && fbo.namesImage(image))
                     || (fbo == null && main != null && (main.colorImage() == image || main.depthImage() == image))) {
@@ -543,9 +585,74 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
                 refuseDraw(TARGET_INCOMPATIBLE, "external sampler " + i + " was not prepared for sampling");
                 return null;
             }
-            resolved[i] = texture;
+            resolved[i] = new ResolvedSampler(image, texture.view(), texture.sampler(),
+                    texture.samplingLayout());
         }
         return resolved;
+    }
+
+    /** The cache key of one sampled image's VkSampler: its guest parameters, its LOD cap, and the device fact. */
+    private record SamplerKey(SamplerParams params, int maxLodLevel, boolean filterLinearSupported) {
+    }
+
+    private final Map<SamplerKey, Long> samplerCache = new HashMap<>();
+
+    /**
+     * The VkSampler a sampled image is sampled with, from the sink's cache: the guest's
+     * parameters as the store last pushed them, with the LOD clamped to the levels the
+     * guest actually wrote (and to its GL_TEXTURE_MAX_LEVEL where it set one), so an
+     * unwritten level's undefined texels are never addressed. Sampler objects are
+     * shared by key and destroyed with the sink, so a 2D-only guest - which never
+     * creates a sampled image - never pays for one.
+     */
+    private long samplerFor(TextureRec rec) {
+        DirectGlSampledImage image = rec.sampled;
+        int maxLodLevel = Math.max(0, Math.min(image.writtenPrefix() - 1, image.mipLevels() - 1));
+        if (rec.guestMaxLevel >= 0) {
+            maxLodLevel = Math.min(maxLodLevel, rec.guestMaxLevel);
+        }
+        SamplerKey key = new SamplerKey(rec.samplerParams, maxLodLevel, image.filterLinearSupported());
+        Long cached = this.samplerCache.get(key);
+        if (cached != null) {
+            return cached;
+        }
+        long sampler = createSampler(key);
+        this.samplerCache.put(key, sampler);
+        return sampler;
+    }
+
+    private long createSampler(SamplerKey key) {
+        SamplerParams params = key.params();
+        boolean linear = key.filterLinearSupported();
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            var info = org.lwjgl.vulkan.VkSamplerCreateInfo.calloc(stack).sType$Default()
+                    .magFilter(params.magLinear() && linear ? VK10.VK_FILTER_LINEAR : VK10.VK_FILTER_NEAREST)
+                    .minFilter(params.minLinear() && linear ? VK10.VK_FILTER_LINEAR : VK10.VK_FILTER_NEAREST)
+                    .mipmapMode(params.mipmapEnabled()
+                            ? (params.mipmapLinear() ? VK10.VK_SAMPLER_MIPMAP_MODE_LINEAR
+                                    : VK10.VK_SAMPLER_MIPMAP_MODE_NEAREST)
+                            : VK10.VK_SAMPLER_MIPMAP_MODE_NEAREST)
+                    .addressModeU(addressModeOf(params.wrapS()))
+                    .addressModeV(addressModeOf(params.wrapT()))
+                    .addressModeW(addressModeOf(params.wrapR()))
+                    .minLod(0.0f)
+                    .maxLod(params.mipmapEnabled() ? (float) key.maxLodLevel() : 0.0f)
+                    .borderColor(VK10.VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK)
+                    .unnormalizedCoordinates(false);
+            LongBuffer handle = stack.longs(0L);
+            check(VK10.vkCreateSampler(this.device, info, null, handle), "vkCreateSampler(converter sampled image)");
+            return handle.get(0);
+        }
+    }
+
+    /** A GL wrap enum's VkSamplerAddressMode; anything unlisted keeps GL's own default, REPEAT. */
+    private static int addressModeOf(int glWrap) {
+        return switch (glWrap) {
+            case 0x812F -> VK10.VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+            case 0x8370 -> VK10.VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT;
+            case 0x812D -> VK10.VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER;
+            default -> VK10.VK_SAMPLER_ADDRESS_MODE_REPEAT;
+        };
     }
 
     /**
@@ -568,7 +675,7 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
         this.samplerPoolUsed.add(0);
     }
 
-    private long allocateSamplerSet(MemoryStack stack, VulkanGlTexture[] textures) {
+    private long allocateSamplerSet(MemoryStack stack, ResolvedSampler[] textures) {
         LongBuffer handle = stack.mallocLong(1);
         ensureSamplerPool(stack, handle);
         int poolIndex = this.samplerPools.size() - 1;
@@ -589,8 +696,8 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
         var infos = VkDescriptorImageInfo.calloc(textures.length, stack);
         var writes = VkWriteDescriptorSet.calloc(textures.length, stack);
         for (int i = 0; i < textures.length; i++) {
-            VulkanGlTexture texture = textures[i];
-            infos.get(i).imageView(texture.view()).sampler(texture.sampler()).imageLayout(texture.samplingLayout());
+            ResolvedSampler texture = textures[i];
+            infos.get(i).imageView(texture.imageView()).sampler(texture.sampler()).imageLayout(texture.imageLayout());
             writes.get(i).sType$Default().dstSet(set).dstBinding(i).descriptorCount(1)
                     .descriptorType(VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
                     .pImageInfo(VkDescriptorImageInfo.create(infos.get(i).address(), 1));
@@ -624,7 +731,7 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
             return;
         }
         boolean hasBlocks = rec.blockPlan.hasBlocks();
-        VulkanGlTexture[] samplers = null;
+        ResolvedSampler[] samplers = null;
         if (rec.samplerCount > 0) {
             samplers = resolveSamplers(cmd, rec, null);
             if (samplers == null) return;
@@ -1875,6 +1982,42 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
         }
 
         @Override
+        public long createTexture(TextureSpec spec) {
+            BackendCallCounters.noteLane3SinkCall();
+            DirectGlSampledImage image = DirectGlSampledImage.create(
+                    VulkanDirectGlSink.this.context, spec);
+            if (image == null) {
+                return 0L;
+            }
+            TextureRec rec = new TextureRec();
+            rec.width = spec.width();
+            rec.height = spec.height();
+            rec.format = spec.vkFormat();
+            rec.sampled = image;
+            int id = RenderObjectIds.reserve(1);
+            textureRecs.put((long) id, rec);
+            return id;
+        }
+
+        @Override
+        public void uploadTextureRegion(long textureId, TextureRegion region, MemorySegment data) {
+            BackendCallCounters.noteLane3SinkCall();
+            TextureRec rec = textureRecs.get(textureId);
+            if (rec != null && rec.sampled != null && data != null) {
+                rec.sampled.uploadRegion(region, data);
+            }
+        }
+
+        @Override
+        public void setTextureSamplerParams(long textureId, SamplerParams params) {
+            BackendCallCounters.noteLane3SinkCall();
+            TextureRec rec = textureRecs.get(textureId);
+            if (rec != null && rec.sampled != null && params != null) {
+                rec.samplerParams = params;
+            }
+        }
+
+        @Override
         public void writeTexture(long textureId, int level, int x, int y, int width, int height,
                                  MemorySegment pixels) {
             BackendCallCounters.noteLane3SinkCall();
@@ -1898,6 +2041,10 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
         public void generateMipmap(long textureId) {
             BackendCallCounters.noteLane3SinkCall();
             TextureRec rec = textureRecs.get(textureId);
+            if (rec != null && rec.sampled != null) {
+                rec.sampled.generateMipmaps();
+                return;
+            }
             VulkanGlTexture texture = textures.existing((int) textureId);
             if (rec != null && rec.depth == null && texture != null) {
                 texture.generateMipChainFromLevel0();
@@ -1907,6 +2054,11 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
         @Override
         public void setTextureMaxLevel(long textureId, int maxLevel) {
             BackendCallCounters.noteLane3SinkCall();
+            TextureRec rec = textureRecs.get(textureId);
+            if (rec != null && rec.sampled != null) {
+                rec.guestMaxLevel = maxLevel;
+                return;
+            }
             VulkanGlTexture texture = textures.existing((int) textureId);
             if (texture != null) {
                 texture.setGuestMaxLevel(maxLevel);
@@ -1918,6 +2070,12 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
             BackendCallCounters.noteLane3SinkCall();
             TextureRec rec = textureRecs.remove(textureId);
             if (rec != null) {
+                if (rec.sampled != null) {
+                    // A sampled image was never registered in the texture table, so
+                    // there is nothing to forget there; it retires as itself.
+                    rec.sampled.retire();
+                    return;
+                }
                 textures.forgetTexture((int) textureId);
                 if (rec.depth != null) {
                     retireAttachment(rec.depth);
@@ -2656,6 +2814,14 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
         }
 
         @Override
+        public void registerProgramSamplers(long programHandle, TextureDim[] samplerDims) {
+            ProgramRec rec = VulkanDirectGlSink.this.programs.get(programHandle);
+            if (rec != null) {
+                rec.samplerDims = samplerDims == null ? null : samplerDims.clone();
+            }
+        }
+
+        @Override
         public void setProgramSamplerTextures(long programHandle, long[] textures) {
             ProgramRec rec = VulkanDirectGlSink.this.programs.get(programHandle);
             if (rec != null && textures.length == rec.samplerCount) rec.samplerTextures = textures;
@@ -2780,6 +2946,8 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
     }
 
     private void destroyShaderResourcesIdle() {
+        for (long sampler : this.samplerCache.values()) VK10.vkDestroySampler(this.device, sampler, null);
+        this.samplerCache.clear();
         for (long pipeline : this.pipelineCache.values()) VK10.vkDestroyPipeline(this.device, pipeline, null);
         this.pipelineCache.clear();
         for (ProgramRec program : this.programs.values()) {
@@ -2915,6 +3083,12 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
         int height;
         int format;
         AttachmentImage depth;
+        /** The sink-held sampled image behind this id (1D/3D/BC), or null for a table/depth texture. */
+        DirectGlSampledImage sampled;
+        /** The guest's sampler parameters for a sampled image, as the store last pushed them. */
+        SamplerParams samplerParams = SamplerParams.DEFAULT;
+        /** The guest's GL_TEXTURE_MAX_LEVEL for a sampled image; -1 while it never set one. */
+        int guestMaxLevel = -1;
     }
 
     private static final class FboRec {
@@ -2961,6 +3135,8 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
         byte[] uniforms;
         int samplerCount;
         long[] samplerTextures;
+        /** The declared dimension of each sampler, in binding order; null entries are unguarded. */
+        TextureDim[] samplerDims;
         int fragmentOutputs;
         final UniformSet[] uniformSets = new UniformSet[FrameSubmissionScheduler.FRAME_SLOTS];
         /** The program's named guest blocks, in the translator's table order. */

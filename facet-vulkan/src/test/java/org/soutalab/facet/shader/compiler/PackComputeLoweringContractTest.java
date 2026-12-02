@@ -340,6 +340,86 @@ class PackComputeLoweringContractTest {
     }
 
     @Test
+    void looseScanReadsDoubleAndNonSquareTypes() {
+        List<PackSpirvCompiler.LooseUniform> found = PackSpirvCompiler.scanLooseUniforms(
+                "uniform double a; uniform dvec3 b, c; uniform mat2x3 d[2];"
+                        + " uniform dmat4x3 e; uniform dvec2 f[3];");
+        assertEquals(List.of("a", "b", "c", "d", "e", "f"),
+                found.stream().map(PackSpirvCompiler.LooseUniform::name).toList());
+        assertEquals(List.of("double", "dvec3", "dvec3", "mat2x3", "dmat4x3", "dvec2"),
+                found.stream().map(PackSpirvCompiler.LooseUniform::glslType).toList());
+        assertEquals(2, found.get(3).arrayLength());
+        assertEquals(3, found.get(5).arrayLength());
+    }
+
+    @Test
+    void doubleAndNonSquareUniformsFoldIntoTheLayoutBlock() {
+        PackUniformLayout layout = layoutWith(
+                new Std140UniformPacker.ExtraUniform(
+                        "scale", PackUniformLayout.UniformType.DOUBLE, 8, 8, 0, null),
+                new Std140UniformPacker.ExtraUniform(
+                        "anchor", PackUniformLayout.UniformType.DVEC3, 32, 24, 0, null),
+                new Std140UniformPacker.ExtraUniform(
+                        "basis", PackUniformLayout.UniformType.MAT2X3, 16, 32, 0, null),
+                new Std140UniformPacker.ExtraUniform(
+                        "frame", PackUniformLayout.UniformType.DMAT3, 32, 96, 0, null),
+                new Std140UniformPacker.ExtraUniform(
+                        "corners", PackUniformLayout.UniformType.DVEC2, 16, 32, 2, null));
+        String glsl = """
+                #version 450
+                layout(local_size_x = 1, local_size_y = 1) in;
+                uniform double scale;
+                uniform dvec3 anchor;
+                uniform mat2x3 basis;
+                uniform dmat3 frame;
+                uniform dvec2 corners[2];
+                uniform sampler2D texIn;
+                layout(rgba8) uniform writeonly image2D imgOut;
+                void main() {
+                    dvec3 p = frame * anchor + dvec3(basis[1])
+                            + dvec3(corners[1], corners[0].x);
+                    vec4 c = texture(texIn, vec2(0.0)) * float(scale)
+                            + vec4(vec3(p) * 0.0000001, 1.0);
+                    imageStore(imgOut, ivec2(0), c);
+                }
+                """;
+        // R-261 (the BH5-3 remainder): double-precision and non-square
+        // loose uniforms fold like any other member. Before the plan type
+        // system carried them, the scan never matched these declarations,
+        // the members stayed loose, and the program was refused whole.
+        PackSpirvCompiler.CompiledProgram compiled =
+                PackSpirvCompiler.SHADERC.compileCompute("double-fold", glsl, layout);
+        assertNotNull(compiled);
+        Map<String, NamedDescriptorBinding> named = byName(compiled);
+        assertEquals(3, named.size(), "block + sampler + image are all named: " + named.keySet());
+        assertEquals(DescriptorBindingPlan.Kind.UNIFORM_BUFFER,
+                named.get("FacetPackUniforms").kind());
+
+        // The folded block's double and non-square members sit at the
+        // layout's own offsets: glslang's std140 geometry and the layout's
+        // must agree member for member, or the executor writes bytes the
+        // shader reads as other members.
+        SpirvReflection.ModuleInfo info =
+                SpirvReflection.reflect(PackSpirvCompiler.computeWords(compiled));
+        SpirvReflection.DescriptorVariable ubo = info.descriptors().stream()
+                .filter(d -> d.kind() == SpirvReflection.DescriptorKind.UNIFORM_BUFFER)
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("compute module declares no uniform buffer"));
+        for (String name : List.of("scale", "anchor", "basis", "frame", "corners")) {
+            int index = -1;
+            for (int i = 0; i < layout.fields().size(); i++) {
+                if (layout.fields().get(i).name().equals(name)) {
+                    index = i;
+                }
+            }
+            assertTrue(index >= 0, "layout carries " + name);
+            assertEquals(layout.fields().get(index).offsetBytes(),
+                    info.memberOffset(ubo.pointeeTypeId(), index),
+                    name + " sits at the layout offset in the folded block");
+        }
+    }
+
+    @Test
     void computeGroupsPatchAgainstTheirOwnTextureStage() {
         assertEquals(TextureStage.SETUP, FacetPackCompiler.textureStageOf(
                 PackExecutionPlan.OrderedPass.ComputeStage.SETUP));

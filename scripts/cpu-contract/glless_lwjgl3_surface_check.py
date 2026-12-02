@@ -32,7 +32,7 @@ ROOT = Path(__file__).resolve().parents[2]
 STUB = ROOT / 'facet-vulkan/src/main/java/org/soutalab/facet/glcompat/capture/DirectGlCaptureEntry.java'
 JAR = ROOT / 'forge122/build/libs/facet-forge-mc1.12.2-2.5.0-dev.jar'
 INTEROP_LIB = ROOT / 'facet-interop/build/install/facet-interop/lib'
-PRISM = Path('/home/s0u7a/.local/share/PrismLauncher/libraries')
+PRISM = Path(os.environ.get('FACET_PRISM_LIBS', str(Path.home() / '.local/share/PrismLauncher/libraries')))
 
 HARNESS = r'''
 import org.lwjgl.opengl.GL;

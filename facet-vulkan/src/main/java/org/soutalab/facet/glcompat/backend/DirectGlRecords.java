@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import org.soutalab.facet.core.glcompat.DirectGlVulkanSink.TextureDim;
 import org.soutalab.facet.vulkan.NativeGeometryBuffer;
 
 /**
@@ -28,13 +29,39 @@ final class DirectGlRecords {
         int width;
         int height;
         int depth = 1;
+        /**
+         * The texture's declared dimension, from the call family that defined it
+         * (glTexImage1D/3D, glTexStorage1D/3D and their DSA twins, or a compressed
+         * image call); null until one does. The dimension - beside the internal
+         * format - decides whether the sink texture is a table texture or a sink-held
+         * sampled image (R-355/R-356).
+         */
+        TextureDim dim;
         long sinkId;
         boolean sinkCreated;
+        /** Per-mip compressed byte sizes recorded by {@code compressedTexImage2D} (R-83/R-356). */
+        final it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap compressedLevelSizes =
+                new it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap();
         /** The shape the live sink texture was created with; a re-specification that moves
          *  the recorded dimensions away from these leaves the sink texture stale (BH4-1). */
         int sinkWidth;
         int sinkHeight;
         int sinkFormat;
+        /** The depth the live sink texture was created with (sampled images only). */
+        int sinkDepth;
+        /**
+         * The dimension the live sink texture was created as; null while the live
+         * texture is a 2D table texture, non-null once it is a sink-held sampled
+         * image. A re-specification that changes which side of that line the texture
+         * belongs on re-creates it, like any other shape change.
+         */
+        TextureDim sinkDim;
+        /** The VkFormat the live sampled image was created with (sampled images only). */
+        int sinkVkFormat;
+        /** The mip levels the live sampled image was created with (sampled images only). */
+        int sinkMipLevels;
+        /** The level count a glTexStorage call declared; 0 when storage was never used. */
+        int storageLevels;
         final Map<Integer, Integer> intParams = new HashMap<>();
         final Map<Integer, Float> floatParams = new HashMap<>();
     }
@@ -145,6 +172,19 @@ final class DirectGlRecords {
         ByteBuffer uniformBlock;
         boolean uniformsDirty;
         int[] samplerUnits = new int[0];
+        /**
+         * Per-sampler GL binding targets (GL_TEXTURE_1D/2D/3D), computed once at link
+         * from the compiled sampler table; 0 for a sampler with no sampled-image
+         * target of its own (cube and friends). The draw path resolves each sampler's
+         * texture under its own target instead of assuming GL_TEXTURE_2D (R-355).
+         */
+        int[] samplerTargets = new int[0];
+        /**
+         * Per-sampler declared dimensions, in the same order as {@link #samplerTargets};
+         * handed to the sink at registration so its dimension guard can refuse a
+         * mismatched binding. A null entry names a sampler the guard leaves alone.
+         */
+        TextureDim[] samplerDims;
         int uniformBlockBindingPoint = -1;
         /** Guest binding points by uniform block index, as glUniformBlockBinding assigned them. */
         final Map<Integer, Integer> uniformBlockBindingPoints = new HashMap<>();

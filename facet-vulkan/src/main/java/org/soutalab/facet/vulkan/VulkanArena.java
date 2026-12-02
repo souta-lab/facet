@@ -73,14 +73,14 @@ public final class VulkanArena {
      * a diagnostics/validation run ({@link VulkanDiagnostics}) or when asked for explicitly.
      */
     private static final boolean CENSUS_ENABLED =
-            DebugProps.bool("facet.vulkan.arenaCensus") || VulkanDiagnostics.enabled();
+            org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.vulkan.arenaCensus") || VulkanDiagnostics.enabled();
     /** Off by default: the check drains the queue per write, which is a diagnostic cost, not a frame cost. */
-    private static final boolean VERIFY_ENABLED = DebugProps.bool("facet.vulkan.arenaVerify");
+    private static final boolean VERIFY_ENABLED = org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.vulkan.arenaVerify");
     /** Bytes of one write the check compares; a mesh is compared up to this prefix. */
-    private static final int VERIFY_MAX_BYTES = Math.max(4, Integer.getInteger("facet.vulkan.arenaVerifyBytes",
+    private static final int VERIFY_MAX_BYTES = Math.max(4, org.soutalab.facet.core.FacetDebugFlags.probeInt("facet.vulkan.arenaVerifyBytes",
             64 * 1024).intValue());
     /** How many successful checks print a line before only failures speak. */
-    private static final int VERIFY_OK_REPORTS = Integer.getInteger("facet.vulkan.arenaVerifyOkReports", 8).intValue();
+    private static final int VERIFY_OK_REPORTS = org.soutalab.facet.core.FacetDebugFlags.probeInt("facet.vulkan.arenaVerifyOkReports", 8).intValue();
 
     /**
      * BH-01's acceptance, counted: how many segments were handed out with an offset on the stride, and how many were

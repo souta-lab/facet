@@ -1152,7 +1152,7 @@ public final class VulkanImmediateTextureRecordsPipeline {
     public static final int DESCRIPTOR_CACHE_LIMIT = descriptorSetsPerPoolProperty();
 
     private static int descriptorSetsPerPoolProperty() {
-        int value = Integer.getInteger("facet.vulkan.descriptorPoolSets", 64).intValue();
+        int value = org.soutalab.facet.core.FacetDebugFlags.probeInt("facet.vulkan.descriptorPoolSets", 64).intValue();
         return value <= 0 ? VULKAN_MINIMUM_SETS_PER_POOL : Math.min(value, 64);
     }
 

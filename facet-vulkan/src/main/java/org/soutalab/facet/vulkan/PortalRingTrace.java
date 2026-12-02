@@ -61,7 +61,7 @@ import org.soutalab.facet.core.DebugProps;
  */
 public final class PortalRingTrace {
 
-    public static final boolean ENABLED = DebugProps.bool("facet.debug.portalRing");
+    public static final boolean ENABLED = org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.debug.portalRing");
 
     /** The portal sprite's frame rect in the block atlas: poison cell (21,2) at 16 px cells. */
     static final int PORTAL_X = 336;

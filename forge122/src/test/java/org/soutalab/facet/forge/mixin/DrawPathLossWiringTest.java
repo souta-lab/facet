@@ -65,7 +65,13 @@ class DrawPathLossWiringTest {
         assertTrue(diagnostics.contains("facet/noCameraSkips["), "no-camera skips are in VERIFY");
     }
 
-    /** DP-02/DP-03: a refused native draw is a counted skip; only the no-backend invariant still throws. */
+    /**
+     * DP-02/DP-03: a refused native draw is a counted skip. The no-backend case joined the same
+     * family when LEG-FP2-B2-REACCEPT-2 (2026-12-02) measured the old invariant throw killing the
+     * client at RenderGlobal's sky draw after window renderer creation had failed closed: backend
+     * absence is a designed state, reported at the creation seat, so here it degrades to the
+     * counted skip in its own population instead of throwing into uncaught callers.
+     */
     @Test
     void nativeDrawRefusalSkipsInsteadOfThrowing() throws Exception {
         String draw = read(
@@ -75,8 +81,12 @@ class DrawPathLossWiringTest {
         assertTrue(draw.contains("NativeDrawSkipCensus.noteRefusedSkip()"), "the refusal skip is counted");
         assertFalse(draw.contains("native VertexBuffer draw refused"),
                 "the refusal no longer throws into uncaught callers");
-        assertTrue(draw.contains("native VertexBuffer draw without an active Vulkan backend"),
-                "the no-backend invariant still throws");
+        assertTrue(draw.contains("NativeDrawSkipCensus.noteNoBackendSkip()"),
+                "the no-backend case is counted in its own population");
+        assertTrue(draw.contains("FACET_NATIVE_DRAW_NO_BACKEND"),
+                "the no-backend skip is named in a bounded print");
+        assertFalse(draw.contains("throw new IllegalStateException"),
+                "no throw remains in the entry: backend absence degrades like every refusal");
     }
 
     /**

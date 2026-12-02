@@ -1,4 +1,6 @@
 package org.soutalab.facet.glcompat.gtnh.client.renderer.cel.api.util;
+
+import org.soutalab.facet.core.util.ColorU8;
 /*
  * Minimal subset carried into facet from GTNHLib (LGPL-3.0),
  * GTNewHorizons/GTNHLib, as vendored by Actinium-Dev/Actinium @ ce77eed9.

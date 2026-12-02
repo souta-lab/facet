@@ -76,7 +76,7 @@ class PackPerFrameAllocationContractTest {
     @Test
     @DisplayName("executor: the shadow gather list is scratch")
     void shadowGatherIsScratch() throws IOException {
-        String body = methodBody(read(EXECUTOR), "private void runShadowWindow(");
+        String body = methodBody(read(EXECUTOR), "private void drawShadowWindow(");
         assertTrue(body.contains("shadowGatherScratch"),
                 "the shadow window gathers into the executor's scratch list");
         assertFalse(body.contains("new ArrayList"),

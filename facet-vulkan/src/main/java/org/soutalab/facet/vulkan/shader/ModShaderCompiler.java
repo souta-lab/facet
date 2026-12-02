@@ -36,7 +36,7 @@ public final class ModShaderCompiler {
      * rather than queued - a queue would just move the unbounded wait to a different thread.
      */
     private static final int MAX_CONCURRENT_COMPILES =
-            Integer.getInteger("facet.shaderc.maxConcurrent", 4).intValue();
+            org.soutalab.facet.core.FacetDebugFlags.probeInt("facet.shaderc.maxConcurrent", 4).intValue();
 
     private static final java.util.concurrent.atomic.AtomicInteger COMPILES_IN_FLIGHT =
             new java.util.concurrent.atomic.AtomicInteger();

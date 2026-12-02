@@ -1081,8 +1081,9 @@ final class DirectGlDrawAssembler {
         if (program.samplerUnits.length > 0) {
             long[] samplerTextures = new long[program.samplerUnits.length];
             for (int i = 0; i < samplerTextures.length; i++) {
-                if (!"sampler2D".equals(program.compiled.samplers().get(i).type())) continue;
-                Integer name = this.shell.resourceStore.boundTextures.get(DirectGlStateTracker.textureKey(program.samplerUnits[i], GL_TEXTURE_2D));
+                int target = i < program.samplerTargets.length ? program.samplerTargets[i] : 0;
+                if (target == 0) continue;
+                Integer name = this.shell.resourceStore.boundTextures.get(DirectGlStateTracker.textureKey(program.samplerUnits[i], target));
                 if (name != null) {
                     long texture = this.shell.framebufferController.sinkTextureId(name);
                     samplerTextures[i] = texture == 0 ? name : texture;
@@ -1462,8 +1463,11 @@ final class DirectGlDrawAssembler {
         if (fboId != 0) {
             DirectGlRecords.Framebuffer fbo = this.shell.framebufferController.framebuffers.get(fboId);
             if (fbo != null) {
-                for (int unit : program.samplerUnits) {
-                    Integer texture = this.shell.resourceStore.boundTextures.get(DirectGlStateTracker.textureKey(unit, GL_TEXTURE_2D));
+                for (int i = 0; i < program.samplerUnits.length; i++) {
+                    int unit = program.samplerUnits[i];
+                    int target = i < program.samplerTargets.length && program.samplerTargets[i] != 0
+                            ? program.samplerTargets[i] : GL_TEXTURE_2D;
+                    Integer texture = this.shell.resourceStore.boundTextures.get(DirectGlStateTracker.textureKey(unit, target));
                     if (texture != null && texture != 0 && fbo.textureAttachments.containsValue(texture)) {
                         noteDrop(DirectGlDropCensus.Reason.FRAMEBUFFER_FEEDBACK);
                         DirectGlRefusalCensus.note(FEEDBACK, "draw samples its framebuffer attachment");
@@ -1493,8 +1497,9 @@ final class DirectGlDrawAssembler {
         if (program.samplerUnits.length > 0) {
             long[] samplerTextures = new long[program.samplerUnits.length];
             for (int i = 0; i < samplerTextures.length; i++) {
-                if (!"sampler2D".equals(program.compiled.samplers().get(i).type())) continue;
-                Integer name = this.shell.resourceStore.boundTextures.get(DirectGlStateTracker.textureKey(program.samplerUnits[i], GL_TEXTURE_2D));
+                int target = i < program.samplerTargets.length ? program.samplerTargets[i] : 0;
+                if (target == 0) continue;
+                Integer name = this.shell.resourceStore.boundTextures.get(DirectGlStateTracker.textureKey(program.samplerUnits[i], target));
                 if (name != null) {
                     long texture = this.shell.framebufferController.sinkTextureId(name);
                     samplerTextures[i] = texture == 0 ? name : texture;
@@ -1615,6 +1620,22 @@ final class DirectGlDrawAssembler {
     }
 
     /**
+     * The element a divisor (per-instance) attribute fetches for one instance
+     * of a draw, in the GL 4.6 form (the DrawArraysOneInstance /
+     * DrawElementsOneInstance definition): {@code floor(instance / divisor) +
+     * baseinstance}, where {@code instance} is the instance's ordinal within
+     * the draw - the loop variable of the spec's equivalence expansion - not
+     * the instance ID. The base instance is added after the division; it is
+     * never itself divided. The repack serves only ordinal 0 (the head gate
+     * admits a divisor attribute only for a single-instance draw), so its
+     * element is always the base instance; the general form is kept here so
+     * the formula's shape stays pinned in one place.
+     */
+    static long divisorElementIndex(long baseInstance, long instanceOrdinal, int divisor) {
+        return baseInstance + instanceOrdinal / divisor;
+    }
+
+    /**
      * Re-packs the touched vertex range into the streaming buffer in canonical order:
      * attributes in ascending location order, each in its padded {@link #slotBytes}
      * slot (pad bytes zero), at the packed stride - the arrangement
@@ -1649,25 +1670,35 @@ final class DirectGlDrawAssembler {
         }
         // Per-instance (divisor) attributes reach the repack only under the head
         // gate's instanceCount == 1 guarantee, so every vertex of the draw reads
-        // the one element the single instance selects: element
-        // firstInstance / divisor, the GL fetch index for that instance (the
-        // indirect field is unsigned, so the index is read unsigned). The repack
-        // materializes that element as a constant column - the generic column's
-        // shape, with a buffer behind it - bounds-checked once here: an element
-        // past the shadow is the same refusal the per-vertex range earns below,
+        // the one element the single instance selects. GL 4.6 defines that
+        // element as floor(instance / divisor) + baseinstance, where instance is
+        // the instance's ordinal within the draw - so for the one instance this
+        // repack serves (ordinal 0) the element is the base instance itself,
+        // whatever the divisor (the indirect field is unsigned, so it is read
+        // unsigned). Dividing the base instance by the divisor instead was the
+        // pre-fix reading: it coincides at divisor 1, which is why fp2's
+        // divisor-1 input never exposed it, and it silently selects a lower
+        // element - and passes the bounds check below against that lower
+        // element - for every divisor above 1. The repack materializes the
+        // selected element as a constant column - the generic column's shape,
+        // with a buffer behind it - bounds-checked once here: an element past
+        // the shadow is the same refusal the per-vertex range earns below,
         // counted the same way. Checking the attribute against the draw's vertex
         // range instead was fp2's (B2): its position attribute rides a small
         // per-level table while the range names bake-arena slots, so every far
         // tile was refused on an extent its attribute never spans.
-        long[] broadcastSrc = new long[attribs.size()];
-        java.util.Arrays.fill(broadcastSrc, -1L);
+        long[] broadcastSrc = null;
         for (int a = 0; a < attribs.size(); a++) {
             ResolvedAttrib attrib = attribs.get(a);
             if (attrib.generic() || attrib.divisor() <= 0) {
                 continue;
             }
+            if (broadcastSrc == null) {
+                broadcastSrc = new long[attribs.size()];
+                java.util.Arrays.fill(broadcastSrc, -1L);
+            }
             DirectGlRecords.Buffer buffer = this.shell.resourceStore.buffers.get(attrib.buffer());
-            long element = (firstInstance & 0xFFFFFFFFL) / attrib.divisor();
+            long element = divisorElementIndex(firstInstance & 0xFFFFFFFFL, 0L, attrib.divisor());
             long src = attrib.offset() + element * attrib.effectiveStride();
             if (src < 0 || src + attrib.byteSize() > buffer.shadow.capacity()) {
                 this.lastRepackAttribIndex = attrib.index();
@@ -1700,7 +1731,7 @@ final class DirectGlDrawAssembler {
                 }
                 DirectGlRecords.Buffer buffer = this.shell.resourceStore.buffers.get(attrib.buffer());
                 ByteBuffer shadow = buffer.shadow.duplicate();
-                long src = broadcastSrc[a] >= 0 ? broadcastSrc[a]
+                long src = broadcastSrc != null && broadcastSrc[a] >= 0 ? broadcastSrc[a]
                         : attrib.offset() + (long) srcVertex * attrib.effectiveStride();
                 // src < 0 is the same refusal as an overrun: the range start now
                 // carries baseVertex, which a guest may legally make negative

@@ -49,8 +49,8 @@ public final class FacetFontAtlas {
     private static final ResourceLocation ASCII_LOCATION = new ResourceLocation("textures/font/ascii.png");
 
     /** Read once: the mirror request runs on every atlas rebuild and the dump path on every dump decision. */
-    private static final boolean MIRROR_FONT_ATLAS = DebugProps.bool("facet.debug.mirrorFontAtlas");
-    private static final String ATLAS_DUMP = System.getProperty("facet.fontAtlas.dump");
+    private static final boolean MIRROR_FONT_ATLAS = org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.debug.mirrorFontAtlas");
+    private static final String ATLAS_DUMP = org.soutalab.facet.core.FacetDebugFlags.probeString("facet.fontAtlas.dump");
 
     /** The unicode page edge length this build measured from the resources (vanilla ships 256). */
     private static int unicodeDim = 256;

@@ -75,13 +75,13 @@ public final class ImmediateFogState {
      * fog (sodium's {@code getFragDistance} is the camera distance) and that path is accepted against the GL bridge.
      */
     static final String DISTANCE =
-            System.getProperty("facet.vulkan.immediateFogDistance", "radial").trim()
+            org.soutalab.facet.core.FacetDebugFlags.probeString("facet.vulkan.immediateFogDistance", "radial").trim()
                     .toLowerCase(java.util.Locale.ROOT);
     /** {@link #DISTANCE} resolved once: the selector ran two String equals per fog-enabled group. */
     private static final boolean DISTANCE_PLANAR = "planar".equals(DISTANCE);
     private static final boolean DISTANCE_AUTO = "auto".equals(DISTANCE);
     /** Bounded, like the other per-run diagnostics: the fog state changes a handful of times per frame. */
-    private static final int LOG_LIMIT = Integer.getInteger("facet.vulkan.immediateFogLog", 8).intValue();
+    private static final int LOG_LIMIT = org.soutalab.facet.core.FacetDebugFlags.probeInt("facet.vulkan.immediateFogLog", 8).intValue();
 
     boolean enabled;
     /** The GL fog mode: 9729 LINEAR, 2048 EXP, 2049 EXP2 - the values {@code GlStateManager.FogState} carries. */

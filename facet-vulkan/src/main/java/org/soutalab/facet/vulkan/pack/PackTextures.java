@@ -8,7 +8,9 @@ import org.lwjgl.vulkan.VkBufferImageCopy;
 import org.lwjgl.vulkan.VkCommandBuffer;
 import org.lwjgl.vulkan.VkDevice;
 import org.lwjgl.vulkan.VkImageCreateInfo;
+import org.lwjgl.vulkan.VkDependencyInfo;
 import org.lwjgl.vulkan.VkImageMemoryBarrier;
+import org.lwjgl.vulkan.VkImageMemoryBarrier2;
 import org.lwjgl.vulkan.VkImageViewCreateInfo;
 import org.lwjgl.vulkan.VkMemoryRequirements;
 import org.lwjgl.vulkan.VkSamplerCreateInfo;
@@ -90,43 +92,23 @@ final class PackTextures implements AutoCloseable {
     private TextureImage flatNormals;
     private TextureImage zeroSpecular;
 
-    // The iris_centerDepthSmooth supply (diagnosis T0-5d): a dedicated 1x1 float
-    // image whose single texel carries the frame state's smoothed centre depth.
-    // The descriptor is written once per program; only the texel content is
-    // re-uploaded, and only when the value actually changes. The re-upload is
-    // recorded into the frame's own command buffer (ledger R-214): the supply
-    // seat only marks the value pending, and the executor records the transfer
-    // at the head of the frame, so no synchronous submission ever sits on the
-    // frame path. The staging cells are per command-buffer slot - one 4-byte
-    // cell per frame in flight in a single buffer, the same discipline
-    // PackCenterDepthSampler's readback cells follow: a slot's cell is written
-    // again only after the frame owner has waited on that slot.
+    // P1-3: centerDepthSmooth is supplied directly through the frame std140 UBO
+    // (Std140UniformPacker) without a 1x1 Vulkan texture, staging buffer, or
+    // per-frame transfer barrier. Keep the verify telemetry mirror so summary
+    // lines continue to report the smoothed value (with 0 texture uploads).
+    @SuppressWarnings("unused")
     private final int framesInFlight;
-    private OwnedImage centerDepthOwned;
-    private TextureImage centerDepthTexture;
-    private float centerDepthValue = Float.NaN;
-    private boolean centerDepthUploaded;
-    private boolean centerDepthUploadPending;
-    private PackGpuBuffer centerDepthStaging;
 
-    // The supply seat's verify readings (Wave 4 smoke pack section 4): the last
-    // value the executor supplied from the frame state - mirrored at the supply
-    // seat itself, so the summary prints the frame state's current value (its
-    // standing default, 0.5, until the first frame supplies one) - and the count
-    // of real texel uploads, which is how a leg reads the re-upload frequency
-    // the change-only upload discipline produces. Exposure only: neither
-    // reading feeds back into the supply.
     private static volatile float lastCenterDepthSmooth = 0.5f;
-    private static final AtomicLong CENTER_DEPTH_UPLOADS = new AtomicLong();
 
     /** The frame state's current smoothed centre depth, as last supplied. */
     static float centerDepthSmoothValue() {
         return lastCenterDepthSmooth;
     }
 
-    /** How many times the centre-depth texel has actually been uploaded. */
+    /** Texture upload count for centerDepthSmooth (always 0 under P1-3 UBO supply). */
     static long centerDepthSmoothUploads() {
-        return CENTER_DEPTH_UPLOADS.get();
+        return 0L;
     }
 
     // The fallback census (symptom-5 discrimination): every image binding the
@@ -468,23 +450,12 @@ final class PackTextures implements AutoCloseable {
     }
 
     /**
-     * Feeds the frame's smoothed centre depth (diagnosis T0-5d): creates the 1x1
-     * {@code R32_SFLOAT} image on first use and marks its texel for re-upload
-     * only when the value changed, so the write-once descriptor stays valid for
-     * the executor's lifetime. The transfer itself is recorded by
-     * {@link #recordCenterDepthUpload} at the head of the same frame - this
-     * seat never submits anything (ledger R-214).
+     * Records the frame's smoothed centre depth for verify telemetry (P1-3: the
+     * shader reads {@code centerDepthSmooth} directly from the std140 UBO, so no
+     * 1x1 image or transfer is needed).
      */
     void setCenterDepthSmooth(float value) {
         lastCenterDepthSmooth = value;
-        if (centerDepthTexture != null && Float.compare(value, centerDepthValue) == 0) {
-            return;
-        }
-        centerDepthValue = value;
-        if (centerDepthTexture == null) {
-            createCenterDepthImage();
-        }
-        centerDepthUploadPending = true;
     }
 
     private final Map<PlaceholderShape, TextureImage> storagePlaceholders =
@@ -657,202 +628,30 @@ final class PackTextures implements AutoCloseable {
         long image = owned.image;
         submitter.submitAndWait("storage placeholder layout", cmd -> {
             try (MemoryStack stack = MemoryStack.stackPush()) {
-                VkImageMemoryBarrier.Buffer barrier = VkImageMemoryBarrier.calloc(1, stack);
+                VkImageMemoryBarrier2.Buffer barrier = VkImageMemoryBarrier2.calloc(1, stack);
                 barrier.get(0)
-                        .sType(VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER)
+                        .sType$Default()
+                        .srcStageMask(org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT)
+                        .srcAccessMask(0)
+                        .dstStageMask(org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT
+                                | org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT)
+                        .dstAccessMask(VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT)
                         .oldLayout(VK_IMAGE_LAYOUT_UNDEFINED)
                         .newLayout(VK_IMAGE_LAYOUT_GENERAL)
                         .srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
                         .dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
-                        .image(image)
-                        .srcAccessMask(0)
-                        .dstAccessMask(VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+                        .image(image);
                 barrier.get(0).subresourceRange()
                         .aspectMask(VK_IMAGE_ASPECT_COLOR_BIT)
                         .baseMipLevel(0).levelCount(1)
                         .baseArrayLayer(0).layerCount(1);
-                vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
-                        VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, null, null, barrier);
+                VkDependencyInfo dependency = VkDependencyInfo.calloc(stack).sType$Default()
+                        .pImageMemoryBarriers(barrier);
+                org.lwjgl.vulkan.VK13.vkCmdPipelineBarrier2(cmd, dependency);
                 org.soutalab.facet.vulkan.BackendCallCounters.noteBarrier();
             }
         });
         return new TextureImage(owned.image, owned.view, fallback().sampler());
-    }
-
-    /**
-     * The 1x1 centre-depth texture, created with the frame state's default if
-     * never fed. Creation only marks the initial texel pending; the executor's
-     * head-of-frame supply runs before any descriptor resolution in a frame,
-     * so the recorded upload always precedes the first sampling of the view
-     * this getter hands out.
-     */
-    TextureImage centerDepthSmooth() {
-        if (centerDepthTexture == null) {
-            setCenterDepthSmooth(Float.isNaN(centerDepthValue) ? 0.5f : centerDepthValue);
-        }
-        return centerDepthTexture;
-    }
-
-    private void createCenterDepthImage() {
-        VkDevice device = context.device();
-        OwnedImage owned = new OwnedImage();
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            VkImageCreateInfo imageInfo = VkImageCreateInfo.calloc(stack)
-                    .sType(VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO)
-                    .imageType(VK_IMAGE_TYPE_2D)
-                    .format(VK_FORMAT_R32_SFLOAT)
-                    .mipLevels(1)
-                    .arrayLayers(1)
-                    .samples(VK_SAMPLE_COUNT_1_BIT)
-                    .tiling(VK_IMAGE_TILING_OPTIMAL)
-                    .usage(VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT)
-                    .sharingMode(VK_SHARING_MODE_EXCLUSIVE)
-                    .initialLayout(VK_IMAGE_LAYOUT_UNDEFINED);
-            imageInfo.extent().width(1).height(1).depth(1);
-            LongBuffer handle = stack.mallocLong(1);
-            if (vkCreateImage(device, imageInfo, null, handle) != VK_SUCCESS) {
-                throw new IllegalStateException("vkCreateImage for centerDepthSmooth failed");
-            }
-            owned.image = handle.get(0);
-            // Owned from this moment (BH6-1), as in createStoragePlaceholder.
-            ownedImages.add(owned);
-
-            VkMemoryRequirements requirements = VkMemoryRequirements.calloc(stack);
-            vkGetImageMemoryRequirements(device, owned.image, requirements);
-            bindToSlab(device, owned, requirements);
-
-            VkImageViewCreateInfo viewInfo = VkImageViewCreateInfo.calloc(stack)
-                    .sType(VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO)
-                    .image(owned.image)
-                    .viewType(VK_IMAGE_VIEW_TYPE_2D)
-                    .format(VK_FORMAT_R32_SFLOAT);
-            viewInfo.subresourceRange()
-                    .aspectMask(VK_IMAGE_ASPECT_COLOR_BIT)
-                    .baseMipLevel(0).levelCount(1).baseArrayLayer(0).layerCount(1);
-            if (vkCreateImageView(device, viewInfo, null, handle) != VK_SUCCESS) {
-                throw new IllegalStateException("vkCreateImageView for centerDepthSmooth failed");
-            }
-            owned.view = handle.get(0);
-        }
-        centerDepthOwned = owned;
-        centerDepthTexture = new TextureImage(owned.image, owned.view,
-                sampler(new TextureFilteringData(false, true), false, false));
-        centerDepthUploaded = false;
-    }
-
-    /**
-     * The entry barrier's source half for one centre-depth upload, as
-     * {srcStageMask, srcAccessMask}. The first upload has no reader yet, so
-     * TOP_OF_PIPE beside an empty access mask is both legal and sufficient. A
-     * re-upload must wait on the stages that read the value - the fragment and
-     * compute consumers of the centre-depth texture: TOP_OF_PIPE supports no
-     * access mask, so pairing it with SHADER_READ was VUID-02819, and as an
-     * ordering claim it waited for nothing, leaving the rewrite free to race
-     * the previous frame's sampling (diagnosis seat D). The upload's own prior
-     * transfer needs no seat here: the previous upload's exit barrier made its
-     * write available to the reading stages this barrier waits on, and queue
-     * submission order chains the two, so the earlier transfer is complete
-     * before this one begins.
-     */
-    static int[] centerDepthUploadEntryBarrier(boolean firstUpload) {
-        if (firstUpload) {
-            return new int[]{VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0};
-        }
-        return new int[]{
-                VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                VK_ACCESS_SHADER_READ_BIT};
-    }
-
-    /**
-     * The exit barrier's destination half for one centre-depth upload, as
-     * {dstStageMask, dstAccessMask}: the written texel becomes visible to both
-     * consumer families, the fragment and the compute readers. The synchronous
-     * form of this upload named only the fragment stage here, so a compute
-     * consumer's read had no ordering against the transfer that fed it
-     * (ledger R-214).
-     */
-    static int[] centerDepthUploadExitBarrier() {
-        return new int[]{
-                VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                VK_ACCESS_SHADER_READ_BIT};
-    }
-
-    /** Bytes of one centre-depth staging cell: the single float texel. */
-    private static final long CENTER_DEPTH_SLOT_BYTES = 4L;
-
-    /**
-     * Records the pending centre-depth upload into the frame's own command
-     * buffer (ledger R-214): the value travels through this frame slot's
-     * staging cell, so the transfer the frame's passes are about to consume is
-     * part of the frame's own submission - no command pool is created, nothing
-     * is submitted and nothing waits. A no-op unless {@link
-     * #setCenterDepthSmooth} marked a changed value since the last recorded
-     * upload. Called by the executor at the head of {@code executeFrame},
-     * after the supply seat and before any pass binds the texture.
-     */
-    void recordCenterDepthUpload(VkCommandBuffer cmd, int slot) {
-        if (centerDepthTexture == null || !centerDepthUploadPending) {
-            return;
-        }
-        if (centerDepthStaging == null) {
-            centerDepthStaging = new PackGpuBuffer(context.physicalDevice(), context.device(),
-                    CENTER_DEPTH_SLOT_BYTES * framesInFlight, PackGpuBuffer.USAGE_TRANSFER_SRC);
-        }
-        int cell = Math.floorMod(slot, framesInFlight);
-        long offset = cell * CENTER_DEPTH_SLOT_BYTES;
-        centerDepthStaging.mapped().set(ValueLayout.JAVA_FLOAT, offset, centerDepthValue);
-
-        CENTER_DEPTH_UPLOADS.incrementAndGet();
-        boolean firstUpload = !centerDepthUploaded;
-        long image = centerDepthOwned.image;
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            int[] entryBarrier = centerDepthUploadEntryBarrier(firstUpload);
-            VkImageMemoryBarrier.Buffer barrier = VkImageMemoryBarrier.calloc(1, stack);
-            barrier.get(0)
-                    .sType(VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER)
-                    .oldLayout(firstUpload
-                            ? VK_IMAGE_LAYOUT_UNDEFINED
-                            : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
-                    .newLayout(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)
-                    .srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
-                    .dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
-                    .image(image)
-                    .srcAccessMask(entryBarrier[1])
-                    .dstAccessMask(VK_ACCESS_TRANSFER_WRITE_BIT);
-            barrier.get(0).subresourceRange()
-                    .aspectMask(VK_IMAGE_ASPECT_COLOR_BIT)
-                    .baseMipLevel(0).levelCount(1)
-                    .baseArrayLayer(0).layerCount(1);
-            vkCmdPipelineBarrier(cmd, entryBarrier[0],
-                    VK_PIPELINE_STAGE_TRANSFER_BIT, 0, null, null, barrier);
-            org.soutalab.facet.vulkan.BackendCallCounters.noteBarrier();
-
-            VkBufferImageCopy.Buffer regions = VkBufferImageCopy.calloc(1, stack);
-            regions.get(0)
-                    .bufferOffset(offset)
-                    .bufferRowLength(0)
-                    .bufferImageHeight(0);
-            regions.get(0).imageSubresource()
-                    .aspectMask(VK_IMAGE_ASPECT_COLOR_BIT)
-                    .mipLevel(0)
-                    .baseArrayLayer(0)
-                    .layerCount(1);
-            regions.get(0).imageExtent().width(1).height(1).depth(1);
-            vkCmdCopyBufferToImage(cmd, centerDepthStaging.bufferHandle(), image,
-                    VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, regions);
-
-            int[] exitBarrier = centerDepthUploadExitBarrier();
-            barrier.get(0)
-                    .oldLayout(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)
-                    .newLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
-                    .srcAccessMask(VK_ACCESS_TRANSFER_WRITE_BIT)
-                    .dstAccessMask(exitBarrier[1]);
-            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                    exitBarrier[0], 0, null, null, barrier);
-            org.soutalab.facet.vulkan.BackendCallCounters.noteBarrier();
-        }
-        centerDepthUploaded = true;
-        centerDepthUploadPending = false;
     }
 
     private TextureImage uploadPng(CustomTextureData.PngData png) {
@@ -1337,10 +1136,6 @@ final class PackTextures implements AutoCloseable {
 
     @Override
     public void close() {
-        if (centerDepthStaging != null) {
-            centerDepthStaging.close();
-            centerDepthStaging = null;
-        }
         VkDevice device = context.device();
         for (long sampler : samplers.values()) {
             vkDestroySampler(device, sampler, null);

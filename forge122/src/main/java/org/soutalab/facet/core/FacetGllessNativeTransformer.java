@@ -683,7 +683,7 @@ public class FacetGllessNativeTransformer implements IClassTransformer {
      * {@code -Dfacet.glless.callerCensus=true} makes every rewritten native also record who called it;
      * see the emitter and {@code FacetGllessHint.noteCaller}.
      */
-    private static final boolean CALLER_CENSUS = DebugProps.bool("facet.glless.callerCensus");
+    private static final boolean CALLER_CENSUS = org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.glless.callerCensus");
 
     /** The raw GL raster ABI is forwarded as typed arguments, with no per-call array or libffi trampoline. */
     private static boolean emitNativeRasterAdapter(MethodVisitor method, String name, String descriptor) {

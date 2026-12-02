@@ -150,3 +150,14 @@ facet.options.shaders.state_off=パックが選択されていません。Facet 
 facet.options.shaders.state_active=実行中: %s はコンパイルされ、パックランタイムで有効です。
 facet.options.shaders.state_inactive=未実行: %s は選択されていますが、パックランタイムが実行していません（有効化に失敗したか、まだ行われていません）。パックのコンパイル結果についてはログを確認してください。
 facet.options.shaders.description_hint=パックを選択するとすぐに適用されます。パックごとのオプションは「パックオプション」の中にあります。
+
+key.facet.zoom=ズーム
+facet.options.groups.zoom=ズーム
+facet.options.zoom_enabled.name=ズームを有効化
+facet.options.zoom_enabled.tooltip=Facet 内蔵の OptiFine 式 FOV ズームを有効にします。既定 OFF。操作設定でキーを割り当てて使用します。
+facet.options.zoom_factor.name=ズーム倍率
+facet.options.zoom_factor.tooltip=ズームキー押下時の基本倍率です。ズーム中はマウスホイールで調整できます。
+facet.options.zoom_smooth.name=スムーズズーム
+facet.options.zoom_smooth.tooltip=ズームの開始・解除時に FOV を滑らかに補間します。
+facet.options.zoom_cinematic.name=シネマティックカメラ
+facet.options.zoom_cinematic.tooltip=ズームキー押下中のみ滑らかなカメラ移動を有効にします。

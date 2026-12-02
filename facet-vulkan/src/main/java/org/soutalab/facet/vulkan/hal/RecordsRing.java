@@ -68,7 +68,7 @@ import static org.lwjgl.vulkan.VK10.vkUnmapMemory;
 public final class RecordsRing {
     /** Default bytes per slot region, from {@code facet.vulkan.recordsRingSlotMiB} (clamped 1..8, default 4). */
     public static final long DEFAULT_REGION_BYTES =
-            (long) clampRegionMiB(Integer.getInteger("facet.vulkan.recordsRingSlotMiB", 4).intValue()) << 20;
+            (long) clampRegionMiB(org.soutalab.facet.core.FacetDebugFlags.probeInt("facet.vulkan.recordsRingSlotMiB", 4).intValue()) << 20;
 
     private static int clampRegionMiB(int requested) {
         return Math.max(1, Math.min(8, requested));
@@ -89,7 +89,7 @@ public final class RecordsRing {
     public static long defaultRegionBytes() {
         // The measurement property keeps the last word while it is named, over the
         // settings value the bridge pushes at startup.
-        if (System.getProperty("facet.vulkan.recordsRingSlotMiB") != null) {
+        if (org.soutalab.facet.core.FacetDebugFlags.probeString("facet.vulkan.recordsRingSlotMiB") != null) {
             return DEFAULT_REGION_BYTES;
         }
         Long override = regionBytesOverride;

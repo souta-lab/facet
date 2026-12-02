@@ -27,9 +27,9 @@ import org.soutalab.facet.core.DebugProps;
  * nothing and behaves exactly as before.
  */
 public final class UpstreamArrivalCensus {
-    public static final boolean ENABLED = DebugProps.bool("facet.vulkan.upstreamArrivalCensus");
+    public static final boolean ENABLED = org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.vulkan.upstreamArrivalCensus");
     private static final int MAX_FRAMES =
-            Integer.getInteger("facet.vulkan.upstreamArrivalCensusFrames", 900).intValue();
+            org.soutalab.facet.core.FacetDebugFlags.probeInt("facet.vulkan.upstreamArrivalCensusFrames", 900).intValue();
 
     /** The capture hook returned before its entry counter: no backend, or no buffer. */
     public static final int EXIT_NULL = 0;

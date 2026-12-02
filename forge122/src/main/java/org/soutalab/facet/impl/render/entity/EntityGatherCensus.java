@@ -21,10 +21,10 @@ import org.soutalab.facet.core.DebugProps;
  * Render thread only, so the counters are plain longs.
  */
 public final class EntityGatherCensus {
-    private static final boolean ENABLED = DebugProps.bool("facet.vulkan.entityGatherCensus");
-    private static final boolean AUDIT = DebugProps.bool("facet.vulkan.entityCacheAudit");
+    private static final boolean ENABLED = org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.vulkan.entityGatherCensus");
+    private static final boolean AUDIT = org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.vulkan.entityCacheAudit");
     private static final int EVERY = Math.max(1,
-            Integer.getInteger("facet.vulkan.entityGatherCensusEvery", 200).intValue());
+            org.soutalab.facet.core.FacetDebugFlags.probeInt("facet.vulkan.entityGatherCensusEvery", 200).intValue());
 
     /** How often the audit re-walks every loaded chunk to check the index; the walk it costs is amortised away. */
     private static final int AUDIT_INDEX_EVERY = 50;

@@ -10,10 +10,11 @@ package org.soutalab.facet.glcompat.gtnh.lwjgl2.memory;
  */
 
 
-import static org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.Pointer.BITS32;
-import static org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.Pointer.BITS64;
-import static org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.Pointer.CLONG_SIZE;
-import static org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.Pointer.POINTER_SHIFT;
+import org.soutalab.facet.glcompat.gtnh.bytebuf.Pointer;
+import static org.soutalab.facet.glcompat.gtnh.bytebuf.Pointer.BITS32;
+import static org.soutalab.facet.glcompat.gtnh.bytebuf.Pointer.BITS64;
+import static org.soutalab.facet.glcompat.gtnh.bytebuf.Pointer.CLONG_SIZE;
+import static org.soutalab.facet.glcompat.gtnh.bytebuf.Pointer.POINTER_SHIFT;
 import static java.lang.Character.isHighSurrogate;
 import static java.lang.Character.toCodePoint;
 import static java.lang.Math.min;

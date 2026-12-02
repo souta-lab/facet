@@ -50,7 +50,7 @@ public abstract class ParticleMixin {
     @Shadow protected World world;
 
     private static final boolean FACET_PARTICLE =
-            !"false".equals(System.getProperty("facet.particleCache", "true"));
+            !"false".equals(org.soutalab.facet.core.FacetDebugFlags.probeString("facet.particleCache", "true"));
 
     /** The twelve basis coefficients, without the per-particle scale: offsets = coeff * (0.1 * particleScale). */
     private static final float[] facet$basis = new float[12];

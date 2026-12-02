@@ -159,7 +159,7 @@ public final class DirectGlCaptureEntry implements FunctionProvider {
     public static final int SEM_BIND_VERTEX_ARRAY = 38; // (vao) -> recorded vertex array binding
     public static final int SEM_TEXIMAGE_PIXELS = 39; // (target,level,internal,w,h,border,fmt,type,pixels) -> extent + RGBA8
     public static final int SEM_TEXSUBIMAGE = 40;     // (target,level,x,y,w,h,fmt,type,pixels) -> patch into a captured level
-    public static final int SEM_COMPRESSED_TEXIMAGE = 41; // (target,level,internal,w,h,border,size,data) -> extent only
+    public static final int SEM_COMPRESSED_TEXIMAGE = 41; // (target,level,internal,w,h,border,size,data) -> BC image upload
     public static final int SEM_PIXEL_STORE = 42;     // (pname,value) -> the unpack state upload conversion needs
     public static final int SEM_VERTEX_POINTER = 43;  // (size,type,stride,offset) -> how to read the bound array buffer
     public static final int SEM_DRAW_ARRAYS = 44;     // (mode,first,count) -> one array-buffer draw, drawn natively
@@ -484,7 +484,7 @@ public final class DirectGlCaptureEntry implements FunctionProvider {
         return line.append(']').toString();
     }
 
-    private static final boolean FN_CENSUS = DebugProps.bool("facet.debug.fnCensus");
+    private static final boolean FN_CENSUS = org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.debug.fnCensus");
 
     private static String fnCensusSummary() {
         java.util.List<GlFn> rows = new java.util.ArrayList<>(TABLE);
@@ -906,8 +906,10 @@ public final class DirectGlCaptureEntry implements FunctionProvider {
                 VulkanTextureRegistry.captureStore().texSubImage(CaptureUploadContext.current(), c);
                 return 0L;
             case SEM_COMPRESSED_TEXIMAGE:
-                // The converter holds no compressed-image form; the old stub recorded the
-                // extent only and stored no pixels either, so the call stays a counted arrival.
+                // The compressed image lands in the converter's BC sampled image: the
+                // bytes are the format's own blocks and pass through untouched.
+                GLStateManager.glCompressedTexImage2D((int) c[0], (int) c[1], (int) c[2],
+                        (int) c[3], (int) c[4], (int) c[5], uploadPixels(c[7], (int) c[6]));
                 return 0L;
             case SEM_PIXEL_STORE:
                 if (fn.name.indexOf('f') == fn.name.length() - 1) {
@@ -2171,6 +2173,8 @@ public final class DirectGlCaptureEntry implements FunctionProvider {
                 return attrib.normalized ? 1 : 0;
             case 0x88FD: // GL_VERTEX_ATTRIB_ARRAY_INTEGER
                 return attrib.integer ? 1 : 0;
+            case 0x88FE: // GL_VERTEX_ATTRIB_ARRAY_DIVISOR
+                return attrib.divisor;
             default:
                 return 0;
         }
@@ -4465,8 +4469,29 @@ public final class DirectGlCaptureEntry implements FunctionProvider {
         }
     }
 
-    /** The tex-image producer the dispatch lands on: the capture store files the upload (family 3, seat B). */
+    /**
+     * The tex-image producer the dispatch lands on. The 2D form files the upload with
+     * the capture store (family 3, seat B). The 1D and 3D forms take the converter
+     * route instead, with their own argument slots: the capture store is a 2D mirror
+     * whose slot reading assumes the 2D layout (it read a 1D call's border as its
+     * height and a 3D call's depth as its border), and a volume has no place in it -
+     * so these two branch to the GLSM door the transformed callers already use, which
+     * is also the only road to the sink's sampled images.
+     */
     private void texImagePixels(GlFn fn, long[] c) {
+        if ("glTexImage1D".equals(fn.name)) {
+            GLSMTextures.glTexImage1D((int) c[0], (int) c[1], (int) c[2], (int) c[3], (int) c[4],
+                    (int) c[5], (int) c[6],
+                    uploadPixels(c[7], texBytes((int) c[5], (int) c[6], (int) c[3], 1)));
+            return;
+        }
+        if ("glTexImage3D".equals(fn.name)) {
+            GLSMTextures.glTexImage3D((int) c[0], (int) c[1], (int) c[2], (int) c[3], (int) c[4],
+                    (int) c[5], (int) c[6], (int) c[7], (int) c[8],
+                    uploadPixels(c[9], texBytes((int) c[7], (int) c[8], (int) c[3], (int) c[4])
+                            * Math.max(1, (int) c[5])));
+            return;
+        }
         VulkanTextureRegistry.captureStore().texImagePixels(CaptureUploadContext.current(), fn.name, c);
     }
 
@@ -4802,9 +4827,15 @@ public final class DirectGlCaptureEntry implements FunctionProvider {
                 }
                 return 0L;
             }
-            case "glVertexAttribDivisor":
-                GLSMVertexInput.glVertexAttribDivisor((int) c[0], (int) c[1]);
+            case "glVertexAttribDivisor": {
+                int index = (int) c[0];
+                int divisor = (int) c[1];
+                if (index >= 0 && index < GlsmClientArrayState.MAX_VERTEX_ATTRIBS) {
+                    GlsmClientArrayState.current().boundAttribs()[index].divisor = divisor;
+                }
+                GLSMVertexInput.glVertexAttribDivisor(index, divisor);
                 return 0L;
+            }
             case "glTexCoordPointer": {
                 GlsmClientArrayState.current().setClientPointer(0x8078, (int) c[0], (int) c[1], (int) c[2], c[3],
                         NativeGeometryBuffer.boundId());
@@ -4936,6 +4967,11 @@ public final class DirectGlCaptureEntry implements FunctionProvider {
                 GLSMTextures.glTexSubImage1D((int) c[0], (int) c[1], (int) c[2], (int) c[3], (int) c[4],
                         (int) c[5], uploadPixels(c[6], texBytes((int) c[4], (int) c[5], (int) c[3], 1)));
                 return 0L;
+            case "glCompressedTexSubImage2D":
+                GLStateManager.glCompressedTexSubImage2D((int) c[0], (int) c[1], (int) c[2],
+                        (int) c[3], (int) c[4], (int) c[5], (int) c[6],
+                        uploadPixels(c[8], (int) c[7]));
+                return 0L;
             case "glTexSubImage3D":
                 GLSMTextures.glTexSubImage3D((int) c[0], (int) c[1], (int) c[2], (int) c[3], (int) c[4],
                         (int) c[5], (int) c[6], (int) c[7], (int) c[8], (int) c[9],
@@ -4944,15 +4980,14 @@ public final class DirectGlCaptureEntry implements FunctionProvider {
             case "glGenerateTextureMipmap":
                 GLStateManager.glGenerateTextureMipmap((int) c[0]);
                 return 0L;
-            case "glGetCompressedTexImage":
-                // The arrival reaches the door and the executor, but with no buffer: the
-                // door's stage behaviour fills the span it is handed, a native call does
-                // not carry its allocation's span, and no layer records a level's
-                // compressed size - so handing over an invented span would overwrite
-                // client memory past the image. The write itself lands when a compressed
-                // size is recorded somewhere (F7-F12-CONNECT-2026-12-02).
-                GLStateManager.glGetCompressedTexImage((int) c[0], (int) c[1], null);
+            case "glGetCompressedTexImage": {
+                int target = (int) c[0];
+                int level = (int) c[1];
+                int span = DirectGlExecutor.EXECUTOR.compressedTexLevelSize(target, level);
+                ByteBuffer buf = (span > 0 && c[2] != 0L) ? MemoryUtil.memByteBuffer(c[2], span) : null;
+                GLStateManager.glGetCompressedTexImage(target, level, buf);
                 return 0L;
+            }
             // fixed-function state with integer payloads
             case "glDepthMask":
                 GLSMDepthStencilAlpha.glDepthMask(c[0] != 0L);
@@ -5024,11 +5059,21 @@ public final class DirectGlCaptureEntry implements FunctionProvider {
                 GLSMQueries.glEndQuery((int) c[0]);
                 return 0L;
             default:
-                // Counted arrival (the fn census carries it when enabled): float-carrying
-                // immediate/state names, indexed queries (the converter holds no indexed form;
-                // the old stub answered them as no-ops too) and the selection/feedback legacy
-                // the old stub also answered with silence.
+                // Counted refusal for unimplemented SEM_NOOP arrivals (R-83 A 22 disposition):
+                // every unimplemented name that reaches this default branch is counted by name.
+                UNIMPLEMENTED_NOOP_ARRIVALS.computeIfAbsent(fn.name, k -> new java.util.concurrent.atomic.LongAdder())
+                        .increment();
                 return 0L;
         }
+    }
+
+    /** Per-name counter of unimplemented {@code SEM_NOOP} arrivals (R-83 A 22 counted refusal). */
+    private static final java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.LongAdder>
+            UNIMPLEMENTED_NOOP_ARRIVALS = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** Returns how many unimplemented {@code SEM_NOOP} calls arrived for {@code name}. */
+    public static long unimplementedNoopArrivals(String name) {
+        java.util.concurrent.atomic.LongAdder adder = UNIMPLEMENTED_NOOP_ARRIVALS.get(name);
+        return adder == null ? 0L : adder.sum();
     }
 }

@@ -99,7 +99,7 @@ final class NamedRenderTargetAllocator {
         while (it.hasNext()) {
             Map.Entry<String, Allocation> entry = it.next();
             if (!this.registry.hasNamedTarget(entry.getKey())) {
-                destroyAllocation(entry.getValue());
+                retireAllocation(entry.getValue());
                 this.registry.forgetNamedTargetAllocation(entry.getKey());
                 it.remove();
             }
@@ -114,7 +114,7 @@ final class NamedRenderTargetAllocator {
                 continue;
             }
             if (current != null) {
-                destroyAllocation(current);
+                retireAllocation(current);
                 this.allocations.remove(spec.name());
                 this.registry.forgetNamedTargetAllocation(spec.name());
             }
@@ -221,22 +221,42 @@ final class NamedRenderTargetAllocator {
         this.published.clearNamedPublished();
     }
 
-    private void destroyAllocation(Allocation allocation) {
+    /**
+     * Defers destruction of a live-replaced or removed named target through
+     * {@link VulkanRetireQueue} keyed to the owning device so in-flight command buffers
+     * never observe destroyed Vulkan handles (R-243 / DS LIFETIME L-3).
+     */
+    private void retireAllocation(Allocation allocation) {
         if (this.context == null || this.context.device() == null) {
             return;
         }
         VkDevice device = this.context.device();
-        if (allocation.sampler != VK_NULL_HANDLE) {
-            vkDestroySampler(device, allocation.sampler, null);
+        long sampler = allocation.sampler;
+        long view = allocation.view;
+        long image = allocation.image;
+        long memory = allocation.memory;
+        VulkanRetireQueue.retire(device.address(), () -> destroyHandles(device, sampler, view, image, memory));
+    }
+
+    private void destroyAllocation(Allocation allocation) {
+        if (this.context == null || this.context.device() == null) {
+            return;
         }
-        if (allocation.view != VK_NULL_HANDLE) {
-            vkDestroyImageView(device, allocation.view, null);
+        destroyHandles(this.context.device(), allocation.sampler, allocation.view, allocation.image, allocation.memory);
+    }
+
+    private static void destroyHandles(VkDevice device, long sampler, long view, long image, long memory) {
+        if (sampler != VK_NULL_HANDLE) {
+            vkDestroySampler(device, sampler, null);
         }
-        if (allocation.image != VK_NULL_HANDLE) {
-            vkDestroyImage(device, allocation.image, null);
+        if (view != VK_NULL_HANDLE) {
+            vkDestroyImageView(device, view, null);
         }
-        if (allocation.memory != VK_NULL_HANDLE) {
-            vkFreeMemory(device, allocation.memory, null);
+        if (image != VK_NULL_HANDLE) {
+            vkDestroyImage(device, image, null);
+        }
+        if (memory != VK_NULL_HANDLE) {
+            vkFreeMemory(device, memory, null);
         }
     }
 

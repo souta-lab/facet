@@ -48,7 +48,7 @@ import java.util.Map;
 public final class FacetFontGlyphCapture {
 
     /** Per-glyph diagnostics: which path served which char and the UVs it computed - the box-glyph hunt. */
-    private static final boolean GLYPH_DEBUG = DebugProps.bool("facet.fontGlyph.debug");
+    private static final boolean GLYPH_DEBUG = org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.fontGlyph.debug");
     private static int debugLogged;
     private static int openLogged;
     private static int endLogged;
@@ -204,7 +204,7 @@ public final class FacetFontGlyphCapture {
      * second. Painting every native glyph in one unmistakable colour separates "the geometry never reaches the frame"
      * from "it reaches the frame and is invisible", which no counter can.
      */
-    private static final int DEBUG_RGB = Integer.getInteger("facet.font.debugRgb", -1).intValue();
+    private static final int DEBUG_RGB = org.soutalab.facet.core.FacetDebugFlags.probeInt("facet.font.debugRgb", -1).intValue();
 
     /**
      * {@code -Dfacet.font.isolation=positionColor} submits each glyph as the untextured {@code POSITION_COLOR}
@@ -216,7 +216,7 @@ public final class FacetFontGlyphCapture {
      * arrives. It is a diagnostic, not a mode: nothing but an explicit property turns it on.
      */
     private static final boolean ISOLATE_POSITION_COLOR =
-            "positionColor".equals(System.getProperty("facet.font.isolation", ""));
+            "positionColor".equals(org.soutalab.facet.core.FacetDebugFlags.probeString("facet.font.isolation", ""));
 
     /**
      * {@code -Dfacet.font.mode=quads} offers the same four vertices as {@code GL_QUADS} instead of the strip vanilla
@@ -226,7 +226,7 @@ public final class FacetFontGlyphCapture {
      * batch and every GUI batch that is known to reach the frame: the primitive mode. It is a diagnostic; the shipped
      * path submits the strip vanilla emitted, unchanged.
      */
-    private static final boolean FORCE_QUADS = "quads".equals(System.getProperty("facet.font.mode", ""));
+    private static final boolean FORCE_QUADS = "quads".equals(org.soutalab.facet.core.FacetDebugFlags.probeString("facet.font.mode", ""));
 
     /**
      * {@code -Dfacet.font.winding=swapped} offers the four vertices in the strip order with its middle pair exchanged
@@ -238,7 +238,7 @@ public final class FacetFontGlyphCapture {
      * for its winding rather than never drawn. Both are diagnostics and nothing but an explicit property turns either
      * on; neither is a mode the font is meant to run in.
      */
-    private static final boolean SWAP_WINDING = "swapped".equals(System.getProperty("facet.font.winding", ""));
+    private static final boolean SWAP_WINDING = "swapped".equals(org.soutalab.facet.core.FacetDebugFlags.probeString("facet.font.winding", ""));
 
     /**
      * {@code -Dfacet.font.screenFill=true} replaces the first submitted glyph with one huge quad, off by default.
@@ -247,7 +247,7 @@ public final class FacetFontGlyphCapture {
      * quad that covers the whole frame: if the frame does not turn magenta, the batch was accepted into an image the
      * present never shows, and no amount of glyph arithmetic can fix that.
      */
-    private static final boolean SCREEN_FILL = DebugProps.bool("facet.font.screenFill");
+    private static final boolean SCREEN_FILL = org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.font.screenFill");
     private static boolean screenFillUsed;
 
     /**
@@ -257,7 +257,7 @@ public final class FacetFontGlyphCapture {
      * than the ones the rest of the GUI uses. The two look identical in every counter; the matrices at the moment of
      * the glyph are what tells them apart, and they are read from the same mirror the backend pushes.
      */
-    private static final boolean MATRIX_PROBE = DebugProps.bool("facet.font.matrixProbe");
+    private static final boolean MATRIX_PROBE = org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.font.matrixProbe");
     private static int matrixProbeLines;
 
     /**
@@ -271,7 +271,7 @@ public final class FacetFontGlyphCapture {
      * and invisible is either drawn with the wrong matrix or not drawn at all. In the bridge the same line is the
      * reference: that is the state real OpenGL draws these glyphs correctly under, with the same vanilla vertex order.
      */
-    private static final boolean STATE_PROBE = DebugProps.bool("facet.font.stateProbe");
+    private static final boolean STATE_PROBE = org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.font.stateProbe");
     private static int stateProbeLines;
     private static int stateProbeGuiLines;
 
@@ -365,7 +365,7 @@ public final class FacetFontGlyphCapture {
      * legs read. Only the millisecond columns depend on this switch, and the summary says {@code timings=off} when
      * they are zero for that reason rather than because nothing was drawn.
      */
-    private static final boolean TIMINGS = DebugProps.bool("facet.font.timings");
+    private static final boolean TIMINGS = org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.font.timings");
     /** Glyphs drawn by {@link #fastDefaultGlyph} rather than through vanilla's body, and the texture re-binds it needed. */
     private static long fastGlyphs;
     private static long fontTextureRebinds;

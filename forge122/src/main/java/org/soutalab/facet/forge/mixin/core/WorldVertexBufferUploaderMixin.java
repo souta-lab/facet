@@ -882,7 +882,7 @@ public abstract class WorldVertexBufferUploaderMixin {
      * reach {@code drawBackground(0)}, and the two need different fixes. This prints the caller's own frames, bounded.
      */
     private static final int facet$PROBE_TEXTURE =
-            Integer.getInteger("facet.probe.texture", -1).intValue();
+            org.soutalab.facet.core.FacetDebugFlags.probeInt("facet.probe.texture", -1).intValue();
     /**
      * The same caller record for one layout: {@code -Dfacet.probe.format=<id>}.
      *
@@ -894,14 +894,14 @@ public abstract class WorldVertexBufferUploaderMixin {
      * backdrop is among them at all.
      */
     private static final int facet$PROBE_FORMAT =
-            Integer.getInteger("facet.probe.format", -1).intValue();
+            org.soutalab.facet.core.FacetDebugFlags.probeInt("facet.probe.format", -1).intValue();
     private static final java.util.Set<String> facet$probeFormatSites =
             java.util.Collections.synchronizedSet(new java.util.HashSet<String>());
     /** One line per distinct caller (screen + site), so a per-frame quad cannot fill the budget by itself. */
     private static final java.util.Set<String> facet$probeTextureSites =
             java.util.Collections.synchronizedSet(new java.util.HashSet<String>());
     private static final int facet$PROBE_TEXTURE_LIMIT =
-            Integer.getInteger("facet.probe.textureLines", 8).intValue();
+            org.soutalab.facet.core.FacetDebugFlags.probeInt("facet.probe.textureLines", 8).intValue();
 
     /** {@return the caller record for one format, or null when that format is not the probed one}. */
     private static void facet$noteProbedFormatSite(int formatId) {

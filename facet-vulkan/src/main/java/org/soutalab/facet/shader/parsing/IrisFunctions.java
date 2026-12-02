@@ -193,6 +193,14 @@ public class IrisFunctions {
 				IrisFunctions.<FF2FFunction>add("atan", (y, x) -> (float) Math.atan2(y, x));
 				// optifine
 				IrisFunctions.<FF2FFunction>add("atan2", (y, x) -> (float) Math.atan2(y, x));
+
+				// R-314 (#443): hyperbolic trigonometry
+				IrisFunctions.<F2FFunction>add("sinh", (a) -> (float) Math.sinh(a));
+				IrisFunctions.<F2FFunction>add("cosh", (a) -> (float) Math.cosh(a));
+				IrisFunctions.<F2FFunction>add("tanh", (a) -> (float) Math.tanh(a));
+				IrisFunctions.<F2FFunction>add("asinh", (a) -> (float) Math.log(a + Math.sqrt((double) a * a + 1.0)));
+				IrisFunctions.<F2FFunction>add("acosh", (a) -> (float) Math.log(a + Math.sqrt((double) a * a - 1.0)));
+				IrisFunctions.<F2FFunction>add("atanh", (a) -> (float) (0.5 * Math.log((1.0 + a) / (1.0 - a))));
 			}
 			{
 				// Exponential Functions
@@ -204,6 +212,7 @@ public class IrisFunctions {
 				IrisFunctions.<F2FFunction>add("log2", (a) -> (float) (Math.log(a) / Math.log(2)));
 
 				IrisFunctions.<F2FFunction>add("sqrt", (a) -> (float) Math.sqrt(a));
+				IrisFunctions.<F2FFunction>add("inversesqrt", (a) -> (float) (1.0 / Math.sqrt(a)));
 
 				// optifine
 				IrisFunctions.<F2FFunction>add("log10", (a) -> (float) Math.log10(a));
@@ -251,13 +260,17 @@ public class IrisFunctions {
 				IrisFunctions.addUnaryOpJOML("ceil", VectorType.VEC4, Vector4f::ceil);
 
 				IrisFunctions.<F2FFunction>add("frac", (a) -> (float) (a - Math.floor(a)));
-
-				// optifine
-				// TODO: why does Math.round give an int?
-				// TODO maybe add round with a specifyable precission?
-
-
-				// mod is also already an operator
+				// R-314 (#443): GLSL / OptiFine common functions
+				IrisFunctions.<F2FFunction>add("fract", (a) -> (float) (a - Math.floor(a)));
+				IrisFunctions.<F2FFunction>add("round", (a) -> (float) Math.round(a));
+				IrisFunctions.<F2IFunction>add("round", Math::round);
+				IrisFunctions.<F2FFunction>add("trunc", (a) -> a < 0.0f ? (float) Math.ceil(a) : (float) Math.floor(a));
+				IrisFunctions.<II2IFunction>addVectorizable("mod", Math::floorMod);
+				IrisFunctions.<FF2FFunction>add("mod", (a, b) -> (float) (a - b * Math.floor(a / b)));
+				IrisFunctions.<FFF2FFunction>add("smoothstep", (edge0, edge1, x) -> {
+					float t = Math.max(0.0f, Math.min(1.0f, (x - edge0) / (edge1 - edge0)));
+					return t * t * (3.0f - 2.0f * t);
+				});
 
 				// TODO: min and max require vararg for optifine compat
 				// TODO: glsl has vecn min(vecn a, float b)

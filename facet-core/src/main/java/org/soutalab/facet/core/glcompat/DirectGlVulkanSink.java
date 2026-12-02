@@ -57,6 +57,49 @@ public interface DirectGlVulkanSink {
 
     ShaderOps shaderOps();
 
+    /**
+     * The dimensionality of one sampled image, declared once per texture and once per
+     * program sampler. The sink matches the two at draw time: a sampler whose declared
+     * dimension disagrees with the bound image's is a counted refusal, never a descriptor
+     * whose view type the shader does not expect (VUID-vkCmdDraw/Dispatch-viewType-07752).
+     */
+    enum TextureDim {
+        TEX_1D, TEX_2D, TEX_3D
+    }
+
+    /**
+     * The full creation shape of a sink-held sampled image (the R-355/R-356 seat: 1D and
+     * 3D textures and BC-compressed 2D textures, which the bindless 2D table cannot
+     * carry). {@code vkFormat} is a VkFormat value carried opaquely, the same convention
+     * this contract uses for buffer usage flags. {@code mipLevels} of 0 asks the sink for
+     * the full chain down to 1 texel on the longest axis. {@code compressed} marks a
+     * block-compressed format: uploads then arrive as whole blocks, already in the
+     * format's byte shape, and are never converted or mip-regenerated sink-side.
+     */
+    record TextureSpec(TextureDim dim, int width, int height, int depth, int vkFormat,
+                       int mipLevels, boolean compressed) {
+    }
+
+    /** One rectangular sub-volume of a texture: a mip level and the extent written into it. */
+    record TextureRegion(int level, int x, int y, int z, int width, int height, int depth) {
+    }
+
+    /**
+     * The guest's sampler state for one texture, in the converter's own terms: filter
+     * booleans split the way GL splits them (the min filter's mipmap mode is separate
+     * from its linearity), and the wrap modes ride as GL enum values carried opaquely
+     * (GL_REPEAT = 0x2901, GL_CLAMP_TO_EDGE = 0x812F, GL_MIRRORED_REPEAT = 0x8370,
+     * GL_CLAMP_TO_BORDER = 0x812D) for the sink to translate. {@link #DEFAULT} is GL's
+     * own initial state: LINEAR magnification, NEAREST_MIPMAP_LINEAR minification,
+     * REPEAT wrap on every axis.
+     */
+    record SamplerParams(boolean magLinear, boolean minLinear, boolean mipmapEnabled,
+                         boolean mipmapLinear, int wrapS, int wrapT, int wrapR) {
+
+        public static final SamplerParams DEFAULT =
+                new SamplerParams(true, true, true, true, 0x2901, 0x2901, 0x2901);
+    }
+
     /** Texture operations against the HAL's single bindless texture table. Ids are table ids. */
     interface TextureOps {
 
@@ -65,6 +108,32 @@ public interface DirectGlVulkanSink {
 
         /** Writes pixels into one mip level of a texture. */
         void writeTexture(long textureId, int level, int x, int y, int width, int height, MemorySegment pixels);
+
+        /**
+         * Creates a sink-held sampled image of the given shape and returns its id, or 0
+         * when the device cannot serve the shape (an unsupported format is the expected
+         * case: the caller answers with its counted refusal). The default serves nothing,
+         * for sinks that carry only the 2D table.
+         */
+        default long createTexture(TextureSpec spec) {
+            return 0L;
+        }
+
+        /**
+         * Writes one region of a texture created through {@link #createTexture}: the
+         * bytes are already in the image's own format (RGBA8 for the uncompressed
+         * shapes, whole blocks for a compressed one). The default serves nothing.
+         */
+        default void uploadTextureRegion(long textureId, TextureRegion region, MemorySegment data) {
+        }
+
+        /**
+         * Records the guest's sampler parameters for a texture created through
+         * {@link #createTexture}. The default serves nothing, for sinks whose textures
+         * carry no guest sampler state of their own.
+         */
+        default void setTextureSamplerParams(long textureId, SamplerParams params) {
+        }
 
         /**
          * Regenerates the texture's mip chain from its level 0 (glGenerateMipmap).
@@ -175,6 +244,17 @@ public interface DirectGlVulkanSink {
 
         /** Supplies the linked shader's resource requirements before its first draw. */
         default void registerProgramResources(long programHandle, int samplerCount, int fragmentOutputs) {}
+
+        /**
+         * Declares the dimension of each of a linked program's samplers, in the same
+         * binding order {@link #setProgramSamplerTextures} resolves: a null entry (or a
+         * null array) names a sampler with no sampled-image dimension of its own (a cube
+         * sampler, say), which the sink's dimension guard leaves alone. The converter
+         * computes the table once at link time, so the draw path reads an array instead
+         * of re-deriving dimensions from GLSL type strings per draw. The default serves
+         * nothing, for sinks that resolve no sampled images.
+         */
+        default void registerProgramSamplers(long programHandle, TextureDim[] samplerDims) {}
 
         /** Supplies resolved sink texture names in the linked program's sampler-binding order. */
         default void setProgramSamplerTextures(long programHandle, long[] textures) {}

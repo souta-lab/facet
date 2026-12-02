@@ -81,14 +81,14 @@ class PackLifecycleContractTest {
     @Test
     void frameExitPathsSettleAnOutstandingAttempt() throws IOException {
         String runtime = read(RUNTIME);
-        String window = methodBody(runtime, "public static synchronized void endPackWindow()");
-        assertTrue(window.contains("settleOutstandingAttempt()"),
+        String window = methodBody(runtime, "public static void endPackWindow()");
+        assertTrue(window.contains("settleOutstandingAttempt(s)"),
                 "the window close settles an attempt whose return seat never ran (T1-5e)");
-        String frame = methodBody(runtime, "public static synchronized void endNativeFrame(");
-        assertTrue(frame.contains("settleOutstandingAttempt()"),
+        String frame = methodBody(runtime, "public static void endNativeFrame(");
+        assertTrue(frame.contains("settleOutstandingAttempt(s)"),
                 "the native-frame close is the backstop for a frame that died mid-pass (T1-5e)");
-        String settle = methodBody(runtime, "private static void settleOutstandingAttempt()");
-        assertTrue(settle.contains("attemptAbandoned(seatFrameId)"),
+        String settle = methodBody(runtime, "private static void settleOutstandingAttempt(PackSeatState s)");
+        assertTrue(settle.contains("attemptAbandoned(s.seatFrameId)"),
                 "the settle delegates to the machine's outstanding-flag accounting");
     }
 

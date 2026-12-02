@@ -162,17 +162,18 @@ class PackShadowGenerationContractTest {
     void opaqueShadowDepthIsCopiedBetweenTheWindowPhasesAndBeforeTranslucentTerrain() throws IOException {
         String executor = source("org/soutalab/facet/vulkan/pack/PackFrameExecutor.java");
         int translucent = executor.indexOf("kind == TerrainPassKind.SHADOW_TRANSLUCENT");
-        int around = executor.indexOf("runShadowWindowAroundSnapshot(cmd,", translucent);
-        int draw = executor.indexOf("terrainDriver.recordTerrainPass", translucent);
-        assertTrue(translucent >= 0 && translucent < around && around < draw);
-        // BH10-3: inside the two-phase window, the snapshot - the copy the
+        // BH10-3, in the P0-3 segment-scope shape: the opaque window phase
+        // draws in the first segment scope, the snapshot - the copy the
         // compiler's contract defines as opaque depth - sits between the
-        // opaque phase's draw and the translucent phase's draw, so
-        // translucent casters cannot pollute shadowtex1.
-        int opaque = executor.indexOf("runShadowWindow(cmd, first ? clear : load", around);
+        // scopes, and the translucent phase draws in the second scope ahead
+        // of the translucent terrain kind, so translucent casters cannot
+        // pollute shadowtex1.
+        int opaque = executor.indexOf("drawShadowWindow(cmd, load, slot, env, pass, false);", translucent);
         int snapshot = executor.indexOf("snapshotShadowDepth(cmd);", opaque);
-        int translucentPhase = executor.indexOf("runShadowWindow(cmd, load, slot, env, null, pass, true);", snapshot);
-        assertTrue(opaque > around && opaque < snapshot && snapshot < translucentPhase);
+        int translucentPhase = executor.indexOf("drawShadowWindow(cmd, load, slot, env, pass, true);", snapshot);
+        int draw = executor.indexOf("terrainDriver.recordTerrainDrawsInScope", translucentPhase);
+        assertTrue(translucent >= 0 && translucent < opaque && opaque < snapshot
+                && snapshot < translucentPhase && translucentPhase < draw);
         assertTrue(executor.contains("attachments.copyReadToWrite(cmd, \"shadowtex0\", \"shadowtex1\");"));
         assertTrue(executor.contains("attachments.transitionWriteToAttachment(cmd, \"shadowtex0\");"));
     }

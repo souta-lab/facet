@@ -14,7 +14,7 @@ package org.soutalab.facet.vulkan;
 public final class CrashBreadcrumbs {
     /** {@code -Dfacet.vulkan.crashBreadcrumbs=false} turns the ring off; it is on by default. */
     private static final boolean ENABLED =
-            !"false".equals(System.getProperty("facet.vulkan.crashBreadcrumbs", "true"));
+            !"false".equals(org.soutalab.facet.core.FacetDebugFlags.probeString("facet.vulkan.crashBreadcrumbs", "true"));
     private static final int CAPACITY = 128;
     private static final int[] CODES = new int[CAPACITY];
     private static final long[] FIRST = new long[CAPACITY];

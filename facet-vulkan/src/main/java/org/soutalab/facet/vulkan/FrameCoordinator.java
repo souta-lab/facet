@@ -78,7 +78,7 @@ public final class FrameCoordinator implements org.soutalab.facet.vulkan.pack.Pa
 
 
     /** The failure injection the submit path honours, as the backend declares it (a property, not a constant). */
-    private static int FAIL_SUBMITS_REMAINING = Integer.getInteger("facet.vulkan.failSubmits", 0).intValue();
+    private static int FAIL_SUBMITS_REMAINING = org.soutalab.facet.core.FacetDebugFlags.probeInt("facet.vulkan.failSubmits", 0).intValue();
 
     public enum VanillaPostOutcome { EXECUTED, REFUSED_CREATION, REFUSED_UNSUPPORTED }
 
@@ -1650,7 +1650,7 @@ public void setLastFrameReachedQueue(boolean reached) {
      * Forces the no-timestamp path, so the behaviour on a device whose queue cannot record timestamps can be measured
      * on hardware that can: {@code -Dfacet.vulkan.forceNoTimestamps=true}.
      */
-    static final boolean FORCE_NO_TIMESTAMPS = DebugProps.bool("facet.vulkan.forceNoTimestamps");
+    static final boolean FORCE_NO_TIMESTAMPS = org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.vulkan.forceNoTimestamps");
 
     final Reference2ReferenceMap<String, Long> passTimings = new Reference2ReferenceOpenHashMap<>();
 
@@ -1831,7 +1831,7 @@ public void setLastFrameReachedQueue(boolean reached) {
     VulkanFrameArena frameArena;
 
     /** {@code -Dfacet.vulkan.skipPresent=true}: record and submit, never present (isolation for the Wayland fault). */
-    static final boolean SKIP_PRESENT = DebugProps.bool("facet.vulkan.skipPresent");
+    static final boolean SKIP_PRESENT = org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.vulkan.skipPresent");
 
     /**
      * A real frame identity (audit S11).
@@ -1859,7 +1859,7 @@ public void setLastFrameReachedQueue(boolean reached) {
      * staleness error.
      */
     static final int MIRROR_REFRESH_FRAMES =
-            Integer.getInteger("facet.vulkan.mirrorRefreshFrames", 0).intValue();
+            org.soutalab.facet.core.FacetDebugFlags.probeInt("facet.vulkan.mirrorRefreshFrames", 0).intValue();
 
     int mirrorRefreshCounter;
 
@@ -2412,7 +2412,7 @@ public void setLastFrameReachedQueue(boolean reached) {
 
     /** The vertex-level diagnostics (layout, drawn sections, GPU readback): one switch, quiet by default. */
     static final boolean VERTEX_DIAGNOSTICS =
-            DebugProps.bool("facet.vulkan.vertexDiagnostics");
+            org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.vulkan.vertexDiagnostics");
 
 
     /**
@@ -2489,7 +2489,7 @@ public void setLastFrameReachedQueue(boolean reached) {
      * that was queued and then lost with the device, which the pre-submit fault cannot produce. Lab switch. The
      * wait it falsifies is the timeline await on a timeline device and the fence wait on the fallback path (R-56).
      */
-    static final boolean DEVICE_LOST_FAULT = DebugProps.bool("facet.vulkan.failDeviceLost");
+    static final boolean DEVICE_LOST_FAULT = org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.vulkan.failDeviceLost");
 
 
     // ------------------------------------------------------------------ command resources

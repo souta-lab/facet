@@ -32,7 +32,7 @@ import org.soutalab.facet.core.DebugProps;
  * {@code ModelBlock} path).
  */
 public final class ModelPhaseTrace {
-    public static final boolean ENABLED = DebugProps.bool("facet.modelPhaseReport");
+    public static final boolean ENABLED = org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.modelPhaseReport");
 
     private static int reloadCounter;
     private static boolean modelOpen;

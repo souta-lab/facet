@@ -85,9 +85,9 @@ public final class TerrainStatisticsReport {
     /** How often the window line is printed, in frames. */
     private static final int EVERY_FRAME = 200;
 
-    private static final boolean ENABLED = DebugProps.bool("facet.vulkan.terrainStatistics");
-    private static final boolean FORCE_DISABLED = DebugProps.bool("facet.vulkan.forceNoTerrainStatistics");
-    private static final boolean FORCE_NO_CULLING = DebugProps.bool("facet.vulkan.forceNoTerrainCulling");
+    private static final boolean ENABLED = org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.vulkan.terrainStatistics");
+    private static final boolean FORCE_DISABLED = org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.vulkan.forceNoTerrainStatistics");
+    private static final boolean FORCE_NO_CULLING = org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.vulkan.forceNoTerrainCulling");
 
     private TerrainStatisticsReport() {
     }

@@ -41,7 +41,7 @@ import org.soutalab.facet.core.DebugProps;
  */
 public final class BackendCallCounters {
 
-    private static final boolean ENABLED = DebugProps.bool("facet.backendCounters")
+    private static final boolean ENABLED = org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.backendCounters")
             || GpuPassTimingReport.enabled() || FrameBudgetTimings.enabled();
 
     private static long calls;

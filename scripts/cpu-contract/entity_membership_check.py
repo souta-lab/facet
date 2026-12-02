@@ -44,6 +44,16 @@ public final class DebugProps{private DebugProps(){}
  public static boolean bool(String name){return false;}
  public static boolean bool(String name,boolean defaultValue){return defaultValue;}
  public static boolean parse(String raw,boolean defaultValue){return defaultValue;}}""",
+        "org/soutalab/facet/core/FacetDebugFlags.java": """package org.soutalab.facet.core;
+public final class FacetDebugFlags{private FacetDebugFlags(){}
+ public static boolean probeBool(String k){return false;}
+ public static boolean probeBool(String k,boolean d){return d;}
+ public static String probeString(String k){return null;}
+ public static String probeString(String k,String d){return d;}
+ public static Integer probeInt(String k){return null;}
+ public static Integer probeInt(String k,int d){return d;}
+ public static Long probeLong(String k){return null;}
+ public static Long probeLong(String k,long d){return d;}}""",
         "org/spongepowered/asm/mixin/Mixin.java": """package org.spongepowered.asm.mixin;
 public @interface Mixin{Class<?>[] value();}""",
         "org/spongepowered/asm/mixin/Unique.java": """package org.spongepowered.asm.mixin;

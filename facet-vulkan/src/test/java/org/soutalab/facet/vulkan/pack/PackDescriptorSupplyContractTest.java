@@ -99,7 +99,10 @@ class PackDescriptorSupplyContractTest {
         String executor = source("org/soutalab/facet/vulkan/pack/PackFrameExecutor.java");
         int mainView = executor.indexOf("terrainDriver.prepareMainView(");
         int supply = executor.indexOf("terrainDriver.supplyFrameDescriptors(slot);");
-        int firstRecord = executor.indexOf("recordTerrainPass(", mainView);
+        // The executor records terrain through the in-scope entry since
+        // P0-3 (the stage scopes carry the bracket); either form is a
+        // terrain recording for this pin's purpose.
+        int firstRecord = executor.indexOf("recordTerrainDrawsInScope(", mainView);
         assertTrue(mainView >= 0, "prepareMainView call missing");
         assertTrue(supply > mainView, "supply must follow prepareMainView");
         assertTrue(firstRecord < 0 || supply < firstRecord,
@@ -144,6 +147,12 @@ class PackDescriptorSupplyContractTest {
         public void recordTerrainPass(VulkanCommandStream cmd, TerrainPassKind kind,
                                       TerrainStageProgram program, ActiveRenderTargets targets) {
             calls.add("recordTerrainPass");
+        }
+
+        @Override
+        public void recordTerrainDrawsInScope(VulkanCommandStream cmd, TerrainPassKind kind,
+                                              TerrainStageProgram program) {
+            calls.add("recordTerrainDrawsInScope");
         }
 
         @Override

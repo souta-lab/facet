@@ -54,6 +54,16 @@ public interface PackTerrainDriver {
                            TerrainStageProgram program, ActiveRenderTargets targets);
 
     /**
+     * Records one terrain pass's draws inside a rendering scope the caller
+     * already opened on the same stream (P0-3): the same emission
+     * {@link #recordTerrainPass} records, without the per-pass
+     * begin/end bracket, so a stage's kinds share one scope. The caller
+     * owns the bracket and the targets it declares.
+     */
+    void recordTerrainDrawsInScope(VulkanCommandStream cmd, TerrainPassKind kind,
+                                   TerrainStageProgram program);
+
+    /**
      * The terrain lane's fetch buffers for one frame slot, for the pack executor to write
      * into the terrain programs' descriptor sets (Method A, diagnosis T0-2): pack terrain
      * vertex shaders pull their vertices from the same resident slabs the lane's own
@@ -76,6 +86,21 @@ public interface PackTerrainDriver {
      * default no-op.
      */
     default void supplyFrameDescriptors(int frameSlot) {
+    }
+
+    /**
+     * Dispatches main-view GPU frustum culling into the slot's dual indirect draw buffers
+     * outside any rendering scope (P1-1 / R-369). Drivers without GPU culling leave no-op.
+     */
+    default void recordMainCullDispatch(long nativeCommandBuffer, int frameSlot) {
+    }
+
+    /**
+     * Dispatches shadow-view GPU frustum culling into the slot's shadow dual indirect draw
+     * buffers outside any rendering scope (P1-1 / R-369 / §1 S5-A). Drivers without shadow
+     * GPU culling leave no-op and fall back to CPU culling.
+     */
+    default void recordShadowCullDispatch(long nativeCommandBuffer, int frameSlot) {
     }
 
     /**

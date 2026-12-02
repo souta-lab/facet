@@ -2,6 +2,7 @@ package org.soutalab.facet.shader.compiler;
 
 import org.junit.jupiter.api.Test;
 import org.soutalab.facet.core.shader.DescriptorBindingPlan;
+import org.soutalab.facet.core.shader.PackExecutionPlan.PackUniformLayout;
 
 import java.util.Map;
 import java.util.function.Function;
@@ -82,5 +83,32 @@ class PackSpirvCompilerComputeBindingsTest {
         assertEquals(2, named.get("outImg").binding());
         assertEquals(DescriptorBindingPlan.Kind.STORAGE_IMAGE, named.get("outImg").kind());
         assertEquals(5, named.get("secondTex").binding());
+    }
+
+    @Test
+    void foldedUniformBlockPreservesExtensionDirectivesAfterVersion() {
+        // R-272 / BH20-C2: folded FacetPackUniforms must land at the first folded
+        // loose uniform's position (after #version and any #extension lines), never
+        // between #version and #extension.
+        String glsl = """
+                #version 450 core
+                #extension GL_ARB_shading_language_420pack : enable
+                layout(local_size_x = 1, local_size_y = 1) in;
+                layout(rgba8) uniform writeonly image2D outImg;
+                uniform float viewWidth;
+                void main() {
+                    imageStore(outImg, ivec2(0), vec4(viewWidth, 0.0, 0.0, 1.0));
+                }
+                """;
+        PackUniformLayout layout = new PackUniformLayout(java.util.List.of(
+                new PackUniformLayout.UniformField("viewWidth", PackUniformLayout.UniformType.FLOAT, 0, 4, 0)),
+                16);
+        PackSpirvCompiler.CompiledProgram compiled =
+                PackSpirvCompiler.SHADERC.compileCompute("bh20_c2_ext", glsl, layout);
+        assertNotNull(compiled);
+        Map<String, NamedDescriptorBinding> named = byName(compiled);
+        assertEquals(0, named.get("outImg").binding());
+        assertEquals(1, named.get("FacetPackUniforms").binding());
+        assertEquals(DescriptorBindingPlan.Kind.UNIFORM_BUFFER, named.get("FacetPackUniforms").kind());
     }
 }

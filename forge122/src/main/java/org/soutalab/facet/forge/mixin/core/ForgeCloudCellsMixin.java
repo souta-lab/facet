@@ -43,7 +43,7 @@ import org.soutalab.facet.forge.util.CloudCellIndex;
 public abstract class ForgeCloudCellsMixin {
     @Unique
     private static final boolean FACET_CELLS = !"false".equalsIgnoreCase(
-            System.getProperty("facet.native.cloudCells"));
+            org.soutalab.facet.core.FacetDebugFlags.probeString("facet.native.cloudCells"));
     @Unique
     private static final int FACET_HEIGHT = 4;
     @Unique

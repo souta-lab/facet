@@ -210,8 +210,8 @@ class PackWindowCapacityContractTest {
     @Test
     void stagingNeverRefusesADrawForSize() throws IOException {
         String executor = source("org/soutalab/facet/vulkan/pack/PackFrameExecutor.java");
-        int start = executor.indexOf("WindowVertices stageWindowVertices(");
-        int end = executor.indexOf("long windowDrawSet(", start);
+        int start = executor.indexOf("WindowStagingLease stageWindowVertices(");
+        int end = executor.indexOf("boolean bindWindowDrawSets(", start);
         assertTrue(start >= 0 && end > start, "the staging method keeps its seat");
         String body = executor.substring(start, end);
         assertTrue(body.contains("placeWindowStaging"),

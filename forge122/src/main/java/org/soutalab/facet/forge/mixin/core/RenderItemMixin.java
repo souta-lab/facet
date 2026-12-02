@@ -74,7 +74,7 @@ public abstract class RenderItemMixin {
      * comparisons.
      */
     private static final boolean ITEM_MESH_CACHE =
-            !"false".equals(System.getProperty("facet.itemMeshCache", "true"));
+            !"false".equals(org.soutalab.facet.core.FacetDebugFlags.probeString("facet.itemMeshCache", "true"));
     private static final int ITEM_MESH_CACHE_CAP = 256;
     /**
      * Probe failures tolerated before the key is demoted to uncacheable: a model mutating its quads

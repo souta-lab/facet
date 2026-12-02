@@ -9,7 +9,9 @@ import org.soutalab.facet.shader.shaderpack.FilledIndirectPointer;
 import org.soutalab.facet.shader.shaderpack.IndirectPointer;
 import org.soutalab.facet.vulkan.VulkanContext;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -32,6 +34,19 @@ final class PackSsboArena implements AutoCloseable {
     /** The view extent the live buffers were sized for; -1 while nothing is allocated. */
     private int allocatedWidth = -1;
     private int allocatedHeight = -1;
+    /**
+     * Buffers created since the last drain whose contents still owe their
+     * zero initialisation: the arena's buffers are device-local (audit row
+     * S2), so the zero a pack reads for a fresh buffer is a recorded
+     * {@code vkCmdFillBuffer}, not a host write - the executor drains this
+     * list into the frame's command buffer before any pass can read the
+     * arena (see {@link #drainPendingZeroFills()}).
+     */
+    private final List<PendingZeroFill> pendingZeroFills = new ArrayList<>();
+
+    /** One buffer whose zero initialisation has not been recorded yet. */
+    record PendingZeroFill(long buffer, long sizeBytes) {
+    }
 
     PackSsboArena(VulkanContext context, Int2ObjectMap<ShaderStorageInfo> bufferObjects) {
         this.context = context;
@@ -72,11 +87,28 @@ final class PackSsboArena implements AutoCloseable {
     }
 
     private PackGpuBuffer create(ShaderStorageInfo info, int viewWidth, int viewHeight) {
-        PackGpuBuffer buffer = new PackGpuBuffer(context.physicalDevice(), context.device(),
-                sizeBytes(info, viewWidth, viewHeight),
+        long sizeBytes = sizeBytes(info, viewWidth, viewHeight);
+        PackGpuBuffer buffer = PackGpuBuffer.deviceLocal(context.physicalDevice(),
+                context.device(), sizeBytes,
                 PackGpuBuffer.USAGE_STORAGE | PackGpuBuffer.USAGE_INDIRECT);
-        buffer.mapped().fill((byte) 0);
+        pendingZeroFills.add(new PendingZeroFill(buffer.bufferHandle(), sizeBytes));
         return buffer;
+    }
+
+    /**
+     * The zero fills owed for buffers created since the last drain, clearing
+     * the debt: the executor records them (with the ordering barrier) into a
+     * command buffer no pass has read the arena through yet. An empty list
+     * is the steady state - fills are owed only on the frames that allocate
+     * (the first frame, a resize, an undeclared index's scratch slot).
+     */
+    List<PendingZeroFill> drainPendingZeroFills() {
+        if (pendingZeroFills.isEmpty()) {
+            return List.of();
+        }
+        List<PendingZeroFill> drained = List.copyOf(pendingZeroFills);
+        pendingZeroFills.clear();
+        return drained;
     }
 
     /**
@@ -87,10 +119,11 @@ final class PackSsboArena implements AutoCloseable {
     FilledIndirectPointer fill(IndirectPointer pointer, int viewWidth, int viewHeight) {
         int index = pointer.buffer();
         if (!buffers.containsKey(index)) {
-            PackGpuBuffer scratch = new PackGpuBuffer(context.physicalDevice(), context.device(),
-                    UNDECLARED_BUFFER_BYTES,
+            PackGpuBuffer scratch = PackGpuBuffer.deviceLocal(context.physicalDevice(),
+                    context.device(), UNDECLARED_BUFFER_BYTES,
                     PackGpuBuffer.USAGE_STORAGE | PackGpuBuffer.USAGE_INDIRECT);
-            scratch.mapped().fill((byte) 0);
+            pendingZeroFills.add(new PendingZeroFill(
+                    scratch.bufferHandle(), UNDECLARED_BUFFER_BYTES));
             buffers.put(index, scratch);
         }
         return new FilledIndirectPointer(index, pointer.offset());
@@ -108,6 +141,9 @@ final class PackSsboArena implements AutoCloseable {
             buffer.close();
         }
         buffers.clear();
+        // The destroyed buffers owe no fills any more; a fill recorded for a
+        // destroyed handle would be a use-after-free at the recording seat.
+        pendingZeroFills.clear();
         allocatedWidth = -1;
         allocatedHeight = -1;
     }

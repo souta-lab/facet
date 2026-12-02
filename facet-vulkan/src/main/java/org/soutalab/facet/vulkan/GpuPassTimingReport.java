@@ -28,7 +28,7 @@ public final class GpuPassTimingReport {
     private static final int EVERY_FRAME = 200;
 
     private static final boolean ENABLED =
-            DebugProps.bool("facet.gpuPassTimings") || HarnessConfig.bool("gpuPassTimings", false);
+            org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.gpuPassTimings") || HarnessConfig.bool("gpuPassTimings", false);
 
     /** {@return whether the GPU pass report is collecting}, which is also when its extra timestamps are written. */
     public static boolean enabled() {

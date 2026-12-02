@@ -21,11 +21,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *       contract), and per-draw values belong only in the {@code iris_*} alias
  *       seats. The shadow window still composes its model view from the
  *       slice's named values - it reads them, it no longer overwrites them.</li>
- *   <li><b>S-4</b> - the per-draw uniform slice a window patches is a copy of
- *       the window's own stage slice (SHADOW for the shadow window, GBUFFER
- *       for the main windows), not always the gbuffer slice, so the
- *       stage-relative fields a patch does not touch carry the right stage's
- *       values.</li>
+ *   <li><b>S-4</b> - the per-draw record a window patches starts from the
+ *       window's own stage slice (SHADOW for the shadow window, GBUFFER for
+ *       the main windows), not always the gbuffer slice, so the fields a
+ *       patch does not touch carry the right stage's values. (In the P0-4
+ *       form the record is the draw SSBO's, initialised field by field from
+ *       that stage segment; before P0-4 it was a whole-block copy of it.)</li>
  *   <li><b>D-5</b> - the Lane 2 capture stamps each draw with its own captured
  *       light-map coordinate (the group supply's read, without its statistic)
  *       and with the innermost open entity-id bracket's id, instead of the
@@ -67,38 +68,40 @@ class PackLane2WindowUniformContractTest {
         for (String named : new String[]{"gbufferModelView", "gbufferModelViewInverse",
                 "gbufferProjection", "gbufferProjectionInverse",
                 "shadowModelView", "shadowModelViewInverse"}) {
-            assertFalse(patch.contains("writeMatrix(slice, \"" + named + "\""),
+            assertFalse(patch.contains("writeMatrix(record, \"" + named + "\"")
+                            || patch.contains("writeMatrix(frame, \"" + named + "\""),
                     "the window patch writes the named frame uniform " + named
                             + ": a draw's transform reaches every program reading the"
                             + " frame value (hunt L-E O-4)");
         }
-        assertTrue(patch.contains("writeMatrix(slice, \"iris_ModelViewMatrix\""),
+        assertTrue(patch.contains("writeMatrix(record, \"iris_ModelViewMatrix\""),
                 "the per-draw model view no longer lands in its alias seat");
-        assertTrue(patch.contains("writeMatrix(slice, \"iris_ModelViewMatrixInverse\""),
+        assertTrue(patch.contains("writeMatrix(record, \"iris_ModelViewMatrixInverse\""),
                 "the per-draw model view inverse no longer lands in its alias seat");
-        assertTrue(patch.contains("writeNormalMatrix(slice, \"iris_NormalMatrix\""),
+        assertTrue(patch.contains("writeNormalMatrix(record, \"iris_NormalMatrix\""),
                 "the per-draw normal matrix no longer lands in its alias seat");
-        assertTrue(patch.contains("writeMatrix(slice, \"iris_ProjectionMatrix\""),
+        assertTrue(patch.contains("writeMatrix(record, \"iris_ProjectionMatrix\""),
                 "the per-draw projection no longer lands in its alias seat");
-        assertTrue(patch.contains("readMatrix(slice, \"shadowModelView\",")
-                        && patch.contains("readMatrix(slice, \"gbufferModelViewInverse\"")
-                        && patch.contains("readMatrix(slice, \"gbufferModelView\","),
-                "the shadow composition no longer reads the slice's named views");
+        assertTrue(patch.contains("readMatrix(frame, \"shadowModelView\",")
+                        && patch.contains("readMatrix(frame, \"gbufferModelViewInverse\"")
+                        && patch.contains("readMatrix(frame, \"gbufferModelView\","),
+                "the shadow composition no longer reads the frame block's named views");
     }
 
     // ------------------------------------------------------------ S-4
 
     @Test
-    void theWindowUboCopiesTheWindowsOwnStageSlice() throws IOException {
+    void theWindowDrawRecordStartsFromTheWindowsOwnStageSlice() throws IOException {
         String executor = source("org/soutalab/facet/vulkan/pack/PackFrameExecutor.java");
-        assertTrue(executor.contains("nextWindowUbo(int slot, PackStageSlice stageSlice)"),
-                "nextWindowUbo takes no stage slice: the copy source is fixed (hunt L-E S-4)");
-        String ubo = bodyBetween(executor,
-                "WindowUbo nextWindowUbo(", "WindowVertices stageWindowVertices(");
-        assertTrue(ubo.contains("uniforms.stageSegment(slot, stageSlice)"),
-                "the window slice is not copied from the window's stage segment");
-        assertFalse(ubo.contains("uniforms.slotSegment(slot)"),
-                "the window slice is still copied from the gbuffer slot segment");
+        assertTrue(executor.contains("nextWindowDraw(int slot, PackStageSlice stageSlice)"),
+                "nextWindowDraw takes no stage slice: the record's source is fixed"
+                        + " (hunt L-E S-4)");
+        String draw = bodyBetween(executor,
+                "WindowDraw nextWindowDraw(", "WindowStagingLease stageWindowVertices(");
+        assertTrue(draw.contains("uniforms.stageSegment(slot, stageSlice)"),
+                "the window record is not initialised from the window's stage segment");
+        assertFalse(draw.contains("uniforms.slotSegment(slot)"),
+                "the window record is still initialised from the gbuffer slot segment");
         String windows = source("org/soutalab/facet/vulkan/pack/PackLane2Windows.java");
         assertTrue(windows.contains("shadow ? PackStageSlice.SHADOW : PackStageSlice.GBUFFER"),
                 "the windows do not ask for their own stage slice");
@@ -148,7 +151,7 @@ class PackLane2WindowUniformContractTest {
         String patch = bodyBetween(windows,
                 "private void patchUniforms(", "private void writeNormalMatrix(");
         assertTrue(patch.contains(
-                        "writeInt(slice, \"currentRenderedItemId\", payload.renderedItemId())"),
+                        "writeInt(record, \"currentRenderedItemId\", payload.renderedItemId())"),
                 "the window patch does not write the draw's captured rendered item id:"
                         + " the hand draws keep the frame block's -1");
     }

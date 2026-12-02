@@ -10,7 +10,7 @@ import org.soutalab.facet.core.DebugProps;
 
 /** Pairs the native selection strip and main terrain transforms in framebuffer coordinates. */
 public final class SelectionMatrixDump {
-    private static final boolean ENABLED = DebugProps.bool("facet.debug.selectionMatrixDump");
+    private static final boolean ENABLED = org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.debug.selectionMatrixDump");
     private static final ThreadLocal<Selection> ACTIVE = new ThreadLocal<>();
 
     private final boolean enabled;

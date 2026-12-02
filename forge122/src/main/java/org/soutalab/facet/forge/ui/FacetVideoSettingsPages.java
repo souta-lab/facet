@@ -369,7 +369,44 @@ public final class FacetVideoSettingsPages {
                 )
         ));
 
-        return new OptionPage("quality", "facet.options.pages.quality", List.of(details, mipmaps));
+        OptionGroup zoom = new OptionGroup("facet.options.groups.zoom", List.of(
+                new ToggleOption(
+                        "facet.options.zoom_enabled.name",
+                        "facet.options.zoom_enabled.tooltip",
+                        ConfigTarget.FACET,
+                        NONE,
+                        () -> facetOpts.zoom.enabled,
+                        v -> facetOpts.zoom.enabled = v
+                ),
+                new CycleOption<>(
+                        "facet.options.zoom_factor.name",
+                        "facet.options.zoom_factor.tooltip",
+                        ConfigTarget.FACET,
+                        NONE,
+                        List.of(2.0f, 4.0f, 6.0f, 8.0f, 12.0f, 16.0f),
+                        v -> Math.round(v) + "x",
+                        () -> facetOpts.zoom.zoomFactor,
+                        v -> facetOpts.zoom.zoomFactor = v
+                ),
+                new ToggleOption(
+                        "facet.options.zoom_smooth.name",
+                        "facet.options.zoom_smooth.tooltip",
+                        ConfigTarget.FACET,
+                        NONE,
+                        () -> facetOpts.zoom.smoothZoom,
+                        v -> facetOpts.zoom.smoothZoom = v
+                ),
+                new ToggleOption(
+                        "facet.options.zoom_cinematic.name",
+                        "facet.options.zoom_cinematic.tooltip",
+                        ConfigTarget.FACET,
+                        NONE,
+                        () -> facetOpts.zoom.cinematicCamera,
+                        v -> facetOpts.zoom.cinematicCamera = v
+                )
+        ));
+
+        return new OptionPage("quality", "facet.options.pages.quality", List.of(details, mipmaps, zoom));
     }
 
     // ---- Shader packs ----------------------------------------------------------------------------

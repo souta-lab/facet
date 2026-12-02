@@ -284,6 +284,12 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
     private ComputeProgram hiZProgram;
     private final VulkanHostBuffer[] cullCommands = new VulkanHostBuffer[FRAME_SLOTS];
     private final VulkanHostBuffer[] cullCounters = new VulkanHostBuffer[FRAME_SLOTS];
+    /** P1-1 / R-369 (§1 S5-A): shadow-view dual-cull indirect buffers & descriptor binding state. */
+    private final VulkanHostBuffer[] shadowCullCommands = new VulkanHostBuffer[FRAME_SLOTS];
+    private final VulkanHostBuffer[] shadowCullCounters = new VulkanHostBuffer[FRAME_SLOTS];
+    private final boolean[] shadowCullSetBound = new boolean[FRAME_SLOTS];
+    private long shadowIndirectCommandBuffer;
+    private int shadowIndirectSlot = -1;
     /**
      * R-125 discriminator (instrument 3): the atlas texture key the latest pass was handed,
      * recorded with every image-descriptor write so the census can tell a generation change
@@ -391,6 +397,8 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
         this.drawStage.setIndirectDrawSink(this);
         this.drawStage.setFetchBuffersProvider(this::terrainFetchBuffers);
         this.drawStage.setDescriptorSupply(this::supplyFrameDescriptors);
+        this.drawStage.setMainCullDispatcher(this::recordMainCullDispatchFromWorld);
+        this.drawStage.setShadowCullDispatcher(this::recordShadowCullDispatchFromWorld);
     }
 
     /**
@@ -1146,6 +1154,111 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
     }
 
     /**
+     * Pack-path entry for main-view GPU frustum culling (P1-1 / R-369): syncs the
+     * frontend's view fields from {@link TerrainWorld}'s main view (set by
+     * {@code prepareMainView}) and dispatches {@link #recordCullDispatch}.
+     */
+    private synchronized void recordMainCullDispatchFromWorld(long cmdHandle, int frameSlot) {
+        if (cmdHandle == VK10.VK_NULL_HANDLE) {
+            return;
+        }
+        FrustumPlanes mainFrustum = world.mainFrustum();
+        CameraPose mainPose = world.mainPose();
+        if (mainFrustum == null || mainPose == null) {
+            drawStage.disarmIndirect();
+            return;
+        }
+        this.frustum = mainFrustum;
+        this.cameraSection = CameraSection.of(mainPose);
+        this.frameId = world.mainFrameId();
+        recordCullDispatch(new VkCommandBuffer(cmdHandle, context.device()), frameSlot);
+    }
+
+    /**
+     * Pack-path entry for shadow-view GPU frustum culling (P1-1 / R-369 / §1 S5-A):
+     * runs the exact same {@link Lane1Shaders#CULL_COMPUTE} shader against the shadow
+     * frustum & shadow camera origin, writing compacted axis + general indirect draw
+     * commands into {@link #shadowCullCommands} / {@link #shadowCullCounters} (without
+     * main-view Hi-Z occlusion) and arming {@link TerrainDrawStage#armShadowIndirect}.
+     */
+    private synchronized void recordShadowCullDispatchFromWorld(long cmdHandle, int frameSlot) {
+        if (cmdHandle == VK10.VK_NULL_HANDLE) {
+            return;
+        }
+        recordShadowCullDispatch(new VkCommandBuffer(cmdHandle, context.device()), frameSlot);
+    }
+
+    public synchronized void recordShadowCullDispatch(VkCommandBuffer commandBuffer, int frameSlot) {
+        FrustumPlanes shadowFrustum = world.shadowFrustum();
+        CameraPose shadowPose = world.shadowPose();
+        long shadowFrameId = world.shadowFrameId();
+        if (!canCull() || shadowFrustum == null || shadowPose == null
+                || descStore != store || descCount == 0) {
+            drawStage.disarmShadowIndirect();
+            return;
+        }
+        int slot = Math.floorMod(frameSlot, FRAME_SLOTS);
+        if (drawStage.shadowIndirectArmed(shadowFrameId) && shadowIndirectSlot == slot
+                && shadowIndirectCommandBuffer == commandBuffer.address()) {
+            return;
+        }
+        uploadFrameDescriptors(slot);
+        ensureCullResources(slot);
+        CameraSection shadowOrigin = CameraSection.of(shadowPose);
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            long commands = shadowCullCommands[slot].buffer();
+            long counters = shadowCullCounters[slot].buffer();
+            VK10.vkCmdFillBuffer(commandBuffer, counters, 0, COUNTER_BYTES, 0);
+            VkBufferMemoryBarrier.Buffer reset = VkBufferMemoryBarrier.calloc(1, stack);
+            bufferBarrier(reset.get(0), counters, COUNTER_BYTES, VK10.VK_ACCESS_TRANSFER_WRITE_BIT,
+                    VK10.VK_ACCESS_SHADER_READ_BIT | VK10.VK_ACCESS_SHADER_WRITE_BIT);
+            VK10.vkCmdPipelineBarrier(commandBuffer, VK10.VK_PIPELINE_STAGE_TRANSFER_BIT,
+                    VK10.VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, null, reset, null);
+            org.soutalab.facet.vulkan.BackendCallCounters.noteBarrier();
+
+            // Shadow frustum never uses main-view Hi-Z; bind dummyDepth in GENERAL.
+            dummyDepth.toGeneral(commandBuffer, stack);
+            int shadowSetIndex = FRAME_SLOTS + slot;
+            if (!shadowCullSetBound[slot]) {
+                long set = cullProgram.sets[shadowSetIndex];
+                VkWriteDescriptorSet.Buffer writes = VkWriteDescriptorSet.calloc(5, stack);
+                writes.put(0, bufferWrite(stack, set, 0, frameDescs[slot].buffer(), DESC_BYTES));
+                writes.put(1, bufferWrite(stack, set, 1, commands, CULL_COMMAND_BYTES));
+                writes.put(2, bufferWrite(stack, set, 2, counters, COUNTER_BYTES));
+                imageWrite(stack, writes.get(3), set, 3, VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+                        dummyDepth.fullView, hiZSampler);
+                writes.put(4, bufferWrite(stack, set, 4, frameRanges[slot].buffer(), RANGES_BYTES));
+                VK10.vkUpdateDescriptorSets(context.device(), writes, null);
+                shadowCullSetBound[slot] = true;
+            }
+            cullProgram.bind(commandBuffer, shadowSetIndex, stack);
+            ByteBuffer push = stack.malloc(PUSH_BYTES);
+            for (int plane = 0; plane < FrustumPlanes.PLANE_COUNT; plane++) {
+                for (int component = 0; component < 4; component++) {
+                    push.putFloat(shadowFrustum.coefficient(plane, component));
+                }
+            }
+            push.putInt(shadowOrigin.x()).putInt(shadowOrigin.y()).putInt(shadowOrigin.z()).putInt(descCount);
+            push.putFloat(shadowOrigin.fracX()).putFloat(shadowOrigin.fracY()).putFloat(shadowOrigin.fracZ());
+            push.putInt(MAX_SECTIONS).flip();
+            VK10.vkCmdPushConstants(commandBuffer, cullProgram.layout, VK10.VK_SHADER_STAGE_COMPUTE_BIT, 0, push);
+            VK10.vkCmdDispatch(commandBuffer, (descCount + 63) / 64, 1, 1);
+
+            VkBufferMemoryBarrier.Buffer ready = VkBufferMemoryBarrier.calloc(2, stack);
+            bufferBarrier(ready.get(0), commands, CULL_COMMAND_BYTES,
+                    VK10.VK_ACCESS_SHADER_WRITE_BIT, VK10.VK_ACCESS_INDIRECT_COMMAND_READ_BIT);
+            bufferBarrier(ready.get(1), counters, COUNTER_BYTES,
+                    VK10.VK_ACCESS_SHADER_WRITE_BIT, VK10.VK_ACCESS_INDIRECT_COMMAND_READ_BIT);
+            VK10.vkCmdPipelineBarrier(commandBuffer, VK10.VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                    VK10.VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT, 0, null, ready, null);
+            org.soutalab.facet.vulkan.BackendCallCounters.noteBarrier();
+        }
+        shadowIndirectCommandBuffer = commandBuffer.address();
+        shadowIndirectSlot = slot;
+        drawStage.armShadowIndirect(shadowFrameId);
+    }
+
+    /**
      * R-125 discriminator instrument 2 (GPU path): scans one frame slot's completed cull
      * output for the watched sections' commands. The cull shader compacts commands per
      * region (layer * 2 + stream) by atomic counter, so a section's command is the entry
@@ -1199,7 +1312,18 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
     }
 
     @Override
+    public boolean canDrawIndirect() {
+        return context.drawIndirectCountEnabled();
+    }
+
+    @Override
     public void drawPass(VulkanCommandStream stream, TerrainPassKind kind, int layer) {
+        drawPass(stream, kind, layer, null);
+    }
+
+    @Override
+    public void drawPass(VulkanCommandStream stream, TerrainPassKind kind, int layer,
+                         TerrainStageProgram program) {
         if (!context.drawIndirectCountEnabled()) {
             return;
         }
@@ -1208,14 +1332,22 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
                 ? shell.commandBuffer()
                 : new VkCommandBuffer(stream.nativeCommandBuffer(), context.device());
         int slot = Math.floorMod(stream.frameSlot(), FRAME_SLOTS);
+        VulkanHostBuffer cmds = kind.isShadow() ? shadowCullCommands[slot] : cullCommands[slot];
+        VulkanHostBuffer ctrs = kind.isShadow() ? shadowCullCounters[slot] : cullCounters[slot];
         for (int streamIndex = 0; streamIndex < 2; streamIndex++) {
             if (shell != null) {
                 shell.bindTerrainProgram(streamIndex == 0
                         ? axisPrograms[kind.ordinal()] : generalPrograms[kind.ordinal()]);
+            } else if (program != null) {
+                TerrainStageProgram streamProgram = streamIndex == 0
+                        ? program
+                        : (program.generalStreamVariant() != null
+                                ? program.generalStreamVariant() : program);
+                stream.bindTerrainProgram(streamProgram);
             }
             int region = layer * 2 + streamIndex;
-            VK12.vkCmdDrawIndirectCount(cmd, cullCommands[slot].buffer(),
-                    (long) region * MAX_SECTIONS * COMMAND_STRIDE, cullCounters[slot].buffer(),
+            VK12.vkCmdDrawIndirectCount(cmd, cmds.buffer(),
+                    (long) region * MAX_SECTIONS * COMMAND_STRIDE, ctrs.buffer(),
                     (long) region * Integer.BYTES, MAX_SECTIONS, COMMAND_STRIDE);
             Lane1SinkTrace.noteCountDraw(this.frameId, layer);
         }
@@ -1311,7 +1443,7 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
                         VK10.VK_IMAGE_ASPECT_DEPTH_BIT, depthAspectMask(depthFormat),
                         VK10.VK_IMAGE_USAGE_SAMPLED_BIT | VK10.VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT);
             }
-            cullProgram = new ComputeProgram(Lane1Shaders.CULL_COMPUTE, PUSH_BYTES, FRAME_SLOTS,
+            cullProgram = new ComputeProgram(Lane1Shaders.CULL_COMPUTE, PUSH_BYTES, FRAME_SLOTS * 2,
                     storage, storage, storage, VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, storage);
         }
         int indirectStorage = VK10.VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
@@ -1321,6 +1453,12 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
         }
         if (cullCounters[slot] == null) {
             cullCounters[slot] = new VulkanHostBuffer(context, COUNTER_BYTES, indirectStorage);
+        }
+        if (shadowCullCommands[slot] == null) {
+            shadowCullCommands[slot] = new VulkanHostBuffer(context, CULL_COMMAND_BYTES, indirectStorage);
+        }
+        if (shadowCullCounters[slot] == null) {
+            shadowCullCounters[slot] = new VulkanHostBuffer(context, COUNTER_BYTES, indirectStorage);
         }
     }
 
@@ -2283,6 +2421,12 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
             }
             if (cullCounters[slot] != null) {
                 cullCounters[slot].delete();
+            }
+            if (shadowCullCommands[slot] != null) {
+                shadowCullCommands[slot].delete();
+            }
+            if (shadowCullCounters[slot] != null) {
+                shadowCullCounters[slot].delete();
             }
             if (cullImages[slot] != null) {
                 cullImages[slot].release();

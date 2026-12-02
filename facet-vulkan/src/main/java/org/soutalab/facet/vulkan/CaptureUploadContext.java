@@ -24,7 +24,7 @@ public final class CaptureUploadContext implements TextureUploadContext {
         return CURRENT;
     }
 
-    private static final boolean TARGET_FORMAT_CENSUS = DebugProps.bool("facet.vulkan.targetFormatCensus");
+    private static final boolean TARGET_FORMAT_CENSUS = org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.vulkan.targetFormatCensus");
 
     /** Bounded: a run reports the first few large re-specifications and deletions. */
     private static final AtomicInteger RESPECIFIED_LINES = new AtomicInteger(8);

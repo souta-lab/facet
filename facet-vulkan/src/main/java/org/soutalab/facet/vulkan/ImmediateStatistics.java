@@ -643,7 +643,7 @@ public final class ImmediateStatistics {
      * diagnostics restores it. A settable counter ({@link #setImmediateStateCalls}) bypasses the gate on purpose.
      */
     private static final boolean COUNT_IMMEDIATE_STATE_CALLS =
-            DebugProps.bool("facet.vulkan.immediateStateCalls")
+            org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.vulkan.immediateStateCalls")
                     || VulkanDiagnostics.enabled();
 
     /** Records one immediateStateCalls. */

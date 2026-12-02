@@ -326,7 +326,7 @@ final class ModelReplay {
                         + b.round3(projectionNow[10]) + ")");
             }
 
-            if (!facet$enqueueModelMesh(mesh, texture, state, key, projectionRemapped, modelViewNow,
+            if (!facet$enqueueModelMesh(mesh, texture, state, key, projectionRemapped, projectionNow, modelViewNow,
                     mesh.indexCount() / 6, combineColor, lightCoord)) {
                 b.modelDrawRefusals++;
                 b.modelLastRefusal = "could not queue list " + listId + " (" + b.modelQueueRefusal + ")";
@@ -395,21 +395,29 @@ final class ModelReplay {
             return false;
         }
         int texture = boundTextureId != 0 ? boundTextureId : b.whiteTextureId();
-        if (boundTextureId != 0 && b.textureRegistry != null) {
-            VulkanGlTexture modelTexture = b.textureRegistry.get(boundTextureId);
-            if (modelTexture == null || !modelTexture.hasFullContent()) {
-                // The same one-attempt supply the native path makes before its
-                // own refusal: a display list's texture (a skin, a mod's
-                // machine atlas) is often bound around the replay without any
-                // upload the hooks saw.
-                b.facet$supplyMirrorForModel(boundTextureId);
+        if (boundTextureId != 0) {
+            if (b.textureRegistry == null) {
+                b.textureRegistry = b.owner.facet$registry();
+            }
+            if (b.textureRegistry != null) {
+                VulkanGlTexture modelTexture = b.textureRegistry.get(boundTextureId);
+                if (modelTexture == null || !modelTexture.hasFullContent()) {
+                    // The same one-attempt supply the native path makes before its
+                    // own refusal: a display list's texture (a skin, a mod's
+                    // machine atlas) is often bound around the replay without any
+                    // upload the hooks saw.
+                    b.facet$supplyMirrorForModel(boundTextureId);
+                }
             }
         }
         float[] projectionNow = b.immediateState.peekMatrix(Lane2ImmediateState.MATRIX_MODE_PROJECTION);
         float[] modelViewNow = b.immediateState.peekMatrix(Lane2ImmediateState.MATRIX_MODE_MODELVIEW);
         b.modelViewRelativizer.makeRelative(modelViewNow, listId);
-        float[] projectionRemapped = b.lighting.facet$replayProjection(projectionNow);
-        return facet$captureModelInput(mesh, texture, projectionRemapped, modelViewNow,
+        // R-358 (F1): pack shaders receive raw OpenGL clip-space matrices because
+        // ModGlslTranslator appends the single GL [-1,1] -> Vulkan [0,1] depth remap
+        // in the vertex epilogue. Passing projectionRemapped here remapped clip depth
+        // twice and corrupted iris_ProjectionMatrixInverse for hand and player models.
+        return facet$captureModelInput(mesh, texture, projectionNow, modelViewNow,
                 b.lighting.facet$envCombineColor(), b.owner.facet$lightmapForGroup());
     }
 
@@ -493,15 +501,18 @@ final class ModelReplay {
                         // an entity's draw, and the pre-fix 0 named a real id.
                         // The player flag rides the same bracket pair.
                         textureView, textureSampler, b.facet$currentEntityId(), constants,
-                        b.facet$currentEntityIsPlayer(), -1)) >= 0L;
+                        b.facet$currentEntityIsPlayer(), b.facet$currentRenderedItemId())) >= 0L;
     }
     boolean facet$enqueueModelMesh(VulkanDynamicMesh mesh, int texture, int[] state, long key,
-            float[] projection, float[] modelView, int quads, float[] combineColor, float[] lightCoord) {
+            float[] projection, float[] rawProjection, float[] modelView, int quads, float[] combineColor, float[] lightCoord) {
         // The Lane 2 capture seat for the model bypass (Sol ruling): the mesh and
         // instance entries register into the capture here, before either fixed-path
         // route below takes them, so a model draw inside the capture zone reaches
         // the pack windows as a MODEL input like any other captured draw.
-        facet$captureModelInput(mesh, texture, projection, modelView, combineColor, lightCoord);
+        // R-358 (F1): hand the raw OpenGL projection to the pack capture so clip depth
+        // is remapped only once (by the lowered pack shader), while the fixed-path
+        // routes below continue to consume the depth-remapped Vulkan projection.
+        facet$captureModelInput(mesh, texture, rawProjection, modelView, combineColor, lightCoord);
         org.soutalab.facet.vulkan.pack.Lane2CaptureSession captureSession = b.frame.captureSession();
         if (mesh != null && !mesh.isEmpty() && captureSession != null
                 && captureSession.shadowSupplySweepActive()) {
@@ -658,7 +669,7 @@ final class ModelReplay {
     }
 
     /** {@code -Dfacet.debug.modelLightFrame=N}: print the lighting inputs of the first 80 model instances from frame N on. */
-    private static final long MODEL_LIGHT_DEBUG_FRAME = Long.getLong("facet.debug.modelLightFrame", 0L).longValue();
+    private static final long MODEL_LIGHT_DEBUG_FRAME = org.soutalab.facet.core.FacetDebugFlags.probeLong("facet.debug.modelLightFrame", 0L).longValue();
     private static int modelLightLines;
 
     /**

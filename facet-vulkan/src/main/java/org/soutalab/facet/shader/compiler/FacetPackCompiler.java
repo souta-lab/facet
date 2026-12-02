@@ -182,6 +182,9 @@ public final class FacetPackCompiler {
     };
 
     private final PackSpirvCompiler spirvCompiler;
+    /** S1 / P2-1: single-pass patch caches populated once per compile and cleared in finally. */
+    private Map<ProgramSource, PatchedSources> activeFullscreenPatches;
+    private Map<ComputeSource, String> activeComputePatches;
 
     public FacetPackCompiler() {
         this(PackSpirvCompiler.SHADERC);
@@ -242,56 +245,13 @@ public final class FacetPackCompiler {
                 new LinkedHashSet<>(pack.getDisabledPrograms()), programSet.getFolderName());
 
         ShaderFrameState frameState = new ShaderFrameState();
-        // The executor binds ONE uniform buffer - this packer's layout - for every
-        // program of the pack, so the layout must carry every member any program
-        // declares before any program is lowered against it: harvest the members
-        // first (the same patched-source derivation the compile passes use, lowered
-        // without a layout), then build the packer with them appended
-        // (G3-FIDELITY-SEAT-HUNT-2026-11-30, fix shape 7).
-        List<Std140UniformPacker.ExtraUniform> harvested = harvestUniformMembers(
-                programSet, resolver, directives, caps, enablement);
-        Std140UniformPacker uniformPacker = Std140UniformPacker.buildStandard(
-                pack.customUniforms, frameState, harvested);
 
-        // The pack's stained-glass property: the translucent terrain program is the
-        // water program with blending forced off. This used to also drive the
-        // translucent programs' depth write; the depthtex contract removed that
-        // consumer (depthtex0 is the everything texture - see resolveDepthWrite),
-        // and the value now feeds only the block rendering settings.
-        boolean writeStainedGlassDepth = resolver.resolve(ProgramId.Water)
-                .filter(source -> ProgramId.Water.getSourceName().equals(source.getName()))
-                .flatMap(source -> source.getDirectives().getBlendModeOverride())
-                .orElse(null) == BlendModeOverride.OFF;
-
-        BlockRenderingSettings blockSettings = BlockRenderingSettings.fromIdMap(
-                pack.getIdMap(),
-                directives.getAmbientOcclusionLevel(),
-                !directives.isOldLighting(),
-                directives.shouldUseSeparateAo(),
-                writeStainedGlassDepth);
-
-        // 1. Render targets. A pack that declares shadow.enabled = false has no
-        // shadow stage at all: no shadow targets, and its shadow terrain programs
-        // leave the set below so the plan carries no shadow pass either.
-        boolean shadowEnabled = directives.getShadowDirectives().isShadowEnabled().orElse(true);
-        boolean hasShadow = shadowEnabled
-                && (programSet.getShadow().isPresent() || programSet.getShadowWater().isPresent());
-        Set<Integer> mipmappedBuffers = collectMipmappedBuffers(programSet, resolver);
-        List<RenderTargetSpec> renderTargets = buildRenderTargets(directives, hasShadow, mipmappedBuffers);
-
-        // Execution-side tables the core contracts do not carry: descriptor binding names
-        // (needed to resolve a binding to a render target), compute modules and the compute
-        // indirect pointers from shaders.properties.
-        Map<String, List<NamedDescriptorBinding>> namedBindings = new LinkedHashMap<>();
-        Map<String, int[]> computeModules = new LinkedHashMap<>();
-        Map<String, org.soutalab.facet.shader.shaderpack.IndirectPointer> computeIndirectPointers =
-                new LinkedHashMap<>();
-
-        // 2. Terrain 6-stage program set (Interface 1)
-        Map<TerrainPassKind, TerrainStageProgram> terrainPrograms = new EnumMap<>(TerrainPassKind.class);
-        // Each kind's declared draw targets (colortex<i> / shadowcolor<i> names), kept
-        // beside the programs: TerrainStageProgram carries only the formats, and the
-        // ordered-pass derivation needs the names (see buildOrderedPasses).
+        // S1 / P2-1 (R-374): single-pass AST patching & unified uniform collection.
+        // Every terrain, catalog, fullscreen and compute program is patched ONCE up front,
+        // loose uniforms (and their constant initializers) are collected in one pass across
+        // all stages via PackSpirvCompiler.scanLooseUniforms (no second ModGlslTranslator
+        // pass and no duplicate TransformPatcher invocations), and the compile phase reuses
+        // the exact patched sources directly.
         Map<TerrainPassKind, List<String>> terrainDrawTargets = new EnumMap<>(TerrainPassKind.class);
         boolean reqMcEntity = false;
         boolean reqNormal = false;
@@ -299,12 +259,6 @@ public final class FacetPackCompiler {
         boolean reqMidTex = false;
         boolean reqMidBlock = false;
 
-        // Patching runs ahead of compilation for every stage program (diagnosis
-        // T0-6): a program's fragment outputs, formats and blend state are all
-        // composed against the STAGE's attachment union - the scope the executor
-        // renders the whole stage into - and the union is only known once every
-        // program of the stage has declared its draw targets. So the loops below
-        // first patch and collect, then compile against the unions.
         List<TerrainPatch> terrainPatches = new ArrayList<>();
         for (TerrainPassKind kind : TerrainPassKind.values()) {
             Optional<PatchedSources> patchedOpt = patchTerrainSource(
@@ -323,10 +277,6 @@ public final class FacetPackCompiler {
             reqMidTex |= stageReqs.midTexCoord();
             reqMidBlock |= stageReqs.midBlock();
 
-            // Method A (diagnosis T0-2): the general-stream variant of the same kind.
-            // Its vertex stage is transformed against the general fetch; the fragment
-            // and geometry stages do not depend on the stream and are shared with the
-            // axis variant. The draw stage binds the variant matching each run's stream.
             PatchedSources patchedGeneral = patchTerrainSource(
                     resolver, programSet, kind, directives, caps,
                     org.soutalab.facet.shader.transform.parameter.FacetTerrainParameters.Stream.GENERAL,
@@ -336,7 +286,6 @@ public final class FacetPackCompiler {
             terrainPatches.add(new TerrainPatch(kind, src, patched, patchedGeneral));
         }
 
-        // 3. Non-terrain program catalog (Interface 2 -> Lane 2): patch phase
         Map<String, List<String>> nonTerrainDrawTargets = new LinkedHashMap<>();
         List<CatalogPatch> catalogPatches = new ArrayList<>();
         for (ProgramId id : NON_TERRAIN_PROGRAM_IDS) {
@@ -350,6 +299,87 @@ public final class FacetPackCompiler {
             nonTerrainDrawTargets.put(id.getSourceName(), drawTargetNames(src.getDirectives(), isShadow));
             catalogPatches.add(new CatalogPatch(id, src, patched, isShadow));
         }
+
+        Map<ProgramSource, PatchedSources> fullscreenPatches = new java.util.IdentityHashMap<>();
+        List<PatchedSources> orderedFullscreenPatches = new ArrayList<>();
+        patchFullscreenGroup(programSet.getBegin(), directives, caps, TextureStage.BEGIN,
+                enablement, fullscreenPatches, orderedFullscreenPatches);
+        patchFullscreenGroup(programSet.getShadowComposite(), directives, caps, TextureStage.SHADOWCOMP,
+                enablement, fullscreenPatches, orderedFullscreenPatches);
+        patchFullscreenGroup(programSet.getPrepare(), directives, caps, TextureStage.PREPARE,
+                enablement, fullscreenPatches, orderedFullscreenPatches);
+        patchFullscreenGroup(programSet.getDeferred(), directives, caps, TextureStage.DEFERRED,
+                enablement, fullscreenPatches, orderedFullscreenPatches);
+        patchFullscreenGroup(programSet.getComposite(), directives, caps, TextureStage.COMPOSITE_AND_FINAL,
+                enablement, fullscreenPatches, orderedFullscreenPatches);
+        programSet.getCompositeFinal().ifPresent(src ->
+                patchFullscreenSource(src, directives, caps, TextureStage.COMPOSITE_AND_FINAL, enablement)
+                        .ifPresent(p -> {
+                            fullscreenPatches.put(src, p);
+                            orderedFullscreenPatches.add(p);
+                        }));
+
+        Map<ComputeSource, String> computePatches = new java.util.IdentityHashMap<>();
+        List<String> orderedComputePatches = new ArrayList<>();
+        for (ComputeGroup computeGroup : computeGroupsOf(programSet)) {
+            ComputeSource[][] groups = computeGroup.sources();
+            if (groups == null) {
+                continue;
+            }
+            TextureStage texStage = textureStageOf(computeGroup.stage());
+            for (ComputeSource[] group : groups) {
+                if (group == null) {
+                    continue;
+                }
+                for (ComputeSource cs : group) {
+                    if (cs == null || !cs.isValid() || enablement.disabled(cs.getName())) {
+                        continue;
+                    }
+                    String csSource = cs.getSource().orElse(null);
+                    if (csSource == null) {
+                        continue;
+                    }
+                    String patched = TransformPatcher.patchCompute(
+                            cs.getName(), csSource, texStage, directives.getTextureMap());
+                    if (patched != null) {
+                        computePatches.put(cs, patched);
+                        orderedComputePatches.add(patched);
+                    }
+                }
+            }
+        }
+
+        List<Std140UniformPacker.ExtraUniform> collectedUniforms = collectUniformsFromPatched(
+                terrainPatches, catalogPatches, orderedFullscreenPatches, orderedComputePatches);
+        Std140UniformPacker uniformPacker = Std140UniformPacker.buildStandard(
+                pack.customUniforms, frameState, collectedUniforms);
+
+        // The pack's stained-glass property: the translucent terrain program is the
+        // water program with blending forced off.
+        boolean writeStainedGlassDepth = resolver.resolve(ProgramId.Water)
+                .filter(source -> ProgramId.Water.getSourceName().equals(source.getName()))
+                .flatMap(source -> source.getDirectives().getBlendModeOverride())
+                .orElse(null) == BlendModeOverride.OFF;
+
+        BlockRenderingSettings blockSettings = BlockRenderingSettings.fromIdMap(
+                pack.getIdMap(),
+                directives.getAmbientOcclusionLevel(),
+                !directives.isOldLighting(),
+                directives.shouldUseSeparateAo(),
+                writeStainedGlassDepth);
+
+        // 1. Render targets.
+        boolean shadowEnabled = directives.getShadowDirectives().isShadowEnabled().orElse(true);
+        boolean hasShadow = shadowEnabled
+                && (programSet.getShadow().isPresent() || programSet.getShadowWater().isPresent());
+        Set<Integer> mipmappedBuffers = collectMipmappedBuffers(programSet, resolver);
+        List<RenderTargetSpec> renderTargets = buildRenderTargets(directives, hasShadow, mipmappedBuffers);
+
+        Map<String, List<NamedDescriptorBinding>> namedBindings = new LinkedHashMap<>();
+        Map<String, int[]> computeModules = new LinkedHashMap<>();
+        Map<String, org.soutalab.facet.shader.shaderpack.IndirectPointer> computeIndirectPointers =
+                new LinkedHashMap<>();
+        Map<TerrainPassKind, TerrainStageProgram> terrainPrograms = new EnumMap<>(TerrainPassKind.class);
 
         // The stage attachment unions and their format keys: the exact lists the
         // ordered passes attach (see buildOrderedPasses, which composes its
@@ -447,8 +477,8 @@ public final class FacetPackCompiler {
             int[] remap = slotRemap(nonTerrainDrawTargets.get(id.getSourceName()), union, src.getName());
             String fragment = remapFragOutputs(patched.fragment(), remap, union.size(), src.getName());
             PackSpirvCompiler.CompiledProgram compiled = trimToLimits(id.getSourceName(),
-                    spirvCompiler.compileGraphics(id.getSourceName(), patched.vertex(), fragment,
-                            patched.geometry(), uniformPacker.layout()),
+                    spirvCompiler.compileGraphicsWindowSupply(id.getSourceName(), patched.vertex(),
+                            fragment, patched.geometry(), uniformPacker.layout()),
                     caps);
             namedBindings.put(id.getSourceName(), compiled.namedBindings());
 
@@ -499,10 +529,20 @@ public final class FacetPackCompiler {
                 translucentCatalogNames.add(patch.id().getSourceName());
             }
         }
-        List<OrderedPass> passes = buildOrderedPasses(programSet, directives, terrainProgramSet.hasShadowPass(),
-                caps, namedBindings, computeModules, computeIndirectPointers,
-                terrainDrawTargets, nonTerrainDrawTargets, renderTargetNames, uniformPacker.layout(),
-                enablement, translucentCatalogNames);
+        List<OrderedPass> passes;
+        this.activeFullscreenPatches = fullscreenPatches;
+        this.activeComputePatches = computePatches;
+        try {
+            passes = buildOrderedPasses(programSet, directives, terrainProgramSet.hasShadowPass(),
+                    caps, namedBindings, computeModules, computeIndirectPointers,
+                    terrainDrawTargets, nonTerrainDrawTargets, renderTargetNames, uniformPacker.layout(),
+                    enablement, translucentCatalogNames);
+        } finally {
+            this.activeFullscreenPatches = null;
+            this.activeComputePatches = null;
+        }
+        pruneUnreferencedSnapshots(renderTargets, passes, namedBindings);
+        refineColorPingPong(renderTargets, passes);
         PackExecutionPlan executionPlan = new PackExecutionPlan(
                 renderTargets, uniformPacker.layout(), passes, buildCustomImages(pack),
                 new PackSkyWeatherDirectives(
@@ -510,7 +550,8 @@ public final class FacetPackCompiler {
                         directives.shouldRenderMoon(),
                         directives.shouldRenderStars(),
                         directives.shouldRenderSkyDisc(),
-                        directives.shouldRenderWeather()));
+                        directives.shouldRenderWeather(),
+                        directives.shouldRenderWeatherParticles()));
 
         ShaderLogger.LOGGER.info(
                 "Compiled shader pack: targets={}, uniforms={} ({} B), terrainPasses={}, nonTerrain={}, orderedPasses={}",
@@ -901,6 +942,127 @@ public final class FacetPackCompiler {
         };
     }
 
+    /**
+     * Drops the snapshot machinery no program of this pack samples (P0-2).
+     * The reference oracle is the compiled programs' named bindings - the
+     * same table the executor resolves descriptor writes from, so a sampler
+     * absent from it cannot reach the target at all (it binds a placeholder)
+     * - canonicalised exactly as {@link #addSampledTargets} canonicalises
+     * (storage-image spellings fold to their target, hardware-sampler
+     * spellings to the depth target they sample).
+     * <p>
+     * The depth snapshot is referenced under either of its two names:
+     * {@code depthtex2} is {@code depthtex1}'s content under a second name
+     * (the alias in {@code PackAttachments}), so a pack sampling only
+     * {@code depthtex2} still needs the copy. When neither name is sampled,
+     * the copy pass and both targets leave the plan - no image is allocated
+     * and no per-frame copy is recorded. {@code shadowtex1} follows the same
+     * rule: unreferenced, its spec leaves the plan and the executor's shadow
+     * snapshot (which keys off the target's presence) never runs. A sampled
+     * target's spec - and with it the pack's per-buffer sampling directives
+     * the spec carries - is untouched.
+     */
+    private static void pruneUnreferencedSnapshots(
+            List<RenderTargetSpec> renderTargets, List<OrderedPass> passes,
+            Map<String, List<NamedDescriptorBinding>> namedBindings) {
+        Set<String> referenced = new LinkedHashSet<>();
+        for (List<NamedDescriptorBinding> bindings : namedBindings.values()) {
+            if (bindings == null) {
+                continue;
+            }
+            for (NamedDescriptorBinding binding : bindings) {
+                if (binding == null) {
+                    continue;
+                }
+                String targetName = org.soutalab.facet.core.shader.PackImageNames.canonical(
+                        binding.name());
+                if (binding.kind()
+                        != org.soutalab.facet.core.shader.DescriptorBindingPlan.Kind.STORAGE_IMAGE) {
+                    targetName = org.soutalab.facet.core.shader.PackImageNames
+                            .hardwareSamplerTarget(targetName);
+                }
+                referenced.add(targetName);
+            }
+        }
+        if (!referenced.contains("depthtex1") && !referenced.contains("depthtex2")) {
+            passes.removeIf(pass -> pass instanceof OrderedPass.DepthCopyPass copy
+                    && copy.destinationTarget().equals("depthtex1"));
+            renderTargets.removeIf(spec -> spec.name().equals("depthtex1")
+                    || spec.name().equals("depthtex2"));
+        } else if (referenced.contains("depthtex1") && referenced.contains("depthtex2")) {
+            // R-333 (Plan D - hand depth echo): when a pack consumes both
+            // depthtex1 (no-translucent, with-hand) and depthtex2 (no-translucent,
+            // no-hand), keep depthtex2 distinct and arm the hand pass to echo
+            // hand depth into depthtex1 after drawing into depthtex0.
+            for (int i = 0; i < passes.size(); i++) {
+                if (passes.get(i) instanceof OrderedPass.HandPass hand) {
+                    passes.set(i, new OrderedPass.HandPass(
+                            hand.name(), hand.inputTargets(), hand.outputTargets(),
+                            hand.barrier(), true));
+                }
+            }
+        }
+        if (!referenced.contains("shadowtex1")) {
+            renderTargets.removeIf(spec -> spec.name().equals("shadowtex1"));
+        }
+    }
+
+    /**
+     * P1-5: compute on-demand {@code pingPong} flags for {@code colortex0..N}
+     * from the compiled pass graph. Only targets actually flipped by a
+     * fullscreen pass or feedback-isolated (both sampled and written by a
+     * GBuffer/Hand stage) allocate a ping-pong pair; all other color targets
+     * allocate a single image, cutting VRAM and LLC pressure on iGPU/dGPU.
+     */
+    private static void refineColorPingPong(
+            List<RenderTargetSpec> renderTargets, List<OrderedPass> passes) {
+        Set<String> flipped = new LinkedHashSet<>();
+        for (OrderedPass pass : passes) {
+            if (pass instanceof OrderedPass.BeginPass p) {
+                flipped.addAll(p.flipTargets());
+            } else if (pass instanceof OrderedPass.PreparePass p) {
+                flipped.addAll(p.flipTargets());
+            } else if (pass instanceof OrderedPass.DeferredPass p) {
+                flipped.addAll(p.flipTargets());
+            } else if (pass instanceof OrderedPass.CompositePass p) {
+                flipped.addAll(p.flipTargets());
+            } else if (pass instanceof OrderedPass.GBufferPass p) {
+                for (String out : p.outputTargets()) {
+                    if (p.inputTargets().contains(out)) {
+                        flipped.add(out);
+                    }
+                }
+            } else if (pass instanceof OrderedPass.HandPass p) {
+                for (String out : p.outputTargets()) {
+                    if (p.inputTargets().contains(out)) {
+                        flipped.add(out);
+                    }
+                }
+            }
+        }
+        for (int i = 0; i < renderTargets.size(); i++) {
+            RenderTargetSpec spec = renderTargets.get(i);
+            if (spec.kind() == RenderTargetSpec.Kind.COLOR_TEXTURE
+                    && spec.pingPong() != flipped.contains(spec.name())) {
+                renderTargets.set(i, new RenderTargetSpec(
+                        spec.name(),
+                        spec.kind(),
+                        spec.format(),
+                        spec.sizeScale(),
+                        flipped.contains(spec.name()),
+                        spec.clearColor(),
+                        spec.clear(),
+                        spec.mipmapEnabled(),
+                        spec.sizeScaleY(),
+                        spec.fixedWidth(),
+                        spec.fixedHeight(),
+                        spec.clearColorFromFog(),
+                        spec.nearestFilter(),
+                        spec.hardwareFiltering()));
+            }
+        }
+    }
+
     private List<OrderedPass> buildOrderedPasses(
             ProgramSet programSet,
             PackDirectives directives,
@@ -1131,16 +1293,22 @@ public final class FacetPackCompiler {
         gbufferOutputs.add("depthtex0");
         // The Iris/OptiFine canonical stage order (T0-7): the G-buffer stage splits
         // around the deferred passes. The opaque half (solid/cutout terrain, sky,
-        // entities) renders first; depthtex0 is then snapshotted into depthtex1
-        // AND depthtex2, so the deferred passes - and everything after them - read
-        // the depth of the opaque scene only: depthtex1 is the no-translucent
-        // snapshot and depthtex2 the no-translucent, no-handheld one (the
-        // OptiFine depth-buffer contract, H3-07; both separations are built by
-        // snapshot placement, never by withholding depth writes). The deferred
+        // entities) renders first; depthtex0 is then snapshotted into depthtex1,
+        // so the deferred passes - and everything after them - read the depth of
+        // the opaque scene only: depthtex1 is the no-translucent snapshot and
+        // depthtex2 the no-translucent, no-handheld one (the OptiFine
+        // depth-buffer contract, H3-07; both separations are built by snapshot
+        // placement, never by withholding depth writes). The two names sit at
+        // the same placement point, so they denote the same content by
+        // construction: the plan carries ONE copy (into depthtex1) and
+        // PackAttachments aliases depthtex2 onto depthtex1's image instead of
+        // paying a second full-screen copy for a bit-identical result (P0-2;
+        // if a future placement change ever seats the hand between the two
+        // snapshot points, depthtex2 needs its own copy pass back). The deferred
         // passes light that scene; and only then does the translucent half
         // (water terrain, weather/particle tail) draw over it, its depth landing
         // in depthtex0 alone, followed by the hand in its own pass (EXE-04):
-        // the hand is seated after both snapshots, so it leaks into neither.
+        // the hand is seated after the snapshot, so it leaks into neither name.
         // The halves share the output list - the stage's attachment scope is one
         // contract, split in time - while their input lists are split per half
         // (O-3, above). The depthtex semantics this order implements are
@@ -1154,8 +1322,6 @@ public final class FacetPackCompiler {
                 false));
         passes.add(new OrderedPass.DepthCopyPass(
                 "depthtex1-copy", "depthtex0", "depthtex1", BarrierSpec.NONE));
-        passes.add(new OrderedPass.DepthCopyPass(
-                "depthtex2-copy", "depthtex0", "depthtex2", BarrierSpec.NONE));
 
         // Deferred passes, each followed by its own compute companions.
         ProgramSource[] deferredSources = programSet.getDeferred();
@@ -1203,6 +1369,7 @@ public final class FacetPackCompiler {
         List<String> handInputs = new ArrayList<>(
                 hasShadowPass ? List.of("shadowtex0", "shadowtex1", "shadowcolor0") : List.of());
         addSampledTargets(handInputs, namedBindings.get("gbuffers_hand"), renderTargetNames);
+        addSampledTargets(handInputs, namedBindings.get("gbuffers_hand_water"), renderTargetNames);
         passes.add(new OrderedPass.HandPass(
                 "gbuffers_hand",
                 List.copyOf(handInputs),
@@ -1423,8 +1590,10 @@ public final class FacetPackCompiler {
                 if (src == null) {
                     continue;
                 }
-                String patched = TransformPatcher.patchCompute(
-                        cs.getName(), src, textureStageOf(stage), directives.getTextureMap());
+                String patched = activeComputePatches != null
+                        ? activeComputePatches.get(cs)
+                        : TransformPatcher.patchCompute(
+                                cs.getName(), src, textureStageOf(stage), directives.getTextureMap());
                 PackSpirvCompiler.CompiledProgram compiled = null;
                 if (patched != null) {
                     try {
@@ -1827,142 +1996,87 @@ public final class FacetPackCompiler {
                 transformed.get(PatchShaderType.GEOMETRY)));
     }
 
-    /**
-     * Every non-sampler uniform member any graphics program of this pack carries,
-     * in deterministic first-appearance order (terrain kinds, catalog ids, then the
-     * fullscreen lists in pass order). The programs are patched by the same
-     * derivations the compile passes use and lowered WITHOUT a layout: the members
-     * returned here are what the plan layout is then built to carry (as zero-written
-     * extras, unless a standard or stareval field already carries the name), and
-     * the compile passes lower against that layout, which refuses any member it
-     * does not carry. A program whose lowering fails contributes nothing here; its
-     * compile pass surfaces the failure. Compute programs are not harvested: they
-     * compile without the graphics lowering and bind no plan buffer.
-     * <p>
-     * A member some program declares with a constant initializer carries that
-     * initializer as its extra's default value instead of the zero default: the
-     * lowering already evaluates it (its uniform defaults), and GL presents the
-     * initializer for a uniform the host never sets - which every harvested member
-     * is. The first initializer seen for a name wins, like the first member does.
-     */
-    private List<Std140UniformPacker.ExtraUniform> harvestUniformMembers(
-            ProgramSet programSet, ProgramFallbackResolver resolver,
-            PackDirectives directives, PackCompilerCapabilities caps,
-            EnablementFilter enablement) {
-        List<PatchedSources> patchedPrograms = new ArrayList<>();
-        for (TerrainPassKind kind : TerrainPassKind.values()) {
-            patchTerrainSource(resolver, programSet, kind, directives, caps, enablement)
-                    .ifPresent(patchedPrograms::add);
+    private void patchFullscreenGroup(
+            ProgramSource[] sources,
+            PackDirectives directives,
+            PackCompilerCapabilities caps,
+            TextureStage stage,
+            EnablementFilter enablement,
+            Map<ProgramSource, PatchedSources> cache,
+            List<PatchedSources> ordered) {
+        if (sources == null) {
+            return;
         }
-        for (ProgramId id : NON_TERRAIN_PROGRAM_IDS) {
-            patchCatalogSource(resolver, id, caps, directives, enablement).ifPresent(patchedPrograms::add);
+        for (ProgramSource src : sources) {
+            patchFullscreenSource(src, directives, caps, stage, enablement).ifPresent(p -> {
+                cache.put(src, p);
+                ordered.add(p);
+            });
         }
-        for (ProgramSource src : programSet.getBegin()) {
-            patchFullscreenSource(src, directives, caps, TextureStage.BEGIN, enablement)
-                    .ifPresent(patchedPrograms::add);
-        }
-        for (ProgramSource src : programSet.getShadowComposite()) {
-            patchFullscreenSource(src, directives, caps, TextureStage.SHADOWCOMP, enablement)
-                    .ifPresent(patchedPrograms::add);
-        }
-        for (ProgramSource src : programSet.getPrepare()) {
-            patchFullscreenSource(src, directives, caps, TextureStage.PREPARE, enablement)
-                    .ifPresent(patchedPrograms::add);
-        }
-        for (ProgramSource src : programSet.getDeferred()) {
-            patchFullscreenSource(src, directives, caps, TextureStage.DEFERRED, enablement)
-                    .ifPresent(patchedPrograms::add);
-        }
-        for (ProgramSource src : programSet.getComposite()) {
-            patchFullscreenSource(src, directives, caps, TextureStage.COMPOSITE_AND_FINAL, enablement)
-                    .ifPresent(patchedPrograms::add);
-        }
-        programSet.getCompositeFinal().ifPresent(src ->
-                patchFullscreenSource(src, directives, caps, TextureStage.COMPOSITE_AND_FINAL, enablement)
-                        .ifPresent(patchedPrograms::add));
+    }
 
-        Map<String, Std140UniformPacker.ExtraUniform> harvested = new LinkedHashMap<>();
+    /**
+     * S1 / P2-1 (R-374): single-pass unified uniform collection across all already-patched
+     * graphics (vertex, fragment, geometry) and compute sources via
+     * {@link PackSpirvCompiler#scanLooseUniforms(String)}. Eliminates the legacy 2-pass
+     * re-patching and duplicate {@code ModGlslTranslator.translatePack} lowering during
+     * uniform layout construction.
+     */
+    private static List<Std140UniformPacker.ExtraUniform> collectUniformsFromPatched(
+            List<TerrainPatch> terrainPatches,
+            List<CatalogPatch> catalogPatches,
+            List<PatchedSources> fullscreenPatches,
+            List<String> computePatches) {
+        Map<String, Std140UniformPacker.ExtraUniform> collected = new LinkedHashMap<>();
         Map<String, float[]> declaredDefaults = new LinkedHashMap<>();
-        for (PatchedSources patched : patchedPrograms) {
-            ModGlslTranslator.Result lowered = ModGlslTranslator.translatePack(
-                    patched.vertex(), patched.fragment());
-            if (!lowered.ok()) {
-                continue;
-            }
-            for (ModGlslTranslator.UniformMember member : lowered.uniforms()) {
-                int[] geometry = ModGlslTranslator.std140(member.type(), member.arrayLength());
-                harvested.putIfAbsent(member.name(), new Std140UniformPacker.ExtraUniform(
-                        member.name(), uniformTypeOf(member.type()), geometry[0], geometry[1],
-                        member.arrayLength(), null));
-                float[] declared = lowered.uniformDefaults().get(member.name());
-                if (declared != null) {
-                    declaredDefaults.putIfAbsent(member.name(), declared);
-                }
-            }
-            if (patched.geometry() != null) {
-                // A uniform only the geometry stage declares is a pack uniform
-                // like any other: the compile pass lowers the geometry stage
-                // against this same layout and refuses a member the layout
-                // does not carry, so the harvest scans the geometry source's
-                // loose uniforms too (the compute harvest's shape, below).
-                // Opaque types never match the loose scan: a geometry sampler
-                // or image takes a binding, not block bytes.
-                for (PackSpirvCompiler.LooseUniform loose
-                        : PackSpirvCompiler.scanLooseUniforms(patched.geometry())) {
-                    int[] geometry = ModGlslTranslator.std140(
-                            loose.glslType(), loose.arrayLength());
-                    harvested.putIfAbsent(loose.name(), new Std140UniformPacker.ExtraUniform(
-                            loose.name(), uniformTypeOf(loose.glslType()), geometry[0],
-                            geometry[1], loose.arrayLength(), null));
-                }
-            }
+
+        for (TerrainPatch tp : terrainPatches) {
+            scanPatchedGraphicsUniforms(tp.axis(), collected, declaredDefaults);
         }
-        // Compute programs join the harvest too: their loose uniforms are
-        // pack uniforms like any other's, and the compute lowering folds
-        // them into a block in this layout - a compute-only uniform the
-        // layout does not carry would stay loose, fail to compile, and the
-        // program would be skipped.
-        for (ComputeGroup computeGroup : computeGroupsOf(programSet)) {
-            ComputeSource[][] groups = computeGroup.sources();
-            if (groups == null) {
-                continue;
-            }
-            for (ComputeSource[] group : groups) {
-                if (group == null) {
-                    continue;
-                }
-                for (ComputeSource cs : group) {
-                    if (cs == null || !cs.isValid() || enablement.disabled(cs.getName())) {
-                        continue;
-                    }
-                    String csSource = cs.getSource().orElse(null);
-                    if (csSource == null) {
-                        continue;
-                    }
-                    String patched = TransformPatcher.patchCompute(cs.getName(), csSource,
-                            textureStageOf(computeGroup.stage()), directives.getTextureMap());
-                    if (patched == null) {
-                        continue;
-                    }
-                    for (PackSpirvCompiler.LooseUniform loose
-                            : PackSpirvCompiler.scanLooseUniforms(patched)) {
-                        int[] geometry = ModGlslTranslator.std140(
-                                loose.glslType(), loose.arrayLength());
-                        harvested.putIfAbsent(loose.name(), new Std140UniformPacker.ExtraUniform(
-                                loose.name(), uniformTypeOf(loose.glslType()), geometry[0],
-                                geometry[1], loose.arrayLength(), null));
-                    }
-                }
-            }
+        for (CatalogPatch cp : catalogPatches) {
+            scanPatchedGraphicsUniforms(cp.patched(), collected, declaredDefaults);
         }
-        List<Std140UniformPacker.ExtraUniform> extras = new ArrayList<>(harvested.size());
-        for (Std140UniformPacker.ExtraUniform extra : harvested.values()) {
+        for (PatchedSources fp : fullscreenPatches) {
+            scanPatchedGraphicsUniforms(fp, collected, declaredDefaults);
+        }
+        for (String csGlsl : computePatches) {
+            scanStageUniforms(csGlsl, collected, declaredDefaults);
+        }
+
+        List<Std140UniformPacker.ExtraUniform> extras = new ArrayList<>(collected.size());
+        for (Std140UniformPacker.ExtraUniform extra : collected.values()) {
             float[] declared = declaredDefaults.get(extra.name());
             extras.add(declared == null ? extra : new Std140UniformPacker.ExtraUniform(
                     extra.name(), extra.type(), extra.alignmentBytes(), extra.sizeBytes(),
                     extra.arrayLength(), declared));
         }
         return List.copyOf(extras);
+    }
+
+    private static void scanPatchedGraphicsUniforms(
+            PatchedSources patched,
+            Map<String, Std140UniformPacker.ExtraUniform> collected,
+            Map<String, float[]> declaredDefaults) {
+        scanStageUniforms(patched.vertex(), collected, declaredDefaults);
+        scanStageUniforms(patched.fragment(), collected, declaredDefaults);
+        if (patched.geometry() != null) {
+            scanStageUniforms(patched.geometry(), collected, declaredDefaults);
+        }
+    }
+
+    private static void scanStageUniforms(
+            String glsl,
+            Map<String, Std140UniformPacker.ExtraUniform> collected,
+            Map<String, float[]> declaredDefaults) {
+        for (PackSpirvCompiler.LooseUniform loose : PackSpirvCompiler.scanLooseUniforms(glsl)) {
+            int[] geometry = ModGlslTranslator.std140(loose.glslType(), loose.arrayLength());
+            collected.putIfAbsent(loose.name(), new Std140UniformPacker.ExtraUniform(
+                    loose.name(), uniformTypeOf(loose.glslType()), geometry[0], geometry[1],
+                    loose.arrayLength(), null));
+            if (loose.defaultValue() != null) {
+                declaredDefaults.putIfAbsent(loose.name(), loose.defaultValue());
+            }
+        }
     }
 
     /** One compute group of the program set with the plan stage it runs at. */
@@ -2029,9 +2143,28 @@ public final class FacetPackCompiler {
             case "ivec2", "uvec2", "bvec2" -> UniformType.IVEC2;
             case "ivec3", "uvec3", "bvec3" -> UniformType.IVEC3;
             case "ivec4", "uvec4", "bvec4" -> UniformType.IVEC4;
-            case "mat2" -> UniformType.MAT2;
-            case "mat3" -> UniformType.MAT3;
-            case "mat4" -> UniformType.MAT4;
+            case "mat2", "mat2x2" -> UniformType.MAT2;
+            case "mat3", "mat3x3" -> UniformType.MAT3;
+            case "mat4", "mat4x4" -> UniformType.MAT4;
+            case "double" -> UniformType.DOUBLE;
+            case "dvec2" -> UniformType.DVEC2;
+            case "dvec3" -> UniformType.DVEC3;
+            case "dvec4" -> UniformType.DVEC4;
+            case "mat2x3" -> UniformType.MAT2X3;
+            case "mat2x4" -> UniformType.MAT2X4;
+            case "mat3x2" -> UniformType.MAT3X2;
+            case "mat3x4" -> UniformType.MAT3X4;
+            case "mat4x2" -> UniformType.MAT4X2;
+            case "mat4x3" -> UniformType.MAT4X3;
+            case "dmat2", "dmat2x2" -> UniformType.DMAT2;
+            case "dmat3", "dmat3x3" -> UniformType.DMAT3;
+            case "dmat4", "dmat4x4" -> UniformType.DMAT4;
+            case "dmat2x3" -> UniformType.DMAT2X3;
+            case "dmat2x4" -> UniformType.DMAT2X4;
+            case "dmat3x2" -> UniformType.DMAT3X2;
+            case "dmat3x4" -> UniformType.DMAT3X4;
+            case "dmat4x2" -> UniformType.DMAT4X2;
+            case "dmat4x3" -> UniformType.DMAT4X3;
             default -> throw new IllegalArgumentException(
                     "no plan field type for GLSL uniform type " + glslType);
         };
@@ -2062,7 +2195,10 @@ public final class FacetPackCompiler {
             TextureStage stage,
             EnablementFilter enablement,
             boolean finalPass) {
-        return patchFullscreenSource(src, directives, caps, stage, enablement).map(patched -> trimToLimits(src.getName(),
+        Optional<PatchedSources> patchedOpt = activeFullscreenPatches != null
+                ? Optional.ofNullable(activeFullscreenPatches.get(src))
+                : patchFullscreenSource(src, directives, caps, stage, enablement);
+        return patchedOpt.map(patched -> trimToLimits(src.getName(),
                 finalPass
                         ? spirvCompiler.compileGraphicsFinalPass(src.getName(), patched.vertex(),
                                 patched.fragment(), patched.geometry(), uniformLayout)

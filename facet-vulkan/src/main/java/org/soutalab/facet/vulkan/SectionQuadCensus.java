@@ -85,7 +85,7 @@ public final class SectionQuadCensus {
 
     /** The watched section keys, sorted for binary search: the gate runs per section event, so it stays allocation-free. */
     private static volatile long[] WATCHED = parseWatchSpec(
-            System.getProperty("facet.debug.quadCensusSections", ""));
+            org.soutalab.facet.core.FacetDebugFlags.probeString("facet.debug.quadCensusSections", ""));
 
     /** Parses a watch spec into the sorted key array the gate binary-searches. */
     private static long[] parseWatchSpec(String spec) {
@@ -99,7 +99,7 @@ public final class SectionQuadCensus {
 
     /** Test seam: restores the watch list to the property value (empty unless set). */
     public static void resetWatchedForTest() {
-        WATCHED = parseWatchSpec(System.getProperty("facet.debug.quadCensusSections", ""));
+        WATCHED = parseWatchSpec(org.soutalab.facet.core.FacetDebugFlags.probeString("facet.debug.quadCensusSections", ""));
     }
 
     /** Slab aggregation per section key: aggKey -> quad count. */

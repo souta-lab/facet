@@ -69,13 +69,12 @@ class ModelCaptureRegistrationContractTest {
                         + " rebuild the native path performs");
         assertTrue(helper.contains("b.facet$supplyMirrorForModel(boundTextureId)"),
                 "the replay texture gets the native path's one-attempt mirror supply");
-        assertTrue(helper.contains("modelViewRelativizer.makeRelative(modelViewNow, listId)")
-                        && helper.contains("facet$replayProjection(projectionNow)"),
-                "the seat is handed the relativised model view and the remapped"
-                        + " projection, the forms the enqueue hands it");
+        assertTrue(helper.contains("modelViewRelativizer.makeRelative(modelViewNow, listId)"),
+                "the seat is handed the relativised model view");
         assertTrue(helper.contains("return facet$captureModelInput(mesh, texture,"
-                        + " projectionRemapped, modelViewNow,"),
-                "the helper ends in the capture seat, with no native queueing");
+                        + " projectionNow, modelViewNow,"),
+                "R-358: the capture seat receives raw OpenGL projectionNow (not depth-remapped)"
+                        + " so PackFrameExecutor applies remapClipDepth exactly once");
     }
 
     @Test
@@ -102,14 +101,14 @@ class ModelCaptureRegistrationContractTest {
     void outsideACaptureTheNativePathIsUntouched() throws IOException {
         String replay = modelReplay();
         assertTrue(replay.contains("facet$enqueueModelMesh(mesh, texture, state, key,"
-                        + " projectionRemapped, modelViewNow,"),
-                "the native enqueue still serves draws outside the capture branch");
+                        + " projectionRemapped, projectionNow, modelViewNow,"),
+                "the native enqueue still serves draws outside the capture branch with both projections");
         int enqueue = replay.indexOf("boolean facet$enqueueModelMesh(");
         assertTrue(enqueue >= 0, "model enqueue seat not found");
         assertTrue(replay.indexOf(
-                        "facet$captureModelInput(mesh, texture, projection, modelView,"
+                        "facet$captureModelInput(mesh, texture, rawProjection, modelView,"
                                 + " combineColor, lightCoord);", enqueue) > enqueue,
-                "the enqueue still registers through the same capture seat first");
+                "R-358: enqueue passes rawProjection to the capture seat");
     }
 
     @Test

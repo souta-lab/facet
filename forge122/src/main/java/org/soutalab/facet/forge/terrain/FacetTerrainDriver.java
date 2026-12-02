@@ -82,7 +82,7 @@ public final class FacetTerrainDriver {
      * only, via {@code facet.lane1.snapshotBudgetUs}.
      */
     private static final long SNAPSHOT_BUDGET_NANOS =
-            Long.getLong("facet.lane1.snapshotBudgetUs", 400L) * 1_000L;
+            org.soutalab.facet.core.FacetDebugFlags.probeLong("facet.lane1.snapshotBudgetUs", 400L) * 1_000L;
     /** Finished builds uploaded per frame at most. */
     private static final int MAX_UPLOADS_PER_FRAME = 160;
 

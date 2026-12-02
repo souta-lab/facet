@@ -285,10 +285,9 @@ class PackUniformLayoutContractTest {
                 "the injected projection matrix is not a block member");
         assertTrue(members.stream().anyMatch(m -> m.name().equals("iris_ModelViewMatrix")),
                 "the injected model-view matrix is not a block member");
-        // The fullscreen vertex transform is the identity: the executor's quad
-        // is already in NDC, so coverage depends on no uniform value.
-        assertTrue(lowered.vertex().contains("return iris_Vertex;"),
-                "fullscreen ftransform is not the identity");
+        // The fullscreen vertex transform is the VBO-less triangle synthesized from gl_VertexIndex.
+        assertTrue(lowered.vertex().contains("return iris_fs_vertex();"),
+                "fullscreen ftransform is not the VBO-less fullscreen triangle");
 
         assertStageAgreement(bundle.vertexWords(), members, plan, "vertex");
         assertStageAgreement(bundle.fragmentWords(), members, plan, "fragment");
@@ -583,6 +582,68 @@ class PackUniformLayoutContractTest {
                     "basis column padding must be defined zero");
             assertEquals(0.0f, floatAt(ubo, layout, "plainLevel"),
                     "a member without an initializer keeps the zero writer");
+        }
+    }
+
+    /**
+     * The double-precision writer (R-261): a double-family member's declared
+     * value lands as 8-byte components at its std140 seats - a dvec3
+     * contiguous, a dmat3's columns at the 32-byte column stride with the
+     * column tail defined zero, a non-square float matrix's columns at the
+     * 16-byte stride over its own row count, array elements at the array
+     * stride. The values arrive as floats (the lowering's evaluation) and
+     * widen exactly.
+     */
+    @Test
+    void constantDoubleExtrasWriteEightByteComponents() {
+        List<Std140UniformPacker.ExtraUniform> extras = List.of(
+                new Std140UniformPacker.ExtraUniform("gain",
+                        PackUniformLayout.UniformType.DOUBLE, 8, 8, 0, new float[]{0.5f}),
+                new Std140UniformPacker.ExtraUniform("anchor",
+                        PackUniformLayout.UniformType.DVEC3, 32, 24, 0,
+                        new float[]{1.5f, 2.5f, 3.5f}),
+                new Std140UniformPacker.ExtraUniform("frame",
+                        PackUniformLayout.UniformType.DMAT3, 32, 96, 0,
+                        new float[]{1f, 2f, 3f, 4f, 5f, 6f, 7f, 8f, 9f}),
+                new Std140UniformPacker.ExtraUniform("basis",
+                        PackUniformLayout.UniformType.MAT2X3, 16, 32, 0,
+                        new float[]{1f, 2f, 3f, 4f, 5f, 6f}),
+                new Std140UniformPacker.ExtraUniform("pair",
+                        PackUniformLayout.UniformType.DVEC2, 16, 32, 2,
+                        new float[]{1f, 2f, 3f, 4f}));
+        ShaderFrameState state = new ShaderFrameState();
+        Std140UniformPacker packer = Std140UniformPacker.buildStandard(null, state, extras);
+        PackUniformLayout layout = packer.layout();
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment ubo = arena.allocate(layout.blockSizeBytes());
+            for (long i = 0; i < layout.blockSizeBytes(); i++) {
+                ubo.set(ValueLayout.JAVA_BYTE, i, (byte) 0x7F);
+            }
+            packer.writeFrame(ubo, new FrameContext(1L, 0, 0.0f), state);
+            int gain = layout.fieldNamed("gain").orElseThrow().offsetBytes();
+            assertEquals(0.5, ubo.get(ValueLayout.JAVA_DOUBLE_UNALIGNED, gain), "gain");
+            int anchor = layout.fieldNamed("anchor").orElseThrow().offsetBytes();
+            assertEquals(1.5, ubo.get(ValueLayout.JAVA_DOUBLE_UNALIGNED, anchor), "anchor.x");
+            assertEquals(2.5, ubo.get(ValueLayout.JAVA_DOUBLE_UNALIGNED, anchor + 8), "anchor.y");
+            assertEquals(3.5, ubo.get(ValueLayout.JAVA_DOUBLE_UNALIGNED, anchor + 16), "anchor.z");
+            int frame = layout.fieldNamed("frame").orElseThrow().offsetBytes();
+            assertEquals(1.0, ubo.get(ValueLayout.JAVA_DOUBLE_UNALIGNED, frame), "frame[0][0]");
+            assertEquals(3.0, ubo.get(ValueLayout.JAVA_DOUBLE_UNALIGNED, frame + 16), "frame[0][2]");
+            assertEquals(0, ubo.get(ValueLayout.JAVA_INT_UNALIGNED, frame + 24),
+                    "frame column padding must be defined zero");
+            assertEquals(4.0, ubo.get(ValueLayout.JAVA_DOUBLE_UNALIGNED, frame + 32), "frame[1][0]");
+            assertEquals(9.0, ubo.get(ValueLayout.JAVA_DOUBLE_UNALIGNED, frame + 80), "frame[2][2]");
+            int basis = layout.fieldNamed("basis").orElseThrow().offsetBytes();
+            assertEquals(1.0f, ubo.get(ValueLayout.JAVA_FLOAT_UNALIGNED, basis), "basis[0][0]");
+            assertEquals(3.0f, ubo.get(ValueLayout.JAVA_FLOAT_UNALIGNED, basis + 8), "basis[0][2]");
+            assertEquals(4.0f, ubo.get(ValueLayout.JAVA_FLOAT_UNALIGNED, basis + 16), "basis[1][0]");
+            assertEquals(0, ubo.get(ValueLayout.JAVA_INT_UNALIGNED, basis + 12),
+                    "basis column padding must be defined zero");
+            int pair = layout.fieldNamed("pair").orElseThrow().offsetBytes();
+            assertEquals(1.0, ubo.get(ValueLayout.JAVA_DOUBLE_UNALIGNED, pair), "pair[0].x");
+            assertEquals(2.0, ubo.get(ValueLayout.JAVA_DOUBLE_UNALIGNED, pair + 8), "pair[0].y");
+            assertEquals(3.0, ubo.get(ValueLayout.JAVA_DOUBLE_UNALIGNED, pair + 16), "pair[1].x");
+            assertEquals(4.0, ubo.get(ValueLayout.JAVA_DOUBLE_UNALIGNED, pair + 24), "pair[1].y");
         }
     }
 

@@ -37,8 +37,7 @@ public interface PackFrameEnvironment {
      * answers all of them so no pipeline stage's spelling falls to the fallback.
      */
     static boolean isAtlasTextureName(String name) {
-        return "tex".equals(name) || "texture".equals(name)
-                || "gtexture".equals(name) || "iris_texture_var".equals(name);
+        return org.soutalab.facet.core.shader.PackImageNames.isAtlasName(name);
     }
 
     /** The lightmap's only spelling. */
@@ -142,6 +141,22 @@ public interface PackFrameEnvironment {
          * {@code depthtex2} as the scene depth before the hand is drawn (EXE-04).
          */
         void drawMainHand(VkCommandBuffer cmd, NonTerrainPackTarget target);
+
+        /**
+         * Whether this frame's capture contains at least one hand input
+         * (R-333 Plan D: gates the optional depth-only hand echo into depthtex1).
+         */
+        default boolean hasMainHandInputs() {
+            return false;
+        }
+
+        /**
+         * Replays the hand inputs into a depth-only target (R-333 Plan D:
+         * echoes hand depth into {@code depthtex1} without touching color
+         * targets or double-consuming capture ledger entries).
+         */
+        default void drawMainHandDepthOnly(VkCommandBuffer cmd, NonTerrainPackTarget target) {
+        }
 
         Lane2Windows NONE = new Lane2Windows() {
             @Override

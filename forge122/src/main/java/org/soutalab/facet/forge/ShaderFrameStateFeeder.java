@@ -198,7 +198,9 @@ public final class ShaderFrameStateFeeder {
         state.weatherParams2.set(
                 state.worldTime % 1024L, state.worldTime % 1024L,
                 state.rainStrength, (float) (state.worldTime + partialTicks));
-        state.weatherParams3.set(0.0f, 0.0f, 0.0f, 0.0f);
+        // R-285 / BH23-C1: supply the active inverse radius as providerInverseRadius fallback
+        // so provider-mode weather instances (w > 0.5) never reconstruct with inverse radius 0.
+        state.weatherParams3.set(invRadius, 0.0f, 0.0f, 0.0f);
 
         // The eye brightness is the light at the eye, not at the feet
         // (bundle L-H): sampled at the feet it disagreed with the eye
@@ -916,7 +918,7 @@ public final class ShaderFrameStateFeeder {
                 state.weatherParams1.x, state.weatherParams1.y,
                 partialTicks, state.weatherParams1.w,
                 state.worldTime % 1024L, state.worldTime % 1024L,
-                state.rainStrength, state.weatherParams2.w, 0.0f);
+                state.rainStrength, state.weatherParams2.w, state.weatherParams3.x);
 
         // The outside-plan textures (diagnosis T0-5a): the backend's atlas and
         // lightmap mirrors for this frame. Captured here, per environment, because

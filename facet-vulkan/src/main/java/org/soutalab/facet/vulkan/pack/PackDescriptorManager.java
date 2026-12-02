@@ -41,10 +41,109 @@ final class PackDescriptorManager implements AutoCloseable {
     record LayoutBinding(int binding, DescriptorBindingPlan.Kind kind, int stageMask, int count) {
     }
 
-    /** One resolved descriptor write. Exactly one of the buffer / image shapes is used. */
-    record Write(int binding, DescriptorBindingPlan.Kind kind,
-                 long buffer, long bufferOffset, long bufferRange,
-                 long imageView, long sampler, int imageLayout) {
+    /**
+     * One resolved descriptor write (R-353: mutable reusable slot so per-frame
+     * descriptor resolution allocates zero short-lived records). Exactly one of
+     * the buffer / image shapes is used.
+     */
+    static final class Write {
+        private int binding;
+        private DescriptorBindingPlan.Kind kind;
+        private long buffer;
+        private long bufferOffset;
+        private long bufferRange;
+        private long imageView;
+        private long sampler;
+        private int imageLayout;
+
+        Write() {
+        }
+
+        Write(int binding, DescriptorBindingPlan.Kind kind,
+              long buffer, long bufferOffset, long bufferRange,
+              long imageView, long sampler, int imageLayout) {
+            set(binding, kind, buffer, bufferOffset, bufferRange, imageView, sampler, imageLayout);
+        }
+
+        Write set(int binding, DescriptorBindingPlan.Kind kind,
+                  long buffer, long bufferOffset, long bufferRange,
+                  long imageView, long sampler, int imageLayout) {
+            this.binding = binding;
+            this.kind = kind;
+            this.buffer = buffer;
+            this.bufferOffset = bufferOffset;
+            this.bufferRange = bufferRange;
+            this.imageView = imageView;
+            this.sampler = sampler;
+            this.imageLayout = imageLayout;
+            return this;
+        }
+
+        void copyFrom(Write other) {
+            set(other.binding, other.kind, other.buffer, other.bufferOffset,
+                    other.bufferRange, other.imageView, other.sampler, other.imageLayout);
+        }
+
+        boolean matches(Write other) {
+            return other != null
+                    && this.binding == other.binding
+                    && this.kind == other.kind
+                    && this.buffer == other.buffer
+                    && this.bufferOffset == other.bufferOffset
+                    && this.bufferRange == other.bufferRange
+                    && this.imageView == other.imageView
+                    && this.sampler == other.sampler
+                    && this.imageLayout == other.imageLayout;
+        }
+
+        int binding() { return binding; }
+        DescriptorBindingPlan.Kind kind() { return kind; }
+        long buffer() { return buffer; }
+        long bufferOffset() { return bufferOffset; }
+        long bufferRange() { return bufferRange; }
+        long imageView() { return imageView; }
+        long sampler() { return sampler; }
+        int imageLayout() { return imageLayout; }
+
+        Write setUniformBuffer(int binding, long buffer, long offset, long range) {
+            return set(binding, DescriptorBindingPlan.Kind.UNIFORM_BUFFER,
+                    buffer, offset, range, 0L, 0L, 0);
+        }
+
+        Write setStorageBuffer(int binding, long buffer, long offset, long range) {
+            return set(binding, DescriptorBindingPlan.Kind.STORAGE_BUFFER,
+                    buffer, offset, range, 0L, 0L, 0);
+        }
+
+        Write setCombinedImage(int binding, long imageView, long sampler) {
+            return set(binding, DescriptorBindingPlan.Kind.COMBINED_IMAGE_SAMPLER,
+                    0L, 0L, 0L, imageView, sampler, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        }
+
+        Write setSampledImage(int binding, long imageView) {
+            return set(binding, DescriptorBindingPlan.Kind.SAMPLED_IMAGE,
+                    0L, 0L, 0L, imageView, 0L, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        }
+
+        Write setSampledImageGeneral(int binding, long imageView) {
+            return set(binding, DescriptorBindingPlan.Kind.SAMPLED_IMAGE,
+                    0L, 0L, 0L, imageView, 0L, VK_IMAGE_LAYOUT_GENERAL);
+        }
+
+        Write setCombinedImageGeneral(int binding, long imageView, long sampler) {
+            return set(binding, DescriptorBindingPlan.Kind.COMBINED_IMAGE_SAMPLER,
+                    0L, 0L, 0L, imageView, sampler, VK_IMAGE_LAYOUT_GENERAL);
+        }
+
+        Write setStorageImage(int binding, long imageView) {
+            return set(binding, DescriptorBindingPlan.Kind.STORAGE_IMAGE,
+                    0L, 0L, 0L, imageView, 0L, VK_IMAGE_LAYOUT_GENERAL);
+        }
+
+        Write setSamplerOnly(int binding, long sampler) {
+            return set(binding, DescriptorBindingPlan.Kind.SAMPLER,
+                    0L, 0L, 0L, 0L, sampler, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        }
 
         static Write uniformBuffer(int binding, long buffer, long offset, long range) {
             return new Write(binding, DescriptorBindingPlan.Kind.UNIFORM_BUFFER,
@@ -91,6 +190,8 @@ final class PackDescriptorManager implements AutoCloseable {
 
     private static final class ProgramDescriptors {
         long layout;
+        /** The material (set 1) layout of a window program; 0 when it has no material bindings. */
+        long materialLayout;
         long pipelineLayout;
         final long[] sets;
 
@@ -99,15 +200,20 @@ final class PackDescriptorManager implements AutoCloseable {
         }
     }
 
+    /** The cache key of one material set: the program and the texture it names. */
+    private record MaterialKey(String programKey, long imageView, long sampler) {
+    }
+
     private final VulkanContext context;
     private final int slots;
     private final Map<String, ProgramDescriptors> programs = new LinkedHashMap<>();
     private long pool;
 
-    // -- per-draw window sets (Lane2Windows wiring) --------------------------------
-    // A window draw's values are per draw (its own model view in the uniform block,
-    // its own texture), so they cannot ride the one set per program per slot the
-    // passes above use: each window draw allocates its own set from a per-slot pool.
+    // -- window material sets (Lane2Windows wiring) --------------------------------
+    // A window draw's per-draw values ride the draw record (P0-4), not a set;
+    // the one descriptor whose value is still per draw is its texture, and it
+    // rides the material set: one set per (program, texture) per frame slot,
+    // allocated from the slot's window pool and cached for the slot's frame.
     // The pool of a slot is reset when that slot's next frame begins recording -
     // the frames-in-flight discipline the frame sets already follow - so a set is
     // never reset while a submitted frame still references it, and no per-set free
@@ -122,6 +228,16 @@ final class PackDescriptorManager implements AutoCloseable {
 
     private final long[] windowPools;
     private final int[] windowPoolCapacities;
+    /**
+     * The material sets of each window slot, keyed by program and texture:
+     * a slot's cache is cleared when the slot's pool resets at its next
+     * frame, the same lifetime discipline as the pool itself - a cached set
+     * never outlives the frame slot whose pool allocated it, so it can
+     * never name a view the frame has released (the freed-image guard's
+     * concern, audit row X8, is exactly the cross-frame cache this refuses
+     * to be).
+     */
+    private final Map<MaterialKey, Long>[] materialSetCaches;
     private int windowSlot = -1;
     private int windowDemand;
     private long windowSetsAllocated;
@@ -129,11 +245,16 @@ final class PackDescriptorManager implements AutoCloseable {
     private final EnumMap<DescriptorBindingPlan.Kind, Integer> windowMaxPerSetByKind =
             new EnumMap<>(DescriptorBindingPlan.Kind.class);
 
+    @SuppressWarnings("unchecked")
     PackDescriptorManager(VulkanContext context, int slots) {
         this.context = context;
         this.slots = slots;
         this.windowPools = new long[slots];
         this.windowPoolCapacities = new int[slots];
+        this.materialSetCaches = new Map[slots];
+        for (int i = 0; i < slots; i++) {
+            this.materialSetCaches[i] = new LinkedHashMap<>();
+        }
     }
 
     /**
@@ -150,6 +271,7 @@ final class PackDescriptorManager implements AutoCloseable {
         int index = Math.floorMod(slot, slots);
         this.windowSlot = index;
         this.windowDemand = windowDrawDemand;
+        materialSetCaches[index].clear();
         if (windowPools[index] != 0L) {
             if (windowPoolCapacities[index] < windowPoolMaxSets(windowDrawDemand)) {
                 vkDestroyDescriptorPool(context.device(), windowPools[index], null);
@@ -185,33 +307,50 @@ final class PackDescriptorManager implements AutoCloseable {
     }
 
     /**
-     * Allocates one fresh descriptor set for a window draw of {@code programKey} in
-     * the current window slot, or 0 when the allocation itself fails. The pool is
-     * sized to the frame's counted demand, so exhaustion is not a frame outcome;
-     * the caller counts the draw as a staging skip rather than reusing a live set.
+     * The material set of one window texture for {@code programKey} in the
+     * current window slot: the set naming {@code (imageView, sampler)} under
+     * the program's material layout, allocated and written on its first use
+     * in the slot and returned from the slot's cache after that (pack
+     * conversion audit P0-4: a window draw's only per-draw descriptor is its
+     * texture, so draws sharing a texture share its set, and a frame's
+     * material allocations are bounded by its distinct textures, never by
+     * its draw count). {@code writes} are the executor's resolved material
+     * writes for this texture; they are consumed only on a cache miss, where
+     * they are exactly the writes the key names. 0 when the allocation
+     * itself fails; the caller counts the draw as a staging skip rather than
+     * binding another texture's set.
      */
-    long allocateWindowSet(String programKey) {
+    long materialSet(String programKey, long imageView, long sampler, List<Write> writes) {
         if (windowSlot < 0) {
             return 0L;
         }
         ProgramDescriptors program = programs.get(programKey);
-        if (program == null) {
+        if (program == null || program.materialLayout == 0L) {
             return 0L;
+        }
+        MaterialKey key = new MaterialKey(programKey, imageView, sampler);
+        Long cached = materialSetCaches[windowSlot].get(key);
+        if (cached != null) {
+            return cached;
         }
         ensureWindowPool(windowSlot);
         VkDevice device = context.device();
+        long set;
         try (MemoryStack stack = MemoryStack.stackPush()) {
             VkDescriptorSetAllocateInfo allocInfo = VkDescriptorSetAllocateInfo.calloc(stack)
                     .sType(VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO)
                     .descriptorPool(windowPools[windowSlot])
-                    .pSetLayouts(stack.longs(program.layout));
+                    .pSetLayouts(stack.longs(program.materialLayout));
             LongBuffer handle = stack.mallocLong(1);
             if (vkAllocateDescriptorSets(device, allocInfo, handle) != VK_SUCCESS) {
                 return 0L;
             }
             windowSetsAllocated++;
-            return handle.get(0);
+            set = handle.get(0);
         }
+        writeSet(set, writes);
+        materialSetCaches[windowSlot].put(key, set);
+        return set;
     }
 
     private void ensureWindowPool(int slot) {
@@ -279,41 +418,62 @@ final class PackDescriptorManager implements AutoCloseable {
 
     /** Creates the layout + pipeline layout for a program (idempotent per key). */
     void registerProgram(String programKey, List<LayoutBinding> bindings) {
+        registerProgram(programKey, bindings, List.of());
+    }
+
+    /**
+     * As {@link #registerProgram(String, List)}, for a window program: its
+     * bindings split into the frame set (set 0: everything whose value is
+     * the frame's) and the material set (set 1: the atlas bindings, whose
+     * value is the draw's own texture - pack conversion audit P0-4). The
+     * pipeline layout carries both set layouts in set order; a window
+     * program with no material bindings keeps the one-layout shape.
+     */
+    /**
+     * Stage mask for the single merged push-constant range carried by every pack
+     * graphics pipeline layout: offset 0..7 holds the final pass's
+     * {@code facet_fragCoordY} (P21) and offset 8..11 holds the window supply's
+     * {@code facetDrawIndex} (P0-4). Vulkan forbids two push-constant ranges from
+     * sharing a shader stage ({@code VUID-VkPipelineLayoutCreateInfo-pPushConstantRanges-00292}),
+     * so both spans live in one range covering {@code [0, 12)} across all graphics stages.
+     */
+    static final int PACK_PUSH_STAGE_FLAGS = VK_SHADER_STAGE_VERTEX_BIT
+            | VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_GEOMETRY_BIT;
+    static final int PACK_PUSH_SIZE_BYTES =
+            org.soutalab.facet.core.shader.PackDrawData.PUSH_OFFSET_BYTES + Integer.BYTES;
+
+    void registerProgram(String programKey, List<LayoutBinding> bindings,
+                         List<LayoutBinding> materialBindings) {
         if (programs.containsKey(programKey)) {
             return;
         }
         VkDevice device = context.device();
         ProgramDescriptors program = new ProgramDescriptors(slots);
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            VkDescriptorSetLayoutBinding.Buffer layoutBindings =
-                    VkDescriptorSetLayoutBinding.calloc(bindings.size(), stack);
-            for (int i = 0; i < bindings.size(); i++) {
-                LayoutBinding binding = bindings.get(i);
-                layoutBindings.get(i)
-                        .binding(binding.binding())
-                        .descriptorType(descriptorType(binding.kind()))
-                        .descriptorCount(Math.max(binding.count(), 1))
-                        .stageFlags(binding.stageMask());
+            program.layout = createSetLayout(device, stack, bindings, programKey);
+            if (!materialBindings.isEmpty()) {
+                program.materialLayout = createSetLayout(device, stack, materialBindings,
+                        programKey);
             }
-            VkDescriptorSetLayoutCreateInfo layoutInfo = VkDescriptorSetLayoutCreateInfo.calloc(stack)
-                    .sType(VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO)
-                    .pBindings(layoutBindings);
-            LongBuffer handle = stack.mallocLong(1);
-            if (vkCreateDescriptorSetLayout(device, layoutInfo, null, handle) != VK_SUCCESS) {
-                throw new IllegalStateException("vkCreateDescriptorSetLayout failed for " + programKey);
-            }
-            program.layout = handle.get(0);
 
-            // The one push range every pack program layout carries (P21): the final pass'
-            // facet_fragCoordY, 8 bytes of fragment stage at offset 0. Programs that never
-            // declare the block simply never read the range; declaring it on the shared
-            // layout shape keeps every program's layout identical in form.
-            VkPushConstantRange.Buffer flipRange = VkPushConstantRange.calloc(1, stack);
-            flipRange.get(0).stageFlags(VK_SHADER_STAGE_FRAGMENT_BIT).offset(0).size(8);
+            // Single merged push-constant range [0, 12) covering both the final pass's
+            // facet_fragCoordY (offset 0, 8 B) and the window supply's facetDrawIndex
+            // (offset 8, 4 B). Keeping one range per stage avoids VUID-00292 / VUID-10069.
+            VkPushConstantRange.Buffer pushRanges = VkPushConstantRange.calloc(1, stack);
+            pushRanges.get(0)
+                    .stageFlags(PACK_PUSH_STAGE_FLAGS)
+                    .offset(0)
+                    .size(PACK_PUSH_SIZE_BYTES);
             VkPipelineLayoutCreateInfo pipelineLayoutInfo = VkPipelineLayoutCreateInfo.calloc(stack)
                     .sType(VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO)
-                    .pSetLayouts(stack.longs(program.layout))
-                    .pPushConstantRanges(flipRange);
+                    .pPushConstantRanges(pushRanges);
+            if (program.materialLayout != 0L) {
+                pipelineLayoutInfo.pSetLayouts(
+                        stack.longs(program.layout, program.materialLayout));
+            } else {
+                pipelineLayoutInfo.pSetLayouts(stack.longs(program.layout));
+            }
+            LongBuffer handle = stack.mallocLong(1);
             if (vkCreatePipelineLayout(device, pipelineLayoutInfo, null, handle) != VK_SUCCESS) {
                 throw new IllegalStateException("vkCreatePipelineLayout failed for " + programKey);
             }
@@ -328,8 +488,34 @@ final class PackDescriptorManager implements AutoCloseable {
         for (LayoutBinding binding : bindings) {
             perSet.merge(binding.kind(), Math.max(binding.count(), 1), Integer::sum);
         }
+        for (LayoutBinding binding : materialBindings) {
+            perSet.merge(binding.kind(), Math.max(binding.count(), 1), Integer::sum);
+        }
         perSet.forEach((kind, count) -> windowMaxPerSetByKind.merge(kind, count, Math::max));
         programs.put(programKey, program);
+    }
+
+    /** Creates one descriptor set layout from a binding list. */
+    private long createSetLayout(VkDevice device, MemoryStack stack,
+                                 List<LayoutBinding> bindings, String programKey) {
+        VkDescriptorSetLayoutBinding.Buffer layoutBindings =
+                VkDescriptorSetLayoutBinding.calloc(bindings.size(), stack);
+        for (int i = 0; i < bindings.size(); i++) {
+            LayoutBinding binding = bindings.get(i);
+            layoutBindings.get(i)
+                    .binding(binding.binding())
+                    .descriptorType(descriptorType(binding.kind()))
+                    .descriptorCount(Math.max(binding.count(), 1))
+                    .stageFlags(binding.stageMask());
+        }
+        VkDescriptorSetLayoutCreateInfo layoutInfo = VkDescriptorSetLayoutCreateInfo.calloc(stack)
+                .sType(VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO)
+                .pBindings(layoutBindings);
+        LongBuffer handle = stack.mallocLong(1);
+        if (vkCreateDescriptorSetLayout(device, layoutInfo, null, handle) != VK_SUCCESS) {
+            throw new IllegalStateException("vkCreateDescriptorSetLayout failed for " + programKey);
+        }
+        return handle.get(0);
     }
 
     boolean registered(String programKey) {
@@ -481,6 +667,9 @@ final class PackDescriptorManager implements AutoCloseable {
         for (ProgramDescriptors program : programs.values()) {
             if (program.pipelineLayout != 0L) {
                 vkDestroyPipelineLayout(device, program.pipelineLayout, null);
+            }
+            if (program.materialLayout != 0L) {
+                vkDestroyDescriptorSetLayout(device, program.materialLayout, null);
             }
             if (program.layout != 0L) {
                 vkDestroyDescriptorSetLayout(device, program.layout, null);

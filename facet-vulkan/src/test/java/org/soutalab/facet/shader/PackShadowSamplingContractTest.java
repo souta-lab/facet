@@ -50,6 +50,24 @@ class PackShadowSamplingContractTest {
             }
             """;
 
+    /**
+     * The gbuffers terrain program of these packs: it samples shadowtex1, as
+     * every real shadow pack's gbuffers programs do - an unsampled snapshot
+     * target leaves the plan entirely (P0-2), and these contracts pin the
+     * sampling directives on the specs of targets that exist.
+     */
+    private static final String GBUFFERS_FSH = """
+            #version 120
+            uniform sampler2D gtexture;
+            uniform sampler2D shadowtex1;
+            varying vec2 texcoord;
+            varying vec4 tint;
+            void main() {
+                gl_FragData[0] = texture2D(gtexture, texcoord) * tint
+                        + texture2D(shadowtex1, texcoord) * 0.0;
+            }
+            """;
+
     private static final String POST_VSH = """
             #version 120
             varying vec2 texcoord;
@@ -87,7 +105,7 @@ class PackShadowSamplingContractTest {
         Files.writeString(shaders.resolve("shadow.vsh"), TERRAIN_VSH, StandardCharsets.UTF_8);
         Files.writeString(shaders.resolve("shadow.fsh"), shadowFsh, StandardCharsets.UTF_8);
         Files.writeString(shaders.resolve("gbuffers_terrain.vsh"), TERRAIN_VSH, StandardCharsets.UTF_8);
-        Files.writeString(shaders.resolve("gbuffers_terrain.fsh"), TERRAIN_FSH, StandardCharsets.UTF_8);
+        Files.writeString(shaders.resolve("gbuffers_terrain.fsh"), GBUFFERS_FSH, StandardCharsets.UTF_8);
         Files.writeString(shaders.resolve("final.vsh"), POST_VSH, StandardCharsets.UTF_8);
         Files.writeString(shaders.resolve("final.fsh"), POST_FSH, StandardCharsets.UTF_8);
         return shaders;

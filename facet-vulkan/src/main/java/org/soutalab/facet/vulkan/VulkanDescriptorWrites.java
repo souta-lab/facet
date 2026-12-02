@@ -19,7 +19,7 @@ import org.soutalab.facet.core.DebugProps;
  */
 final class VulkanDescriptorWrites {
     /** Whether the census prints; off by default because it is one line per descriptor write. */
-    private static final boolean ENABLED = DebugProps.bool("facet.vulkan.descWriteCensus");
+    private static final boolean ENABLED = org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.vulkan.descWriteCensus");
     /** How many writes were printed, so a long run cannot flood the log. */
     private static int printed;
 

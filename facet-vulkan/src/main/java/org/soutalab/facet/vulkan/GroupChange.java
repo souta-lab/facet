@@ -91,7 +91,7 @@ final class GroupChange {
         return b.fog.movedFrom(b.currentGroupFog);
     }
 
-    static final boolean FORCE_IDENTITY_TEXMAT = DebugProps.bool("facet.forceIdentityTexmat");
+    static final boolean FORCE_IDENTITY_TEXMAT = org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.forceIdentityTexmat");
 
     /** {@return {@code out}, filled with the live texgen eye rows under unit 0's texture matrix}. */
     float[] facet$texGenEyeRows(float[] out) {

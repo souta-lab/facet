@@ -79,11 +79,12 @@ public class TextureAtlasMixin implements TextureMapExtension {
             return;
         }
         try {
-            AtlasPbrCompanionComposer.composeAndOffer(
+            AtlasPbrCompanionComposer.composeOrDefer(
                     ((TextureMap) (Object) this).getGlTextureId(),
                     this.field_94252_e.values(), resourceManager,
                     this.field_94254_c, stitcher.getCurrentWidth(), stitcher.getCurrentHeight(),
-                    this.field_147636_j);
+                    this.field_147636_j,
+                    org.soutalab.facet.vulkan.pack.ShaderPackRuntime.builtInPackActive());
         } catch (Throwable failure) {
             facet$reportPbrCompanionFailure(failure);
         }

@@ -46,6 +46,7 @@ public class FacetConfig {
     public PresentationSettings presentation = new PresentationSettings();
     public TerrainSettings terrain = new TerrainSettings();
     public DebugSettings debug = new DebugSettings();
+    public ZoomSettings zoom = new ZoomSettings();
 
     private transient boolean readOnly;
     private transient Path configPath;
@@ -94,6 +95,14 @@ public class FacetConfig {
          * fixture legs via {@code -Dfacet.dynamicLights=true|false}.
          */
         public boolean enableDynamicLights = true;
+    }
+
+    public static class ZoomSettings {
+        /** Built-in OptiFine-style FOV zoom (R-92). Default OFF; keybind unbound by default. */
+        public boolean enabled = false;
+        public float zoomFactor = 4.0f;
+        public boolean smoothZoom = true;
+        public boolean cinematicCamera = false;
     }
 
     public static class AdvancedSettings {
@@ -350,6 +359,10 @@ public class FacetConfig {
         }
         config.shaders.shaderPackOptionOverrides.replaceAll((pack, overrides) ->
                 overrides != null ? overrides : new java.util.LinkedHashMap<>());
+        if (config.zoom == null) {
+            config.zoom = new ZoomSettings();
+        }
+        config.zoom.zoomFactor = org.soutalab.facet.forge.zoom.FacetZoomState.clampFactor(config.zoom.zoomFactor);
     }
 
     private static int clamp(int value, int min, int max) {

@@ -19,6 +19,10 @@ import org.soutalab.facet.core.glcompat.ComputeProgramHandle;
 import org.soutalab.facet.core.glcompat.DirectGlDrawState;
 import org.soutalab.facet.core.glcompat.DirectGlVulkanSink.BlitRegion;
 import org.soutalab.facet.core.glcompat.DirectGlVulkanSink.ClearSpec;
+import org.soutalab.facet.core.glcompat.DirectGlVulkanSink.SamplerParams;
+import org.soutalab.facet.core.glcompat.DirectGlVulkanSink.TextureDim;
+import org.soutalab.facet.core.glcompat.DirectGlVulkanSink.TextureRegion;
+import org.soutalab.facet.core.glcompat.DirectGlVulkanSink.TextureSpec;
 import org.soutalab.facet.core.glcompat.DirectGlVulkanSink;
 import org.soutalab.facet.core.glcompat.DrawCommand;
 import org.soutalab.facet.core.glcompat.IndexSpan;
@@ -89,6 +93,18 @@ final class DirectGlResourceStore {
     private static final int GL_UNPACK_SKIP_ROWS = 0x0CF3;
     private static final int GL_UNPACK_SKIP_PIXELS = 0x0CF4;
     private static final int GL_UNPACK_ALIGNMENT = 0x0CF5;
+    private static final int GL_UNPACK_SKIP_IMAGES = 0x806D;
+    private static final int GL_UNPACK_IMAGE_HEIGHT = 0x806E;
+    private static final int GL_TEXTURE_MAG_FILTER = 0x2800;
+    private static final int GL_TEXTURE_MIN_FILTER = 0x2801;
+    private static final int GL_TEXTURE_WRAP_S = 0x2802;
+    private static final int GL_TEXTURE_WRAP_T = 0x2803;
+    private static final int GL_TEXTURE_WRAP_R = 0x8072;
+    private static final int GL_NEAREST = 0x2600;
+    private static final int GL_LINEAR = 0x2601;
+    private static final int GL_REPEAT = 0x2901;
+    /** VkFormat R8G8B8A8_UNORM: the byte shape every uncompressed conversion lands in. */
+    private static final int VK_FORMAT_R8G8B8A8_UNORM = 100;
 
     public int genTextures() {
         int id = this.nextTexture++;
@@ -131,15 +147,25 @@ final class DirectGlResourceStore {
     public void bindTexture(int target, int texture) {
         this.boundTextures.put(DirectGlStateTracker.textureKey(this.activeTextureUnit, target), texture);
         if (texture != 0) {
-            DirectGlRecords.Texture rec = this.textures.get(texture);
-            if (rec != null && rec.target == 0) {
+            // GL creates the texture object at its first bind: a name the capture
+            // adopted (SEM_GEN) without passing through genTextures gets its record
+            // here, so its target stands from the bind on and its uploads have a
+            // record to land in.
+            DirectGlRecords.Texture rec = this.textures.computeIfAbsent(texture,
+                    id -> new DirectGlRecords.Texture());
+            if (rec.target == 0) {
                 rec.target = target;
             }
         }
     }
 
     public void bindTextureUnit(int unit, int texture) {
-        this.boundTextures.put(DirectGlStateTracker.textureKey(unit, GL_TEXTURE_2D), texture);
+        // The DSA bind names no target: the texture's own recorded target is the key,
+        // so a 1D/3D texture bound this way is found again under its own dimension
+        // instead of being filed - and lost - under GL_TEXTURE_2D.
+        DirectGlRecords.Texture rec = texture == 0 ? null : this.textures.get(texture);
+        int target = rec != null && rec.target != 0 ? rec.target : GL_TEXTURE_2D;
+        this.boundTextures.put(DirectGlStateTracker.textureKey(unit, target), texture);
     }
 
     public void activeTexture(int texture) {
@@ -237,13 +263,88 @@ final class DirectGlResourceStore {
         return out;
     }
 
+    /**
+     * Applies the 3D half of the UNPACK pixel-store state (image height, image skips)
+     * on top of the row layout {@link #unpackRows} applies, returning a tightly packed
+     * view of the whole volume. A slice's stride is its rows' stride times the image
+     * height (the height itself when UNPACK_IMAGE_HEIGHT is 0, GL's default). Returns
+     * the source unchanged when the volume is already tight, and also when the
+     * (format, type) shape is not one this store converts - the conversion downstream
+     * refuses those counted, as it does on the 2D path.
+     */
+    private ByteBuffer unpackVolume(ByteBuffer src, int width, int height, int depth,
+                                    int format, int type) {
+        int group = pixelGroupSize(format, type);
+        if (group <= 0) {
+            return src;
+        }
+        Map<Integer, Integer> store = this.shell.stateTracker.pixelStore;
+        int rowLength = store.getOrDefault(GL_UNPACK_ROW_LENGTH, 0);
+        int skipRows = Math.max(0, store.getOrDefault(GL_UNPACK_SKIP_ROWS, 0));
+        int skipPixels = Math.max(0, store.getOrDefault(GL_UNPACK_SKIP_PIXELS, 0));
+        int skipImages = Math.max(0, store.getOrDefault(GL_UNPACK_SKIP_IMAGES, 0));
+        int imageHeight = store.getOrDefault(GL_UNPACK_IMAGE_HEIGHT, 0);
+        int alignment = store.getOrDefault(GL_UNPACK_ALIGNMENT, 4);
+        if (alignment != 1 && alignment != 2 && alignment != 4 && alignment != 8) {
+            alignment = 4;
+        }
+        long rowBytes = (long) (rowLength > 0 ? rowLength : width) * group;
+        long alignedRow = (rowBytes + alignment - 1) / alignment * alignment;
+        long tightRow = (long) width * group;
+        long sliceStride = alignedRow * (imageHeight > 0 ? imageHeight : height);
+        long tightSlice = tightRow * height;
+        if (skipRows == 0 && skipPixels == 0 && skipImages == 0
+                && alignedRow == tightRow && sliceStride == tightSlice) {
+            return src;
+        }
+        ByteBuffer out = ByteBuffer.allocateDirect((int) (tightSlice * depth))
+                .order(ByteOrder.nativeOrder());
+        int base = src.position();
+        int limit = src.limit();
+        for (int slice = 0; slice < depth; slice++) {
+            long sliceStart = base + ((long) skipImages + slice) * sliceStride
+                    + (long) skipRows * alignedRow + (long) skipPixels * group;
+            for (int row = 0; row < height; row++) {
+                long rowStart = sliceStart + (long) row * alignedRow;
+                for (long i = 0; i < tightRow; i++) {
+                    long at = rowStart + i;
+                    out.put(at >= base && at < limit ? src.get((int) at) : (byte) 0);
+                }
+            }
+        }
+        out.flip();
+        return out;
+    }
+
     /** Converts one level's pixels to the RGBA8 shape the sink's texture table carries. */
     ByteBuffer toRgba(int width, int height, int format, int type, ByteBuffer pixels) {
         if (pixels == null) {
             return null;
         }
         ByteBuffer src = unpackRows(pixels.duplicate(), width, height, format, type);
-        int count = width * height;
+        return convertToRgba8(width * height, format, type, src);
+    }
+
+    /**
+     * Converts a volume's pixels to the same RGBA8 shape: the slice-stride unpack runs
+     * first, then the per-pixel conversion the 2D path uses, over the whole volume at
+     * once - the conversion is per-pixel, so a tightly packed volume converts exactly
+     * like one tall image. A depth of 1 is the 2D path itself.
+     */
+    ByteBuffer toRgbaVolume(int width, int height, int depth, int format, int type,
+                            ByteBuffer pixels) {
+        if (pixels == null) {
+            return null;
+        }
+        if (depth <= 1) {
+            return toRgba(width, height, format, type, pixels);
+        }
+        ByteBuffer tight = unpackVolume(pixels.duplicate(), width, height, depth, format, type);
+        return convertToRgba8(width * height * depth, format, type, tight);
+    }
+
+    /** The per-pixel conversion half of {@link #toRgba}: {@code src} is already tightly packed. */
+    private ByteBuffer convertToRgba8(int count, int format, int type, ByteBuffer src) {
         ByteBuffer out = ByteBuffer.allocateDirect(count * 4).order(ByteOrder.nativeOrder());
         if (format == GL_RGBA && (type == GL_UNSIGNED_BYTE
                 || type == GL_UNSIGNED_INT_8_8_8_8_REV)) {
@@ -339,7 +440,9 @@ final class DirectGlResourceStore {
         if (level == 0) {
             rec.width = width;
             rec.height = height;
+            rec.depth = 1;
             rec.internalFormat = internalFormat;
+            rec.dim = TextureDim.TEX_2D;
         }
         if (this.shell.sink() == null) {
             return;
@@ -356,15 +459,77 @@ final class DirectGlResourceStore {
         }
     }
 
+    /**
+     * Whether the record's shape belongs on a sink-held sampled image rather than in
+     * the 2D texture table: a 1D or 3D dimension, or a block-compressed format the
+     * table's RGBA8 shape cannot carry (R-355/R-356). A plain 2D texture - RGBA8 or a
+     * depth shape - stays on the table path it has always taken.
+     */
+    private static boolean sampledShape(DirectGlRecords.Texture rec) {
+        return rec.dim == TextureDim.TEX_1D || rec.dim == TextureDim.TEX_3D
+                || DirectGlCompressedFormats.isCompressed(rec.internalFormat);
+    }
+
+    /** The VkFormat a sampled image for the record's shape is created with. */
+    private static int sampledVkFormat(DirectGlRecords.Texture rec) {
+        DirectGlCompressedFormats.Format bc = DirectGlCompressedFormats.lookup(rec.internalFormat);
+        return bc != null ? bc.vkFormat() : VK_FORMAT_R8G8B8A8_UNORM;
+    }
+
+    /** The mip-level count a sampled image for the record is asked for (0 = full chain). */
+    private static int sampledMipLevels(DirectGlRecords.Texture rec) {
+        return rec.storageLevels > 0 ? rec.storageLevels : 0;
+    }
+
     /** Creates the record's sink texture at its recorded shape and remembers that shape. */
     private void createSinkTexture(DirectGlRecords.Texture rec) {
+        if (sampledShape(rec)) {
+            createSampledSinkTexture(rec);
+            return;
+        }
         rec.sinkId = this.shell.sink().textureOps()
                 .createTexture2D(rec.width, rec.height, rec.internalFormat, 1);
         rec.sinkCreated = true;
         rec.sinkWidth = rec.width;
         rec.sinkHeight = rec.height;
         rec.sinkFormat = rec.internalFormat;
+        rec.sinkDepth = 1;
+        rec.sinkDim = null;
+        rec.sinkVkFormat = 0;
+        rec.sinkMipLevels = 0;
         forwardMaxLevel(rec);
+    }
+
+    /**
+     * Creates the record's sink-held sampled image and pushes the guest's standing
+     * sampler state with it, so a texture whose parameters were set before its first
+     * upload samples the way the guest left them, not the way the sink defaults.
+     * A sink that cannot serve the shape (it answers 0) leaves the record uncreated:
+     * the upload seats then refuse the content counted, the same disposition an
+     * unconverted pixel shape takes.
+     */
+    private void createSampledSinkTexture(DirectGlRecords.Texture rec) {
+        TextureDim dim = rec.dim != null ? rec.dim : TextureDim.TEX_2D;
+        long id = this.shell.sink().textureOps().createTexture(new TextureSpec(dim,
+                rec.width, rec.height, rec.depth, sampledVkFormat(rec), sampledMipLevels(rec),
+                DirectGlCompressedFormats.isCompressed(rec.internalFormat)));
+        if (id == 0L) {
+            noteUnservedTextureContent("sampled image shape (dim " + dim + ", internal format 0x"
+                    + Integer.toHexString(rec.internalFormat)
+                    + ") is not served by the sink; the texture's content is dropped");
+            return;
+        }
+        rec.sinkId = id;
+        rec.sinkCreated = true;
+        rec.sinkWidth = rec.width;
+        rec.sinkHeight = rec.height;
+        rec.sinkDepth = rec.depth;
+        rec.sinkFormat = rec.internalFormat;
+        rec.sinkDim = dim;
+        rec.sinkVkFormat = sampledVkFormat(rec);
+        rec.sinkMipLevels = sampledMipLevels(rec);
+        forwardMaxLevel(rec);
+        forwardSamplerParams(rec);
     }
 
     /**
@@ -382,13 +547,33 @@ final class DirectGlResourceStore {
             createSinkTexture(rec);
             return;
         }
-        if (rec.sinkWidth == rec.width && rec.sinkHeight == rec.height
-                && rec.sinkFormat == rec.internalFormat) {
+        if (sinkShapeCurrent(rec)) {
             return;
         }
         this.shell.sink().textureOps().destroyTexture(rec.sinkId);
+        rec.sinkCreated = false;
         createSinkTexture(rec);
         this.shell.framebufferController.invalidateFramebuffersAttachingTexture(textureId);
+    }
+
+    /**
+     * Whether the live sink texture still matches the record's shape. A table texture
+     * compares the three fields it has always compared; a sampled image compares its
+     * full creation shape, and a record that crossed between the two families - a 2D
+     * texture re-specified as 3D, a plain texture re-specified compressed - never
+     * matches, so the crossing re-creates it on the other side.
+     */
+    private static boolean sinkShapeCurrent(DirectGlRecords.Texture rec) {
+        if (sampledShape(rec)) {
+            return rec.sinkDim != null
+                    && rec.sinkWidth == rec.width && rec.sinkHeight == rec.height
+                    && rec.sinkDepth == rec.depth && rec.sinkFormat == rec.internalFormat
+                    && rec.sinkVkFormat == sampledVkFormat(rec)
+                    && rec.sinkMipLevels == sampledMipLevels(rec);
+        }
+        return rec.sinkDim == null
+                && rec.sinkWidth == rec.width && rec.sinkHeight == rec.height
+                && rec.sinkFormat == rec.internalFormat;
     }
 
     private void texSubImage(int textureId, DirectGlRecords.Texture rec, int level, int x, int y,
@@ -607,18 +792,77 @@ final class DirectGlResourceStore {
         DirectGlRefusalCensus.note(TARGET_INCOMPATIBLE, what);
     }
 
+    /**
+     * Uploads one whole level of a sampled image: the level-0 call creates the sink
+     * image at its recorded shape (the shape seat every re-specification also passes
+     * through), and the converted bytes land as one region. Content for a texture the
+     * sink holds no sampled image for - a level written before its level 0, or a shape
+     * the sink refused at creation - drops counted, the disposition this seat had
+     * before the sampled path existed.
+     */
+    private void uploadSampledLevel(DirectGlRecords.Texture rec, int textureId, int level,
+                                    int width, int height, int depth, int format, int type,
+                                    ByteBuffer pixels) {
+        if (pixels == null) {
+            return;
+        }
+        if (rec == null || this.shell.sink() == null) {
+            noteUnservedTextureContent("texture content with no sampled-image seat"
+                    + " (no texture bound, or no sink attached) is dropped");
+            return;
+        }
+        if (level == 0) {
+            ensureSinkTextureShape(textureId, rec);
+        }
+        if (!rec.sinkCreated || rec.sinkDim == null) {
+            noteUnservedTextureContent("texture content for a level whose sampled image"
+                    + " does not exist is dropped");
+            return;
+        }
+        ByteBuffer rgba = toRgbaVolume(width, height, depth, format, type, pixels);
+        if (rgba != null) {
+            this.shell.sink().textureOps().uploadTextureRegion(rec.sinkId,
+                    new TextureRegion(level, 0, 0, 0, width, height, depth),
+                    MemorySegment.ofBuffer(rgba));
+        }
+    }
+
+    /** Uploads one sub-volume of an existing sampled image, converted like a whole level. */
+    private void uploadSampledRegion(DirectGlRecords.Texture rec, int level, int x, int y, int z,
+                                     int width, int height, int depth, int format, int type,
+                                     ByteBuffer pixels) {
+        if (pixels == null) {
+            return;
+        }
+        if (rec == null || this.shell.sink() == null) {
+            noteUnservedTextureContent("texture sub-image content with no sampled-image"
+                    + " seat (no texture bound, or no sink attached) is dropped");
+            return;
+        }
+        if (!rec.sinkCreated || rec.sinkDim == null) {
+            noteUnservedTextureContent("texture sub-image content for a texture with no"
+                    + " sampled image is dropped");
+            return;
+        }
+        ByteBuffer rgba = toRgbaVolume(width, height, depth, format, type, pixels);
+        if (rgba != null) {
+            this.shell.sink().textureOps().uploadTextureRegion(rec.sinkId,
+                    new TextureRegion(level, x, y, z, width, height, depth),
+                    MemorySegment.ofBuffer(rgba));
+        }
+    }
+
     public void texImage1D(int target, int level, int internalFormat, int width, int border,
                            int format, int type, ByteBuffer pixels) {
         DirectGlRecords.Texture rec = boundTexture(target);
         if (rec != null && level == 0) {
             rec.width = width;
             rec.height = 1;
+            rec.depth = 1;
             rec.internalFormat = internalFormat;
+            rec.dim = TextureDim.TEX_1D;
         }
-        if (pixels != null) {
-            noteUnservedTextureContent("1D texture content is not served by the 2D sink"
-                    + " texture table; the level's dimensions record and its content is dropped");
-        }
+        uploadSampledLevel(rec, boundTextureId(target), level, width, 1, 1, format, type, pixels);
     }
 
     public void texImage3D(int target, int level, int internalFormat, int width, int height,
@@ -629,11 +873,10 @@ final class DirectGlResourceStore {
             rec.height = height;
             rec.depth = depth;
             rec.internalFormat = internalFormat;
+            rec.dim = TextureDim.TEX_3D;
         }
-        if (pixels != null) {
-            noteUnservedTextureContent("3D texture content is not served by the 2D sink"
-                    + " texture table; the level's dimensions record and its content is dropped");
-        }
+        uploadSampledLevel(rec, boundTextureId(target), level, width, height, depth,
+                format, type, pixels);
     }
 
     public void texImage3D(int target, int level, int internalFormat, int width, int height,
@@ -644,68 +887,65 @@ final class DirectGlResourceStore {
 
     public void texSubImage1D(int target, int level, int xoffset, int width, int format, int type,
                               ByteBuffer pixels) {
-        if (pixels != null) {
-            noteUnservedTextureContent("1D texture sub-image content is not served by the 2D"
-                    + " sink texture table; its content is dropped");
-        }
+        uploadSampledRegion(boundTexture(target), level, xoffset, 0, 0, width, 1, 1,
+                format, type, pixels);
     }
 
     public void texSubImage3D(int target, int level, int xoffset, int yoffset, int zoffset,
                               int width, int height, int depth, int format, int type, ByteBuffer pixels) {
-        if (pixels != null) {
-            noteUnservedTextureContent("3D texture sub-image content is not served by the 2D"
-                    + " sink texture table; its content is dropped");
-        }
+        uploadSampledRegion(boundTexture(target), level, xoffset, yoffset, zoffset,
+                width, height, depth, format, type, pixels);
     }
 
     public void textureSubImage3D(int texture, int level, int xoffset, int yoffset, int zoffset,
                                   int width, int height, int depth, int format, int type,
                                   ByteBuffer pixels) {
-        if (pixels != null) {
-            noteUnservedTextureContent("3D texture sub-image content is not served by the 2D"
-                    + " sink texture table; its content is dropped");
-        }
+        uploadSampledRegion(this.textures.get(texture), level, xoffset, yoffset, zoffset,
+                width, height, depth, format, type, pixels);
     }
 
     public void texStorage1D(int target, int levels, int internalFormat, int width) {
-        DirectGlRecords.Texture rec = boundTexture(target);
-        if (rec != null) {
-            rec.width = width;
-            rec.height = 1;
-            rec.internalFormat = internalFormat;
-        }
+        storage(boundTextureId(target), boundTexture(target), TextureDim.TEX_1D, levels,
+                internalFormat, width, 1, 1);
     }
 
     public void texStorage2D(int target, int levels, int internalFormat, int width, int height) {
         DirectGlRecords.Texture rec = boundTexture(target);
-        storage(boundTextureId(target), rec, internalFormat, width, height, 1);
+        storage(boundTextureId(target), rec, TextureDim.TEX_2D, levels, internalFormat,
+                width, height, 1);
     }
 
     public void texStorage3D(int target, int levels, int internalFormat, int width, int height, int depth) {
         DirectGlRecords.Texture rec = boundTexture(target);
-        storage(boundTextureId(target), rec, internalFormat, width, height, depth);
+        storage(boundTextureId(target), rec, TextureDim.TEX_3D, levels, internalFormat,
+                width, height, depth);
     }
 
     public void textureStorage1D(int texture, int levels, int internalFormat, int width) {
-        DirectGlRecords.Texture rec = this.textures.get(texture);
-        if (rec != null) {
-            rec.width = width;
-            rec.height = 1;
-            rec.internalFormat = internalFormat;
-        }
+        storage(texture, this.textures.get(texture), TextureDim.TEX_1D, levels,
+                internalFormat, width, 1, 1);
     }
 
     public void textureStorage2D(int texture, int levels, int internalFormat, int width, int height) {
-        storage(texture, this.textures.get(texture), internalFormat, width, height, 1);
+        storage(texture, this.textures.get(texture), TextureDim.TEX_2D, levels, internalFormat,
+                width, height, 1);
     }
 
     public void textureStorage3D(int texture, int levels, int internalFormat, int width, int height,
                                  int depth) {
-        storage(texture, this.textures.get(texture), internalFormat, width, height, depth);
+        storage(texture, this.textures.get(texture), TextureDim.TEX_3D, levels, internalFormat,
+                width, height, depth);
     }
 
-    private void storage(int textureId, DirectGlRecords.Texture rec, int internalFormat, int width,
-                         int height, int depth) {
+    /**
+     * The immutable-storage seat: the record takes the declared shape whole - dimension,
+     * level count and extents together - and the sink texture is created at it. The 1D
+     * and 3D forms used to record dimensions and stop (1D), or create a 2D table
+     * texture for a 3D shape (3D); both now land on the sampled-image path their
+     * dimension names, with the declared level count carried into the creation.
+     */
+    private void storage(int textureId, DirectGlRecords.Texture rec, TextureDim dim, int levels,
+                         int internalFormat, int width, int height, int depth) {
         if (rec == null) {
             return;
         }
@@ -713,9 +953,77 @@ final class DirectGlResourceStore {
         rec.height = height;
         rec.depth = depth;
         rec.internalFormat = internalFormat;
+        rec.dim = dim;
+        rec.storageLevels = levels;
         if (this.shell.sink() != null) {
             ensureSinkTextureShape(textureId, rec);
         }
+    }
+
+    /**
+     * Uploads one compressed level (or sub-rectangle of one) into a BC sampled image:
+     * the bytes are the format's own blocks, passed through untouched - a compressed
+     * upload is never converted, only measured. An upload shorter than the block
+     * arithmetic requires drops counted rather than landing truncated.
+     */
+    private void uploadCompressedRegion(DirectGlRecords.Texture rec,
+                                        DirectGlCompressedFormats.Format format, int level,
+                                        int x, int y, int width, int height, ByteBuffer pixels) {
+        long expected = DirectGlCompressedFormats.expectedBytes(format, width, height);
+        if (expected <= 0 || expected > Integer.MAX_VALUE || pixels.remaining() < expected) {
+            noteUnservedTextureContent("compressed upload of " + pixels.remaining()
+                    + " bytes cannot fill the " + expected + " bytes its blocks require;"
+                    + " its content is dropped");
+            return;
+        }
+        ByteBuffer view = pixels.duplicate();
+        view.limit(view.position() + (int) expected);
+        this.shell.sink().textureOps().uploadTextureRegion(rec.sinkId,
+                new TextureRegion(level, x, y, 0, width, height, 1),
+                MemorySegment.ofBuffer(view));
+    }
+
+    /**
+     * The shared compressed-image seat: the level-0 call records the shape and creates
+     * the BC sampled image at it; the bytes then land whole. A format outside the BC
+     * table is not mis-served - it refuses counted, as it did before this path existed.
+     */
+    private void compressedImage(DirectGlRecords.Texture rec, int textureId,
+                                 int internalFormat, int level, int width, int height,
+                                 ByteBuffer pixels) {
+        DirectGlCompressedFormats.Format format = DirectGlCompressedFormats.lookup(internalFormat);
+        if (format == null) {
+            if (pixels != null) {
+                noteUnservedTextureContent("compressed texture content (internal format 0x"
+                        + Integer.toHexString(internalFormat) + ") is not a BC format this"
+                        + " converter serves; the level's dimensions record and its content"
+                        + " is dropped");
+            }
+            return;
+        }
+        if (rec != null && level >= 0) {
+            long levelBytes = DirectGlCompressedFormats.expectedBytes(format, width, height);
+            if (levelBytes > 0 && levelBytes <= Integer.MAX_VALUE) {
+                rec.compressedLevelSizes.put(level, (int) levelBytes);
+            }
+        }
+        if (pixels == null) {
+            return;
+        }
+        if (rec == null || this.shell.sink() == null) {
+            noteUnservedTextureContent("compressed texture content with no sampled-image"
+                    + " seat (no texture bound, or no sink attached) is dropped");
+            return;
+        }
+        if (level == 0) {
+            ensureSinkTextureShape(textureId, rec);
+        }
+        if (!rec.sinkCreated || rec.sinkDim == null) {
+            noteUnservedTextureContent("compressed texture content for a level whose BC"
+                    + " image does not exist is dropped");
+            return;
+        }
+        uploadCompressedRegion(rec, format, level, 0, 0, width, height, pixels);
     }
 
     public void compressedTexImage2D(int target, int level, int internalFormat, int width, int height,
@@ -724,14 +1032,11 @@ final class DirectGlResourceStore {
         if (rec != null && level == 0) {
             rec.width = width;
             rec.height = height;
+            rec.depth = 1;
             rec.internalFormat = internalFormat;
+            rec.dim = TextureDim.TEX_2D;
         }
-        if (pixels != null) {
-            noteUnservedTextureContent("compressed texture content (internal format 0x"
-                    + Integer.toHexString(internalFormat) + ") is not served by the sink's"
-                    + " RGBA8 texture table; the level's dimensions record and its content"
-                    + " is dropped");
-        }
+        compressedImage(rec, boundTextureId(target), internalFormat, level, width, height, pixels);
     }
 
     public void compressedTexImage2D(int target, int level, int internalFormat, int width, int height,
@@ -740,14 +1045,57 @@ final class DirectGlResourceStore {
         if (rec != null && level == 0) {
             rec.width = width;
             rec.height = height;
+            rec.depth = 1;
             rec.internalFormat = internalFormat;
+            rec.dim = TextureDim.TEX_2D;
         }
-        if (data != 0L && imageSize > 0) {
-            noteUnservedTextureContent("compressed texture content (internal format 0x"
-                    + Integer.toHexString(internalFormat) + ") is not served by the sink's"
-                    + " RGBA8 texture table; the level's dimensions record and its content"
-                    + " is dropped");
+        // The addressed form reads through the bound pixel unpack buffer's shadow, the
+        // point-of-need seat every addressed upload takes; an address with no buffer
+        // behind it names native memory this layer does not read, and refuses counted.
+        ByteBuffer pixels = imageSize > 0 ? readBoundPixelBufferBytes(data, imageSize) : null;
+        if (pixels == null && data != 0L && imageSize > 0) {
+            noteUnservedTextureContent(DirectGlCompressedFormats.isCompressed(internalFormat)
+                    ? "compressed texture content addressed outside a pixel unpack buffer"
+                            + " is not readable at this layer; its content is dropped"
+                    : "compressed texture content (internal format 0x"
+                            + Integer.toHexString(internalFormat) + ") is not a BC format this"
+                            + " converter serves; its content is dropped");
+            return;
         }
+        compressedImage(rec, boundTextureId(target), internalFormat, level, width, height, pixels);
+    }
+
+    public void compressedTexSubImage2D(int target, int level, int xoffset, int yoffset,
+                                        int width, int height, int format, ByteBuffer pixels) {
+        DirectGlRecords.Texture rec = boundTexture(target);
+        DirectGlCompressedFormats.Format bc = DirectGlCompressedFormats.lookup(format);
+        if (bc == null || rec == null || pixels == null || this.shell.sink() == null
+                || !rec.sinkCreated || rec.sinkDim == null) {
+            if (pixels != null) {
+                noteUnservedTextureContent("compressed sub-image content (format 0x"
+                        + Integer.toHexString(format) + ") has no BC image to land in;"
+                        + " its content is dropped");
+            }
+            return;
+        }
+        uploadCompressedRegion(rec, bc, level, xoffset, yoffset, width, height, pixels);
+    }
+
+    /** Reads exactly {@code length} bytes out of the bound pixel unpack buffer's shadow. */
+    private ByteBuffer readBoundPixelBufferBytes(long offset, int length) {
+        Integer bufferId = this.boundBuffers.get(0x88EC); // GL_PIXEL_UNPACK_BUFFER
+        if (bufferId == null || length <= 0) {
+            return null;
+        }
+        DirectGlRecords.Buffer buffer = recordWithShadow(bufferId);
+        if (buffer == null || buffer.shadow == null
+                || offset < 0 || offset + length > buffer.shadow.capacity()) {
+            return null;
+        }
+        ByteBuffer view = buffer.shadow.duplicate();
+        view.position((int) offset);
+        view.limit((int) (offset + length));
+        return view.slice();
     }
 
     public void compressedTexImage3D(int target, int level, int internalFormat, int width, int height,
@@ -882,6 +1230,10 @@ final class DirectGlResourceStore {
 
     public void copyTextureSubImage3D(int texture, int level, int xoffset, int yoffset, int zoffset,
                                       int x, int y, int width, int height) {
+        // The framebuffer blit seat copies colour into a 2D level; a 3D destination has
+        // no seat there, so the call refuses counted instead of the silence it was.
+        noteUnservedTextureContent("copyTextureSubImage into a 3D texture is not served"
+                + " by the framebuffer blit seat; nothing is copied");
     }
 
     public void getTexImage(int target, int level, int format, int type, ByteBuffer pixels) {
@@ -915,6 +1267,12 @@ final class DirectGlResourceStore {
         getTexImage(target, level, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
     }
 
+    /** Returns the recorded compressed byte size for {@code target}/{@code level}, or 0 if none. */
+    public int compressedTexLevelSize(int target, int level) {
+        DirectGlRecords.Texture rec = boundTexture(target);
+        return rec == null || level < 0 ? 0 : rec.compressedLevelSizes.get(level);
+    }
+
     public void getCompressedTextureImage(int texture, int level, ByteBuffer pixels) {
         getTexImage(GL_TEXTURE_2D, level, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
     }
@@ -925,6 +1283,9 @@ final class DirectGlResourceStore {
             rec.intParams.put(pname, param);
             if (pname == GL_TEXTURE_MAX_LEVEL) {
                 forwardMaxLevel(rec);
+            }
+            if (isSamplerParam(pname)) {
+                forwardSamplerParams(rec);
             }
         }
     }
@@ -962,6 +1323,9 @@ final class DirectGlResourceStore {
             rec.intParams.put(pname, param);
             if (pname == GL_TEXTURE_MAX_LEVEL) {
                 forwardMaxLevel(rec);
+            }
+            if (isSamplerParam(pname)) {
+                forwardSamplerParams(rec);
             }
         }
     }
@@ -1067,6 +1431,41 @@ final class DirectGlResourceStore {
         if (maxLevel != null) {
             this.shell.sink().textureOps().setTextureMaxLevel(rec.sinkId, maxLevel);
         }
+    }
+
+    /**
+     * The guest's sampler state for a texture record, read out of its parameter maps
+     * with GL's own initial values where the guest never set one (LINEAR magnification,
+     * NEAREST_MIPMAP_LINEAR minification, REPEAT wrap). Table textures sample through
+     * the registry's own sampler state; this is the sampled images' seat, whose images
+     * the sink holds with their sampler beside them.
+     */
+    static SamplerParams samplerParamsOf(DirectGlRecords.Texture rec) {
+        int mag = rec.intParams.getOrDefault(GL_TEXTURE_MAG_FILTER, 0x2601);
+        int min = rec.intParams.getOrDefault(GL_TEXTURE_MIN_FILTER, 0x2703);
+        boolean magLinear = mag != GL_NEAREST;
+        boolean minLinear = min == GL_LINEAR || min == 0x2701 || min == 0x2703;
+        boolean mipmapEnabled = min >= 0x2700 && min <= 0x2703;
+        boolean mipmapLinear = min == 0x2702 || min == 0x2703;
+        return new SamplerParams(magLinear, minLinear, mipmapEnabled, mipmapLinear,
+                rec.intParams.getOrDefault(GL_TEXTURE_WRAP_S, GL_REPEAT),
+                rec.intParams.getOrDefault(GL_TEXTURE_WRAP_T, GL_REPEAT),
+                rec.intParams.getOrDefault(GL_TEXTURE_WRAP_R, GL_REPEAT));
+    }
+
+    /** Pushes a sampled image's sampler parameters to the sink, when they change or land. */
+    private void forwardSamplerParams(DirectGlRecords.Texture rec) {
+        if (rec == null || !rec.sinkCreated || rec.sinkDim == null || this.shell.sink() == null) {
+            return;
+        }
+        this.shell.sink().textureOps().setTextureSamplerParams(rec.sinkId, samplerParamsOf(rec));
+    }
+
+    /** Whether a texture parameter name is one of the sampler-state names. */
+    private static boolean isSamplerParam(int pname) {
+        return pname == GL_TEXTURE_MAG_FILTER || pname == GL_TEXTURE_MIN_FILTER
+                || pname == GL_TEXTURE_WRAP_S || pname == GL_TEXTURE_WRAP_T
+                || pname == GL_TEXTURE_WRAP_R;
     }
 
     public void clearTexImage(int texture, int level, int format, int type) {

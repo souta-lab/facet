@@ -60,22 +60,27 @@ BUILD = SCRIPTS / "bench-fixture" / "build"
 WORK = ROOT / ".facet-work" / "bench"
 PINNED_JARS = WORK / "jars"
 
-DEFAULT_INSTANCE = Path("/home/s0u7a/.local/share/PrismLauncher/instances/cleanroom-0.6.13-alpha")
-DEFAULT_JAVA = Path("/usr/lib/jvm/java-21-openjdk-amd64/bin/java")
-DEFAULT_JAVAC = Path("/usr/lib/jvm/java-21-openjdk-amd64/bin/javac")
+_GRADLE_USER_HOME = Path(os.environ.get("GRADLE_USER_HOME", str(Path.home() / ".gradle")))
+_PRISM_ROOT = Path(os.environ.get("FACET_PRISM_ROOT", str(Path.home() / ".local/share/PrismLauncher")))
+
+DEFAULT_INSTANCE = Path(os.environ.get(
+    "FACET_PRISM_INSTANCE", str(_PRISM_ROOT / "instances/cleanroom-0.6.13-alpha")))
+DEFAULT_JAVA = Path(os.environ.get("FACET_BENCH_JAVA", "/usr/lib/jvm/java-25-openjdk-amd64/bin/java"))
+DEFAULT_JAVAC = Path(os.environ.get("FACET_BENCH_JAVAC", "/usr/lib/jvm/java-25-openjdk-amd64/bin/javac"))
 DEFAULT_RENDER_NODE = Path("/dev/dri/renderD129")  # AMD RX 6400; renderD128 is the Intel UHD 630
 # The Vulkan bindings the renderer's native backend needs. Every configuration adds this jar to the test
 # classpath, including the GL reference, so the classpaths stay identical; the reference never loads it.
-DEFAULT_VULKAN_LIBRARY = Path(
-    "/home/s0u7a/.gradle/caches/modules-2/files-2.1/org.lwjgl/lwjgl-vulkan/3.4.1/"
-    "d0601fdc38890755e5638048c14cc0f7b990964b/lwjgl-vulkan-3.4.1.jar")
+DEFAULT_VULKAN_LIBRARY = Path(os.environ.get(
+    "FACET_VULKAN_LIBRARY",
+    str(_GRADLE_USER_HOME / "caches/modules-2/files-2.1/org.lwjgl/lwjgl-vulkan/3.4.1/"
+        "d0601fdc38890755e5638048c14cc0f7b990964b/lwjgl-vulkan-3.4.1.jar")))
 
 # The MCP-named Minecraft + Forge jar the 1.12.2 workspace compiles against. The runtime jars in the
 # Prism instance carry obfuscated names and are remapped at runtime, so they cannot be compiled
 # against; this artifact is where the mapped classes actually exist.
 MCP_JAR = ROOT / ".facet-work/upstream-baseline/forge122/build/rfg/recompiled_minecraft-1.12.2.jar"
 SRG_JAR = ROOT / ".facet-work/upstream-baseline/forge122/build/rfg/srg_merged_minecraft.jar"
-LIBS = Path("/home/s0u7a/.local/share/PrismLauncher/libraries")
+LIBS = Path(os.environ.get("FACET_PRISM_LIBS", str(_PRISM_ROOT / "libraries")))
 LWJGL_JARS = [
     LIBS / "org/lwjgl/lwjgl-opengl/3.4.1/lwjgl-opengl-3.4.1.jar",
     LIBS / "org/lwjgl/lwjgl/3.4.1-unsafe/lwjgl-3.4.1-unsafe.jar",

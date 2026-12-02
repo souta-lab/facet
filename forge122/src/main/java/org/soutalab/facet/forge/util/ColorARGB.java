@@ -1,5 +1,7 @@
 package org.soutalab.facet.forge.util;
 
+import org.soutalab.facet.core.util.ColorU8;
+
 /**
  * Provides some utilities for packing and unpacking color components from packed integer colors in ARGB format. This
  * packed format is used by most of Minecraft, but special care must be taken to pack it into ABGR format before passing

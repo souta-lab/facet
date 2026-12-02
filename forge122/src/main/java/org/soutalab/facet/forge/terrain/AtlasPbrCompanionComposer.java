@@ -328,6 +328,20 @@ public final class AtlasPbrCompanionComposer {
     public static void composeAndOffer(int atlasTextureId, Iterable<TextureAtlasSprite> sprites,
                                        IResourceManager resourceManager, String basePath,
                                        int atlasWidth, int atlasHeight, int mipLevels) {
+        composeOrDefer(atlasTextureId, sprites, resourceManager, basePath,
+                atlasWidth, atlasHeight, mipLevels, true);
+    }
+
+    /**
+     * Demand-gated stitch-time entry (R-351): when a shader pack is active, composes and
+     * offers the PBR companions immediately; when no shader pack is active, retires any
+     * stale offer and registers a deferred one-shot composer that materializes the
+     * companions on demand the first time a shader pack activates.
+     */
+    public static void composeOrDefer(int atlasTextureId, Iterable<TextureAtlasSprite> sprites,
+                                      IResourceManager resourceManager, String basePath,
+                                      int atlasWidth, int atlasHeight, int mipLevels,
+                                      boolean packActive) {
         List<SpriteRect> rects = new ArrayList<>();
         for (TextureAtlasSprite sprite : sprites) {
             rects.add(new SpriteRect(sprite.getIconName(), sprite.getOriginX(), sprite.getOriginY(),
@@ -335,8 +349,25 @@ public final class AtlasPbrCompanionComposer {
         }
         CompanionSource source = (iconName, type, width, height) ->
                 loadCompanionPixels(resourceManager, basePath, iconName, type, width, height);
-        composeAndOfferRects(atlasTextureId, rects, source, atlasWidth, atlasHeight,
-                mipLevels, Runtime.getRuntime().maxMemory());
+        composeOrDeferRects(atlasTextureId, rects, source, atlasWidth, atlasHeight,
+                mipLevels, Runtime.getRuntime().maxMemory(), packActive);
+    }
+
+    /** Pure-input seat behind {@link #composeOrDefer} (unit-testable without MC). */
+    static void composeOrDeferRects(int atlasTextureId, List<SpriteRect> sprites,
+                                    CompanionSource source, int atlasWidth, int atlasHeight,
+                                    int mipLevels, long maxHeapBytes, boolean packActive) {
+        if (packActive) {
+            composeAndOfferRects(atlasTextureId, sprites, source, atlasWidth, atlasHeight,
+                    mipLevels, maxHeapBytes);
+            return;
+        }
+        AtlasPbrCompanionSource.offer(atlasTextureId, atlasWidth, atlasHeight,
+                null, 0, null, 0);
+        List<SpriteRect> snapshot = List.copyOf(sprites);
+        AtlasPbrCompanionSource.registerDeferredComposer(() ->
+                composeAndOfferRects(atlasTextureId, snapshot, source, atlasWidth, atlasHeight,
+                        mipLevels, maxHeapBytes));
     }
 
     /**

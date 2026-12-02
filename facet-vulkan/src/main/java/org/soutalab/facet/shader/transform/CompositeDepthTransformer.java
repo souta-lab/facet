@@ -3,7 +3,6 @@ package org.soutalab.facet.shader.transform;
 import org.soutalab.facet.shader.model.ShaderType;
 import org.soutalab.facet.shader.transform.parameter.Parameters;
 import org.taumc.glsl.Transformer;
-import org.taumc.glsl.grammar.GLSLLexer;
 
 class CompositeDepthTransformer {
 
@@ -15,15 +14,7 @@ class CompositeDepthTransformer {
 		if (parameters.type == ShaderType.VERTEX) {
 			CoreTransformHelper.injectCompositeVertexAttributes(transformer);
 		}
-
-		final int type = transformer.findType("centerDepthSmooth");
-		// Only redirect when the pack relies on the engine-provided uniform. Packs like
-		// Derivative declare their own `flat out/in float centerDepthSmooth` varying and
-		// compute it themselves; rewriting those references would turn assignments into
-		// `texture(...).r = ...`, which the driver rejects as a non-lvalue assignment.
-		if (type != 0 && transformer.findQualifiers(GLSLLexer.UNIFORM).containsKey("centerDepthSmooth")) {
-			transformer.injectVariable("uniform sampler2D iris_centerDepthSmooth;");
-			transformer.replaceExpression("centerDepthSmooth", "texture(iris_centerDepthSmooth, vec2(0.5)).r");
-		}
+		// P1-3: centerDepthSmooth is supplied directly in the frame std140 UBO
+		// (Std140UniformPacker), so no 1x1 sampler rewrite is injected here.
 	}
 }

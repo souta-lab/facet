@@ -30,13 +30,13 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 public abstract class EntityItemRangeMixin {
 
     /** Kill flag: {@code -Dfacet.droppedItemRange=false} restores the vanilla 16-ish blocks. */
-    private static final boolean FACET_RANGE = !"false".equals(System.getProperty("facet.droppedItemRange", "true"));
+    private static final boolean FACET_RANGE = !"false".equals(org.soutalab.facet.core.FacetDebugFlags.probeString("facet.droppedItemRange", "true"));
     /** Angelica's base range for a dropped item, in blocks. */
     private static final double FACET_BASE_BLOCKS =
-            Double.parseDouble(System.getProperty("facet.droppedItemRangeBlocks", "32"));
+            Double.parseDouble(org.soutalab.facet.core.FacetDebugFlags.probeString("facet.droppedItemRangeBlocks", "32"));
     /** Items drawn per tick before the range starts shrinking; Angelica's hard ceiling is 2048 items. */
     private static final int FACET_SOFT_CAP =
-            Integer.parseInt(System.getProperty("facet.droppedItemRangeSoftCap", "256"));
+            Integer.parseInt(org.soutalab.facet.core.FacetDebugFlags.probeString("facet.droppedItemRangeSoftCap", "256"));
     /** Floor the shrink never goes below - nearer items keep drawing even in a flood. */
     private static final double FACET_MIN_BLOCKS = 4.0;
 

@@ -72,8 +72,11 @@ class DeviceLostRobustnessTest {
      * drawpath audit's DP-02 disposition, so is a refusal on a live backend. The caller enumeration
      * behind DP-02 showed the entry's one caller sits inside {@code VertexBuffer.drawArrays}, whose
      * vanilla and Forge callers hold no catch, so the live-backend throw this test used to pin was the
-     * same propagation shape as the stall crash above it. The only throw that survives is the
-     * no-Vulkan-backend invariant, checked before any submission happens.
+     * same propagation shape as the stall crash above it. The no-backend case was the last throw, and
+     * it fell the same way: LEG-FP2-B2-REACCEPT-2 (2026-12-02) measured it killing the client at
+     * RenderGlobal's sky draw after window renderer creation had failed closed, a designed state
+     * whose failure is already reported at the creation seat. It is a counted skip now, checked
+     * before any submission happens.
      */
     @Test
     void theNativeDrawEntrySkipsWhileStalledAndOnLiveRefusals() throws IOException {
@@ -92,10 +95,12 @@ class DeviceLostRobustnessTest {
                         + "and the frame continues degraded (the excursion never takes a stalled refusal)");
         assertFalse(source.contains("native VertexBuffer draw refused"),
                 "no refusal throw remains: a refusal degrades to the counted skip (DP-02)");
-        int invariant = source.indexOf("native VertexBuffer draw without an active Vulkan backend");
+        int noBackend = source.indexOf("NativeDrawSkipCensus.noteNoBackendSkip()");
         int submit = source.indexOf("submitRetainedGeometry");
-        assertTrue(invariant >= 0 && invariant < submit,
-                "the no-backend invariant throw remains, ahead of the submission");
+        assertTrue(noBackend >= 0 && noBackend < submit,
+                "the no-backend case is a counted skip, checked ahead of the submission");
+        assertFalse(source.contains("throw new IllegalStateException"),
+                "no throw remains in the entry: backend absence degrades like every refusal");
     }
 
     /** Test working directories differ between the module gate and a repo-root run; both shapes are tried. */

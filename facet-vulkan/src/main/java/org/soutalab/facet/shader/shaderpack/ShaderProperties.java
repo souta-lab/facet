@@ -129,7 +129,7 @@ public class ShaderProperties {
 							BufferBlendingSupport bufferBlendingSupport) {
         final String preprocessedContents = PropertiesPreprocessor.preprocessSource(contents, shaderPackOptions, environmentDefines);
 
-		String dumpDir = System.getProperty("facet.shader.dumpPropertiesDir");
+		String dumpDir = org.soutalab.facet.core.FacetDebugFlags.probeString("facet.shader.dumpPropertiesDir");
 		if (dumpDir != null && !dumpDir.isEmpty()) {
 			try {
 				java.nio.file.Path dir = java.nio.file.Paths.get(dumpDir);

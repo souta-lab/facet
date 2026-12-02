@@ -130,7 +130,7 @@ class PackLane2ShadowRebaseContractTest {
         assertFalse(patch.contains("new float"),
                 "the per-draw patch (or the rebase composition inside it) allocates"
                         + " a matrix array again (#445)");
-        assertTrue(patch.contains("shadowRebase(slice)"),
+        assertTrue(patch.contains("shadowRebase(frame)"),
                 "the shadow patch no longer goes through the once-per-frame rebase");
         String normal = bodyBetween(windows,
                 "private void writeNormalMatrix(", "private boolean readMatrix(");

@@ -33,12 +33,12 @@ final class HighlightProbe {
      * Off by default, bounded to three groups, and only from {@code probeHighlightMinFrame} on (default 8, the frame the
      * group census uses: the loading screen and the menu own the earlier ones).
      */
-    static final boolean PROBE_HIGHLIGHT = DebugProps.bool("facet.vulkan.probeHighlight");
+    static final boolean PROBE_HIGHLIGHT = org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.vulkan.probeHighlight");
     static final long PROBE_HIGHLIGHT_MIN_FRAME =
-            Long.getLong("facet.vulkan.probeHighlightMinFrame", 8L).longValue();
+            org.soutalab.facet.core.FacetDebugFlags.probeLong("facet.vulkan.probeHighlightMinFrame", 8L).longValue();
     /** {@code -Dfacet.vulkan.probeHighlightBorrow=true}: draw the poisoned group with its neighbour's pipeline. */
     static final boolean PROBE_HIGHLIGHT_BORROW =
-            DebugProps.bool("facet.vulkan.probeHighlightBorrow");
+            org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.vulkan.probeHighlightBorrow");
     /** The prepared material of the last group drawn before the poisoned one; the borrow probe's source. */
     PreparedImmediate probeLastPrepared;
     /** How many groups the highlight probe has rewritten, so an accidental match cannot repaint a whole frame. */

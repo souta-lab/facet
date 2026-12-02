@@ -37,7 +37,7 @@ import static org.lwjgl.vulkan.VK10.vkGetPhysicalDeviceProperties;
 final class PackPipelineCreationLog {
 
     static final boolean ENABLED =
-            DebugProps.bool("facet.vulkan.packPipelineRecord", true);
+            org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.vulkan.packPipelineRecord", true);
 
     private static final AtomicLong GENERATION = new AtomicLong();
     private static volatile String deviceHeader;

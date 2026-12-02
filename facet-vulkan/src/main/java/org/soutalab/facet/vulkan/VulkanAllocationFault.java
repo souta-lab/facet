@@ -11,7 +11,7 @@ package org.soutalab.facet.vulkan;
 public final class VulkanAllocationFault {
 
     /** The allocation number to fail, or 0 for none. */
-    private static final int FAIL_AT = Integer.getInteger("facet.vulkan.failAllocationAt", 0).intValue();
+    private static final int FAIL_AT = org.soutalab.facet.core.FacetDebugFlags.probeInt("facet.vulkan.failAllocationAt", 0).intValue();
 
     /**
      * A site name to fail at, or null for none.
@@ -21,7 +21,7 @@ public final class VulkanAllocationFault {
      * buffer and the readback buffer were never reached at all. Naming the site fails the first allocation whose
      * description contains the name, which is how a specific one gets exercised.
      */
-    private static final String FAIL_SITE = System.getProperty("facet.vulkan.failAllocationSite");
+    private static final String FAIL_SITE = org.soutalab.facet.core.FacetDebugFlags.probeString("facet.vulkan.failAllocationSite");
 
     private static int seen;
     private static int injected;

@@ -15,6 +15,13 @@ package org.soutalab.facet.vulkan;
  * this case threw out of the draw entry into whichever renderer called it, with no catch around it - the
  * same propagation shape that killed the client in the stall case's history. It now degrades to the
  * skipped draw the stall case already promised, and this counter is its record.</li>
+ * <li>{@link #noteNoBackendSkip()} - no Vulkan backend was installed at all when the draw arrived:
+ * window renderer creation failed closed (its reasons are printed at the creation seat) or has not
+ * run yet. Backend absence is a designed, survivable state everywhere else in the system, but this
+ * entry used to throw on it, and the throw landed at the first native draw after world entry
+ * (RenderGlobal's sky buffer) and killed the client. The draw now degrades to this counted skip,
+ * kept apart from the two backend-present populations because "no renderer existed" is a different
+ * fact from "a live renderer declined" or "the device was lost".</li>
  * <li>{@link #noteExcursion()} - not a skip: the shutter refused the geometry because a guest program
  * is bound, a frame recording was open, and the draw left through DP-02's exit instead - the caller
  * lets the vanilla body run and the Lane 3 converter draws the retained geometry with that program.
@@ -31,6 +38,7 @@ public final class NativeDrawSkipCensus {
     private static long stalledSkips;
     private static long refusedSkips;
     private static long excursions;
+    private static long noBackendSkips;
 
     private NativeDrawSkipCensus() {
     }
@@ -50,6 +58,11 @@ public final class NativeDrawSkipCensus {
         excursions++;
     }
 
+    /** One native draw skipped because no Vulkan backend was installed when it arrived. */
+    public static void noteNoBackendSkip() {
+        noBackendSkips++;
+    }
+
     public static long stalledSkips() {
         return stalledSkips;
     }
@@ -62,8 +75,13 @@ public final class NativeDrawSkipCensus {
         return excursions;
     }
 
+    public static long noBackendSkips() {
+        return noBackendSkips;
+    }
+
     /** {@return the one-line reading for the verification summary}. */
     public static String summary() {
-        return "stalled=" + stalledSkips + " refused=" + refusedSkips + " excursions=" + excursions;
+        return "stalled=" + stalledSkips + " refused=" + refusedSkips + " excursions=" + excursions
+                + " noBackend=" + noBackendSkips;
     }
 }

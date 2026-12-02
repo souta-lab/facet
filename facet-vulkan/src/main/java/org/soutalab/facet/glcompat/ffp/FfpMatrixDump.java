@@ -50,14 +50,14 @@ public final class FfpMatrixDump {
     static final int DEFAULT_MAX_LINES = 64;
 
     static final int MAX_LINES = boundedLimit(
-            Integer.getInteger("facet.debug.ffpMatrixDumpLimit", DEFAULT_MAX_LINES), DEFAULT_MAX_LINES);
+            org.soutalab.facet.core.FacetDebugFlags.probeInt("facet.debug.ffpMatrixDumpLimit", DEFAULT_MAX_LINES), DEFAULT_MAX_LINES);
     static final int MAX_PROGRAMS = 64;
 
-    private static volatile boolean enabled = DebugProps.bool("facet.debug.ffpMatrixDump");
+    private static volatile boolean enabled = org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.debug.ffpMatrixDump");
     private static volatile int firstFrame = Math.max(0,
-            Integer.getInteger("facet.debug.ffpMatrixDumpFrame", 0));
+            org.soutalab.facet.core.FacetDebugFlags.probeInt("facet.debug.ffpMatrixDumpFrame", 0));
     private static volatile int frameCount = Math.max(1,
-            Integer.getInteger("facet.debug.ffpMatrixDumpFrames", 1));
+            org.soutalab.facet.core.FacetDebugFlags.probeInt("facet.debug.ffpMatrixDumpFrames", 1));
 
     private static int frame;
     private static int lines;

@@ -61,20 +61,14 @@ class PackVerifyExposureContractTest {
     }
 
     @Test
-    void centreDepthSupplySeatMirrorsTheValueAndCountsOnlyRealUploads() throws IOException {
+    void centreDepthSupplySeatMirrorsTheValueWithZeroTextureUploads() throws IOException {
         String textures = source("org/soutalab/facet/vulkan/pack/PackTextures.java");
         int supply = textures.indexOf("void setCenterDepthSmooth(float value)");
-        int getter = textures.indexOf("TextureImage centerDepthSmooth()");
-        assertTrue(supply >= 0 && getter > supply, "supply seat not found");
-        assertTrue(textures.substring(supply, getter).contains("lastCenterDepthSmooth = value;"),
+        assertTrue(supply >= 0, "supply seat not found");
+        assertTrue(textures.substring(supply, supply + 120).contains("lastCenterDepthSmooth = value;"),
                 "the supply seat mirrors the frame state's value for the summary");
-        int upload = textures.indexOf("void recordCenterDepthUpload(VkCommandBuffer cmd, int slot)");
-        int next = textures.indexOf("private TextureImage uploadPng");
-        assertTrue(upload >= 0 && next > upload, "upload seat not found");
-        assertTrue(textures.substring(upload, next).contains("CENTER_DEPTH_UPLOADS.incrementAndGet();"),
-                "the real upload seat counts the upload");
-        assertEquals(1, occurrences(textures, "CENTER_DEPTH_UPLOADS.incrementAndGet()"),
-                "the upload count advances at the one real upload seat only");
+        assertEquals(0L, PackTextures.centerDepthSmoothUploads(),
+                "P1-3 reads centerDepthSmooth from the std140 UBO directly (0 texture uploads)");
     }
 
     @Test

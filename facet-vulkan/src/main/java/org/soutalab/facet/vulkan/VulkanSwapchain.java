@@ -57,7 +57,7 @@ public final class VulkanSwapchain {
      */
     private static final boolean PRESENT_TRANSFER_ONLY = false;
     private static final boolean ASSUME_NO_PRESENT_SUPPORT =
-            DebugProps.bool("facet.vulkan.assumeNoPresentSupport");
+            org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.vulkan.assumeNoPresentSupport");
     private final VulkanContext context;
     private long surface;
     private final String platform;
@@ -305,7 +305,7 @@ public final class VulkanSwapchain {
     private static final Boolean VSYNC_OVERRIDE = parseVsyncOverride();
 
     private static Boolean parseVsyncOverride() {
-        String value = System.getProperty("facet.vulkan.vsync");
+        String value = org.soutalab.facet.core.FacetDebugFlags.probeString("facet.vulkan.vsync");
         return value == null ? null : Boolean.valueOf(!"false".equalsIgnoreCase(value));
     }
 
@@ -461,12 +461,12 @@ public final class VulkanSwapchain {
     /** Presents a solid marker colour instead of the frame, so the screen can be attributed to this path. */
     private static final boolean PRESENT_MARKER = DebugProps.bool("facet.vulkan.presentMarker");
     /** Test-only ({@code -Dfacet.vulkan.forceOutOfDate=true}): report out-of-date once so the rebuild runs. */
-    private static final boolean FORCE_OUT_OF_DATE = DebugProps.bool("facet.vulkan.forceOutOfDate");
+    private static final boolean FORCE_OUT_OF_DATE = org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.vulkan.forceOutOfDate");
     /**
      * Injects the failure at the acquire itself (audit S18). The other flag forces the verdict after a successful acquire,
      * which never reaches the branch that matters - the one that must not submit or present an image the acquire refused.
      */
-    private static final boolean FORCE_ACQUIRE_OUT_OF_DATE = DebugProps.bool("facet.vulkan.forceAcquireOutOfDate");
+    private static final boolean FORCE_ACQUIRE_OUT_OF_DATE = org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.vulkan.forceAcquireOutOfDate");
     private boolean forcedOutOfDate;
 
     private void recordOutOfDateInjection() {
@@ -510,11 +510,11 @@ public final class VulkanSwapchain {
     /** {@code -Dfacet.debug.flickerDump=true}: write the two frames the flicker count compares. */
     private static final boolean FLICKER_DUMP = DebugProps.bool("facet.debug.flickerDump");
     /** The present after which flicker pairs are sampled ({@code -Dfacet.debug.flickerFrom}, default 150). */
-    private static final int FLICKER_FROM = Integer.getInteger("facet.debug.flickerFrom", 150).intValue();
+    private static final int FLICKER_FROM = org.soutalab.facet.core.FacetDebugFlags.probeInt("facet.debug.flickerFrom", 150).intValue();
     /** How many consecutive-frame pairs are compared ({@code -Dfacet.debug.flickerPairs}, default 1). */
-    private static final int FLICKER_PAIRS = Integer.getInteger("facet.debug.flickerPairs", 1).intValue();
+    private static final int FLICKER_PAIRS = org.soutalab.facet.core.FacetDebugFlags.probeInt("facet.debug.flickerPairs", 1).intValue();
     /** Presents between sampled pairs ({@code -Dfacet.debug.flickerEvery}, default 30). */
-    private static final int FLICKER_EVERY = Integer.getInteger("facet.debug.flickerEvery", 30).intValue();
+    private static final int FLICKER_EVERY = org.soutalab.facet.core.FacetDebugFlags.probeInt("facet.debug.flickerEvery", 30).intValue();
     private long flickerWorstChanged = -1L;
 
     /**
@@ -603,9 +603,9 @@ public final class VulkanSwapchain {
                 + " calls=" + presentStageCalls;
     }
     /** Bisection switch: present without recording anything, to separate the recording from the semaphores. */
-    private static final boolean PRESENT_NO_RECORD = DebugProps.bool("facet.vulkan.presentNoRecord");
+    private static final boolean PRESENT_NO_RECORD = org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.vulkan.presentNoRecord");
     /** Experiment: a fresh semaphore pair per present, to test whether reuse is what validation objects to. */
-    private static final boolean FRESH_SEMAPHORES = DebugProps.bool("facet.vulkan.freshPresentSemaphores");
+    private static final boolean FRESH_SEMAPHORES = org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.vulkan.freshPresentSemaphores");
     /** {@return the mean of a centre patch of a swapchain image}, or -1 when it cannot be read. */
     public boolean lastPresentSubmitDone() {
         return this.lastPresentSubmitDone;

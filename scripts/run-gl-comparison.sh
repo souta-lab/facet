@@ -23,7 +23,7 @@ export LD_LIBRARY_PATH="$PWD/.facet-work/gpu-tools/extracted/usr/lib/x86_64-linu
 harness_glref=.facet-work/p32-glref-$suffix-harness.properties
 printf '%s\n' 'weather=true' 'particles=true' > "$harness_glref"
 
-python3 scripts/prism_validation.py /home/s0u7a/.local/share/PrismLauncher/instances/cleanroom-0.6.13-alpha \
+python3 scripts/prism_validation.py "${FACET_PRISM_INSTANCE:-$HOME/.local/share/PrismLauncher/instances/cleanroom-0.6.13-alpha}" \
   --output ".facet-work/p32-glref-$suffix-lock.json" --game-dir ".facet-work/runtime/p32-glref-$suffix" \
   --mod "$reference" --mod "$fixture" --library "$bindings" \
   --harness-file "$harness_glref" \
@@ -38,7 +38,7 @@ printf '%s\n' \
   'particles=true' \
   > "$harness_facet"
 
-python3 scripts/prism_validation.py /home/s0u7a/.local/share/PrismLauncher/instances/cleanroom-0.6.13-alpha \
+python3 scripts/prism_validation.py "${FACET_PRISM_INSTANCE:-$HOME/.local/share/PrismLauncher/instances/cleanroom-0.6.13-alpha}" \
   --output ".facet-work/p32-facet-$suffix-lock.json" --game-dir ".facet-work/runtime/p32-facet-$suffix" \
   --mod "$candidate" --mod "$fixture" --library "$bindings" \
   --harness-file "$harness_facet" \

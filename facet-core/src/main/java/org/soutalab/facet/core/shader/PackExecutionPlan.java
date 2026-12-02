@@ -318,7 +318,11 @@ public record PackExecutionPlan(
             FLOAT, INT, UINT,
             VEC2, VEC3, VEC4,
             IVEC2, IVEC3, IVEC4,
-            MAT2, MAT3, MAT4
+            MAT2, MAT3, MAT4,
+            DOUBLE, DVEC2, DVEC3, DVEC4,
+            MAT2X3, MAT2X4, MAT3X2, MAT3X4, MAT4X2, MAT4X3,
+            DMAT2, DMAT3, DMAT4,
+            DMAT2X3, DMAT2X4, DMAT3X2, DMAT3X4, DMAT4X2, DMAT4X3
         }
     }
 
@@ -704,7 +708,12 @@ public record PackExecutionPlan(
          * window's, under the {@code gbuffers_hand} catalog program.
          */
         record HandPass(String name, List<String> inputTargets, List<String> outputTargets,
-                        BarrierSpec barrier) implements OrderedPass {
+                        BarrierSpec barrier, boolean depthEchoToDepthtex1) implements OrderedPass {
+            public HandPass(String name, List<String> inputTargets, List<String> outputTargets,
+                            BarrierSpec barrier) {
+                this(name, inputTargets, outputTargets, barrier, false);
+            }
+
             public HandPass {
                 name = requireName(name);
                 inputTargets = List.copyOf(inputTargets);
@@ -720,10 +729,11 @@ public record PackExecutionPlan(
 
         /**
          * A whole-image copy of one target into another (the {@code depthtex0 -> depthtex1}
-         * snapshot ahead of the deferred passes and the {@code depthtex0 -> depthtex2}
-         * snapshot ahead of the hand pass). Carries no program; the executor performs
+         * snapshot ahead of the deferred passes). Carries no program; the executor performs
          * the copy through the attachment tracker's own transitions, so the barrier is
-         * ordinarily {@link BarrierSpec#NONE}. The depth textures' semantics are
+         * ordinarily {@link BarrierSpec#NONE}. {@code depthtex2} has no copy of its own:
+         * its snapshot point is depthtex1's, so the name aliases depthtex1's image in the
+         * attachment tracker (P0-2). The depth textures' semantics are
          * canonical in docs/shaderpack-semantics.md (Depth textures).
          */
         record DepthCopyPass(String name, String sourceTarget, String destinationTarget,

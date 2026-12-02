@@ -35,7 +35,7 @@ public final class GlProbeDrawUvLog {
     static final int DEFAULT_MAX_LINES = 512;
 
     static final int MAX_LINES = boundedLimit(
-            Integer.getInteger("facet.debug.glprobeDrawUvLimit", DEFAULT_MAX_LINES), DEFAULT_MAX_LINES);
+            org.soutalab.facet.core.FacetDebugFlags.probeInt("facet.debug.glprobeDrawUvLimit", DEFAULT_MAX_LINES), DEFAULT_MAX_LINES);
 
     private static volatile boolean enabled = DebugProps.bool("facet.debug.glprobeDrawUv");
     private static int lines;

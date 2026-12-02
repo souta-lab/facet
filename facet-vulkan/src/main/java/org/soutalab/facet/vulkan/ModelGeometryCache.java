@@ -30,7 +30,7 @@ import org.soutalab.facet.core.DebugProps;
 public final class ModelGeometryCache {
 
     /** A limit on how many quads go into one mesh, so a single quad can be drawn on its own (0 = no limit). */
-    private static final int MODEL_QUAD_LIMIT = Integer.getInteger("facet.vulkan.modelQuadLimit", 0).intValue();
+    private static final int MODEL_QUAD_LIMIT = org.soutalab.facet.core.FacetDebugFlags.probeInt("facet.vulkan.modelQuadLimit", 0).intValue();
 
     /** Reusable destination for the model-geometry read: the rebuild loop allocates nothing per list with it. */
     private final VulkanModelQuadCapture.Scratch snapshotScratch = new VulkanModelQuadCapture.Scratch();

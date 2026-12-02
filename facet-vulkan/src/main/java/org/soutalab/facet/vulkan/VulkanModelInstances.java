@@ -90,14 +90,14 @@ final class VulkanModelInstances {
      * default, the clamp and the reasoning; this constant is only where the segment layout starts.
      */
     static final int SEGMENT_RECORDS = ModelRecordCapacity.resolve(
-            System.getProperty("facet.vulkan.modelSegmentRecords"));
+            org.soutalab.facet.core.FacetDebugFlags.probeString("facet.vulkan.modelSegmentRecords"));
     static final int VERTEX_BYTES = 28;
     /**
      * {@code -Dfacet.debug.modelRecords=N}: print one line per frame that wrote records - what it wrote, what the
      * segment turned away and how full it ended - up to N lines. Off by default; the numbers are deltas of counters
      * the append path already keeps, so a normal run pays nothing for the flag.
      */
-    private static final int RECORD_CENSUS_LINES = Integer.getInteger("facet.debug.modelRecords", 0).intValue();
+    private static final int RECORD_CENSUS_LINES = org.soutalab.facet.core.FacetDebugFlags.probeInt("facet.debug.modelRecords", 0).intValue();
 
     /**
      * {@code -Dfacet.debug.modelPerCommandDraw=true}: force every model run's indirect draw into the
@@ -205,7 +205,7 @@ final class VulkanModelInstances {
     private long recordGrowths;
     /** {@code -Dfacet.debug.modelRecords=N} also bounds the growth lines: a handful are the measurement. */
     private static final int GROWTH_LOG_LINES =
-            Integer.getInteger("facet.debug.modelRecords", 0).intValue();
+            org.soutalab.facet.core.FacetDebugFlags.probeInt("facet.debug.modelRecords", 0).intValue();
     /** Buffers, descriptor pool and set of a superseded capacity, released once no frame in flight can read them. */
     private final List<Object[]> retiredSegments = new ArrayList<Object[]>();
 

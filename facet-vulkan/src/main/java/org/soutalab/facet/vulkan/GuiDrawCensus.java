@@ -76,11 +76,11 @@ public final class GuiDrawCensus {
     public static final boolean ENABLED = DebugProps.bool("facet.debug.guiDrawCensus");
 
     /** The watched rectangle in screenshot pixels: {minX, minY, maxX, maxY}. */
-    static final int[] RECT = parseRect(System.getProperty("facet.debug.guiDrawCensusRect"));
+    static final int[] RECT = parseRect(org.soutalab.facet.core.FacetDebugFlags.probeString("facet.debug.guiDrawCensusRect"));
 
     /** Most census lines printed per frame, all lanes and unknown-bounds records together. */
     static final int MAX_PER_FRAME =
-            Math.max(1, Integer.getInteger("facet.debug.guiDrawCensusMaxPerFrame", 64).intValue());
+            Math.max(1, org.soutalab.facet.core.FacetDebugFlags.probeInt("facet.debug.guiDrawCensusMaxPerFrame", 64).intValue());
 
     /** Caller-stack frames kept per record, after the instrument's own plumbing is trimmed. */
     private static final int STACK_FRAMES = 6;

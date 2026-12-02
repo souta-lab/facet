@@ -113,7 +113,7 @@ class DirectGlMrtSinkContractTest {
         assertFalse(source.contains("colorAttachments().size() > 1"),
                 "the blanket multi-attachment refusal is gone");
         String submitDraw = methodBody(source, "public void submitDraw(",
-                "private VulkanGlTexture[] resolveSamplers(");
+                "private ResolvedSampler[] resolveSamplers(");
         assertTrue(submitDraw.contains("draw buffer names an attachment the framebuffer does not supply"),
                 "an unsupplied routing is answered with the counted refusal");
         assertTrue(submitDraw.contains("main == null || program.fragmentOutputs > 1"),

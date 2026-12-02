@@ -63,26 +63,26 @@ class PackSeatInstrumentContractTest {
     void consumptionPointReadsAndCounts() throws IOException {
         String finish = methodBody(read(RUNTIME),
                 "public boolean finishSeatedCapture(FrameContext ctx, PackFrameEnvironment env)");
-        int census = finish.indexOf("noteSeatConsumption(sink, frameId, frameSlot);");
+        int census = finish.indexOf("noteSeatConsumption(seatState, sink, frameId, frameSlot);");
         int handoff = finish.indexOf("recordFrame(context, cmd, ctx, env, factory, frameId, frameSlot)");
         assertTrue(census >= 0, "the seated return counts its consumption");
         assertTrue(handoff > census, "the census reads before the executor is handed the buffer");
 
         String note = methodBody(read(RUNTIME),
-                "private static void noteSeatConsumption(PackFrameSink sink, long frameId, int frameSlot)");
-        int consumed = note.indexOf("seatsConsumed.incrementAndGet();");
+                "private static void noteSeatConsumption(PackSeatState s, PackFrameSink sink,");
+        int consumed = note.indexOf("s.seatsConsumed.incrementAndGet();");
         int readAt = note.indexOf("sink.seatBufferState(frameId, frameSlot)");
-        int stale = note.indexOf("seatsConsumedStale.incrementAndGet();");
-        int closed = note.indexOf("packClosedAttempts.incrementAndGet();");
+        int stale = note.indexOf("s.seatsConsumedStale.incrementAndGet();");
+        int closed = note.indexOf("s.packClosedAttempts.incrementAndGet();");
         assertTrue(consumed >= 0 && readAt > consumed,
                 "the consumption counts first, then the sink's tracker read is taken");
         assertTrue(note.contains("read.currentFrameId() != frameId") && stale > readAt,
                 "a seat frame the sink has moved past counts as a stale consumption");
         assertTrue(note.contains("if (!read.recording())") && closed > readAt,
                 "a non-recording buffer at the consumption counts as a closed attempt");
-        assertTrue(note.contains("packClosedLastSite = \"pack-seat\";")
-                        && note.contains("packClosedLastEpoch = seatEpoch.get();")
-                        && note.contains("packClosedLastCmdRecording = read.recording();"),
+        assertTrue(note.contains("s.packClosedLastSite = \"pack-seat\";")
+                        && note.contains("s.packClosedLastEpoch = s.seatEpoch.get();")
+                        && note.contains("s.packClosedLastCmdRecording = read.recording();"),
                 "the closed attempt files its tuple (frame:slot:pack-seat:epoch) and the read's raw truth");
     }
 
@@ -120,21 +120,21 @@ class PackSeatInstrumentContractTest {
     void seatLifetimeCountingForm() throws IOException {
         String runtime = read(RUNTIME);
         String begin = methodBody(runtime, "void beginNativeFrame(VulkanContext context, VkCommandBuffer cmd,");
-        int openCheck = begin.indexOf("if (nativeFrameOpen())");
-        int overwrite = begin.indexOf("seatsOverwritten.incrementAndGet();");
-        int opened = begin.indexOf("seatsOpened.incrementAndGet();");
-        int epoch = begin.indexOf("seatEpoch.incrementAndGet();");
-        int assign = begin.indexOf("seatContext = context;");
+        int openCheck = begin.indexOf("if (s.nativeFrameOpen())");
+        int overwrite = begin.indexOf("s.seatsOverwritten.incrementAndGet();");
+        int opened = begin.indexOf("s.seatsOpened.incrementAndGet();");
+        int epoch = begin.indexOf("s.seatEpoch.incrementAndGet();");
+        int assign = begin.indexOf("s.seatContext = context;");
         assertTrue(openCheck >= 0 && overwrite > openCheck && opened > openCheck,
                 "a begin over a live seat is an overwrite; over no seat it is an opening");
         assertTrue(epoch > openCheck && assign > epoch,
                 "the seat generation advances with the opening, before the seat fields move");
 
         String end = methodBody(runtime, "void endNativeFrame(SeatCloseReason reason)");
-        int guard = end.indexOf("if (nativeFrameOpen())");
+        int guard = end.indexOf("if (s.nativeFrameOpen())");
         assertTrue(guard >= 0, "closes count only when a seat was actually open");
-        for (String counter : new String[]{"seatsClosedByBoundary", "seatsClosedByStall",
-                "seatsClosedByAbandon", "seatsClosedByNextBeginGuard"}) {
+        for (String counter : new String[]{"s.seatsClosedByBoundary", "s.seatsClosedByStall",
+                "s.seatsClosedByAbandon", "s.seatsClosedByNextBeginGuard"}) {
             int at = end.indexOf(counter + ".incrementAndGet();");
             assertTrue(at > guard, "the close files under its reason inside the open guard: " + counter);
         }

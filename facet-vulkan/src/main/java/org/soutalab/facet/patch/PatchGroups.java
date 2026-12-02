@@ -190,7 +190,6 @@ public final class PatchGroups {
               "core.terrain.RenderGlobalMixin",
               "core.terrain.RenderGlobalAnchorMixin",
               "core.terrain.ActiveRenderInfoAccessor",
-              "core.terrain.BlockColorsAccessor",
               "terrain.BlockColorsAccessor",
               "terrain.BlockColorsRegistrationMixin",
               "core.terrain.ChunkProviderClientAccessor",
@@ -256,9 +255,10 @@ public final class PatchGroups {
               "core.ParticleManagerMixin"
         );
         group("sky", "sky and weather", false,
-              "cloud cellisation stops (unmeasured)",
+              "cloud cellisation and the pack weather-particle suppression stop (unmeasured)",
               "core.ForgeCloudCellsMixin",
-              "features.options.MixinGameSettingsClouds"
+              "features.options.MixinGameSettingsClouds",
+              "features.weather.MixinEntityRendererWeatherParticles"
         );
         group("shaders", "mod shader chains", false,
               "the chain bridge stops; this is independent of the modPrograms opt-in (unmeasured)",

@@ -32,6 +32,16 @@ import org.soutalab.facet.glcompat.capture.ModProfileCensus;
  * Breach). A multi-instance draw carrying a divisor attribute stays refused:
  * per-instance stepping is not expressible in a per-vertex stream.
  * <p>
+ * <p>
+ * The selected element follows the GL 4.6 definition - floor(instance /
+ * divisor) + baseinstance, where instance is the instance's ordinal within
+ * the draw - so the single instance a broadcast serves reads the base
+ * instance itself, at any divisor. The original tests are the divisor-1
+ * regression pin (the spec reading and a divided-base-instance reading
+ * coincide at divisor 1, which is why fp2 never exposed the difference);
+ * the divisor 2 / 3 tests pin the general form, including the bounds check
+ * judging the spec element rather than a divided one.
+ * <p>
  * The geometry is the fp2 shape shrunk: a 4-slot positions table (16 bytes
  * per slot), an 8-vertex arena pair behind it, indices {0,1,2}.
  */
@@ -84,6 +94,11 @@ final class DirectGlDivisorBroadcastContractTest {
 
     /** The fp2 shape: divisor-1 ivec4 positions table + per-vertex vec3/vec2 arena, indices {0,1,2}. */
     private static void bindFp2Shape(DirectGlExecutor executor) {
+        bindFp2Shape(executor, 1);
+    }
+
+    /** The fp2 shape with the positions table's attribute divisor set to {@code divisor}. */
+    private static void bindFp2Shape(DirectGlExecutor executor, int divisor) {
         int vao = executor.genVertexArrays();
         executor.bindVertexArray(vao);
         int positions = executor.genBuffers();
@@ -98,7 +113,7 @@ final class DirectGlDivisorBroadcastContractTest {
         executor.bufferData(GL_ARRAY_BUFFER, positionData, GL_STATIC_DRAW);
         executor.vertexAttribIPointer(0, 4, GL_INT, 16, 0);
         executor.enableVertexAttribArray(0);
-        executor.vertexAttribDivisor(0, 1);
+        executor.vertexAttribDivisor(0, divisor);
         int arena = executor.genBuffers();
         executor.bindBuffer(GL_ARRAY_BUFFER, arena);
         ByteBuffer arenaData = ByteBuffer.allocateDirect(8 * 12).order(ByteOrder.nativeOrder());
@@ -286,6 +301,119 @@ final class DirectGlDivisorBroadcastContractTest {
             assertEquals(1, executor.droppedDraws());
             assertEquals(refusedBefore + 1, DirectGlDropCensus.count(Reason.INSTANCED_DRAW_REFUSED),
                     "the multi-instance divisor shape keeps its refusal reason");
+        } finally {
+            ModProfileCensus.resetForTest();
+        }
+    }
+
+    @Test
+    void divisorElementIndexAddsTheBaseInstanceAfterTheDivision() {
+        // The GL 4.6 form: floor(instance / divisor) + baseinstance, instance
+        // the draw-relative ordinal. The base instance is never divided.
+        assertEquals(3, DirectGlDrawAssembler.divisorElementIndex(3, 0, 2),
+                "the single broadcast instance reads the base instance itself");
+        assertEquals(3, DirectGlDrawAssembler.divisorElementIndex(3, 1, 2));
+        assertEquals(4, DirectGlDrawAssembler.divisorElementIndex(3, 2, 2));
+        assertEquals(4, DirectGlDrawAssembler.divisorElementIndex(3, 3, 2));
+        assertEquals(2, DirectGlDrawAssembler.divisorElementIndex(2, 0, 3));
+        assertEquals(2, DirectGlDrawAssembler.divisorElementIndex(2, 2, 3));
+        assertEquals(3, DirectGlDrawAssembler.divisorElementIndex(2, 3, 3));
+        assertEquals(1, DirectGlDrawAssembler.divisorElementIndex(0, 5, 3));
+        assertEquals(11, DirectGlDrawAssembler.divisorElementIndex(7, 4, 1),
+                "divisor 1 keeps the pre-fix reading: every instance steps");
+        assertEquals(0, DirectGlDrawAssembler.divisorElementIndex(0, 0, 1),
+                "the direct-draw shape (base instance 0) reads element 0");
+    }
+
+    @Test
+    void indirectCommandWithDivisorTwoBroadcastsTheBaseInstanceElement() {
+        DirectGlExecutorTest.FakeSink sink = new DirectGlExecutorTest.FakeSink();
+        DirectGlExecutor executor = executorWith(sink);
+        executor.useProgram(linkProgram(executor));
+        bindFp2Shape(executor, 2);
+        long skipsBefore = DirectGlDropCensus.indirectExtentSkips();
+        ModProfileCensus.resetForTest();
+        ModProfileCensus.noteFiring("fp2-opengl45");
+        try {
+            // GL 4.6: the single instance (ordinal 0) reads element
+            // floor(0 / 2) + baseInstance = 3. Dividing the base instance
+            // instead would read element 1 - in extent, so the draw would
+            // silently present the wrong slot's values.
+            ByteBuffer commands = ByteBuffer.allocateDirect(20).order(ByteOrder.nativeOrder());
+            putElementsCommand(commands, 0, 3, 1, 0, 5, 3);
+            bindCommands(executor, commands);
+
+            executor.multiDrawElementsIndirect(GL_TRIANGLES, GL_UNSIGNED_INT, 0L, 1, 20);
+
+            assertEquals(0, executor.droppedDraws(),
+                    "an in-extent divisor command is not dropped");
+            assertEquals(skipsBefore, DirectGlDropCensus.indirectExtentSkips(),
+                    "no extent skip is counted for a draw that assembled");
+            assertEquals(0, ModProfileCensus.breachCount());
+            assertStream(sink, 3, 5);
+        } finally {
+            ModProfileCensus.resetForTest();
+        }
+    }
+
+    @Test
+    void indirectCommandWithDivisorThreeBroadcastsTheBaseInstanceElement() {
+        DirectGlExecutorTest.FakeSink sink = new DirectGlExecutorTest.FakeSink();
+        DirectGlExecutor executor = executorWith(sink);
+        executor.useProgram(linkProgram(executor));
+        bindFp2Shape(executor, 3);
+        long skipsBefore = DirectGlDropCensus.indirectExtentSkips();
+        ModProfileCensus.resetForTest();
+        ModProfileCensus.noteFiring("fp2-opengl45");
+        try {
+            // Element floor(0 / 3) + 2 = 2; a divided base instance would
+            // read element 0.
+            ByteBuffer commands = ByteBuffer.allocateDirect(20).order(ByteOrder.nativeOrder());
+            putElementsCommand(commands, 0, 3, 1, 0, 5, 2);
+            bindCommands(executor, commands);
+
+            executor.multiDrawElementsIndirect(GL_TRIANGLES, GL_UNSIGNED_INT, 0L, 1, 20);
+
+            assertEquals(0, executor.droppedDraws(),
+                    "an in-extent divisor command is not dropped");
+            assertEquals(skipsBefore, DirectGlDropCensus.indirectExtentSkips(),
+                    "no extent skip is counted for a draw that assembled");
+            assertEquals(0, ModProfileCensus.breachCount());
+            assertStream(sink, 2, 5);
+        } finally {
+            ModProfileCensus.resetForTest();
+        }
+    }
+
+    @Test
+    void indirectCommandWithDivisorThreePastTheSpecElementStillSkips() {
+        DirectGlExecutorTest.FakeSink sink = new DirectGlExecutorTest.FakeSink();
+        DirectGlExecutor executor = executorWith(sink);
+        executor.useProgram(linkProgram(executor));
+        bindFp2Shape(executor, 3);
+        long skipsBefore = DirectGlDropCensus.indirectExtentSkips();
+        long repackBefore = DirectGlDropCensus.count(Reason.REPACK_FAILED);
+        ModProfileCensus.resetForTest();
+        ModProfileCensus.noteFiring("fp2-opengl45");
+        try {
+            // The spec element is floor(0 / 3) + 4 = 4, one past the table's
+            // 4 slots, so the refusal stands. A divided base instance
+            // (floor(4 / 3) = 1) would pass the bounds check and draw the
+            // wrong element instead.
+            ByteBuffer commands = ByteBuffer.allocateDirect(20).order(ByteOrder.nativeOrder());
+            putElementsCommand(commands, 0, 3, 1, 0, 5, 4);
+            bindCommands(executor, commands);
+
+            executor.multiDrawElementsIndirect(GL_TRIANGLES, GL_UNSIGNED_INT, 0L, 1, 20);
+
+            assertEquals(0, sink.draws.size(), "the refused command submits nothing");
+            assertEquals(1, executor.droppedDraws(), "the draw is still dropped");
+            assertEquals(skipsBefore + 1, DirectGlDropCensus.indirectExtentSkips(),
+                    "an out-of-extent spec element counts as the same skip as before");
+            assertEquals(repackBefore, DirectGlDropCensus.count(Reason.REPACK_FAILED),
+                    "no repack_failed is charged for an indirect refusal");
+            assertEquals(0, ModProfileCensus.breachCount(),
+                    "an indirect extent refusal charges no profile Breach");
         } finally {
             ModProfileCensus.resetForTest();
         }

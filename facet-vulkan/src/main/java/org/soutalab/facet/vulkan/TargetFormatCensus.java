@@ -55,7 +55,7 @@ public final class TargetFormatCensus {
      * regardless; only the printing and the distribution are gated, as item 394's plan fixed for the stub
      * instrument (the switch is shared, so one leg flag turns the whole census on).
      */
-    public static final boolean ENABLED = DebugProps.bool("facet.vulkan.targetFormatCensus");
+    public static final boolean ENABLED = org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.vulkan.targetFormatCensus");
 
     /** Printed {@code FACET_TARGET_FORMAT} lines per process; the counters are not capped with them. */
     static final int MAX_LINES = 16;

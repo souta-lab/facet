@@ -31,7 +31,7 @@ import org.soutalab.facet.core.DebugProps;
  */
 public final class SpirvShaders {
 
-    private static final boolean LOG_MODULES = DebugProps.bool("facet.vulkan.shaderModules");
+    private static final boolean LOG_MODULES = org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.vulkan.shaderModules");
     private static final java.util.Set<String> LOGGED = java.util.concurrent.ConcurrentHashMap.newKeySet();
     /** Classpath name of the SOLID terrain pass vertex module. */
 

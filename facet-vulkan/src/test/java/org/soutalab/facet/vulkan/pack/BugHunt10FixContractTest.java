@@ -73,13 +73,13 @@ class BugHunt10FixContractTest {
     }
 
     @Test
-    void windowUniformRingIsSizedToTheFramesDemand() throws IOException {
+    void windowDrawRingIsSizedToTheFramesDemand() throws IOException {
         String executor = source("org/soutalab/facet/vulkan/pack/PackFrameExecutor.java");
         assertTrue(executor.contains("beginWindowFrame(slot, windowDrawDemand)"),
                 "BH10-4: the frame head counts the sealed capture's window demand");
-        assertTrue(executor.contains("windowUboCapacity"),
+        assertTrue(executor.contains("windowDrawCapacity"),
                 "BH10-4: the ring capacity follows the demand, not the fixed budget");
-        assertTrue(executor.contains("RetiredWindowUboRing"),
+        assertTrue(executor.contains("RetiredWindowDrawRing"),
                 "BH10-4: a replaced ring retires under the frames-in-flight discipline");
     }
 

@@ -29,7 +29,7 @@ import org.soutalab.facet.core.DebugProps;
 public final class PackFrameCorrespondence {
 
     static final boolean PRINT =
-            DebugProps.bool("facet.vulkan.packFrameCorrespondence");
+            org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.vulkan.packFrameCorrespondence");
 
     private static final int PENDING_CAP = 256;
     private static final Map<Long, String> PENDING = new LinkedHashMap<>();

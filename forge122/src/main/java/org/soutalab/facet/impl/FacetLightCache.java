@@ -64,7 +64,7 @@ public final class FacetLightCache {
     }
 
     private static final boolean ENABLED =
-            !"false".equals(System.getProperty("facet.entityLightCache", "true"));
+            !"false".equals(org.soutalab.facet.core.FacetDebugFlags.probeString("facet.entityLightCache", "true"));
     /**
      * Entries per map. The cache is cleared on every world-time or light-map change, so this is the working set of
      * one tick's lookups, not a long-lived cache. It used to be 1,024, which a chunk rebuild exceeds (a 16^3 section

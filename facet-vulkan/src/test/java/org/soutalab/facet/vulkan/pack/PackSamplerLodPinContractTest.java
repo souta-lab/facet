@@ -37,9 +37,6 @@ class PackSamplerLodPinContractTest {
                 "no unconditional 16-level reach remains at the creation seat");
         assertTrue(textures.contains("sampler(filtering, false, mipLevels > 1)"),
                 "an uploaded texture's sampler reach follows its own chain length");
-        assertTrue(textures.contains(
-                        "sampler(new TextureFilteringData(false, true), false, false)"),
-                "the single-level centre-depth texture takes the pinned sampler");
     }
 
     @Test

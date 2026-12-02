@@ -132,26 +132,25 @@ class CoreTransformHelper {
     }
 
     /**
-     * Inject vertex attributes and ftransform() replacement for composite/depth shaders. Uses locations matching FullScreenQuadRenderer's POSITION_TEXTURE VAO layout.
+     * Inject VBO-less fullscreen triangle synthesis for composite/deferred/final
+     * shaders (S4 final form): generates clip-space position and UV from
+     * {@code gl_VertexIndex} (3 vertices covering NDC [-1, 1] x [-1, 1] with
+     * UV [0, 1] x [0, 1]) so fullscreen passes require zero vertex attributes
+     * and zero quad VBO.
      */
     static void injectCompositeVertexAttributes(Transformer transformer) {
-        transformer.injectVariable("layout(location = 0) in vec4 iris_Vertex;");
-        transformer.injectVariable("layout(location = 2) in vec4 iris_MultiTexCoord0;");
-
-        transformer.rename("gl_Vertex", "iris_Vertex");
-        transformer.rename("gl_MultiTexCoord0", "iris_MultiTexCoord0");
+        transformer.replaceExpression("gl_Vertex", "iris_fs_vertex()");
+        transformer.replaceExpression("gl_MultiTexCoord0", "iris_fs_uv()");
 
         transformer.renameFunctionCall("ftransform", "iris_ftransform");
-        // The fullscreen supply form is the identity: Iris runs these passes over a
-        // quad whose vertices are already the clip-space corners, and the pack
-        // executor's quad is exactly that (PackPipelineFactory's quad buffer holds
-        // NDC positions with w = 1). Expanding ftransform through the projection /
-        // model-view pair made the pass's coverage depend on uniform values no
-        // fullscreen stage is ever given - the pair's plan fields carry the frame's
-        // gbuffer matrices for the terrain programs that read them - and the quad
-        // collapsed off-screen (G3-FIDELITY-SEAT-HUNT-2026-11-30). The matrix
-        // uniforms stay declared for sources that read them directly.
-        transformer.injectFunction("vec4 iris_ftransform() { return iris_Vertex; }");
+        // injectFunction prepends to the translation unit, so inject iris_ftransform
+        // first and its callees (iris_fs_vertex / iris_fs_uv) after it so the helper
+        // definitions precede iris_ftransform in GLSL declaration order.
+        transformer.injectFunction("vec4 iris_ftransform() { return iris_fs_vertex(); }");
+        transformer.injectFunction(
+                "vec4 iris_fs_uv() { vec2 uv = vec2((gl_VertexIndex << 1) & 2, gl_VertexIndex & 2); return vec4(uv, 0.0, 1.0); }");
+        transformer.injectFunction(
+                "vec4 iris_fs_vertex() { vec2 uv = vec2((gl_VertexIndex << 1) & 2, gl_VertexIndex & 2); return vec4(uv * 2.0 - 1.0, 0.0, 1.0); }");
 
         ShaderTransformer.applyIntelHd4000Workaround(transformer);
     }

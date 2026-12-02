@@ -60,7 +60,7 @@ public final class FacetFrameRelease {
     }
 
     private static String[] parseExcluded() {
-        String raw = System.getProperty("facet.releaseTextureCpuData.exclude", "");
+        String raw = org.soutalab.facet.core.FacetDebugFlags.probeString("facet.releaseTextureCpuData.exclude", "");
         List<String> out = new ArrayList<>();
         for (String part : raw.split(",")) {
             String trimmed = part.trim();

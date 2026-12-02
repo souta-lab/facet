@@ -26,7 +26,7 @@ import org.soutalab.facet.core.DebugProps;
 public final class NullRenderer {
 
     /** Whether the null-renderer mode is on for this process. */
-    public static final boolean ENABLED = DebugProps.bool("facet.vulkan.nullRenderer");
+    public static final boolean ENABLED = org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.vulkan.nullRenderer");
 
     private static final AtomicLong TERRAIN_PASSES_DROPPED = new AtomicLong();
     private static final AtomicLong IMMEDIATE_BATCHES_DROPPED = new AtomicLong();

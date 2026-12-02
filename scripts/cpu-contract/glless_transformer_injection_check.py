@@ -27,8 +27,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 TRANSFORMER = ROOT / 'forge122/src/main/java/org/soutalab/facet/core/FacetGllessWindowTransformer.java'
-PRISM = Path('/home/s0u7a/.local/share/PrismLauncher/libraries')
-GRADLE_CACHE = Path.home() / '.gradle/caches/modules-2/files-2.1/org.ow2.asm'
+PRISM = Path(os.environ.get('FACET_PRISM_LIBS', str(Path.home() / '.local/share/PrismLauncher/libraries')))
+GRADLE_CACHE = Path(os.environ.get('GRADLE_USER_HOME', str(Path.home() / '.gradle'))) / 'caches/modules-2/files-2.1/org.ow2.asm'
 
 HARNESS = r'''
 import org.objectweb.asm.*;

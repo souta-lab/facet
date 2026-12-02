@@ -43,13 +43,13 @@ public final class GlProbeDiscriminatorLog {
     static final int DEFAULT_MAX_PLAYBACK_VAOS = 32;
 
     static final int MAX_COMPILE_LINES = boundedLimit(
-            Integer.getInteger("facet.debug.glprobeDiscriminatorCompileLimit", DEFAULT_MAX_COMPILE_LINES),
+            org.soutalab.facet.core.FacetDebugFlags.probeInt("facet.debug.glprobeDiscriminatorCompileLimit", DEFAULT_MAX_COMPILE_LINES),
             DEFAULT_MAX_COMPILE_LINES);
     static final int MAX_PLAYBACK_VAOS = boundedLimit(
-            Integer.getInteger("facet.debug.glprobeDiscriminatorPlaybackLimit", DEFAULT_MAX_PLAYBACK_VAOS),
+            org.soutalab.facet.core.FacetDebugFlags.probeInt("facet.debug.glprobeDiscriminatorPlaybackLimit", DEFAULT_MAX_PLAYBACK_VAOS),
             DEFAULT_MAX_PLAYBACK_VAOS);
 
-    private static volatile boolean enabled = DebugProps.bool("facet.debug.glprobeDiscriminator");
+    private static volatile boolean enabled = org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.debug.glprobeDiscriminator");
     private static int compileLines;
     private static int compileSuppressed;
     private static boolean compileCapMarked;

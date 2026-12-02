@@ -21,7 +21,7 @@ public final class NativeRasterState {
      * comparison switch is verified rather than assumed. The constant lived on the GL entrance until
      * E4-b1 seated it with the raster state it overrides.
      */
-    private static final int ALPHA_FUNC_OVERRIDE = Integer.getInteger("facet.glstub.alphaFuncOverride", 0).intValue();
+    private static final int ALPHA_FUNC_OVERRIDE = org.soutalab.facet.core.FacetDebugFlags.probeInt("facet.glstub.alphaFuncOverride", 0).intValue();
 
     /** {@return the launch-flag alpha function override}, 0 for "the game's own". */
     public static int alphaFuncOverride() { return ALPHA_FUNC_OVERRIDE; }

@@ -202,13 +202,16 @@ public final class Std140UniformPacker {
         /** The scalar components one element of {@code type} carries (matrices: all of them). */
         static int componentsOf(UniformType type) {
             return switch (type) {
-                case FLOAT, INT, UINT -> 1;
-                case VEC2, IVEC2 -> 2;
-                case VEC3, IVEC3 -> 3;
-                case VEC4, IVEC4 -> 4;
-                case MAT2 -> 4;
-                case MAT3 -> 9;
-                case MAT4 -> 16;
+                case FLOAT, INT, UINT, DOUBLE -> 1;
+                case VEC2, IVEC2, DVEC2 -> 2;
+                case VEC3, IVEC3, DVEC3 -> 3;
+                case VEC4, IVEC4, DVEC4 -> 4;
+                case MAT2, DMAT2 -> 4;
+                case MAT2X3, MAT3X2, DMAT2X3, DMAT3X2 -> 6;
+                case MAT2X4, MAT4X2, DMAT2X4, DMAT4X2 -> 8;
+                case MAT3, DMAT3 -> 9;
+                case MAT3X4, MAT4X3, DMAT3X4, DMAT4X3 -> 12;
+                case MAT4, DMAT4 -> 16;
             };
         }
     }
@@ -700,7 +703,11 @@ public final class Std140UniformPacker {
         return switch (type) {
             case FLOAT, INT, UINT -> 4;
             case VEC2, IVEC2 -> 8;
+            case DOUBLE -> 8;
+            case DVEC2 -> 16;
             case VEC3, VEC4, IVEC3, IVEC4, MAT2, MAT3, MAT4 -> 16;
+            case MAT2X3, MAT2X4, MAT3X2, MAT3X4, MAT4X2, MAT4X3, DMAT2, DMAT3X2, DMAT4X2 -> 16;
+            case DVEC3, DVEC4, DMAT3, DMAT4, DMAT2X3, DMAT2X4, DMAT3X4, DMAT4X3 -> 32;
         };
     }
 
@@ -708,17 +715,44 @@ public final class Std140UniformPacker {
         return switch (type) {
             case FLOAT, INT, UINT -> 4;
             case VEC2, IVEC2 -> 8;
+            case DOUBLE -> 8;
             case VEC3, IVEC3 -> 12;
-            case VEC4, IVEC4 -> 16;
-            case MAT2 -> 32;
-            case MAT3 -> 48;
-            case MAT4 -> 64;
+            case VEC4, IVEC4, DVEC2 -> 16;
+            case DVEC3 -> 24;
+            case MAT2, MAT2X3, MAT2X4, DMAT2 -> 32;
+            case DVEC4 -> 32;
+            case MAT3, MAT3X2, MAT3X4, DMAT3X2 -> 48;
+            case MAT4, MAT4X2, MAT4X3, DMAT2X3, DMAT2X4, DMAT4X2 -> 64;
+            case DMAT3, DMAT3X4 -> 96;
+            case DMAT4, DMAT4X3 -> 128;
         };
     }
 
     private static int alignUp(int value, int alignment) {
         int mask = alignment - 1;
         return (value + mask) & ~mask;
+    }
+
+    /** The row count of a matrix field type, or 0 for a non-matrix type. */
+    static int matrixRowsOf(UniformType type) {
+        return switch (type) {
+            case MAT2, DMAT2, MAT3X2, DMAT3X2, MAT4X2, DMAT4X2 -> 2;
+            case MAT3, DMAT3, MAT2X3, DMAT2X3, MAT4X3, DMAT4X3 -> 3;
+            case MAT4, DMAT4, MAT2X4, DMAT2X4, MAT3X4, DMAT3X4 -> 4;
+            case FLOAT, INT, UINT, VEC2, VEC3, VEC4, IVEC2, IVEC3, IVEC4,
+                    DOUBLE, DVEC2, DVEC3, DVEC4 -> 0;
+        };
+    }
+
+    /** The column count of a matrix field type, or 0 for a non-matrix type. */
+    static int matrixColumnsOf(UniformType type) {
+        return switch (type) {
+            case MAT2, DMAT2, MAT2X3, DMAT2X3, MAT2X4, DMAT2X4 -> 2;
+            case MAT3, DMAT3, MAT3X2, DMAT3X2, MAT3X4, DMAT3X4 -> 3;
+            case MAT4, DMAT4, MAT4X2, DMAT4X2, MAT4X3, DMAT4X3 -> 4;
+            case FLOAT, INT, UINT, VEC2, VEC3, VEC4, IVEC2, IVEC3, IVEC4,
+                    DOUBLE, DVEC2, DVEC3, DVEC4 -> 0;
+        };
     }
 
     @FunctionalInterface
@@ -934,7 +968,10 @@ public final class Std140UniformPacker {
          * arrive as floats whatever the member's family: float-family members
          * take them as-is, integer-family members take the {@code (int)} of each
          * (a bool's initializer arrives as 1.0 / 0.0, an int literal is exact in
-         * float at any magnitude a declaration spells). A name already
+         * float at any magnitude a declaration spells), and double-family
+         * members take the float widened to a double - the widening itself is
+         * exact; the lowering's float evaluation of the literal is the value
+         * the pack declared, as it is for every other family. A name already
          * registered keeps its registered writer.
          */
         public Builder addConstantSized(String name, UniformType type, int alignmentBytes,
@@ -949,26 +986,44 @@ public final class Std140UniformPacker {
                 int elementStride = arrayLength > 0 ? sizeBytes / arrayLength : sizeBytes;
                 boolean integerFamily = switch (type) {
                     case INT, UINT, IVEC2, IVEC3, IVEC4 -> true;
-                    case FLOAT, VEC2, VEC3, VEC4, MAT2, MAT3, MAT4 -> false;
+                    case FLOAT, VEC2, VEC3, VEC4, MAT2, MAT3, MAT4,
+                            DOUBLE, DVEC2, DVEC3, DVEC4,
+                            MAT2X3, MAT2X4, MAT3X2, MAT3X4, MAT4X2, MAT4X3,
+                            DMAT2, DMAT3, DMAT4,
+                            DMAT2X3, DMAT2X4, DMAT3X2, DMAT3X4, DMAT4X2, DMAT4X3 -> false;
                 };
-                int matrixRows = switch (type) {
-                    case MAT2 -> 2;
-                    case MAT3 -> 3;
-                    case MAT4 -> 4;
-                    default -> 0;
+                boolean doubleFamily = switch (type) {
+                    case DOUBLE, DVEC2, DVEC3, DVEC4,
+                            DMAT2, DMAT3, DMAT4,
+                            DMAT2X3, DMAT2X4, DMAT3X2, DMAT3X4, DMAT4X2, DMAT4X3 -> true;
+                    case FLOAT, INT, UINT, VEC2, VEC3, VEC4, IVEC2, IVEC3, IVEC4,
+                            MAT2, MAT3, MAT4,
+                            MAT2X3, MAT2X4, MAT3X2, MAT3X4, MAT4X2, MAT4X3 -> false;
                 };
+                int componentBytes = doubleFamily ? 8 : 4;
+                int matrixRows = matrixRowsOf(type);
+                int matrixColumns = matrixColumnsOf(type);
+                // A matrix's column stride is its element size over its
+                // columns: 16 for every single-precision matrix, 32 for a
+                // double matrix of three- or four-row columns, 16 for a
+                // double matrix of two-row columns - the field's own std140
+                // geometry, never a hardcoded constant.
+                int columnStride = matrixRows > 0 ? elementStride / matrixColumns : 0;
                 for (int element = 0; element < elements; element++) {
                     int base = off + element * elementStride;
                     for (int k = 0; k < components; k++) {
                         // A matrix's components fill column by column, each
-                        // column at the std140 16-byte column stride; a vector's
-                        // or scalar's are contiguous.
+                        // column at the std140 column stride; a vector's or
+                        // scalar's are contiguous.
                         int at = matrixRows > 0
-                                ? base + (k / matrixRows) * 16 + (k % matrixRows) * 4
-                                : base + k * 4;
+                                ? base + (k / matrixRows) * columnStride
+                                        + (k % matrixRows) * componentBytes
+                                : base + k * componentBytes;
                         float value = values[element * components + k];
                         if (integerFamily) {
                             seg.set(ValueLayout.JAVA_INT_UNALIGNED, at, (int) value);
+                        } else if (doubleFamily) {
+                            seg.set(ValueLayout.JAVA_DOUBLE_UNALIGNED, at, (double) value);
                         } else {
                             seg.set(ValueLayout.JAVA_FLOAT_UNALIGNED, at, value);
                         }

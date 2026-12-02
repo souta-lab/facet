@@ -40,10 +40,9 @@ class BugHunt6FixContractTest {
     @Test
     void packTexturesRegistersEveryImageBeforeItsViewCreation() throws IOException {
         String source = source("PackTextures.java");
-        assertEquals(3, occurrences(source, "ownedImages.add(owned);"),
-                "exactly the three creation sites register an owned image");
+        assertEquals(2, occurrences(source, "ownedImages.add(owned);"),
+                "exactly the two creation sites register an owned image (P1-3 removed centerDepth)");
         assertRegistersBeforeView(source, "private TextureImage createStoragePlaceholder(");
-        assertRegistersBeforeView(source, "private void createCenterDepthImage()");
         assertRegistersBeforeView(source, "TextureImage uploadRgba(TextureType type");
     }
 

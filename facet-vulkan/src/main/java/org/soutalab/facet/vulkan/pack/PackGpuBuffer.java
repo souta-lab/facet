@@ -18,6 +18,7 @@ import static org.lwjgl.vulkan.VK13.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
 import static org.lwjgl.vulkan.VK13.VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
 import static org.lwjgl.vulkan.VK13.VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
 import static org.lwjgl.vulkan.VK13.VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
+import static org.lwjgl.vulkan.VK13.VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
 import static org.lwjgl.vulkan.VK13.VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
 import static org.lwjgl.vulkan.VK13.VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
 import static org.lwjgl.vulkan.VK13.VK_SHARING_MODE_EXCLUSIVE;
@@ -51,9 +52,29 @@ final class PackGpuBuffer implements AutoCloseable {
     private final long buffer;
     private final long memory;
     private final long sizeBytes;
+    /** The persistent host mapping, or null for a device-local buffer. */
     private final MemorySegment mapped;
 
     PackGpuBuffer(VkPhysicalDevice physicalDevice, VkDevice device, long sizeBytes, int usage) {
+        this(physicalDevice, device, sizeBytes, usage, true);
+    }
+
+    /**
+     * A device-local buffer: no host mapping exists ({@link #mapped()} refuses),
+     * so the buffer's contents are the GPU's alone - the form for data the CPU
+     * never reads or writes after creation (pack conversion audit row S2: a
+     * host-visible SSBO arena makes every shader access ride the PCIe-visible
+     * path on parts without resizable BAR). Creation adds TRANSFER_DST so the
+     * owner can still initialise the contents with a recorded fill.
+     */
+    static PackGpuBuffer deviceLocal(VkPhysicalDevice physicalDevice, VkDevice device,
+                                     long sizeBytes, int usage) {
+        return new PackGpuBuffer(physicalDevice, device, sizeBytes,
+                usage | USAGE_TRANSFER_DST, false);
+    }
+
+    private PackGpuBuffer(VkPhysicalDevice physicalDevice, VkDevice device, long sizeBytes,
+                          int usage, boolean hostVisible) {
         this.device = device;
         this.sizeBytes = sizeBytes;
         try (MemoryStack stack = MemoryStack.stackPush()) {
@@ -72,7 +93,9 @@ final class PackGpuBuffer implements AutoCloseable {
             VkMemoryRequirements requirements = VkMemoryRequirements.calloc(stack);
             vkGetBufferMemoryRequirements(device, buffer, requirements);
             int memoryType = findMemoryType(physicalDevice, requirements.memoryTypeBits(),
-                    VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+                    hostVisible
+                            ? VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT
+                            : VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
             VkMemoryAllocateInfo allocInfo = VkMemoryAllocateInfo.calloc(stack)
                     .sType(org.lwjgl.vulkan.VK13.VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO)
                     .allocationSize(requirements.size())
@@ -94,14 +117,18 @@ final class PackGpuBuffer implements AutoCloseable {
                 throw new IllegalStateException("vkBindBufferMemory failed: " + result);
             }
 
-            org.lwjgl.PointerBuffer dataPointer = stack.mallocPointer(1);
-            int mapResult = vkMapMemory(device, memory, 0L, sizeBytes, 0, dataPointer);
-            if (mapResult != VK_SUCCESS || dataPointer.get(0) == 0L) {
-                vkDestroyBuffer(device, buffer, null);
-                vkFreeMemory(device, memory, null);
-                throw new IllegalStateException("vkMapMemory failed: " + mapResult);
+            if (hostVisible) {
+                org.lwjgl.PointerBuffer dataPointer = stack.mallocPointer(1);
+                int mapResult = vkMapMemory(device, memory, 0L, sizeBytes, 0, dataPointer);
+                if (mapResult != VK_SUCCESS || dataPointer.get(0) == 0L) {
+                    vkDestroyBuffer(device, buffer, null);
+                    vkFreeMemory(device, memory, null);
+                    throw new IllegalStateException("vkMapMemory failed: " + mapResult);
+                }
+                this.mapped = MemorySegment.ofAddress(dataPointer.get(0)).reinterpret(sizeBytes);
+            } else {
+                this.mapped = null;
             }
-            this.mapped = MemorySegment.ofAddress(dataPointer.get(0)).reinterpret(sizeBytes);
         }
     }
 
@@ -117,7 +144,8 @@ final class PackGpuBuffer implements AutoCloseable {
                 }
             }
         }
-        throw new IllegalStateException("no host-visible memory type for pack buffer");
+        throw new IllegalStateException("no memory type with properties " + properties
+                + " for pack buffer");
     }
 
     long bufferHandle() {
@@ -128,8 +156,16 @@ final class PackGpuBuffer implements AutoCloseable {
         return sizeBytes;
     }
 
-    /** The persistently mapped host view of the whole buffer. */
+    /**
+     * The persistently mapped host view of the whole buffer. A device-local
+     * buffer has no host view: asking for one is a programming error, refused
+     * here by name rather than answered with a null the caller dereferences.
+     */
     MemorySegment mapped() {
+        if (mapped == null) {
+            throw new IllegalStateException(
+                    "a device-local pack buffer has no host mapping");
+        }
         return mapped;
     }
 
@@ -140,7 +176,9 @@ final class PackGpuBuffer implements AutoCloseable {
 
     @Override
     public void close() {
-        vkUnmapMemory(device, memory);
+        if (mapped != null) {
+            vkUnmapMemory(device, memory);
+        }
         vkDestroyBuffer(device, buffer, null);
         vkFreeMemory(device, memory, null);
     }

@@ -53,9 +53,9 @@ public final class VulkanFrameArena {
     // and 256 KiB defaults, so the audit's B05 acceptance (a submit before and after the growth) is unreachable with
     // them. Lowering these in a leg crosses the same code path with the same submits; the defaults are unchanged.
     private static final long INITIAL_VERTEX_BYTES =
-            Math.max(1L << 12, Long.getLong("facet.vulkan.frameArenaInitialVertexBytes", 1L << 20).longValue());
+            Math.max(1L << 12, org.soutalab.facet.core.FacetDebugFlags.probeLong("facet.vulkan.frameArenaInitialVertexBytes", 1L << 20).longValue());
     private static final long INITIAL_INDEX_BYTES =
-            Math.max(1L << 12, Long.getLong("facet.vulkan.frameArenaInitialIndexBytes", 1L << 18).longValue());
+            Math.max(1L << 12, org.soutalab.facet.core.FacetDebugFlags.probeLong("facet.vulkan.frameArenaInitialIndexBytes", 1L << 18).longValue());
     private static final long MAX_VERTEX_BYTES = 16L << 20;
     private static final long MAX_INDEX_BYTES = 4L << 20;
 

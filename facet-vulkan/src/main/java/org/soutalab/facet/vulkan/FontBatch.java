@@ -346,7 +346,7 @@ public final class FontBatch {
     private int pendingDrawMode;
     /** The cheap state witnesses a run was started with: a change in any of them flushes it through the normal path. */
     private int pendingTexture = -1;
-    private static final boolean APPEND_DEBUG = DebugProps.bool("facet.fontAppend.debug");
+    private static final boolean APPEND_DEBUG = org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.fontAppend.debug");
     private int appendLogged;
     private long pendingColorBits;
     /**

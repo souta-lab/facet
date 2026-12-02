@@ -79,7 +79,6 @@ final class PackPipelineFactory implements AutoCloseable {
     private final VulkanContext context;
     private final Map<Integer, Long> shaderModules = new LinkedHashMap<>();
     private final Map<String, Long> pipelines = new LinkedHashMap<>();
-    private PackGpuBuffer quadBuffer;
     /** The frame the executor is recording, for the creation record's frame field. */
     private volatile long frameId = -1L;
     /** The active pack's name, for the creation record's pack field. */
@@ -292,21 +291,6 @@ final class PackPipelineFactory implements AutoCloseable {
         } finally {
             org.lwjgl.system.MemoryUtil.memFree(code);
         }
-    }
-
-    /** The constant fullscreen quad (triangle strip): position vec4 + texcoord vec4 per vertex. */
-    long quadBuffer() {
-        if (quadBuffer == null) {
-            float[] quad = {
-                    -1f, -1f, 0f, 1f, 0f, 0f, 0f, 1f,
-                    1f, -1f, 0f, 1f, 1f, 0f, 0f, 1f,
-                    -1f, 1f, 0f, 1f, 0f, 1f, 0f, 1f,
-                    1f, 1f, 0f, 1f, 1f, 1f, 0f, 1f};
-            quadBuffer = new PackGpuBuffer(context.physicalDevice(), context.device(),
-                    quad.length * 4L, PackGpuBuffer.USAGE_VERTEX);
-            quadBuffer.mapped().copyFrom(java.lang.foreign.MemorySegment.ofArray(quad));
-        }
-        return quadBuffer.bufferHandle();
     }
 
     long graphicsPipeline(GraphicsRequest request) {
@@ -703,9 +687,5 @@ final class PackPipelineFactory implements AutoCloseable {
             vkDestroyShaderModule(device, module, null);
         }
         shaderModules.clear();
-        if (quadBuffer != null) {
-            quadBuffer.close();
-            quadBuffer = null;
-        }
     }
 }

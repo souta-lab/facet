@@ -29,8 +29,8 @@ package org.soutalab.facet.vulkan;
  */
 public final class HudCensus {
 
-    private static final int FRAMES = Integer.getInteger("facet.vulkan.hudCensusFrames", 0).intValue();
-    private static final long MIN_FRAME = Long.getLong("facet.vulkan.hudCensusMinFrame", 0L).longValue();
+    private static final int FRAMES = org.soutalab.facet.core.FacetDebugFlags.probeInt("facet.vulkan.hudCensusFrames", 0).intValue();
+    private static final long MIN_FRAME = org.soutalab.facet.core.FacetDebugFlags.probeLong("facet.vulkan.hudCensusMinFrame", 0L).longValue();
     private static final int REPORT_EVERY = 200;
 
     private static final Ledger LEDGER = new Ledger(FRAMES, MIN_FRAME);

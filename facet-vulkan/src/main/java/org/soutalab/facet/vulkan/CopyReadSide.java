@@ -927,7 +927,7 @@ final class CopyReadSide {
     }
 
     /** The probe spec naming which mirrors {@link #facet$mirrorProbe} dumps: {@code -Dfacet.mirrorDump}. */
-    private static final String MIRROR_DUMP_SPEC = System.getProperty("facet.mirrorDump");
+    private static final String MIRROR_DUMP_SPEC = org.soutalab.facet.core.FacetDebugFlags.probeString("facet.mirrorDump");
 
     /** The box-glyph hunt: the mirror's own pixels, read back, so "the GPU image holds the rasterised sheet" is
      *  measured and not assumed. {@code -Dfacet.mirrorDump=<name>:<path>} dumps the whole level-0 rect once. */
@@ -1397,6 +1397,14 @@ final class CopyReadSide {
      * resources offers an empty supply for the new stitch, and the drop below is what
      * retires the previous stitch's companions. A companion failure never fails the atlas:
      * their absence is the executor's constant default, which is a defined state.
+     * <p>
+     * The upload is the offer payload's one consumption: on success the host pyramids
+     * are released at the generation seat below (the adapter's textures own the supply
+     * from here), and on failure the offer is retired with its payload, so an
+     * unuploadable pyramid is not held for the cadence's retries and the supply facts
+     * never claim companions the GPU does not hold. An offer whose payload another
+     * seat already consumed reads {@code null} levels here and uploads nothing - the
+     * constant default answers, exactly as for a kind no sprite carried.
      */
     private void refreshAtlasPbrCompanions(int atlasId, VulkanGlTexture atlas) {
         AtlasPbrCompanionSource.Companions offer = AtlasPbrCompanionSource.current();
@@ -1416,11 +1424,13 @@ final class CopyReadSide {
             seatOwner.atlasNormalsTexture = normals;
             seatOwner.atlasSpecularTexture = specular;
             seatOwner.atlasPbrGeneration = offer.generation();
+            AtlasPbrCompanionSource.releasePayloads(offer.generation());
             frame.reports.record("block atlas PBR companions: normals="
                     + (normals == null ? "none" : offer.normalsSprites() + " sprites")
                     + " specular=" + (specular == null ? "none" : offer.specularSprites() + " sprites"));
         } catch (RuntimeException | LinkageError error) {
             dropAtlasPbrCompanions();
+            AtlasPbrCompanionSource.retireFailedOffer(offer.generation());
             frame.reports.record("block atlas PBR companion upload failed: "
                     + Lane2ImmediateRecorder.describe(error));
         }

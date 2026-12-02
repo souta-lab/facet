@@ -15,7 +15,9 @@ import java.util.regex.Pattern;
 
 import org.jetbrains.annotations.Nullable;
 import org.soutalab.facet.core.DebugProps;
+import org.soutalab.facet.core.shader.PackDrawData;
 import org.soutalab.facet.core.shader.PackExecutionPlan.PackUniformLayout;
+import org.soutalab.facet.core.shader.PackImageNames;
 
 /**
  * Lowers a mod's own legacy GLSL program (a vertex and a fragment source handed to {@code glShaderSource}) to Vulkan
@@ -87,8 +89,12 @@ public final class ModGlslTranslator {
     /** A non-sampler uniform's place in the std140 block. */
     public record UniformMember(String name, String type, int arrayLength, int offset, int size) { }
 
-    /** A sampler uniform and the binding it was given. */
-    public record SamplerBinding(String name, String type, int binding) { }
+    /** A sampler uniform, its Vulkan descriptor binding, and its initial GLSL 430 texture unit. */
+    public record SamplerBinding(String name, String type, int binding, int initialUnit) {
+        public SamplerBinding(String name, String type, int binding) {
+            this(name, type, binding, 0);
+        }
+    }
 
     /**
      * A storage image of any graphics stage and the descriptor binding assigned after all
@@ -156,11 +162,12 @@ public final class ModGlslTranslator {
      * the qualifier words themselves, and the stored form is normalised back to the source's own spelling.
      */
     private static final Pattern DECLARATION = Pattern.compile(
-            "(?<![\\w.])(?:layout\\s*\\((?:[^)]*?location\\s*=\\s*(\\d+))?[^)]*\\)\\s*)?"
+            "(?<![\\w.])(?:layout\\s*\\(([^)]*)\\)\\s*)?"
                     + "(?:(flat|smooth|noperspective|centroid)\\s+)?"
                     + "(attribute|varying|uniform)\\s+(?:(?:lowp|mediump|highp)\\s+)?"
                     + "((?:(?:(?:readonly|writeonly|coherent|volatile|restrict)"
                     + "|facet_r_(?:readonly|writeonly|coherent|volatile|restrict))\\s+)*)(\\w+)\\s+([^;{}]+);");
+    private static final Pattern LAYOUT_LOCATION = Pattern.compile("\\blocation\\s*=\\s*(\\d+)");
     private static final Pattern DECLARATOR = Pattern.compile(
             "^\\s*(\\w+)\\s*(?:\\[\\s*(\\d*)\\s*\\])?\\s*(?:=\\s*(.*))?$", Pattern.DOTALL);
     /**
@@ -314,14 +321,19 @@ public final class ModGlslTranslator {
      * {@code out} / fragment {@code in} -> {@code varying}, fragment {@code out} -> {@code fragout}).
      */
     private record Declaration(String qualifier, String type, String name, int arrayLength, int explicitLocation,
-                               String interpolation, String initializer, String memoryQualifiers) {
+                               String interpolation, String initializer, String memoryQualifiers, int explicitBinding) {
+        Declaration(String qualifier, String type, String name, int arrayLength, int explicitLocation,
+                    String interpolation, String initializer, String memoryQualifiers) {
+            this(qualifier, type, name, arrayLength, explicitLocation, interpolation, initializer, memoryQualifiers, -1);
+        }
+
         Declaration(String qualifier, String type, String name, int arrayLength, int explicitLocation,
                     String interpolation, String initializer) {
-            this(qualifier, type, name, arrayLength, explicitLocation, interpolation, initializer, "");
+            this(qualifier, type, name, arrayLength, explicitLocation, interpolation, initializer, "", -1);
         }
 
         Declaration(String qualifier, String type, String name, int arrayLength) {
-            this(qualifier, type, name, arrayLength, -1, "", null, "");
+            this(qualifier, type, name, arrayLength, -1, "", null, "", -1);
         }
     }
 
@@ -337,12 +349,12 @@ public final class ModGlslTranslator {
      * one. Never throws: a source outside the subset comes back with {@link Result#failure}.
      */
     public static Result translate(String vertexSource, String fragmentSource) {
-        return translate(vertexSource, fragmentSource, null, false, true, null, false, false);
+        return translate(vertexSource, fragmentSource, null, false, true, null, false, false, false);
     }
 
     /** Lane 3 always declares the std140 block at set 0, binding 0. */
     public static Result translateDirect(String vertexSource, String fragmentSource) {
-        return translate(vertexSource, fragmentSource, null, true, false, null, false, true);
+        return translate(vertexSource, fragmentSource, null, true, false, null, false, true, false);
     }
 
     /**
@@ -356,7 +368,7 @@ public final class ModGlslTranslator {
      */
     public static Result translateDirect(String vertexSource, String fragmentSource,
                                          @Nullable String geometrySource) {
-        return translate(vertexSource, fragmentSource, geometrySource, true, false, null, false, true);
+        return translate(vertexSource, fragmentSource, geometrySource, true, false, null, false, true, false);
     }
 
     /**
@@ -374,13 +386,13 @@ public final class ModGlslTranslator {
      * block the executor does supply.
      */
     public static Result translatePack(String vertexSource, String fragmentSource) {
-        return translate(vertexSource, fragmentSource, null, false, false, null, true, false);
+        return translate(vertexSource, fragmentSource, null, false, false, null, true, false, false);
     }
 
     /** As {@link #translatePack(String, String)}, with the program's geometry stage. */
     public static Result translatePack(String vertexSource, String fragmentSource,
                                        @Nullable String geometrySource) {
-        return translate(vertexSource, fragmentSource, geometrySource, false, false, null, true, false);
+        return translate(vertexSource, fragmentSource, geometrySource, false, false, null, true, false, false);
     }
 
     /**
@@ -394,7 +406,7 @@ public final class ModGlslTranslator {
     public static Result translatePackFinalPass(String vertexSource, String fragmentSource,
                                                 @Nullable String geometrySource,
                                                 @Nullable PackUniformLayout packLayout) {
-        return translate(vertexSource, fragmentSource, geometrySource, false, false, packLayout, true, true);
+        return translate(vertexSource, fragmentSource, geometrySource, false, false, packLayout, true, true, false);
     }
 
     /**
@@ -417,7 +429,7 @@ public final class ModGlslTranslator {
      */
     public static Result translatePack(String vertexSource, String fragmentSource,
                                        PackUniformLayout packLayout) {
-        return translate(vertexSource, fragmentSource, null, false, false, packLayout, true, false);
+        return translate(vertexSource, fragmentSource, null, false, false, packLayout, true, false, false);
     }
 
     /**
@@ -429,7 +441,78 @@ public final class ModGlslTranslator {
      */
     public static Result translatePack(String vertexSource, String fragmentSource,
                                        @Nullable String geometrySource, PackUniformLayout packLayout) {
-        return translate(vertexSource, fragmentSource, geometrySource, false, false, packLayout, true, false);
+        return translate(vertexSource, fragmentSource, geometrySource, false, false, packLayout, true, false, false);
+    }
+
+    /**
+     * The pack entry for the Lane 2 catalog programs - the ones the frame's
+     * windows draw per captured draw (pack conversion audit P0-4). On top of
+     * the plain pack lowering, the per-draw supply takes its native form: the
+     * eight {@link org.soutalab.facet.core.shader.PackDrawData} fields leave
+     * the frame block (the block keeps the frame's values and the plan's
+     * size; the fields' references are redirected at the draw's own record
+     * by the defines in {@code PackDrawData.headerGlsl()}), the draw record
+     * array's seat (set 0, binding 47) is reserved against pack-declared
+     * blocks, and the atlas sampler - the one descriptor whose value is the
+     * draw's own texture - is declared in set 1, the material set the
+     * executor binds per texture. Every other pack program (terrain, the
+     * fullscreen passes, the final) keeps the plain lowering: their values
+     * are the frame's, and a draw record would be a lie there.
+     */
+    public static Result translatePackWindow(String vertexSource, String fragmentSource,
+                                             @Nullable String geometrySource,
+                                             PackUniformLayout packLayout) {
+        return translate(vertexSource, fragmentSource, geometrySource, false, false,
+                packLayout, true, false, true);
+    }
+
+    /** One block's member declarations, each pinned at its plan offset when a plan rides. */
+    private static void appendBlockMembers(StringBuilder common, List<UniformMember> members,
+                                           boolean pinPlanOffsets,
+                                           Map<String, String> uniformBlockRenames) {
+        for (UniformMember m : members) {
+            common.append("    ");
+            if (pinPlanOffsets) {
+                // Pin the plan offset in the text itself: the compiled block then
+                // carries the plan's offsets whatever order the members are in,
+                // which the layout contract test reads back from the SPIR-V.
+                common.append("layout(offset = ").append(m.offset).append(") ");
+            }
+            common.append(m.type).append(' ')
+                    .append(uniformBlockRenames.getOrDefault(m.name(), glslName(m.name())))
+                    .append(m.arrayLength > 0 ? "[" + m.arrayLength + "]" : "").append(";\n");
+        }
+    }
+
+    /** The plan-agreed members minus the per-draw fields (the window partition, P0-4). */
+    private static List<UniformMember> withoutDrawFields(List<UniformMember> members) {
+        List<UniformMember> kept = new ArrayList<>(members.size());
+        for (UniformMember member : members) {
+            if (!PackDrawData.isDrawField(member.name())) {
+                kept.add(member);
+            }
+        }
+        return kept;
+    }
+
+    /**
+     * The draw supply's header (P0-4): the record struct, the push draw
+     * index and the record array, then the defines that turn every per-draw
+     * field reference into a record read. A field the block-rename pass
+     * claimed (its name collided with an in/out) has all its references
+     * under the renamed spelling, so that spelling gets a define of its own.
+     */
+    private static void appendDrawSupplyHeader(StringBuilder common,
+                                               Map<String, String> uniformBlockRenames) {
+        common.append(PackDrawData.headerGlsl());
+        for (PackDrawData.Field field : PackDrawData.FIELDS) {
+            String renamed = uniformBlockRenames.get(field.planName());
+            if (renamed != null) {
+                common.append("#define ").append(renamed)
+                        .append(" facetDrawData[facetDrawIndex].").append(field.member())
+                        .append('\n');
+            }
+        }
     }
 
     /**
@@ -518,7 +601,7 @@ public final class ModGlslTranslator {
                 if (d.arrayLength != 0) {
                     throw new IllegalArgumentException("sampler arrays are not lowered: " + d.name);
                 }
-                samplers.add(new SamplerBinding(glName(d.name), d.type, samplers.size()));
+                samplers.add(new SamplerBinding(glName(d.name), d.type, samplers.size(), Math.max(0, d.explicitBinding)));
                 continue;
             }
             if (d.type.toLowerCase(java.util.Locale.ROOT).contains("image")) {
@@ -550,7 +633,7 @@ public final class ModGlslTranslator {
 
         List<BlockBinding> blocks = new ArrayList<>();
         String[] blockStages = assignBlockBindings(body, "", true, samplers.size(), images.size(),
-                true, false, false, false, blocks);
+                true, false, false, false, false, blocks);
         body = blockStages[0];
 
         java.util.Set<String> shadowSamplers = new java.util.HashSet<>();
@@ -597,10 +680,10 @@ public final class ModGlslTranslator {
     private static Result translate(String vertexSource, String fragmentSource,
                                     @Nullable String geometrySource, boolean direct,
                                     boolean extractShared, PackUniformLayout packLayout, boolean packRoute,
-                                    boolean injectFragCoordYFlip) {
+                                    boolean injectFragCoordYFlip, boolean windowSupply) {
         try {
             return translateOrThrow(vertexSource, fragmentSource, geometrySource, direct, extractShared,
-                    packLayout, packRoute, injectFragCoordYFlip);
+                    packLayout, packRoute, injectFragCoordYFlip, windowSupply);
         } catch (IllegalArgumentException outside) {
             return new Result(null, null, List.of(), List.of(), 0, List.of(), List.of(), List.of(), 0, false,
                     Map.of(), outside.getMessage(), null, List.of(), List.of(), List.of(), null);
@@ -647,7 +730,7 @@ public final class ModGlslTranslator {
     private static Result translateOrThrow(String vertexSource, String fragmentSource,
                                            @Nullable String geometrySource, boolean direct,
                                            boolean extractShared, PackUniformLayout packLayout, boolean packRoute,
-                                           boolean injectFragCoordYFlip) {
+                                           boolean injectFragCoordYFlip, boolean windowSupply) {
         if (vertexSource == null) {
             vertexSource = FIXED_FUNCTION_VERTEX;
         }
@@ -712,28 +795,8 @@ public final class ModGlslTranslator {
         Map<String, Declaration> uniforms = new LinkedHashMap<>();
         for (List<Declaration> stage : List.of(vertexDecls, fragmentDecls, geometryDecls)) {
             for (Declaration d : stage) {
-                if (!"uniform".equals(d.qualifier)) {
-                    continue;
-                }
-                Declaration seen = uniforms.putIfAbsent(d.name, d);
-                if (seen != null) {
-                    if (!seen.type.equals(d.type) || seen.arrayLength != d.arrayLength) {
-                        throw new IllegalArgumentException("uniform " + d.name + " is declared as " + seen.type
-                                + " and " + d.type);
-                    }
-                    if (seen.initializer == null && d.initializer != null) {
-                        // The class contract is that a constant initializer in either stage is the
-                        // uniform's default; keeping only the first stage's declaration silently
-                        // dropped a fragment-only initializer and the uniform started at zero.
-                        uniforms.put(d.name, new Declaration(seen.qualifier, seen.type, seen.name,
-                                seen.arrayLength, seen.explicitLocation, seen.interpolation, d.initializer));
-                    } else if (seen.initializer != null && d.initializer != null
-                            && !java.util.Arrays.equals(constantInitializer(seen), constantInitializer(d))) {
-                        // Two different constant initializers are a link error in desktop GL;
-                        // silently keeping the vertex stage's value hid the disagreement.
-                        throw new IllegalArgumentException("uniform " + d.name
-                                + " is declared with different initializers in the two stages");
-                    }
+                if ("uniform".equals(d.qualifier)) {
+                    mergeStageUniform(uniforms, d);
                 }
             }
         }
@@ -780,7 +843,7 @@ public final class ModGlslTranslator {
                 if (d.arrayLength != 0) {
                     throw new IllegalArgumentException("sampler arrays are not lowered: " + d.name);
                 }
-                samplers.add(new SamplerBinding(glName(d.name), d.type, samplers.size()));
+                samplers.add(new SamplerBinding(glName(d.name), d.type, samplers.size(), Math.max(0, d.explicitBinding)));
                 continue;
             }
             if (d.type.toLowerCase(java.util.Locale.ROOT).contains("image")) {
@@ -978,6 +1041,23 @@ public final class ModGlslTranslator {
             }
             laidOut.sort(Comparator.comparingInt(member -> member.offset));
             members = laidOut;
+        }
+        // The window supply's partition (pack conversion audit P0-4): on the
+        // window route the per-draw fields leave the block. The block keeps
+        // the plan's size and every kept member keeps its plan offset - the
+        // frame supply writes the whole block exactly as before - but the
+        // lowered program declares only the frame members, and the header's
+        // defines (below) redirect the per-draw references at the draw's own
+        // record in the draw SSBO. The partition needs the plan agreement
+        // above (the members must already carry their plan identity), so the
+        // window route refuses a layout-free lowering outright.
+        if (windowSupply && packLayout == null) {
+            throw new IllegalArgumentException(
+                    "the window supply lowering requires the pack plan layout");
+        }
+        boolean drawSupply = windowSupply && packLayout != null;
+        if (drawSupply) {
+            members = withoutDrawFields(members);
         }
         int blockSize = packLayout != null ? packLayout.blockSizeBytes() : align(offset, 16);
         // The block travels as push constants while it fits, and as a uniform buffer when it does not: the limit
@@ -1205,7 +1285,7 @@ public final class ModGlslTranslator {
         boolean stage1Headers = glsmRegionMember != null || !glsmSharedPerFrame.isEmpty();
         String[] blockStages = assignBlockBindings(vertex, fragment, direct, samplers.size(), images.size(),
                 uniformsViaBuffer && (!members.isEmpty() || stage1Headers),
-                glsmRegionMember != null, !glsmSharedPerFrame.isEmpty(), packRoute, blocks);
+                glsmRegionMember != null, !glsmSharedPerFrame.isEmpty(), drawSupply, packRoute, blocks);
         vertex = blockStages[0];
         fragment = blockStages[1];
 
@@ -1227,22 +1307,18 @@ public final class ModGlslTranslator {
             } else {
                 common.append("layout(push_constant, std140) uniform FacetModUniforms {\n");
             }
-            for (UniformMember m : members) {
-                common.append("    ");
-                if (packLayout != null) {
-                    // Pin the plan offset in the text itself: the compiled block then
-                    // carries the plan's offsets whatever order the members are in,
-                    // which the layout contract test reads back from the SPIR-V.
-                    common.append("layout(offset = ").append(m.offset).append(") ");
-                }
-                common.append(m.type).append(' ')
-                        .append(uniformBlockRenames.getOrDefault(m.name(), glslName(m.name())))
-                        .append(m.arrayLength > 0 ? "[" + m.arrayLength + "]" : "").append(";\n");
-            }
+            appendBlockMembers(common, members, packLayout != null, uniformBlockRenames);
             common.append("};\n");
         }
         for (SamplerBinding s : samplers) {
-            common.append(direct ? "layout(set = 1, binding = " : "layout(set = 0, binding = ").append(s.binding).append(") uniform ").append(s.type)
+            // The window supply's material split (P0-4): the atlas sampler's
+            // value is the draw's own captured texture, so on the window
+            // route it is declared in set 1 - the material set the executor
+            // binds per texture - while every other descriptor keeps the
+            // frame's set 0. The direct route's set 1 is its own convention
+            // and is untouched.
+            boolean material = drawSupply && PackImageNames.isAtlasName(s.name());
+            common.append(direct || material ? "layout(set = 1, binding = " : "layout(set = 0, binding = ").append(s.binding).append(") uniform ").append(s.type)
                     .append(' ').append(glslName(s.name)).append(";\n");
         }
         for (ImageBinding image : images) {
@@ -1255,6 +1331,10 @@ public final class ModGlslTranslator {
                 common.append(image.memoryQualifiers).append(' ');
             }
             common.append(image.type).append(' ').append(glslName(image.name)).append(";\n");
+        }
+
+        if (drawSupply) {
+            appendDrawSupplyHeader(common, uniformBlockRenames);
         }
 
         // GLSM stage 1 headers: the shared per-frame block rides in the common header (both stages
@@ -1697,6 +1777,31 @@ public final class ModGlslTranslator {
      * refusal instead: a name the vertex stage already declares as an attribute (the synthesized
      * output would collide with it in the emitted stage), and a type with no zero value.
      */
+    private static void mergeStageUniform(Map<String, Declaration> uniforms, Declaration d) {
+        Declaration seen = uniforms.putIfAbsent(d.name, d);
+        if (seen == null) {
+            return;
+        }
+        if (!seen.type.equals(d.type) || seen.arrayLength != d.arrayLength) {
+            throw new IllegalArgumentException("uniform " + d.name + " is declared as " + seen.type
+                    + " and " + d.type);
+        }
+        int mergedBinding = seen.explicitBinding >= 0 ? seen.explicitBinding : d.explicitBinding;
+        if (seen.initializer == null && d.initializer != null) {
+            uniforms.put(d.name, new Declaration(seen.qualifier, seen.type, seen.name,
+                    seen.arrayLength, seen.explicitLocation, seen.interpolation, d.initializer,
+                    seen.memoryQualifiers, mergedBinding));
+        } else if (seen.initializer != null && d.initializer != null
+                && !java.util.Arrays.equals(constantInitializer(seen), constantInitializer(d))) {
+            throw new IllegalArgumentException("uniform " + d.name
+                    + " is declared with different initializers in the two stages");
+        } else if (mergedBinding != seen.explicitBinding) {
+            uniforms.put(d.name, new Declaration(seen.qualifier, seen.type, seen.name,
+                    seen.arrayLength, seen.explicitLocation, seen.interpolation, seen.initializer,
+                    seen.memoryQualifiers, mergedBinding));
+        }
+    }
+
     private static Declaration synthesizeVertexOutput(Declaration fragmentDecl,
                                                       Map<String, Declaration> vertexAttributes) {
         if (vertexAttributes.containsKey(fragmentDecl.name)) {
@@ -1849,6 +1954,7 @@ public final class ModGlslTranslator {
     private static String[] assignBlockBindings(String vertex, String fragment, boolean direct,
                                                 int samplerCount, int imageCount, boolean packedBlockReserved,
                                                 boolean regionReserved, boolean perFrameReserved,
+                                                boolean drawDataReserved,
                                                 boolean spelledPairsAreClaims,
                                                 List<BlockBinding> out) {
         List<BlockDecl> vertexBlocks = scanBlocks(vertex, "vertex");
@@ -1895,6 +2001,13 @@ public final class ModGlslTranslator {
             }
             if (perFrameReserved) {
                 used.add(descriptorPair(0, samplerCount + imageCount + 2));
+            }
+            if (drawDataReserved) {
+                // The window supply's draw record array (P0-4): its seat is
+                // fixed by PackDrawData, not by the sampler arithmetic, so a
+                // pack block claiming it refuses as a claim on an owned seat
+                // and the free-seat assignment below never lands on it.
+                used.add(descriptorPair(0, PackDrawData.BINDING));
             }
         }
         if (spelledPairsAreClaims) {
@@ -3086,7 +3199,19 @@ public final class ModGlslTranslator {
                 // shaderc's preprocessor drops it; only the selected branch's declaration is hoisted.
                 m.appendReplacement(rest, Matcher.quoteReplacement(m.group(0)));                continue;
             }
-            int explicit = m.group(1) == null ? -1 : Integer.parseInt(m.group(1));
+            String layoutText = m.group(1);
+            int explicit = -1;
+            int explicitBinding = -1;
+            if (layoutText != null) {
+                Matcher loc = LAYOUT_LOCATION.matcher(layoutText);
+                if (loc.find()) {
+                    explicit = Integer.parseInt(loc.group(1));
+                }
+                Matcher bnd = LAYOUT_BINDING.matcher(layoutText);
+                if (bnd.find()) {
+                    explicitBinding = Integer.parseInt(bnd.group(1));
+                }
+            }
             String interpolation = m.group(2) == null ? "" : m.group(2);
             String qualifier = m.group(3);
             // The reserved-word rename runs before this parse and rewrites
@@ -3103,7 +3228,7 @@ public final class ModGlslTranslator {
                 int length = sizedArrayLength(d.group(2), m.group(0).strip());
                 String initializer = d.group(3) == null ? null : d.group(3).strip();
                 out.add(new Declaration(qualifier, type, d.group(1), length, explicit, interpolation, initializer,
-                        memoryQualifiers));
+                        memoryQualifiers, explicitBinding));
             }
             m.appendReplacement(rest, "");
         }
@@ -3736,7 +3861,7 @@ public final class ModGlslTranslator {
 
     /** {@return whether each stage with guarded pow rewrites logs its rewrite counts (default off)}. */
     private static boolean fractionalPowGuardCensusEnabled() {
-        return DebugProps.bool("facet.vulkan.fractionalPowGuard.census");
+        return org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.vulkan.fractionalPowGuard.census");
     }
 
     private static final class PowRewriteStats {
@@ -4013,6 +4138,25 @@ public final class ModGlslTranslator {
      * naming the uniform: the declaration is part of the interface now, so guessing a value (or zero) would be
      * a silent wrong answer where the pre-fix behaviour at least kept the initializer in the emitted shader.
      */
+    /**
+     * S1 / P2-1: evaluates a loose uniform's constant initializer during single-pass
+     * uniform harvesting without running a full {@link #translatePack} pass. Returns
+     * {@code null} when the initializer is absent or non-constant (the compile pass
+     * surfaces any non-constant initializer refusal when lowering).
+     */
+    public static float[] tryEvaluateUniformInitializer(String type, String name,
+                                                        int arrayLength, String initializer) {
+        if (initializer == null || initializer.isBlank()) {
+            return null;
+        }
+        try {
+            return constantInitializer(new Declaration("uniform", type, name, arrayLength,
+                    -1, "", initializer, ""));
+        } catch (IllegalArgumentException ignored) {
+            return null;
+        }
+    }
+
     private static float[] constantInitializer(Declaration d) {
         String init = d.initializer.strip();
         int components = scalarComponents(d.type);
@@ -4047,17 +4191,21 @@ public final class ModGlslTranslator {
             if (!ctorType.equals(d.type)) {
                 throw notConstant(d, init);
             }
-            if (d.type.startsWith("mat")) {
-                // matN's constructor arguments fill column by column; one scalar is the diagonal.
+            if (isMatrixType(d.type)) {
+                // A matrix constructor's arguments fill column by column; one scalar is the
+                // diagonal. A non-square matrix carries columns x rows components, and its
+                // diagonal runs to the shorter of the two.
+                int columns = matrixColumns(d.type);
+                int rows = matrixRows(d.type);
                 if (args.size() == 1) {
-                    float[] values = new float[components * components];
+                    float[] values = new float[columns * rows];
                     float v = literal(d, args.get(0));
-                    for (int c = 0; c < components; c++) {
-                        values[c * components + c] = v;
+                    for (int c = 0; c < Math.min(columns, rows); c++) {
+                        values[c * rows + c] = v;
                     }
                     return values;
                 }
-                if (args.size() != components * components) {
+                if (args.size() != columns * rows) {
                     throw notConstant(d, init);
                 }
                 float[] values = new float[args.size()];
@@ -4120,14 +4268,33 @@ public final class ModGlslTranslator {
     /** {@return the scalar components of one element of a uniform type} (a matrix counts its columns' scalars). */
     private static int scalarComponents(String type) {
         return switch (type) {
-            case "vec2", "ivec2", "uvec2", "bvec2" -> 2;
-            case "vec3", "ivec3", "uvec3", "bvec3" -> 3;
-            case "vec4", "ivec4", "uvec4", "bvec4" -> 4;
+            case "vec2", "ivec2", "uvec2", "bvec2", "dvec2" -> 2;
+            case "vec3", "ivec3", "uvec3", "bvec3", "dvec3" -> 3;
+            case "vec4", "ivec4", "uvec4", "bvec4", "dvec4" -> 4;
             case "mat2" -> 2;
             case "mat3" -> 3;
             case "mat4" -> 4;
             default -> 1;
         };
+    }
+
+    /** Whether a GLSL type is a matrix type (single or double precision, square or not). */
+    private static boolean isMatrixType(String type) {
+        return type.startsWith("mat") || type.startsWith("dmat");
+    }
+
+    /** {@return the column count of a matrix type} ({@code matCxR} has C columns; {@code matN} is N). */
+    private static int matrixColumns(String type) {
+        String body = type.startsWith("dmat") ? type.substring(4) : type.substring(3);
+        int x = body.indexOf('x');
+        return Integer.parseInt(x < 0 ? body : body.substring(0, x));
+    }
+
+    /** {@return the row count of a matrix type} ({@code matCxR} has R rows; {@code matN} is N). */
+    private static int matrixRows(String type) {
+        String body = type.startsWith("dmat") ? type.substring(4) : type.substring(3);
+        int x = body.indexOf('x');
+        return Integer.parseInt(x < 0 ? body : body.substring(x + 1));
     }
 
     /**
@@ -4174,9 +4341,24 @@ public final class ModGlslTranslator {
             case "vec2", "ivec2", "uvec2", "bvec2" -> { align = 8; size = 8; }
             case "vec3", "ivec3", "uvec3", "bvec3" -> { align = 16; size = 12; }
             case "vec4", "ivec4", "uvec4", "bvec4" -> { align = 16; size = 16; }
-            case "mat2" -> { align = 16; size = 32; }
-            case "mat3" -> { align = 16; size = 48; }
-            case "mat4" -> { align = 16; size = 64; }
+            case "mat2", "mat2x2" -> { align = 16; size = 32; }
+            case "mat3", "mat3x3" -> { align = 16; size = 48; }
+            case "mat4", "mat4x4" -> { align = 16; size = 64; }
+            case "double" -> { align = 8; size = 8; }
+            case "dvec2" -> { align = 16; size = 16; }
+            case "dvec3" -> { align = 32; size = 24; }
+            case "dvec4" -> { align = 32; size = 32; }
+            case "mat2x3", "mat2x4" -> { align = 16; size = 32; }
+            case "mat3x2", "mat3x4" -> { align = 16; size = 48; }
+            case "mat4x2", "mat4x3" -> { align = 16; size = 64; }
+            case "dmat2", "dmat2x2" -> { align = 16; size = 32; }
+            case "dmat3", "dmat3x3" -> { align = 32; size = 96; }
+            case "dmat4", "dmat4x4" -> { align = 32; size = 128; }
+            case "dmat2x3", "dmat2x4" -> { align = 32; size = 64; }
+            case "dmat3x2" -> { align = 16; size = 48; }
+            case "dmat3x4" -> { align = 32; size = 96; }
+            case "dmat4x2" -> { align = 16; size = 64; }
+            case "dmat4x3" -> { align = 32; size = 128; }
             default -> throw new IllegalArgumentException("uniform type " + type + " is not lowered");
         }
         if (arrayLength > 0) {
@@ -4207,9 +4389,28 @@ public final class ModGlslTranslator {
             case "ivec2", "uvec2", "bvec2" -> PackUniformLayout.UniformType.IVEC2;
             case "ivec3", "uvec3", "bvec3" -> PackUniformLayout.UniformType.IVEC3;
             case "ivec4", "uvec4", "bvec4" -> PackUniformLayout.UniformType.IVEC4;
-            case "mat2" -> PackUniformLayout.UniformType.MAT2;
-            case "mat3" -> PackUniformLayout.UniformType.MAT3;
-            case "mat4" -> PackUniformLayout.UniformType.MAT4;
+            case "mat2", "mat2x2" -> PackUniformLayout.UniformType.MAT2;
+            case "mat3", "mat3x3" -> PackUniformLayout.UniformType.MAT3;
+            case "mat4", "mat4x4" -> PackUniformLayout.UniformType.MAT4;
+            case "double" -> PackUniformLayout.UniformType.DOUBLE;
+            case "dvec2" -> PackUniformLayout.UniformType.DVEC2;
+            case "dvec3" -> PackUniformLayout.UniformType.DVEC3;
+            case "dvec4" -> PackUniformLayout.UniformType.DVEC4;
+            case "mat2x3" -> PackUniformLayout.UniformType.MAT2X3;
+            case "mat2x4" -> PackUniformLayout.UniformType.MAT2X4;
+            case "mat3x2" -> PackUniformLayout.UniformType.MAT3X2;
+            case "mat3x4" -> PackUniformLayout.UniformType.MAT3X4;
+            case "mat4x2" -> PackUniformLayout.UniformType.MAT4X2;
+            case "mat4x3" -> PackUniformLayout.UniformType.MAT4X3;
+            case "dmat2", "dmat2x2" -> PackUniformLayout.UniformType.DMAT2;
+            case "dmat3", "dmat3x3" -> PackUniformLayout.UniformType.DMAT3;
+            case "dmat4", "dmat4x4" -> PackUniformLayout.UniformType.DMAT4;
+            case "dmat2x3" -> PackUniformLayout.UniformType.DMAT2X3;
+            case "dmat2x4" -> PackUniformLayout.UniformType.DMAT2X4;
+            case "dmat3x2" -> PackUniformLayout.UniformType.DMAT3X2;
+            case "dmat3x4" -> PackUniformLayout.UniformType.DMAT3X4;
+            case "dmat4x2" -> PackUniformLayout.UniformType.DMAT4X2;
+            case "dmat4x3" -> PackUniformLayout.UniformType.DMAT4X3;
             default -> throw new IllegalArgumentException(
                     "no plan field type for GLSL uniform type " + glslType);
         };

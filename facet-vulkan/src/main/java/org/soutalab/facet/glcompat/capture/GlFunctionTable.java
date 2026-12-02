@@ -465,8 +465,10 @@ public final class GlFunctionTable {
             // Rough signature for the table: every arg marshals as int/pointer uniformly - the noop discards them,
             // so an arg count is all the trampoline needs. glTexSubImage3D is the one row whose
             // route reads past the shared eight (its format, type and pixel pointer sit in slots
-            // 8-10), so it marshals eleven; the row stays in its list position, so no id moves.
-            byte[] args = new byte["glTexSubImage3D".equals(name) ? 11 : 8];
+            // 8-10), so it marshals eleven; glCompressedTexSubImage2D's data pointer sits in
+            // slot 8, so it marshals nine. The rows stay in their list positions, so no id moves.
+            byte[] args = new byte["glTexSubImage3D".equals(name) ? 11
+                    : "glCompressedTexSubImage2D".equals(name) ? 9 : 8];
             java.util.Arrays.fill(args, A_PTR);
             DirectGlCaptureEntry.fn(name, DirectGlCaptureEntry.R_VOID, DirectGlCaptureEntry.SEM_NOOP, args);
         }

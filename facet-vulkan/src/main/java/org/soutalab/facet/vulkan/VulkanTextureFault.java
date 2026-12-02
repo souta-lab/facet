@@ -12,8 +12,8 @@ package org.soutalab.facet.vulkan;
  * </ul>
  */
 public final class VulkanTextureFault {
-    private static final long FAIL_AT = Long.getLong("facet.vulkan.failTextureUploadAt", -1L).longValue();
-    private static final String FAIL_SITE = System.getProperty("facet.vulkan.failTextureUploadSite", "");
+    private static final long FAIL_AT = org.soutalab.facet.core.FacetDebugFlags.probeLong("facet.vulkan.failTextureUploadAt", -1L).longValue();
+    private static final String FAIL_SITE = org.soutalab.facet.core.FacetDebugFlags.probeString("facet.vulkan.failTextureUploadSite", "");
     private static long requests;
     private static int injections;
     private static boolean reported;

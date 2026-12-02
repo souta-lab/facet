@@ -6,6 +6,7 @@ package org.soutalab.facet.vulkan.pack;
 import org.lwjgl.vulkan.VkCommandBuffer;
 import org.soutalab.facet.core.shader.Lane2CaptureLedger;
 import org.soutalab.facet.core.shader.PackMatrixMath;
+import org.soutalab.facet.core.shader.PackDrawData;
 import org.soutalab.facet.core.shader.PackSkyWeatherDirectives;
 import org.soutalab.facet.core.shader.PackStageSlice;
 import org.soutalab.facet.core.shader.PackVertexRepack;
@@ -28,13 +29,17 @@ import java.util.List;
  * is taken at the opaque boundary, so neither the tail nor the hand is part
  * of the snapshotted scene (EXE-04).
  *
- * <p>Every window draw is per draw end to end (the ruling's prerequisite): the
- * captured vertices are repacked against the program's reflected vertex ABI, staged
- * in the executor's per-slot ring, bound with a descriptor set allocated for this
- * draw alone - its uniform slice is a copy of the frame's block with the draw's own
- * model view (and, in the shadow window, the shadow viewpoint's) patched in, and its
- * diffuse binding is the draw's captured texture. A draw the staging cannot hold is
- * consumed as a counted skip, never drawn with another draw's values.
+ * <p>Every window draw is per draw end to end (the ruling's prerequisite), in
+ * the native form of pack conversion audit P0-4: the captured vertices are
+ * repacked against the program's reflected vertex ABI straight into the
+ * executor's per-slot staging chain; the draw's own values (its model view -
+ * in the shadow window, recomposed into the shadow viewpoint - its
+ * projection, its colour) are patched into its own record of the draw SSBO,
+ * which the program reads at the pushed draw index; its diffuse binding is
+ * the draw's captured texture, bound through the program's material set;
+ * and the frame's values ride the program's frame set, shared with the
+ * passes. A draw the staging cannot hold is consumed as a counted skip,
+ * never drawn with another draw's values.
  */
 public final class PackLane2Windows implements PackFrameEnvironment.Lane2Windows {
 
@@ -69,7 +74,7 @@ public final class PackLane2Windows implements PackFrameEnvironment.Lane2Windows
     // the per-draw patch allocates nothing. The patch runs inside the
     // bind/unbind bracket on the frame's recording thread, and no workspace
     // is retained past the patch that filled it - writeMatrix copies the
-    // values into the draw's own slice before the next draw runs - so the
+    // values into the draw's own record before the next draw runs - so the
     // reuse cannot leak one draw's values into another's.
     private final float[] scratchModelView = new float[16];
     private final float[] scratchInverse = new float[16];
@@ -169,6 +174,7 @@ public final class PackLane2Windows implements PackFrameEnvironment.Lane2Windows
         if (executor == null) {
             return;
         }
+        resetBindDiff();
         for (Lane2CaptureLedger.Input input : session.ledger().inputs()) {
             if (isShadowInput(input, translucentPhase)) {
                 // The pack's content directives gate the caster kinds: a kind
@@ -270,6 +276,7 @@ public final class PackLane2Windows implements PackFrameEnvironment.Lane2Windows
         if (executor == null) {
             return;
         }
+        resetBindDiff();
         for (Lane2CaptureLedger.Input input : session.ledger().inputs()) {
             if (input.window() == Lane2CaptureLedger.Window.SKY) {
                 // The pack's sky display directives gate the feature parts: an
@@ -312,6 +319,7 @@ public final class PackLane2Windows implements PackFrameEnvironment.Lane2Windows
         if (executor == null) {
             return;
         }
+        resetBindDiff();
         for (Lane2CaptureLedger.Input input : session.ledger().inputs()) {
             if (input.window() == Lane2CaptureLedger.Window.ENTITIES && !input.translucent()) {
                 emit(input, input.programName(), false, cmd, target);
@@ -336,6 +344,7 @@ public final class PackLane2Windows implements PackFrameEnvironment.Lane2Windows
         if (executor == null) {
             return;
         }
+        resetBindDiff();
         for (Lane2CaptureLedger.Input input : session.ledger().inputs()) {
             if (isTailInput(input, particleOrdering)) {
                 // The pack's directives gate two tail families: the weather
@@ -378,9 +387,39 @@ public final class PackLane2Windows implements PackFrameEnvironment.Lane2Windows
         if (executor == null) {
             return;
         }
+        resetBindDiff();
         for (Lane2CaptureLedger.Input input : session.ledger().inputs()) {
             if (isHandInput(input)) {
                 emit(input, input.programName(), false, cmd, target);
+            }
+        }
+    }
+
+    @Override
+    public boolean hasMainHandInputs() {
+        if (executor == null) {
+            return false;
+        }
+        for (Lane2CaptureLedger.Input input : session.ledger().inputs()) {
+            if (isHandInput(input)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    @Override
+    public void drawMainHandDepthOnly(VkCommandBuffer cmd,
+                                      org.soutalab.facet.core.shader.NonTerrainPackTarget target) {
+        if (executor == null) {
+            return;
+        }
+        resetBindDiff();
+        for (Lane2CaptureLedger.Input input : session.ledger().inputs()) {
+            if (isHandInput(input)) {
+                // Depth-only echo into depthtex1 (R-333 Plan D): replay without
+                // re-consuming the ledger entry that drawMainHand already settled.
+                tryDraw(input, input.programName(), false, cmd, target);
             }
         }
     }
@@ -489,6 +528,24 @@ public final class PackLane2Windows implements PackFrameEnvironment.Lane2Windows
         }
     }
 
+    // The bind diff of the window call in flight (P0-4): consecutive draws
+    // of one window call share their pipeline and extent more often than not
+    // (a run of entities under one program), and the state the factory's
+    // bind issues for them - pipeline, viewport, scissor, front face - is
+    // identical, so only a change re-issues it. The diff is scoped to one
+    // window call: between calls, other recorders (the terrain stages above
+    // all) bind their own state into the same command buffer, so every
+    // window entry resets it and a window's first draw always binds.
+    private long diffPipeline;
+    private int diffWidth = -1;
+    private int diffHeight = -1;
+
+    private void resetBindDiff() {
+        diffPipeline = 0L;
+        diffWidth = -1;
+        diffHeight = -1;
+    }
+
     /** Records the draw of one input; returns the skip reason, or null when drawn. */
     private Lane2CaptureLedger.SkipReason tryDraw(Lane2CaptureLedger.Input input,
                                                   String programName, boolean shadow,
@@ -506,58 +563,72 @@ public final class PackLane2Windows implements PackFrameEnvironment.Lane2Windows
         if (payload == null || attributes == null) {
             return Lane2CaptureLedger.SkipReason.ABI_UNSUPPORTED;
         }
-        PackVertexRepack.Result repacked = PackVertexRepack.repackExpanded(
-                payload.vertices(), payload.formatId(), payload.vertexCount(),
-                payload.drawMode(), attributes, payload.entityId(), payload.constants());
-        if (repacked == null || repacked.vertexCount() <= 0) {
+        PackStageSlice slice = shadow ? PackStageSlice.SHADOW : PackStageSlice.GBUFFER;
+        // The repack writes straight into the staging chain's mapped span
+        // (P0-4): the span's size is the expansion's own arithmetic, known
+        // before a single vertex is converted, so the draw's bytes are
+        // converted exactly once, in place - no intermediate array, no
+        // staging copy behind it.
+        long byteSize = PackVertexRepack.expandedByteSize(
+                payload.drawMode(), payload.vertexCount(), attributes);
+        if (byteSize < 0L) {
             return Lane2CaptureLedger.SkipReason.ABI_UNSUPPORTED;
         }
-        PackFrameExecutor.WindowVertices staged =
-                executor.stageWindowVertices(slot, repacked.vertices());
-        PackFrameExecutor.WindowUbo ubo = executor.nextWindowUbo(slot,
-                shadow ? PackStageSlice.SHADOW : PackStageSlice.GBUFFER);
-        if (staged == null || ubo == null) {
+        PackFrameExecutor.WindowStagingLease staged =
+                executor.stageWindowVertices(slot, byteSize);
+        PackFrameExecutor.WindowDraw draw = executor.nextWindowDraw(slot, slice);
+        if (staged == null || draw == null) {
             return Lane2CaptureLedger.SkipReason.STAGING_OVERFLOW;
         }
-        patchUniforms(ubo.segment(), payload, input, shadow);
+        int vertexCount = PackVertexRepack.repackExpandedInto(
+                payload.vertices(), payload.formatId(), payload.vertexCount(),
+                payload.drawMode(), attributes, payload.entityId(), payload.constants(),
+                staged.segment(), 0L);
+        if (vertexCount <= 0) {
+            return Lane2CaptureLedger.SkipReason.ABI_UNSUPPORTED;
+        }
+        patchUniforms(draw.segment(), executor.frameUniformSegment(slot, slice),
+                payload, input, shadow);
         PackFrameEnvironment.ResolvedTexture drawTexture = payload.textureView() != 0L
                 ? new PackFrameEnvironment.ResolvedTexture(
                         payload.textureView(), payload.textureSampler())
                 : null;
-        long set = executor.windowDrawSet(programName, slot, cmd, env, ubo, drawTexture);
-        if (set == 0L) {
+        if (!executor.bindWindowDrawSets(cmd, programName, slot, slice, env,
+                drawTexture, draw.index())) {
             return Lane2CaptureLedger.SkipReason.STAGING_OVERFLOW;
         }
-        long layout = executor.pipelineLayoutFor(programName);
+        int width = target.renderTargets().width();
+        int height = target.renderTargets().height();
         try (org.lwjgl.system.MemoryStack stack = org.lwjgl.system.MemoryStack.stackPush()) {
-            PackPipelineFactory.bindGraphics(cmd, pipeline,
-                    target.renderTargets().width(), target.renderTargets().height());
-            org.lwjgl.vulkan.VK10.vkCmdBindDescriptorSets(cmd,
-                    org.lwjgl.vulkan.VK10.VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0,
-                    stack.longs(set), null);
+            if (pipeline != diffPipeline || width != diffWidth || height != diffHeight) {
+                PackPipelineFactory.bindGraphics(cmd, pipeline, width, height);
+                diffPipeline = pipeline;
+                diffWidth = width;
+                diffHeight = height;
+            }
             org.lwjgl.vulkan.VK10.vkCmdBindVertexBuffers(cmd, 0,
                     stack.longs(staged.buffer()), stack.longs(staged.offset()));
-            org.lwjgl.vulkan.VK10.vkCmdDraw(cmd, repacked.vertexCount(), 1, 0, 0);
+            org.lwjgl.vulkan.VK10.vkCmdDraw(cmd, vertexCount, 1, 0, 0);
         }
         return null;
     }
 
     /**
-     * Patches one draw's uniform slice with its captured transforms.
+     * Patches one draw's record with its captured transforms.
      *
-     * <p>The named frame uniforms are never patched (hunt L-E O-4): the slice
-     * arrives holding the frame supply's values for {@code gbufferModelView},
-     * {@code gbufferProjection}, {@code shadowModelView} and their inverses,
-     * and those keep their global, per-slice meaning for every draw - that is
-     * the {@link PackStageSlice} contract the frame supply implements. The
-     * pre-fix form overwrote them with the draw's own matrices, so a program
-     * reading a named uniform saw one draw's transform where the pack expects
-     * the frame's. Per-draw values go only to the {@code iris_*} alias seats.
+     * <p>The named frame uniforms are never patched (hunt L-E O-4): they are
+     * not the record's fields at all - they keep the frame supply's global
+     * meaning in the frame block, which the window only reads (the shadow
+     * composition below) - and per-draw values go only to the record's
+     * {@code iris_*} alias seats, the seats the lowered program reads its
+     * per-draw supply through. The pre-P0-4 form patched a per-draw copy of
+     * the block, where the same rule had to be kept by discipline; the
+     * record's shape keeps it by construction.
      *
      * <p>The main windows' model view is the draw's captured one. The shadow
      * window recomposes it into the shadow viewpoint -
      * {@code shadowView * inverse(frameView) * captured}, both factors read
-     * back from the slice the frame supply filled - so a caster captured in
+     * back from the frame block the frame supply filled - so a caster captured in
      * the world pass lands where the shadow camera sees it, without re-running
      * its renderer. The {@code shadowView * inverse(frameView)} factor is the
      * frame's, not the draw's, so it is composed once per frame and reused by
@@ -566,14 +637,15 @@ public final class PackLane2Windows implements PackFrameEnvironment.Lane2Windows
      * (diagnosis T1-1 (1b)): a converted program's vertex stage reads its
      * per-draw transform through them ({@code iris_ftransform} is
      * {@code iris_ProjectionMatrix * iris_ModelViewMatrix * iris_Vertex}), and
-     * the slice's frame-level copy carries the stage camera's matrices, not
+     * the frame block carries the stage camera's matrices, not
      * this draw's - a Lane 2 draw left with those would be transformed by the
      * camera's own view a second time. The projection seat takes the draw's
      * captured projection in the main windows and the shadow camera's (read
-     * back from the slice) in the shadow window; the normal matrix is the
+     * back from the frame block) in the shadow window; the normal matrix is the
      * model view's, in the packer's own derivation.
      */
-    private void patchUniforms(MemorySegment slice, Lane2CaptureSession.Payload payload,
+    private void patchUniforms(MemorySegment record, MemorySegment frame,
+                               Lane2CaptureSession.Payload payload,
                                Lane2CaptureLedger.Input input, boolean shadow) {
         // The per-draw facts only this window knows (diagnosis T1-2): the
         // render stage of the captured input's kind - the frame block carries
@@ -582,17 +654,19 @@ public final class PackLane2Windows implements PackFrameEnvironment.Lane2Windows
         // stage lands here - and the captured GL colour as the colour
         // modulator, for the draws whose colour arrives as fixed-function
         // state rather than as a vertex attribute. A draw that captured no
-        // colour keeps the frame value (the state's, white by default).
-        writeInt(slice, "renderStage", renderStageOrdinal(input));
+        // colour keeps the frame value (the state's, white by default) -
+        // which is where the record started: nextWindowDraw initialised it
+        // from the frame block.
+        writeInt(record, "renderStage", renderStageOrdinal(input));
         // The item this draw belongs to, captured inside the rendered-item
         // bracket around the first-person item render call: the frame block
         // carries the -1 "no item" value, and only the draw captured while
         // the item was being rendered may name it - the same per-draw shape
         // as renderStage above.
-        writeInt(slice, "currentRenderedItemId", payload.renderedItemId());
+        writeInt(record, "currentRenderedItemId", payload.renderedItemId());
         float[] color = payload.constants() != null ? payload.constants().color() : null;
         if (color != null && color.length > 0) {
-            writeVec4(slice, "iris_ColorModulator",
+            writeVec4(record, "iris_ColorModulator",
                     color[0],
                     color.length > 1 ? color[1] : 1.0f,
                     color.length > 2 ? color[2] : 1.0f,
@@ -601,33 +675,33 @@ public final class PackLane2Windows implements PackFrameEnvironment.Lane2Windows
         float[] modelView = scratchModelView;
         System.arraycopy(payload.modelView(), 0, modelView, 0, 16);
         if (shadow) {
-            float[] rebase = shadowRebase(slice);
+            float[] rebase = shadowRebase(frame);
             if (rebase != null) {
                 PackMatrixMath.multiply(rebase, payload.modelView(), modelView);
             }
         }
-        writeMatrix(slice, "iris_ModelViewMatrix", modelView);
+        writeMatrix(record, "iris_ModelViewMatrix", modelView);
         if (PackMatrixMath.invert(modelView, scratchInverse, scratchInvertWorkspace)) {
-            writeMatrix(slice, "iris_ModelViewMatrixInverse", scratchInverse);
-            writeNormalMatrix(slice, "iris_NormalMatrix", scratchInverse);
+            writeMatrix(record, "iris_ModelViewMatrixInverse", scratchInverse);
+            writeNormalMatrix(record, "iris_NormalMatrix", scratchInverse);
         }
         float[] projection = payload.projection();
         if (shadow) {
-            projection = readMatrix(slice, "shadowProjection", scratchProjection)
+            projection = readMatrix(frame, "shadowProjection", scratchProjection)
                     ? scratchProjection : null;
         }
         if (projection != null) {
-            writeMatrix(slice, "iris_ProjectionMatrix", projection);
+            writeMatrix(record, "iris_ProjectionMatrix", projection);
             if (PackMatrixMath.invert(projection, scratchProjectionInverse,
                     scratchInvertWorkspace)) {
-                writeMatrix(slice, "iris_ProjectionMatrixInverse", scratchProjectionInverse);
+                writeMatrix(record, "iris_ProjectionMatrixInverse", scratchProjectionInverse);
             }
         }
     }
 
     /**
      * The bound frame's shadow rebase - {@code shadowView * inverse(frameView)},
-     * both factors read from this draw's slice - or null when the composition
+     * both factors read from the frame block - or null when the composition
      * is unavailable for this frame (a named view undeclared in the block, or
      * the frame view singular). The two factors are frame-supply values that
      * keep the same meaning in every slice of the frame (the
@@ -636,21 +710,21 @@ public final class PackLane2Windows implements PackFrameEnvironment.Lane2Windows
      * its result is reused by the rest: before #445 every shadow draw re-ran
      * all of it for a result that cannot differ within the frame. The outcome,
      * available or not, is the frame's; the cache resets at {@link #bind}.
-     * The frame view's inverse itself is read back from the slice when the
+     * The frame view's inverse itself is read back from the frame block when the
      * frame supply wrote it there (CS-1e: the feeder computes
      * {@code gbufferModelViewInverse} alongside the normalized
      * {@code gbufferModelView}); only a layout without the inverse falls
      * back to inverting the frame view here.
      */
-    private float[] shadowRebase(MemorySegment slice) {
+    private float[] shadowRebase(MemorySegment frame) {
         if (shadowRebaseState == SHADOW_REBASE_PENDING) {
-            boolean readShadow = readMatrix(slice, "shadowModelView", scratchShadowView);
-            if (readShadow && readMatrix(slice, "gbufferModelViewInverse",
+            boolean readShadow = readMatrix(frame, "shadowModelView", scratchShadowView);
+            if (readShadow && readMatrix(frame, "gbufferModelViewInverse",
                     scratchFrameInverse)) {
                 composeShadowRebaseFromInverse(scratchShadowView, scratchFrameInverse);
             } else {
                 boolean read = readShadow
-                        && readMatrix(slice, "gbufferModelView", scratchFrameView);
+                        && readMatrix(frame, "gbufferModelView", scratchFrameView);
                 composeShadowRebase(read ? scratchShadowView : null,
                         read ? scratchFrameView : null);
             }
@@ -709,67 +783,68 @@ public final class PackLane2Windows implements PackFrameEnvironment.Lane2Windows
     }
 
     /**
-     * Writes a mat3 field in std140 layout: three vec3 columns, each in a
-     * 16-byte column stride - the layout the uniform packer's own mat3 writer
-     * produces. The values are the normal matrix of the draw's model view,
-     * derived from its inverse by {@link PackMatrixMath#normalMatrix}.
+     * Writes a mat3 field of the draw record in std430 layout: three vec3
+     * columns, each in a 16-byte column stride - the layout
+     * {@link PackDrawData} declares for the record. The values are the
+     * normal matrix of the draw's model view, derived from its inverse by
+     * {@link PackMatrixMath#normalMatrix}.
      */
-    private void writeNormalMatrix(MemorySegment slice, String fieldName,
+    private void writeNormalMatrix(MemorySegment record, String fieldName,
                                    float[] inverseModelView) {
-        int offset = executor.windowUniformFieldOffset(fieldName);
+        int offset = PackDrawData.offsetOf(fieldName);
         if (offset < 0) {
             return;
         }
         PackMatrixMath.normalMatrix(inverseModelView, scratchNormal);
         for (int col = 0; col < 3; col++) {
             for (int row = 0; row < 3; row++) {
-                slice.set(ValueLayout.JAVA_FLOAT,
+                record.set(ValueLayout.JAVA_FLOAT,
                         offset + (long) col * 16 + (long) row * Float.BYTES,
                         scratchNormal[col * 3 + row]);
             }
         }
     }
 
-    /** Reads one mat4 field of the slice into {@code out}; false when undeclared. */
-    private boolean readMatrix(MemorySegment slice, String fieldName, float[] out) {
+    /** Reads one mat4 field of the frame block into {@code out}; false when undeclared. */
+    private boolean readMatrix(MemorySegment frame, String fieldName, float[] out) {
         int offset = executor.windowUniformFieldOffset(fieldName);
         if (offset < 0) {
             return false;
         }
         for (int i = 0; i < 16; i++) {
-            out[i] = slice.get(ValueLayout.JAVA_FLOAT, offset + (long) i * Float.BYTES);
+            out[i] = frame.get(ValueLayout.JAVA_FLOAT, offset + (long) i * Float.BYTES);
         }
         return true;
     }
 
-    private void writeMatrix(MemorySegment slice, String fieldName, float[] matrix) {
-        int offset = executor.windowUniformFieldOffset(fieldName);
+    private void writeMatrix(MemorySegment record, String fieldName, float[] matrix) {
+        int offset = PackDrawData.offsetOf(fieldName);
         if (offset < 0) {
             return;
         }
         for (int i = 0; i < 16; i++) {
-            slice.set(ValueLayout.JAVA_FLOAT, offset + (long) i * Float.BYTES, matrix[i]);
+            record.set(ValueLayout.JAVA_FLOAT, offset + (long) i * Float.BYTES, matrix[i]);
         }
     }
 
-    private void writeInt(MemorySegment slice, String fieldName, int value) {
-        int offset = executor.windowUniformFieldOffset(fieldName);
+    private void writeInt(MemorySegment record, String fieldName, int value) {
+        int offset = PackDrawData.offsetOf(fieldName);
         if (offset < 0) {
             return;
         }
-        slice.set(ValueLayout.JAVA_INT, offset, value);
+        record.set(ValueLayout.JAVA_INT, offset, value);
     }
 
-    private void writeVec4(MemorySegment slice, String fieldName,
+    private void writeVec4(MemorySegment record, String fieldName,
                            float x, float y, float z, float w) {
-        int offset = executor.windowUniformFieldOffset(fieldName);
+        int offset = PackDrawData.offsetOf(fieldName);
         if (offset < 0) {
             return;
         }
-        slice.set(ValueLayout.JAVA_FLOAT, offset, x);
-        slice.set(ValueLayout.JAVA_FLOAT, offset + (long) Float.BYTES, y);
-        slice.set(ValueLayout.JAVA_FLOAT, offset + 2L * Float.BYTES, z);
-        slice.set(ValueLayout.JAVA_FLOAT, offset + 3L * Float.BYTES, w);
+        record.set(ValueLayout.JAVA_FLOAT, offset, x);
+        record.set(ValueLayout.JAVA_FLOAT, offset + (long) Float.BYTES, y);
+        record.set(ValueLayout.JAVA_FLOAT, offset + 2L * Float.BYTES, z);
+        record.set(ValueLayout.JAVA_FLOAT, offset + 3L * Float.BYTES, w);
     }
 
     /**

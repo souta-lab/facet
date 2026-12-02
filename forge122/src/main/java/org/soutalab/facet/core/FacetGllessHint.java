@@ -2320,7 +2320,7 @@ public final class FacetGllessHint {
         if (backend != null) backend.popMatrix();
     }
 
-    private static final boolean HINT_MATRIX_TRACE = DebugProps.bool("facet.vulkan.matrixTrace");
+    private static final boolean HINT_MATRIX_TRACE = org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.vulkan.matrixTrace");
     /**
      * {@code GL_MATRIX_MODE}, kept here as well as in the mirror.
      * <p>
@@ -3592,11 +3592,11 @@ public final class FacetGllessHint {
                     Integer.valueOf(major), Integer.valueOf(minor), Boolean.valueOf(compat),
                     org.soutalab.facet.glcompat.capture.GlContextTerms.versionString());
             if (!wasLatched && org.soutalab.facet.glcompat.capture.GlContextTerms.latched() && compat) {
-                // A compatibility request resolves to the 3.0.0 floor by design; name the way out in the
-                // log so a mod dying on "requires OpenGL 3.3" is diagnosable from latest.log alone.
+                // A compatibility request resolves to the 3.3.0 floor by design (R-177); name the way out
+                // in the log so a mod dying on a higher core version is diagnosable from latest.log alone.
                 org.soutalab.facet.forge.mixin.FacetMixinPlugin.LOGGER.info(
-                        "FACET_GL_CONTEXT_TERMS hint: this context is reported as OpenGL 3.0.0 because a "
-                                + "compatibility profile was requested; mods that require OpenGL 3.3 or higher "
+                        "FACET_GL_CONTEXT_TERMS hint: this context is reported as OpenGL 3.3.0 because a "
+                                + "compatibility profile was requested; mods that require a higher OpenGL version "
                                 + "need a core-profile context request");
             }
         } catch (Throwable error) {

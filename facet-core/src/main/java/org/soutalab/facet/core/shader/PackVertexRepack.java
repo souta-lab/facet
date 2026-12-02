@@ -3,6 +3,7 @@
  */
 package org.soutalab.facet.core.shader;
 
+import java.lang.foreign.MemorySegment;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.List;
@@ -279,16 +280,88 @@ public final class PackVertexRepack {
                 || source.length < (long) layout.strideBytes() * vertexCount) {
             return null;
         }
-        int stride = 0;
-        for (Attribute attribute : attributes) {
-            stride += Math.max(1, Math.min(attribute.components(), 4)) * 4;
-        }
+        int stride = expandedStrideBytes(attributes);
         if (stride == 0) {
             return null;
         }
         ByteBuffer in = ByteBuffer.wrap(source).order(ByteOrder.LITTLE_ENDIAN);
         ByteBuffer out = ByteBuffer.allocate(stride * Math.max(expanded, 0))
                 .order(ByteOrder.LITTLE_ENDIAN);
+        long[] outcome = new long[2];
+        fillExpanded(in, out, layout, expanded, attributes, entityId, constants,
+                drawMode, vertexCount, outcome);
+        return new Result(out.array(), expanded, stride, outcome[0], (int) outcome[1],
+                droppedTailVertices(drawMode, vertexCount));
+    }
+
+    /** The packed byte stride of one expanded vertex under {@code attributes} (0 when empty). */
+    public static int expandedStrideBytes(List<Attribute> attributes) {
+        int stride = 0;
+        for (Attribute attribute : attributes) {
+            stride += Math.max(1, Math.min(attribute.components(), 4)) * 4;
+        }
+        return stride;
+    }
+
+    /**
+     * The byte size of one draw's expanded vertices, or -1 when the draw mode
+     * has no triangle expansion or the attribute list packs to nothing: the
+     * size a caller must reserve before {@link #repackExpandedInto} can write
+     * without an intermediate array (pack conversion audit P0-4: the window
+     * staging's mapped segment is the repack's only destination).
+     */
+    public static long expandedByteSize(int drawMode, int vertexCount,
+                                        List<Attribute> attributes) {
+        int expanded = topologyVertexCount(drawMode, vertexCount);
+        int stride = expandedStrideBytes(attributes);
+        if (expanded < 0 || stride == 0) {
+            return -1L;
+        }
+        return (long) stride * expanded;
+    }
+
+    /**
+     * As {@link #repackExpanded}, writing the expanded vertices straight into
+     * {@code target} at {@code targetOffset} instead of a fresh array: the
+     * same validation, the same bytes. Returns the expanded vertex count, or
+     * -1 on any refusal {@code repackExpanded} would answer with null, and
+     * when the target cannot hold the expanded bytes.
+     */
+    public static int repackExpandedInto(byte[] source, int formatId, int vertexCount,
+                                         int drawMode, List<Attribute> attributes,
+                                         int entityId, DrawConstants constants,
+                                         MemorySegment target, long targetOffset) {
+        GlVertexLayout.Layout layout = GlVertexLayout.layout(formatId);
+        int expanded = topologyVertexCount(drawMode, vertexCount);
+        if (layout == null || expanded < 0 || source == null || target == null
+                || source.length < (long) layout.strideBytes() * vertexCount) {
+            return -1;
+        }
+        int stride = expandedStrideBytes(attributes);
+        long byteSize = (long) stride * Math.max(expanded, 0);
+        if (stride == 0 || targetOffset < 0
+                || byteSize > target.byteSize() - targetOffset) {
+            return -1;
+        }
+        ByteBuffer in = ByteBuffer.wrap(source).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer out = target.asSlice(targetOffset, byteSize).asByteBuffer()
+                .order(ByteOrder.LITTLE_ENDIAN);
+        fillExpanded(in, out, layout, expanded, attributes, entityId, constants,
+                drawMode, vertexCount, null);
+        return expanded;
+    }
+
+    /**
+     * The shared fill of both repack forms: reads the captured vertices from
+     * {@code in} and writes the expanded triangle list into {@code out}. When
+     * {@code outcome} is non-null it receives the filled-attribute mask and
+     * the unknown-attribute count the array form reports in its result.
+     */
+    private static void fillExpanded(ByteBuffer in, ByteBuffer out,
+                                     GlVertexLayout.Layout layout, int expanded,
+                                     List<Attribute> attributes, int entityId,
+                                     DrawConstants constants, int drawMode,
+                                     int vertexCount, long[] outcome) {
         long filledMask = 0L;
         int unknown = 0;
         Semantic[] semantics = new Semantic[attributes.size()];
@@ -346,8 +419,10 @@ public final class PackVertexRepack {
                 }
             }
         }
-        return new Result(out.array(), expanded, stride, filledMask, unknown,
-                droppedTailVertices(drawMode, vertexCount));
+        if (outcome != null) {
+            outcome[0] = filledMask;
+            outcome[1] = unknown;
+        }
     }
 
     private static boolean sourceAvailable(Semantic semantic, GlVertexLayout.Layout layout,

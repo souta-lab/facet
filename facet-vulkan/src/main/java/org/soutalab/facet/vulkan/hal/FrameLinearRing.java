@@ -80,7 +80,7 @@ import static org.lwjgl.vulkan.VK10.vkUnmapMemory;
 public final class FrameLinearRing implements FrameLinearRingAccess {
     /** Default bytes per slot, from {@code facet.vulkan.frameRingSlotMiB} (clamped to 16..32, default 32). */
     public static final long DEFAULT_SLOT_BYTES =
-            (long) clampSlotMiB(Integer.getInteger("facet.vulkan.frameRingSlotMiB", 32).intValue()) << 20;
+            (long) clampSlotMiB(org.soutalab.facet.core.FacetDebugFlags.probeInt("facet.vulkan.frameRingSlotMiB", 32).intValue()) << 20;
 
     private static int clampSlotMiB(int requested) {
         return Math.max(16, Math.min(32, requested));

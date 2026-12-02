@@ -106,7 +106,7 @@ public final class VulkanGlTexture {
      */
     private static int MIRROR_UPLOAD_LOGS;
     private static final int MIRROR_UPLOAD_LOG_LIMIT =
-            Integer.getInteger("facet.vulkan.mirrorUploadLog", 24).intValue();
+            org.soutalab.facet.core.FacetDebugFlags.probeInt("facet.vulkan.mirrorUploadLog", 24).intValue();
 
     /**
      * The mirror image format. R8G8B8A8_UNORM is what the GL readback is converted to (see
@@ -128,7 +128,7 @@ public final class VulkanGlTexture {
     /** GL's row order is bottom-up and Vulkan's is top-down, so the mirror has to flip. */
     private static final boolean FLIP_ROWS = false;
     private static final boolean SAMPLER_DIAGNOSTICS =
-            DebugProps.bool("facet.vulkan.textureDiagnostics");
+            org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.vulkan.textureDiagnostics");
     /**
      * Where the mirror-content dump writes, or {@code null} when it is off.
      * <p>
@@ -142,7 +142,7 @@ public final class VulkanGlTexture {
     private static final String TEXTURE_DUMP_DIR = HarnessConfig.string("dumpTextures", null);
     private static final boolean TEXTURE_DUMP_EVERY = HarnessConfig.bool("dumpTexturesEvery", false);
     /** GL names to dump; empty means every texture, which a per-frame light map would flood. */
-    private static final String MIRROR_DUMP_IDS = System.getProperty("facet.vulkan.mirrorDumpIds", "");
+    private static final String MIRROR_DUMP_IDS = org.soutalab.facet.core.FacetDebugFlags.probeString("facet.vulkan.mirrorDumpIds", "");
     /** Parsed once: it was split on every dumped upload because the property is a comma list. */
     private static final it.unimi.dsi.fastutil.ints.IntOpenHashSet MIRROR_DUMP_ID_SET = parseIds(MIRROR_DUMP_IDS);
     /** Dumps written so far, so a long run cannot fill the disk with the same 16x16 light map. */
@@ -166,7 +166,7 @@ public final class VulkanGlTexture {
      * descriptor names another image or the black comes from what multiplies the sample. Painting the mirror magenta and
      * looking at the frame separates those two, which no amount of reading the code can.
      */
-    private static final String MIRROR_POISON = System.getProperty("facet.vulkan.mirrorPoison");
+    private static final String MIRROR_POISON = org.soutalab.facet.core.FacetDebugFlags.probeString("facet.vulkan.mirrorPoison");
 
     /**
      * GL names whose mirror is filled with ONE flat colour, as {@code id=AARRGGBB,id=AARRGGBB}.
@@ -178,7 +178,7 @@ public final class VulkanGlTexture {
      * level is flat too) and is sticky across every write path, which is what makes "does this draw sample that image"
      * a question with only two possible answers.
      */
-    private static final String MIRROR_POISON_FLAT = System.getProperty("facet.vulkan.mirrorPoisonFlat");
+    private static final String MIRROR_POISON_FLAT = org.soutalab.facet.core.FacetDebugFlags.probeString("facet.vulkan.mirrorPoisonFlat");
 
     /** {@return the one colour to fill this texture's mirror with, or 0 to write the real pixels}. */
     private static int flatPoisonFor(int glTextureId) {
@@ -222,7 +222,7 @@ public final class VulkanGlTexture {
 
     /** GL names whose mirror is filled with an x/y coordinate ramp instead of their pixels; see copyToImage. */
     private static final it.unimi.dsi.fastutil.ints.IntOpenHashSet encodeIds =
-            parseIds(System.getProperty("facet.vulkan.mirrorEncode"));
+            parseIds(org.soutalab.facet.core.FacetDebugFlags.probeString("facet.vulkan.mirrorEncode"));
     /** The GL name of this object's last upload, so the encoding rule can be applied to it. */
     private int encodeLabel = -1;
 
@@ -1619,7 +1619,7 @@ public final class VulkanGlTexture {
     private static long capturedUploadBytes;
     private static long capturedUploadMisses;
     /** Whether a descriptor read of a null view/sampler handle is reported; see {@link #logZeroHandle}. */
-    private static final boolean HANDLE_LOG = DebugProps.bool("facet.vulkan.handleLog");
+    private static final boolean HANDLE_LOG = org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.vulkan.handleLog");
     private static int zeroHandleLogs;
 
     /** The GL names each capture diagnostic has already named, so a per-frame light map cannot flood the log. */
@@ -4954,7 +4954,7 @@ public final class VulkanGlTexture {
      * named the 8192x8192 atlas with levels 0..4 left in TRANSFER_DST on the first world frame, and every upload path
      * reads as balanced; the order of the recordings and submissions is the evidence that is missing.
      */
-    static final boolean LAYOUT_TRACE = DebugProps.bool("facet.vulkan.layoutTrace");
+    static final boolean LAYOUT_TRACE = org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.vulkan.layoutTrace");
     /** Per image handle, the last 48 events of that image: a long-lived state needs its own history, not a shared ring. */
     private static final java.util.Map<Long, java.util.ArrayDeque<String>> LAYOUT_HISTORY =
             new java.util.LinkedHashMap<Long, java.util.ArrayDeque<String>>();

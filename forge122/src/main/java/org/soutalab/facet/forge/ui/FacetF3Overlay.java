@@ -38,7 +38,7 @@ public final class FacetF3Overlay {
 
     /** How many F3 frames a built section is shown for; {@code -Dfacet.f3.sectionRefreshFrames} overrides it. */
     private static final int SECTION_REFRESH_FRAMES =
-            Math.max(1, Integer.getInteger("facet.f3.sectionRefreshFrames", 20).intValue());
+            Math.max(1, org.soutalab.facet.core.FacetDebugFlags.probeInt("facet.f3.sectionRefreshFrames", 20).intValue());
 
     // The video settings screen's overrides, or null when unset: the properties above
     // stay the launch-time seats, and the settings win while they are pushed (through
@@ -77,7 +77,7 @@ public final class FacetF3Overlay {
     }
 
     private static int sectionRefreshFrames() {
-        if (System.getProperty("facet.f3.sectionRefreshFrames") != null) {
+        if (org.soutalab.facet.core.FacetDebugFlags.probeString("facet.f3.sectionRefreshFrames") != null) {
             return SECTION_REFRESH_FRAMES;
         }
         Integer override = sectionRefreshFramesOverride;

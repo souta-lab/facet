@@ -86,7 +86,7 @@ class DirectGlMainTargetBracketContractTest {
 
     @Test
     void submitDrawJoinsTheCoalescedBracketAndClosesItForTheSidePath() throws IOException {
-        String body = methodBody(sinkSource(), "void submitDraw(", "private VulkanGlTexture[] resolveSamplers");
+        String body = methodBody(sinkSource(), "void submitDraw(", "private ResolvedSampler[] resolveSamplers");
         int join = body.indexOf("ensureMainRendering(cmd, stack, main)");
         assertTrue(join >= 0, "the main branch joins the coalesced bracket");
         // Every refusal inside the method precedes the join: the bracket wraps only a

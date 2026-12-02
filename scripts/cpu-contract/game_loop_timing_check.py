@@ -86,7 +86,18 @@ class GameLoopTimingCheck {
                          "{ return defaultValue; } "
                          "public static boolean parse(String raw, boolean defaultValue) "
                          "{ return defaultValue; } }")
-        subprocess.run([shutil.which("javac"), "-d", tmp, str(SOURCE), str(stub), str(props), str(path)],
+        flags = Path(tmp) / "org/soutalab/facet/core/FacetDebugFlags.java"
+        flags.write_text("package org.soutalab.facet.core; public final class FacetDebugFlags "
+                         "{ private FacetDebugFlags() {} "
+                         "public static boolean probeBool(String k) { return false; } "
+                         "public static boolean probeBool(String k, boolean d) { return d; } "
+                         "public static String probeString(String k) { return null; } "
+                         "public static String probeString(String k, String d) { return d; } "
+                         "public static Integer probeInt(String k) { return null; } "
+                         "public static Integer probeInt(String k, int d) { return d; } "
+                         "public static Long probeLong(String k) { return null; } "
+                         "public static Long probeLong(String k, long d) { return d; } }")
+        subprocess.run([shutil.which("javac"), "-d", tmp, str(SOURCE), str(stub), str(props), str(flags), str(path)],
                        check=True)
         subprocess.run([shutil.which("java"), "-cp", tmp, "GameLoopTimingCheck"], check=True)
 

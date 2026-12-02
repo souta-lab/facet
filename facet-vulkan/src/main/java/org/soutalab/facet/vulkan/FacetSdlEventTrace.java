@@ -13,7 +13,7 @@ import org.soutalab.facet.core.DebugProps;
 final class FacetSdlEventTrace {
     private static org.lwjgl.sdl.SDL_EventFilter filter;
     /** Read once: installOnce is cheap, but the trace switch is a property map lookup and this is the only reader. */
-    private static final boolean ENABLED = DebugProps.bool("facet.vulkan.eventTrace");
+    private static final boolean ENABLED = org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.vulkan.eventTrace");
 
     private FacetSdlEventTrace() {
     }

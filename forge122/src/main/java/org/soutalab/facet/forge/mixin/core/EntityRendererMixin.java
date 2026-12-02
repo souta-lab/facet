@@ -374,10 +374,16 @@ public abstract class EntityRendererMixin {
         }
     }
 
-    @Inject(method = "func_78481_a", at = @At("RETURN"), require = 0)
+    @Inject(method = "func_78481_a", at = @At("RETURN"), cancellable = true, require = 0)
     private void facet$reportFieldOfView(float partialTicks, boolean useFovSetting,
             CallbackInfoReturnable<Float> info) {
         try {
+            float fov = info.getReturnValueF();
+            float zoomedFov = org.soutalab.facet.forge.zoom.FacetZoom.applyZoomFov(fov, useFovSetting);
+            if (zoomedFov != fov) {
+                info.setReturnValue(zoomedFov);
+                fov = zoomedFov;
+            }
             FacetBackend backend = FacetBackends.current();
             if (backend == null) {
                 return;
@@ -389,7 +395,7 @@ public abstract class EntityRendererMixin {
             float aspect = (float) mc.displayWidth / (float) mc.displayHeight;
             // farPlaneDistance is renderDistanceChunks * 16 and the world pass uses farPlaneDistance * SQRT_2.
             float farPlane = mc.gameSettings.renderDistanceChunks * 16.0F * 1.41421356F;
-            backend.applyDerivedProjection(info.getReturnValueF(), aspect, 0.05F, farPlane);
+            backend.applyDerivedProjection(fov, aspect, 0.05F, farPlane);
         } catch (Throwable ignored) {
             // A hint must never break the frame; the mirror simply keeps whatever it had.
         }

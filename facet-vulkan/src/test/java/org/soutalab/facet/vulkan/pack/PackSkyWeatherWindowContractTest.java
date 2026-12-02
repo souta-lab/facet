@@ -166,22 +166,20 @@ class PackSkyWeatherWindowContractTest {
     }
 
     @Test
-    void compilerConsumesAllFiveGettersAndWeatherParticlesStaysTheNamedRemainder()
+    void compilerConsumesAllSixSkyWeatherDirectivesIncludingWeatherParticles()
             throws IOException {
         String compiler = read("facet-vulkan/src/main/java/org/soutalab/facet/shader/compiler/"
                 + "FacetPackCompiler.java");
         for (String getter : new String[]{"shouldRenderSun()", "shouldRenderMoon()",
-                "shouldRenderStars()", "shouldRenderSkyDisc()", "shouldRenderWeather()"}) {
+                "shouldRenderStars()", "shouldRenderSkyDisc()", "shouldRenderWeather()",
+                "shouldRenderWeatherParticles()"}) {
             assertTrue(compiler.contains(getter),
                     "the compiler must consume PackDirectives." + getter);
         }
-        // The remainder, pinned as an absence so it cannot drift silently:
-        // weatherParticles is parsed and retained on the pack side but has
-        // no consumption seat (see PackSkyWeatherDirectives) - if a future
-        // change gives it one, this pin fails and the record must be
-        // updated in the same diff.
-        assertFalse(compiler.contains("shouldRenderWeatherParticles()"),
-                "weatherParticles must stay unconsumed until it has an honest seat");
+        String mixin = read("forge122/src/main/java/org/soutalab/facet/forge/mixin/features/"
+                + "weather/MixinEntityRendererWeatherParticles.java");
+        assertTrue(mixin.contains("shouldSuppressWeatherParticles()"),
+                "weatherParticles directive must gate addRainParticles via ShaderPackRuntime");
     }
 
     @Test

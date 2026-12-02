@@ -26,7 +26,7 @@ final class PacketCost {
      * different path, so this bracket set has its own property and costs ~6 {@code System.nanoTime()} calls per packet
      * (17 ns each on this machine, measured).
      */
-    private static final boolean ENABLED = DebugProps.bool("facet.vulkan.packetTimings");
+    private static final boolean ENABLED = org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.vulkan.packetTimings");
 
     private static long bindNanos;
     private static long drawNanos;

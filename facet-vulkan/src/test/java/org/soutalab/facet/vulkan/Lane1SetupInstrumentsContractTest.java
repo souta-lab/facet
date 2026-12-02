@@ -170,9 +170,9 @@ class Lane1SetupInstrumentsContractTest {
         assertEquals(0, count(read(COORDINATOR), "\"lane1_barriers\""),
                 "the barrier nest is gone from the HiZ seat");
         String frontend = read(FRONTEND);
-        assertEquals(4, count(frontend, "BackendCallCounters.noteBarrier()"),
-                "the frontend counts its two cull barriers, the image-barrier helper and"
-                        + " the R-125 sampling capture's per-frame fill barrier");
+        assertEquals(6, count(frontend, "BackendCallCounters.noteBarrier()"),
+                "the frontend counts its two main cull barriers, two shadow cull barriers"
+                        + " (P1-1 / R-369), the image-barrier helper and the R-125 fill barrier");
     }
 
     @Test

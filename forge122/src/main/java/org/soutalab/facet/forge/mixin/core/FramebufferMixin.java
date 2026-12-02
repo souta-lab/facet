@@ -36,7 +36,7 @@ public abstract class FramebufferMixin {
      * phase and never reached the world, where the question arises - E2E-E's HUD landed in a non-main framebuffer
      * ({@code FACET_HUD_GROUP ... route=chain-pair}) and only its identity said which one.
      */
-    private static final boolean FBO_BIND_LOG = DebugProps.bool("facet.debug.fboBind");
+    private static final boolean FBO_BIND_LOG = org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.debug.fboBind");
     private static final java.util.Set<Long> FBO_BIND_SEEN =
             java.util.concurrent.ConcurrentHashMap.newKeySet();
 

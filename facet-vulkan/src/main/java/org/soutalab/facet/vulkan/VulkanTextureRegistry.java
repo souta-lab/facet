@@ -287,7 +287,7 @@ public final class VulkanTextureRegistry {
      * content can be measured apart. 0 leaves every mirror with the reach its own content justifies.
      */
     private static final int MIRROR_REACH_OVERRIDE =
-            Integer.getInteger("facet.vulkan.mirrorReachOverride", 0).intValue();
+            org.soutalab.facet.core.FacetDebugFlags.probeInt("facet.vulkan.mirrorReachOverride", 0).intValue();
     /** Bounded lifecycle log budget and the frame serial both paths print, so announce and forget can be ordered. */
     private static int lifecycleLogs;
     private static final int LIFECYCLE_LOG_LIMIT = 64;

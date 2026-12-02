@@ -49,10 +49,10 @@ import static org.lwjgl.vulkan.VK10.vkCreateGraphicsPipelines;
  * the off path creates pipelines exactly as before; the only cost is one static-boolean read.
  */
 final class PipelineCreateCensus {
-    static final boolean ENABLED = DebugProps.bool("facet.vulkan.pipelineCreateCensus");
+    static final boolean ENABLED = org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.vulkan.pipelineCreateCensus");
     /** A creation at or over this duration counts towards the slow subtotal. */
     static final long SLOW_NANOS =
-            Long.getLong("facet.vulkan.pipelineCreateCensusSlowMs", 10L).longValue() * 1_000_000L;
+            org.soutalab.facet.core.FacetDebugFlags.probeLong("facet.vulkan.pipelineCreateCensusSlowMs", 10L).longValue() * 1_000_000L;
 
     static final String KIND_GRAPHICS = "graphics";
     static final String KIND_COMPUTE = "compute";
