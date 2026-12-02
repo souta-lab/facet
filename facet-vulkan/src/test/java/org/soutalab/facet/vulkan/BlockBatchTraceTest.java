@@ -17,7 +17,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * the frame summary states the totals) and the record line itself (the discriminating
  * tuple the diagnosis pre-registered - vertex count, the modelView translation the
  * batch is placed with, the mirror's dirty flag at arrival, the shortened caller
- * stack - printed in its pinned form).
+ * stack - plus the retained flag and the world-pass state that divide the two
+ * seats' arrivals, printed in its pinned form).
  */
 class BlockBatchTraceTest {
 
@@ -62,7 +63,7 @@ class BlockBatchTraceTest {
         System.setOut(new PrintStream(captured, true, StandardCharsets.UTF_8));
         try {
             BlockBatchTrace.noteBlockBatch(987_654L, 48, org.lwjgl.opengl.GL11.GL_QUADS,
-                    false, 0.5f, -100.0f, 0.25f, true);
+                    false, 0.5f, -100.0f, 0.25f, true, true);
         } finally {
             System.setOut(original);
         }
@@ -73,8 +74,32 @@ class BlockBatchTraceTest {
         assertTrue(line.contains("vertices=48"), line);
         assertTrue(line.contains("mode=QUADS(7)"), line);
         assertTrue(line.contains("retained=0"), line);
+        assertTrue(line.contains("worldPass=1"), line);
         assertTrue(line.contains("mvT=(0.5,-100.0,0.25)"), line);
         assertTrue(line.contains("matricesDirty=1"), line);
+        assertTrue(line.contains(
+                "stack=org.soutalab.facet.vulkan.BlockBatchTraceTest#"), line);
+    }
+
+    @Test void notePrintsAnOutOfPassRetainedArrivalInTheSameLineForm() {
+        PrintStream original = System.out;
+        ByteArrayOutputStream captured = new ByteArrayOutputStream();
+        System.setOut(new PrintStream(captured, true, StandardCharsets.UTF_8));
+        try {
+            BlockBatchTrace.noteBlockBatch(987_655L, 72, org.lwjgl.opengl.GL11.GL_QUADS,
+                    true, 0.0f, 0.0f, 0.0f, false, false);
+        } finally {
+            System.setOut(original);
+        }
+        String line = captured.toString(StandardCharsets.UTF_8);
+        assertTrue(line.contains("FACET_BLOCK_BATCH_TRACE"), line);
+        assertTrue(line.contains("frame=987655"), line);
+        assertTrue(line.contains("vertices=72"), line);
+        assertTrue(line.contains("mode=QUADS(7)"), line);
+        assertTrue(line.contains("retained=1"), line);
+        assertTrue(line.contains("worldPass=0"), line);
+        assertTrue(line.contains("mvT=(0.0,0.0,0.0)"), line);
+        assertTrue(line.contains("matricesDirty=0"), line);
         assertTrue(line.contains(
                 "stack=org.soutalab.facet.vulkan.BlockBatchTraceTest#"), line);
     }

@@ -9848,6 +9848,9 @@ public final class Lane2ImmediateRecorder {
 
     /** Minecraft/Forge retained geometry enters with its layout and ownership already known, not through GL arrays. */
     public boolean submitRetainedGeometry(NativeGeometryBuffer geometry, int drawMode) {
+        if (BlockBatchTrace.ENABLED) {
+            facet$traceRetainedBlockBatch(geometry, drawMode);
+        }
         if (geometry.vertexCount() == 0) {
             return true;
         }
@@ -9863,10 +9866,16 @@ public final class Lane2ImmediateRecorder {
     }
 
     /**
-     * The R-360 discrimination trace's seat (record DIAG-R360-FRAGMENT-2026-12-02 §4):
+     * The R-360 discrimination trace's funnel seat (record DIAG-R360-FRAGMENT-2026-12-02 §4):
      * a BLOCK-format batch received during the world pass is noted with the modelView
      * translation it will be placed with, the mirror's dirty flag at arrival and its
      * caller stack, so the floating fragment's issuer can be named from a real run.
+     * Retained geometry submitted inside the pass is noted here too (the funnel is its
+     * only road in); retained geometry submitted outside the pass never reaches this
+     * helper's filter and is the retained seat's span instead
+     * ({@link #facet$traceRetainedBlockBatch}) - the two seats divide the arrivals so
+     * each BLOCK arrival is noted exactly once, and the line's {@code worldPass} field
+     * states which side of the boundary it arrived on.
      * The translation is read from the state mirror's live stack top - the array the
      * accept path copies into {@code glModelView} whenever the dirty flag is set, and
      * the values {@code glModelView} already holds when it is clear - so the note is a
@@ -9880,7 +9889,34 @@ public final class Lane2ImmediateRecorder {
         }
         float[] modelView = this.immediateState.peekMatrix(Lane2ImmediateState.MATRIX_MODE_MODELVIEW);
         BlockBatchTrace.noteBlockBatch(this.frame.frameId, vertexCount, drawMode, retained,
-                modelView[12], modelView[13], modelView[14], this.matricesDirty);
+                modelView[12], modelView[13], modelView[14], this.matricesDirty, true);
+    }
+
+    /**
+     * The R-360 discrimination trace's retained seat (record LEG-R360-DISCRIM-2026-12-02
+     * §4, the pre-registered form (ii) prescription): a retained {@code VertexBuffer}
+     * draw submitted while the world pass is closed is invisible to the funnel seat -
+     * its helper filters on the pass - so the fragment's geometry, if it arrives as a
+     * retained buffer outside the pass (a retained draw is under no obligation to
+     * arrive inside it), left no line in the first discrimination leg even though the
+     * fragment itself was on the presented frame. This seat notes exactly that
+     * complement: BLOCK-format retained arrivals with vertices, outside the world
+     * pass, in the same line form as the funnel's, with {@code worldPass=0} stated on
+     * the line so the pass condition is part of the record rather than a silent
+     * filter. The reading is the funnel helper's: the mirror's live stack top is the
+     * modelView an out-of-pass batch is placed with, and the note refreshes nothing
+     * and consumes no flag. Called only behind {@link BlockBatchTrace#ENABLED}; with
+     * the gate off the seat is the one static-boolean read at the head of
+     * {@link #submitRetainedGeometry(NativeGeometryBuffer, int)}.
+     */
+    private void facet$traceRetainedBlockBatch(NativeGeometryBuffer geometry, int drawMode) {
+        if (geometry.formatId() != VulkanImmediateFormats.BLOCK || this.worldPassActive
+                || geometry.vertexCount() <= 0) {
+            return;
+        }
+        float[] modelView = this.immediateState.peekMatrix(Lane2ImmediateState.MATRIX_MODE_MODELVIEW);
+        BlockBatchTrace.noteBlockBatch(this.frame.frameId, geometry.vertexCount(), drawMode, true,
+                modelView[12], modelView[13], modelView[14], this.matricesDirty, false);
     }
 
     boolean submitGeometryBatch(Object vertexFormat, int vertexStride, int formatId, long vertexAddress,

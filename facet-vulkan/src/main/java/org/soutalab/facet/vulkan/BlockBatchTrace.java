@@ -22,17 +22,29 @@ import org.soutalab.facet.core.DebugProps;
  * still dirty at arrival (the transform had not been consumed by any earlier seat), and
  * the caller stack in shortened form (which names the issuing seat directly).
  * <p>
- * Seat: {@code Lane2ImmediateRecorder.submitGeometryBatch}, the funnel every Lane 2
- * batch enters through - the immediate offers from the uploader hook and the retained
- * geometry alike, so the pre-registered fallback of the diagnosis (extend the same trace
- * to the retained seat if no BLOCK batch arrives) is already inside this seat's span.
- * The seat is ahead of the capture registration and of every refusal below it, so refused
- * and accepted arrivals are both seen. The modelView translation is read from the state
- * mirror's live stack top ({@code peekMatrix}): that is the matrix the batch is placed
- * with, because the accept path copies exactly that array into {@code glModelView}
- * whenever the dirty flag is set, and {@code glModelView} already holds it when the flag
- * is clear. The trace never refreshes the mirror and never consumes the dirty flag - it
- * observes the receive state, it does not take part in it.
+ * Seats: two, dividing the arrivals between them so each BLOCK arrival is noted
+ * exactly once. The funnel seat ({@code Lane2ImmediateRecorder.submitGeometryBatch})
+ * notes every BLOCK batch received during the world pass - the immediate offers from
+ * the uploader hook and the retained geometry submitted inside the pass alike. The
+ * retained seat ({@code Lane2ImmediateRecorder.submitRetainedGeometry}) notes the
+ * complement the funnel's pass filter cannot see: BLOCK-format retained geometry
+ * submitted while the world pass is closed. That second seat is the diagnosis'
+ * pre-registered fallback, and it is a real extension, not a relocation: the first
+ * discrimination leg (record LEG-R360-DISCRIM-2026-12-02) reproduced the fragment
+ * with zero funnel lines, and while every retained submission does travel through
+ * the funnel, it does so under the funnel's world-pass filter - a retained
+ * {@code VertexBuffer} draw (the sky, the stars, Forge clouds, a mod's own buffer)
+ * is under no obligation to arrive inside the pass. Each line therefore states
+ * which side of the pass boundary its arrival was on ({@code worldPass}), so on the
+ * retained route the pass condition is part of the record instead of a silent
+ * filter. Both seats are ahead of the capture registration and of every refusal
+ * below them, so refused and accepted arrivals are both seen. The modelView
+ * translation is read from the state mirror's live stack top ({@code peekMatrix}):
+ * that is the matrix the batch is placed with, because the accept path copies
+ * exactly that array into {@code glModelView} whenever the dirty flag is set, and
+ * {@code glModelView} already holds it when the flag is clear. The trace never
+ * refreshes the mirror and never consumes the dirty flag - it observes the receive
+ * state, it does not take part in it.
  * <p>
  * Output discipline: one line per traced batch on stdout under the {@code [Facet]}
  * prefix, plus one {@code FACET_BLOCK_BATCH_TRACE_FRAME} summary line per frame
@@ -48,8 +60,8 @@ import org.soutalab.facet.core.DebugProps;
  * Switches: {@code -Dfacet.debug.blockBatchTrace=true} (default off),
  * {@code -Dfacet.debug.blockBatchTraceMax=<n>} (default 16).
  * <p>
- * While disabled, the only cost at the seat is one read of the static-final
- * {@link #ENABLED}: the hook is an {@code if (ENABLED)} guard, and inside it the
+ * While disabled, the only cost at each seat is one read of the static-final
+ * {@link #ENABLED}: each hook is an {@code if (ENABLED)} guard, and inside it the
  * recorder first tests format, pass and vertex count before anything is read, built or
  * captured - no stack capture, no string is built and nothing is allocated. That shape
  * is pinned by {@code BlockBatchTraceWiringTest}.
@@ -72,14 +84,17 @@ public final class BlockBatchTrace {
     }
 
     /**
-     * Notes one BLOCK-format batch received during the world pass. {@code mvx},
-     * {@code mvy} and {@code mvz} are elements 12..14 of the modelView the batch is
-     * placed with, read from the state mirror at arrival; {@code matricesDirty} is the
-     * mirror's dirty flag at arrival, before any seat consumed it. Enabled only - the
-     * caller guards on {@link #ENABLED}.
+     * Notes one BLOCK-format batch arrival. {@code mvx}, {@code mvy} and {@code mvz}
+     * are elements 12..14 of the modelView the batch is placed with, read from the
+     * state mirror at arrival; {@code matricesDirty} is the mirror's dirty flag at
+     * arrival, before any seat consumed it; {@code worldPass} states whether the
+     * world pass was open at arrival - always true from the funnel seat, always
+     * false from the retained seat, the two seats dividing the arrivals between
+     * them. Enabled only - the caller guards on {@link #ENABLED}.
      */
     static void noteBlockBatch(long frameId, int vertexCount, int drawMode, boolean retained,
-                               float mvx, float mvy, float mvz, boolean matricesDirty) {
+                               float mvx, float mvy, float mvz, boolean matricesDirty,
+                               boolean worldPass) {
         String summary = LEDGER.roll(frameId);
         if (summary != null) {
             System.out.println(summary);
@@ -91,6 +106,7 @@ public final class BlockBatchTrace {
                     + " vertices=" + vertexCount
                     + " mode=" + GuiDrawCensus.modeName(drawMode) + "(" + drawMode + ")"
                     + " retained=" + (retained ? 1 : 0)
+                    + " worldPass=" + (worldPass ? 1 : 0)
                     + " mvT=(" + round3(mvx) + "," + round3(mvy) + "," + round3(mvz) + ")"
                     + " matricesDirty=" + (matricesDirty ? 1 : 0)
                     + " stack=" + callerStack());

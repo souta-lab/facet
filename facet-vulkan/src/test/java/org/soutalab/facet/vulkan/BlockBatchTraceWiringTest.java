@@ -13,12 +13,16 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Source contracts for R-360's BLOCK batch trace: the gate is the tree's one boolean
- * parse, the seat sits at the head of the Lane 2 receive funnel behind an
- * {@code if (BlockBatchTrace.ENABLED)} guard - so a run without the switch pays one
- * static-final boolean read and nothing else - and the noting helper is a pure
- * observation: it reads the state mirror's live stack top and the dirty flag, and
- * never refreshes the mirror or consumes the flag, so arming the trace cannot move
- * the behaviour it exists to observe.
+ * parse, both seats sit behind an {@code if (BlockBatchTrace.ENABLED)} guard - the
+ * funnel seat at the head of the Lane 2 receive funnel, the retained seat at the
+ * head of the retained submission - so a run without the switch pays one
+ * static-final boolean read per seat and nothing else, and both noting helpers are
+ * pure observations: they read the state mirror's live stack top and the dirty
+ * flag, and never refresh the mirror or consume the flag, so arming the trace
+ * cannot move the behaviour it exists to observe. The two helpers divide the
+ * arrivals between them - the funnel covers the world pass, the retained seat
+ * covers retained geometry submitted outside it - so each BLOCK arrival is noted
+ * exactly once and the line states which side of the pass boundary it was on.
  */
 class BlockBatchTraceWiringTest {
 
@@ -81,20 +85,70 @@ class BlockBatchTraceWiringTest {
     @Test void helperFiltersOnBlockWorldPassAndVertices() throws IOException {
         String recorder = read(RECORDER);
         String helper = slice(recorder, "private void facet$traceBlockBatch(",
-                "boolean submitGeometryBatch(");
+                "private void facet$traceRetainedBlockBatch(");
         assertTrue(helper.contains("formatId != VulkanImmediateFormats.BLOCK"),
                 "the trace covers the BLOCK format only");
         assertTrue(helper.contains("!this.worldPassActive"),
-                "the trace covers the world pass only");
+                "the funnel helper covers the world pass only");
         assertTrue(helper.contains("vertexCount <= 0"),
                 "an empty batch carries no placement to observe");
         assertTrue(helper.contains("BlockBatchTrace.noteBlockBatch("),
                 "the helper must hand the arrival to the trace");
+        assertTrue(helper.contains("this.matricesDirty, true)"),
+                "the funnel seat states worldPass=1 on its lines");
     }
 
     @Test void helperObservesTheMirrorWithoutRefreshingIt() throws IOException {
         String recorder = read(RECORDER);
         String helper = slice(recorder, "private void facet$traceBlockBatch(",
+                "private void facet$traceRetainedBlockBatch(");
+        assertTrue(helper.contains(
+                "peekMatrix(Lane2ImmediateState.MATRIX_MODE_MODELVIEW)"),
+                "the translation is read from the state mirror the batch is placed with");
+        assertTrue(helper.contains("modelView[12]") && helper.contains("modelView[13]")
+                && helper.contains("modelView[14]"),
+                "the noted translation is elements 12..14 of that modelView");
+        assertTrue(helper.contains("this.matricesDirty"),
+                "the mirror's dirty flag at arrival is part of the record");
+        assertFalse(helper.contains("captureGlMatrices"),
+                "the trace must not refresh the mirror it observes");
+        assertFalse(helper.contains("matricesDirty = false"),
+                "the trace must not consume the dirty flag it observes");
+    }
+
+    @Test void retainedSeatIsGuardedAtTheRetainedSubmissionHead() throws IOException {
+        String recorder = read(RECORDER);
+        String seat = slice(recorder,
+                "public boolean submitRetainedGeometry(NativeGeometryBuffer geometry, int drawMode) {",
+                "if (geometry.vertexCount() == 0)");
+        assertTrue(seat.contains("if (BlockBatchTrace.ENABLED) {"),
+                "the retained seat must guard the trace on the gate");
+        assertTrue(seat.contains("facet$traceRetainedBlockBatch(geometry, drawMode);"),
+                "the retained seat must note the arrival before any early return below it");
+    }
+
+    @Test void retainedHelperFiltersOnBlockOutOfPassAndVertices() throws IOException {
+        String recorder = read(RECORDER);
+        String helper = slice(recorder, "private void facet$traceRetainedBlockBatch(",
+                "boolean submitGeometryBatch(");
+        assertTrue(helper.contains("geometry.formatId() != VulkanImmediateFormats.BLOCK"),
+                "the retained seat covers the BLOCK format only");
+        assertTrue(helper.contains("|| this.worldPassActive"),
+                "the retained seat covers only arrivals outside the world pass - "
+                        + "the funnel helper owns the in-pass ones");
+        assertTrue(helper.contains("geometry.vertexCount() <= 0"),
+                "an empty buffer carries no placement to observe");
+        assertTrue(helper.contains("BlockBatchTrace.noteBlockBatch("),
+                "the helper must hand the arrival to the trace");
+        assertTrue(helper.contains("drawMode, true,"),
+                "the retained seat states retained=1 on its lines");
+        assertTrue(helper.contains("this.matricesDirty, false)"),
+                "the retained seat states worldPass=0 on its lines");
+    }
+
+    @Test void retainedHelperObservesTheMirrorWithoutRefreshingIt() throws IOException {
+        String recorder = read(RECORDER);
+        String helper = slice(recorder, "private void facet$traceRetainedBlockBatch(",
                 "boolean submitGeometryBatch(");
         assertTrue(helper.contains(
                 "peekMatrix(Lane2ImmediateState.MATRIX_MODE_MODELVIEW)"),
@@ -110,9 +164,10 @@ class BlockBatchTraceWiringTest {
                 "the trace must not consume the dirty flag it observes");
     }
 
-    @Test void recorderTouchesTheTraceOnlyAtTheGuardedSeatAndTheHelper() throws IOException {
+    @Test void recorderTouchesTheTraceOnlyAtTheTwoGuardedSeatsAndTheirHelpers() throws IOException {
         String recorder = read(RECORDER);
-        assertEquals(2, occurrences(recorder, "BlockBatchTrace."),
-                "the gate read at the seat and the note call in the helper are the only touches");
+        assertEquals(4, occurrences(recorder, "BlockBatchTrace."),
+                "the gate reads at the two seats and the note calls in the two helpers "
+                        + "are the only touches");
     }
 }
