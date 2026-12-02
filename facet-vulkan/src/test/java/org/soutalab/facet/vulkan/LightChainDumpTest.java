@@ -312,10 +312,10 @@ class LightChainDumpTest {
             System.setOut(original);
         }
         String out = captured.toString(StandardCharsets.UTF_8);
-        assertTrue(out.contains("unit0={gl=19, view=5, image=6, 16x16,"
-                + " fmt=R8G8B8A8_UNORM(37), full=1}"), out);
-        assertTrue(out.contains("unit1={gl=77, view=0, image=0, 0x0,"
-                + " fmt=VK_FORMAT_0(0), full=0}"),
+        assertTrue(out.contains("unit0={gl=19 view=0x5 image=0x6 16x16"
+                + " R8G8B8A8_UNORM(37) full=1}"), out);
+        assertTrue(out.contains("unit1={gl=77 view=0x0 image=0x0 0x0"
+                + " VK_FORMAT_0(0) full=0}"),
                 "a unit whose pushed id names no mirror prints zeroed, never another unit's facts: " + out);
     }
 
