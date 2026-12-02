@@ -252,7 +252,7 @@ final class PostRastSeatProbe {
         long colorImg = frameTarget.colorImage();
         int colorLayout = frameTarget.colorImageLayout();
         long depthImg = frameTarget.depthImage();
-        int depthLayout = gllessTarget != null ? gllessTarget.depthImageLayout() : GllessFrameTarget.DEPTH_RENDER_LAYOUT;
+        int depthLayout = gllessTarget != null ? gllessTarget.depthLayout() : GllessFrameTarget.DEPTH_RENDER_LAYOUT;
         int depthFormat = VulkanDepthFormat.chosen(context.physicalDevice());
 
         RenderTargetRegistry.TargetFormatClass fmtClass = gllessTarget == null ? null

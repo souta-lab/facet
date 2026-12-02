@@ -580,7 +580,7 @@ public final class VulkanBackendAdapter implements VulkanRenderer, PackStageStat
                     && this.funnel.postRastSeatProbe.isArmedFor(this.frameCoordinator.frameId);
             if (r360Armed) {
                 this.funnel.postRastSeatProbe.recordCheckpoint(
-                        this.frameCoordinator.context, this.frameCoordinator.commandBuffer,
+                        this.context, this.frameCoordinator.commandBuffer,
                         this.frameCoordinator.frameId,
                         "PRE_L1_" + kind.name(),
                         "layer=" + layerOrdinal
@@ -636,7 +636,7 @@ public final class VulkanBackendAdapter implements VulkanRenderer, PackStageStat
                 this.frameCoordinator.commandState.endPass();
                 if (r360Armed) {
                     this.funnel.postRastSeatProbe.recordCheckpoint(
-                            this.frameCoordinator.context, this.frameCoordinator.commandBuffer,
+                            this.context, this.frameCoordinator.commandBuffer,
                             this.frameCoordinator.frameId,
                             "POST_L1_" + kind.name(),
                             "layer=" + layerOrdinal,
