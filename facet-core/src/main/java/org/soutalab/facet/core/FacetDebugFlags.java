@@ -39,6 +39,7 @@ public final class FacetDebugFlags {
             "facet.spirvCache.dir",
             "facet.spirvCache.enabled",
             // Active test / script / verification-traps switches
+            "facet.debug.arrivalCensus",
             "facet.debug.bindlessSlotDump",
             "facet.debug.faceTableWatch",
             "facet.debug.flickerArm",

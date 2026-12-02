@@ -9865,6 +9865,13 @@ public final class Lane2ImmediateRecorder {
 
     boolean submitGeometryBatch(Object vertexFormat, int vertexStride, int formatId, long vertexAddress,
                                         int vertexCount, int drawMode, NativeGeometryBuffer retained) {
+        if (ArrivalCensus.ENABLED) {
+            // The R-360 arrival census's funnel seat: every offer in every format, noted
+            // before the capture registration and the fixed path decide what becomes of it.
+            ArrivalCensus.noteArrival(this.frame == null ? -1L : this.frame.frameId, formatId,
+                    vertexCount, drawMode, this.immediateState.boundTextureName(), retained != null,
+                    this.worldPassActive, this.glModelView[12], this.glModelView[13], this.glModelView[14]);
+        }
         // The Lane 2 capture seat (Sol ruling, SOL-LANE2WINDOWS-RULING-2026-11-29):
         // while a capture zone is open, a main-target batch offered inside the world
         // pass is registered into the frame's capture session before the fixed path
@@ -16215,6 +16222,11 @@ public final class Lane2ImmediateRecorder {
             // framebuffer composite, the model replays) are examined here instead.
             GuiDrawCensus.noteGroup("lane2q", this.frame.frameId, group, null);
         }
+        if (ArrivalCensus.ENABLED) {
+            // The R-360 arrival census's queue seat: the same off-accept-path groups, with
+            // the issuer classified from the calling stack.
+            ArrivalCensus.noteQueue(this.frame.frameId, group, null);
+        }
     }
 
 
@@ -17443,6 +17455,11 @@ public final class Lane2ImmediateRecorder {
                     group.geometryLease != null, this.worldEpoch);
             this.groupQueueMutation++;
                     this.immediateGroups.add(group);
+            if (ArrivalCensus.ENABLED) {
+                // The R-360 arrival census's queue seat: the accept path's own groups are
+                // queued here, beside the group-bounds and GUI censuses' close seats.
+                ArrivalCensus.noteQueue(this.frame.frameId, group, "recorder");
+            }
             if (this.currentGroupTarget != this.targetRegistry.mainIdentity()
                     && this.groupCloseDebugLines < 12) {
                 this.groupCloseDebugLines++;
