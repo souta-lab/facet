@@ -107,6 +107,9 @@ class ArrivalCensusWiringTest {
         int mentions = 0;
         for (int at = recorder.indexOf("ArrivalCensus."); at >= 0;
              at = recorder.indexOf("ArrivalCensus.", at + 1)) {
+            if (at > 0 && Character.isJavaIdentifierPart(recorder.charAt(at - 1))) {
+                continue; // a longer class name ending in the same suffix (UpstreamArrivalCensus)
+            }
             mentions++;
         }
         assertEquals(6, mentions,
