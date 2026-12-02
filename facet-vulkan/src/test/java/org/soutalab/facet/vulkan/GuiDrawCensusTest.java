@@ -77,6 +77,26 @@ class GuiDrawCensusTest {
         assertEquals(4, bounds.behind());
     }
 
+    @Test void projectMapsAStoredVertexToItsScreenshotPixel() {
+        GuiDrawCensus.Bounds bounds = new GuiDrawCensus.Bounds();
+        bounds.reset(guiMvp());
+        float[] topLeft = bounds.project(530.0f, 20.0f, 0.0f, VIEWPORT);
+        float[] bottomRight = bounds.project(570.0f, 190.0f, 0.0f, VIEWPORT);
+        assertEquals(530.0f, topLeft[0], 0.6f);
+        assertEquals(20.0f, topLeft[1], 0.6f);
+        assertEquals(570.0f, bottomRight[0], 0.6f);
+        assertEquals(190.0f, bottomRight[1], 0.6f);
+    }
+
+    @Test void projectReturnsNullBehindTheCamera() {
+        float[] mvp = guiMvp();
+        mvp[11] = -1.0f; // w = -z: a vertex at z = 0 sits on the camera plane
+        mvp[15] = 0.0f;
+        GuiDrawCensus.Bounds bounds = new GuiDrawCensus.Bounds();
+        bounds.reset(mvp);
+        assertNull(bounds.project(530.0f, 20.0f, 0.0f, VIEWPORT));
+    }
+
     @Test void defaultRectIsTheStreakExtent() {
         assertArrayEquals(new int[] {520, 5, 585, 205}, GuiDrawCensus.RECT);
     }

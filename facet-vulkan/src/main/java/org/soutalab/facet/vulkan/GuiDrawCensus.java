@@ -61,6 +61,15 @@ import org.soutalab.facet.core.glcompat.VertexBindingSpan;
  * counted, never silent. A leg reading these lines passes
  * {@code -Dfacet.debug.logLinesPerTag=100000} as usual.
  * <p>
+ * Vertex follow-up (added for the quad-naming pass): an admitted lane2 / lane2q group in
+ * QUADS or TRIANGLE_STRIP mode with at most {@link #VERTEX_DUMP_MAX} vertices also prints
+ * one {@code FACET_GUI_DRAW_CENSUS_VERT} line per vertex, carrying the stored position,
+ * the projected screenshot pixel and the uv when the layout has one. A group line alone
+ * reports the union bounds of every quad the group holds, which cannot split a two-quad
+ * group into its individual quads; the vertex lines can - a displaced or degenerate
+ * vertex is directly visible, and a clean quad's stored corners name the rectangle its
+ * draw call was asked to paint.
+ * <p>
  * Switches: {@code -Dfacet.debug.guiDrawCensus=true} (default off),
  * {@code -Dfacet.debug.guiDrawCensusRect=x0,y0,x1,y1} in screenshot pixels (default
  * {@code 520,5,585,205}), {@code -Dfacet.debug.guiDrawCensusMaxPerFrame=<n>} (default 64).
@@ -81,6 +90,9 @@ public final class GuiDrawCensus {
     /** Most census lines printed per frame, all lanes and unknown-bounds records together. */
     static final int MAX_PER_FRAME =
             Math.max(1, org.soutalab.facet.core.FacetDebugFlags.probeInt("facet.debug.guiDrawCensusMaxPerFrame", 64).intValue());
+
+    /** Most vertices one admitted group may hold for the per-vertex dump to follow it. */
+    static final int VERTEX_DUMP_MAX = 96;
 
     /** Caller-stack frames kept per record, after the instrument's own plumbing is trimmed. */
     private static final int STACK_FRAMES = 6;
@@ -164,9 +176,10 @@ public final class GuiDrawCensus {
         float[] px = BOUNDS.pixelBounds(viewport);
         float[] ndc = BOUNDS.ndcBounds();
         LEDGER.noteHit();
+        int seq = LEDGER.hits();
         if (LEDGER.admit(MAX_PER_FRAME)) {
             System.out.println("[Facet] FACET_GUI_DRAW_CENSUS frame=" + frameId
-                    + " seq=" + LEDGER.hits()
+                    + " seq=" + seq
                     + head
                     + " bboxPx=[" + Math.round(px[0]) + "," + Math.round(px[1]) + ".."
                     + Math.round(px[2]) + "," + Math.round(px[3]) + "]"
@@ -174,6 +187,48 @@ public final class GuiDrawCensus {
                     + round2(ndc[2]) + "," + round2(ndc[3]) + "]"
                     + " vp=" + viewport[0] + "," + viewport[1] + " " + viewport[2] + "x" + viewport[3]
                     + " stack=" + (stack != null ? stack : callerStack()));
+            if ((group.drawMode == org.lwjgl.opengl.GL11.GL_QUADS
+                    || group.drawMode == org.lwjgl.opengl.GL11.GL_TRIANGLE_STRIP)
+                    && vertices <= VERTEX_DUMP_MAX) {
+                dumpVertices(frameId, seq, mesh, mvp, viewport, stride, position,
+                        layout != null ? layout.uv : -1, vertices);
+            }
+        }
+    }
+
+    /**
+     * Prints one {@code FACET_GUI_DRAW_CENSUS_VERT} line per vertex of an admitted group:
+     * the stored position, its projected screenshot pixel ({@code px=behind} when the
+     * vertex sits at or behind the camera) and the uv when the mesh layout carries one.
+     * The reader regroups QUADS vertices in fours to recover each quad of the group.
+     */
+    private static void dumpVertices(long frameId, int seq, VulkanDynamicMesh mesh, float[] mvp,
+            int[] viewport, int stride, int position, int uv, int vertices) {
+        BOUNDS.reset(mvp);
+        long base = mesh.vertexAddress();
+        for (int vertex = 0; vertex < vertices; vertex++) {
+            long offset = base + (long) vertex * stride + position;
+            float x = MemoryUtil.memGetFloat(offset);
+            float y = MemoryUtil.memGetFloat(offset + 4);
+            float z = MemoryUtil.memGetFloat(offset + 8);
+            float[] px = BOUNDS.project(x, y, z, viewport);
+            StringBuilder line = new StringBuilder();
+            line.append("[Facet] FACET_GUI_DRAW_CENSUS_VERT frame=").append(frameId)
+                    .append(" seq=").append(seq)
+                    .append(" vert=").append(vertex)
+                    .append(" raw=(").append(round2(x)).append(',').append(round2(y)).append(',')
+                    .append(round2(z)).append(')');
+            if (px == null) {
+                line.append(" px=behind");
+            } else {
+                line.append(" px=(").append(round1(px[0])).append(',').append(round1(px[1])).append(')');
+            }
+            if (uv >= 0) {
+                long uvOffset = base + (long) vertex * stride + uv;
+                line.append(" uv=(").append(round4(MemoryUtil.memGetFloat(uvOffset)))
+                        .append(',').append(round4(MemoryUtil.memGetFloat(uvOffset + 4))).append(')');
+            }
+            System.out.println(line);
         }
     }
 
@@ -230,6 +285,14 @@ public final class GuiDrawCensus {
 
     private static String round2(float value) {
         return Float.toString(Math.round(value * 100.0f) / 100.0f);
+    }
+
+    private static String round1(float value) {
+        return Float.toString(Math.round(value * 10.0f) / 10.0f);
+    }
+
+    private static String round4(float value) {
+        return Float.toString(Math.round(value * 10000.0f) / 10000.0f);
     }
 
     static String modeName(int glMode) {
@@ -376,6 +439,25 @@ public final class GuiDrawCensus {
             this.maxX = Math.max(this.maxX, ndcX);
             this.minY = Math.min(this.minY, ndcY);
             this.maxY = Math.max(this.maxY, ndcY);
+        }
+
+        /**
+         * Projects one stored vertex to screenshot pixels with the same mapping
+         * {@link #pixelBounds} applies to the accumulated bounds, or returns null when
+         * the vertex sits at or behind the camera (the {@link #add} exclusion rule).
+         */
+        float[] project(float x, float y, float z, int[] viewport) {
+            float cx = (this.mvp[0] * x) + (this.mvp[4] * y) + (this.mvp[8] * z) + this.mvp[12];
+            float cy = (this.mvp[1] * x) + (this.mvp[5] * y) + (this.mvp[9] * z) + this.mvp[13];
+            float cw = (this.mvp[3] * x) + (this.mvp[7] * y) + (this.mvp[11] * z) + this.mvp[15];
+            if (cw <= 0.0f) {
+                return null;
+            }
+            float ndcX = cx / cw;
+            float ndcY = cy / cw;
+            return new float[] {
+                    viewport[0] + (ndcX + 1.0f) * 0.5f * viewport[2],
+                    viewport[1] + (1.0f - ndcY) * 0.5f * viewport[3]};
         }
 
         boolean anyInFront() {
