@@ -18,8 +18,12 @@ import static java.lang.Character.isHighSurrogate;
 import static java.lang.Character.toCodePoint;
 import static java.lang.Math.min;
 
-import java.lang.reflect.Field;
-import java.lang.reflect.Modifier;
+import java.lang.foreign.Arena;
+import java.lang.foreign.FunctionDescriptor;
+import java.lang.foreign.Linker;
+import java.lang.foreign.MemorySegment;
+import java.lang.foreign.ValueLayout;
+import java.lang.invoke.MethodHandle;
 import java.nio.Buffer;
 import java.nio.BufferOverflowException;
 import java.nio.ByteBuffer;
@@ -35,7 +39,7 @@ import java.nio.charset.CharsetDecoder;
 import java.nio.charset.CharsetEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.Objects;
-import java.util.function.LongPredicate;
+import java.util.concurrent.ConcurrentHashMap;
 
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.PointerBuffer;
@@ -44,8 +48,10 @@ import org.lwjgl.PointerBuffer;
  * This class provides functionality for managing native memory.
  *
  * <p>
- * All methods in this class will make use of {@link sun.misc.Unsafe} if it's available, for performance. If Unsafe is
- * not available, the fallback implementations make use of reflection and, in the worst-case, JNI.
+ * All methods in this class are implemented on the Foreign Function &amp; Memory API ({@link MemorySegment}). Raw
+ * addresses are reinterpreted as native segments, allocations are backed by per-allocation {@link Arena} instances
+ * tracked by address, and buffer views are created through the public {@link MemorySegment#asByteBuffer()} and
+ * {@link Buffer} view operations, so no {@code sun.misc.Unsafe} access is required.
  * </p>
  *
  * <p>
@@ -124,99 +130,128 @@ public final class MemoryUtilities {
     static final ThreadLocal<byte[]> ARRAY_TLC_BYTE = ThreadLocal.withInitial(() -> new byte[ARRAY_TLC_SIZE]);
     static final ThreadLocal<char[]> ARRAY_TLC_CHAR = ThreadLocal.withInitial(() -> new char[ARRAY_TLC_SIZE]);
 
-    static final sun.misc.Unsafe UNSAFE;
-
     static final ByteOrder NATIVE_ORDER = ByteOrder.nativeOrder();
 
-    static final Class<? extends ByteBuffer> BUFFER_BYTE;
-    static final Class<? extends ShortBuffer> BUFFER_SHORT;
-    static final Class<? extends CharBuffer> BUFFER_CHAR;
-    static final Class<? extends IntBuffer> BUFFER_INT;
-    static final Class<? extends LongBuffer> BUFFER_LONG;
-    static final Class<? extends FloatBuffer> BUFFER_FLOAT;
-    static final Class<? extends DoubleBuffer> BUFFER_DOUBLE;
-
-    private static final long MARK;
-    private static final long POSITION;
-    private static final long LIMIT;
-    private static final long CAPACITY;
-
-    private static final long ADDRESS;
-
-    private static final long PARENT_BYTE;
-    private static final long PARENT_SHORT;
-    private static final long PARENT_CHAR;
-    private static final long PARENT_INT;
-    private static final long PARENT_LONG;
-    private static final long PARENT_FLOAT;
-    private static final long PARENT_DOUBLE;
-
     static {
-        ByteBuffer bb = ByteBuffer.allocateDirect(0).order(NATIVE_ORDER);
-
-        BUFFER_BYTE = bb.getClass();
-        BUFFER_SHORT = bb.asShortBuffer().getClass();
-        BUFFER_CHAR = bb.asCharBuffer().getClass();
-        BUFFER_INT = bb.asIntBuffer().getClass();
-        BUFFER_LONG = bb.asLongBuffer().getClass();
-        BUFFER_FLOAT = bb.asFloatBuffer().getClass();
-        BUFFER_DOUBLE = bb.asDoubleBuffer().getClass();
-
-        UNSAFE = getUnsafeInstance();
-
-        try {
-            // Match each field across two buffers with distinct, valid NIO states.
-            int firstMark = 67;
-            int secondMark = 83;
-            Buffer first = offsetProbe(firstMark, 149, 349, 509);
-            Buffer second = offsetProbe(secondMark, 239, 503, 743);
-            MARK = getFieldOffsetInt(first, firstMark, second, secondMark);
-            POSITION = getFieldOffsetInt(first, first.position(), second, second.position());
-            LIMIT = getFieldOffsetInt(first, first.limit(), second, second.limit());
-            CAPACITY = getFieldOffsetInt(first, first.capacity(), second, second.capacity());
-
-            ADDRESS = getAddressOffset();
-
-            PARENT_BYTE = getFieldOffsetObject(bb.duplicate().order(bb.order()), bb);
-            PARENT_SHORT = getFieldOffsetObject(bb.asShortBuffer(), bb);
-            PARENT_CHAR = getFieldOffsetObject(bb.asCharBuffer(), bb);
-            PARENT_INT = getFieldOffsetObject(bb.asIntBuffer(), bb);
-            PARENT_LONG = getFieldOffsetObject(bb.asLongBuffer(), bb);
-            PARENT_FLOAT = getFieldOffsetObject(bb.asFloatBuffer(), bb);
-            PARENT_DOUBLE = getFieldOffsetObject(bb.asDoubleBuffer(), bb);
-        } catch (Throwable t) {
-            throw new UnsupportedOperationException(t);
-        }
-
-        PAGE_SIZE = UNSAFE.pageSize();
+        PAGE_SIZE = queryPageSize();
         CACHE_LINE_SIZE = 64;
+    }
+
+    /**
+     * Returns the operating system memory page size. {@code sun.misc.Unsafe.pageSize()} is not part of the JEP 471
+     * memory-access deprecations, but the Unsafe instance itself is gone from this class, so the value is read from
+     * the C library's {@code getpagesize()} through an FFM downcall. Where that symbol does not exist (Windows), the
+     * page size is 4096 on every supported architecture, which is also the fallback for any lookup failure.
+     */
+    private static int queryPageSize() {
+        try {
+            Linker linker = Linker.nativeLinker();
+            MemorySegment getpagesize = linker.defaultLookup().find("getpagesize").orElse(null);
+            if (getpagesize != null) {
+                MethodHandle handle = linker.downcallHandle(
+                        getpagesize, FunctionDescriptor.of(ValueLayout.JAVA_INT));
+                int pageSize = (int) handle.invokeExact();
+                if (0 < pageSize && (pageSize & (pageSize - 1)) == 0) {
+                    return pageSize;
+                }
+            }
+        } catch (Throwable ignored) {
+            // Fall through to the architectural constant below.
+        }
+        return 4096;
+    }
+
+    /**
+     * Reinterprets the raw native address as a native memory segment of the given byte size. The returned segment is
+     * not attached to any lifetime: the memory it covers stays owned by whoever allocated it, exactly as with the raw
+     * pointer access this replaces.
+     */
+    private static MemorySegment rawSegment(long address, long byteSize) {
+        return MemorySegment.ofAddress(address).reinterpret(byteSize);
+    }
+
+    /** Returns the base address of the specified buffer, or 0 for heap buffers (which have no native address). */
+    private static long baseAddress(Buffer buffer) {
+        return buffer.isDirect() ? MemorySegment.ofBuffer(buffer).address() : 0L;
     }
 
     private static final StdlibAllocator ALLOC = new StdlibAllocator();
 
+    /**
+     * The standard C allocator contract (malloc/calloc/realloc/free over raw addresses), backed by FFM arenas. Each
+     * allocation lives in its own shared {@link Arena}, registered by base address so that {@code free} and
+     * {@code realloc} can find it from the raw pointer alone, mirroring the C semantics this class exposes. Arena
+     * segments are zero-initialized on allocation, which is why {@code calloc} needs no explicit fill.
+     */
     private static final class StdlibAllocator implements MemoryAllocator {
+
+        /** Alignment of every allocation, matching the malloc guarantee on 64-bit platforms. */
+        private static final long ALLOCATION_ALIGNMENT = 16L;
+
+        private record Allocation(Arena arena, MemorySegment segment) {}
+
+        private final ConcurrentHashMap<Long, Allocation> live = new ConcurrentHashMap<>();
 
         @Override
         public long malloc(long size) {
-            return UNSAFE.allocateMemory(size);
+            Allocation allocation = allocate(size);
+            return allocation == null ? NULL : allocation.segment().address();
+        }
+
+        private Allocation allocate(long size) {
+            Arena arena = Arena.ofShared();
+            MemorySegment segment;
+            try {
+                segment = arena.allocate(Math.max(size, 1L), ALLOCATION_ALIGNMENT);
+            } catch (Throwable t) {
+                try {
+                    arena.close();
+                } catch (Throwable ignored) {}
+                return null;
+            }
+            Allocation allocation = new Allocation(arena, segment);
+            live.put(segment.address(), allocation);
+            return allocation;
         }
 
         @Override
         public long calloc(long num, long size) {
             final long totalSize = Math.multiplyExact(num, size);
-            final long addr = UNSAFE.allocateMemory(totalSize);
-            UNSAFE.setMemory(addr, totalSize, (byte) 0);
-            return addr;
+            return malloc(totalSize);
         }
 
         @Override
         public long realloc(long ptr, long size) {
-            return UNSAFE.reallocateMemory(ptr, size);
+            if (ptr == NULL) {
+                return malloc(size);
+            }
+            if (size == 0L) {
+                free(ptr);
+                return NULL;
+            }
+            Allocation old = live.get(ptr);
+            if (old == null) {
+                throw new IllegalArgumentException("Pointer was not allocated by this allocator: " + ptr);
+            }
+            Allocation fresh = allocate(size);
+            if (fresh == null) {
+                return NULL;
+            }
+            MemorySegment.copy(
+                    old.segment(), 0L, fresh.segment(), 0L, Math.min(old.segment().byteSize(), size));
+            free(ptr);
+            return fresh.segment().address();
         }
 
         @Override
         public void free(long ptr) {
-            UNSAFE.freeMemory(ptr);
+            if (ptr == NULL) {
+                return;
+            }
+            Allocation allocation = live.remove(ptr);
+            if (allocation != null) {
+                allocation.arena().close();
+            }
         }
     }
 
@@ -406,56 +441,56 @@ public final class MemoryUtilities {
      */
     public static void memFree(@Nullable Buffer ptr) {
         if (ptr != null) {
-            nmemFree(UNSAFE.getLong(ptr, ADDRESS));
+            nmemFree(memAddress0(ptr));
         }
     }
 
     /** {@code ByteBuffer} version of {@link #memFree(Buffer)}. */
     public static void memFree(@Nullable ByteBuffer ptr) {
         if (ptr != null) {
-            nmemFree(UNSAFE.getLong(ptr, ADDRESS));
+            nmemFree(memAddress0(ptr));
         }
     }
 
     /** {@code ShortBuffer} version of {@link #memFree(Buffer)}. */
     public static void memFree(@Nullable ShortBuffer ptr) {
         if (ptr != null) {
-            nmemFree(UNSAFE.getLong(ptr, ADDRESS));
+            nmemFree(memAddress0(ptr));
         }
     }
 
     /** {@code CharBuffer} version of {@link #memFree(Buffer)}. */
     public static void memFree(@Nullable CharBuffer ptr) {
         if (ptr != null) {
-            nmemFree(UNSAFE.getLong(ptr, ADDRESS));
+            nmemFree(memAddress0(ptr));
         }
     }
 
     /** {@code IntBuffer} version of {@link #memFree(Buffer)}. */
     public static void memFree(@Nullable IntBuffer ptr) {
         if (ptr != null) {
-            nmemFree(UNSAFE.getLong(ptr, ADDRESS));
+            nmemFree(memAddress0(ptr));
         }
     }
 
     /** {@code LongBuffer} version of {@link #memFree(Buffer)}. */
     public static void memFree(@Nullable LongBuffer ptr) {
         if (ptr != null) {
-            nmemFree(UNSAFE.getLong(ptr, ADDRESS));
+            nmemFree(memAddress0(ptr));
         }
     }
 
     /** {@code FloatBuffer} version of {@link #memFree(Buffer)}. */
     public static void memFree(@Nullable FloatBuffer ptr) {
         if (ptr != null) {
-            nmemFree(UNSAFE.getLong(ptr, ADDRESS));
+            nmemFree(memAddress0(ptr));
         }
     }
 
     /** {@code DoubleBuffer} version of {@link #memFree(Buffer)}. */
     public static void memFree(@Nullable DoubleBuffer ptr) {
         if (ptr != null) {
-            nmemFree(UNSAFE.getLong(ptr, ADDRESS));
+            nmemFree(memAddress0(ptr));
         }
     }
 
@@ -642,7 +677,7 @@ public final class MemoryUtilities {
     public static ByteBuffer memRealloc(@Nullable ByteBuffer ptr, int size) {
         return realloc(
                 ptr,
-                memByteBuffer(nmemReallocChecked(ptr == null ? NULL : UNSAFE.getLong(ptr, ADDRESS), size), size),
+                memByteBuffer(nmemReallocChecked(ptr == null ? NULL : memAddress0(ptr), size), size),
                 size);
     }
 
@@ -656,7 +691,7 @@ public final class MemoryUtilities {
                 ptr,
                 memShortBuffer(
                         nmemReallocChecked(
-                                ptr == null ? NULL : UNSAFE.getLong(ptr, ADDRESS),
+                                ptr == null ? NULL : memAddress0(ptr),
                                 getAllocationSize(size, 1)),
                         size),
                 size);
@@ -672,7 +707,7 @@ public final class MemoryUtilities {
                 ptr,
                 memIntBuffer(
                         nmemReallocChecked(
-                                ptr == null ? NULL : UNSAFE.getLong(ptr, ADDRESS),
+                                ptr == null ? NULL : memAddress0(ptr),
                                 getAllocationSize(size, 2)),
                         size),
                 size);
@@ -688,7 +723,7 @@ public final class MemoryUtilities {
                 ptr,
                 memLongBuffer(
                         nmemReallocChecked(
-                                ptr == null ? NULL : UNSAFE.getLong(ptr, ADDRESS),
+                                ptr == null ? NULL : memAddress0(ptr),
                                 getAllocationSize(size, 3)),
                         size),
                 size);
@@ -704,7 +739,7 @@ public final class MemoryUtilities {
                 ptr,
                 memFloatBuffer(
                         nmemReallocChecked(
-                                ptr == null ? NULL : UNSAFE.getLong(ptr, ADDRESS),
+                                ptr == null ? NULL : memAddress0(ptr),
                                 getAllocationSize(size, 2)),
                         size),
                 size);
@@ -720,7 +755,7 @@ public final class MemoryUtilities {
                 ptr,
                 memDoubleBuffer(
                         nmemReallocChecked(
-                                ptr == null ? NULL : UNSAFE.getLong(ptr, ADDRESS),
+                                ptr == null ? NULL : memAddress0(ptr),
                                 getAllocationSize(size, 3)),
                         size),
                 size);
@@ -758,42 +793,42 @@ public final class MemoryUtilities {
      * @return the memory address
      */
     public static long memAddress0(Buffer buffer) {
-        return UNSAFE.getLong(buffer, ADDRESS);
+        return baseAddress(buffer);
     }
 
     /** {@code ByteBuffer} version of {@link #memAddress0(Buffer)}. */
     public static long memAddress0(ByteBuffer buffer) {
-        return UNSAFE.getLong(buffer, ADDRESS);
+        return baseAddress(buffer);
     }
 
     /** {@code ShortBuffer} version of {@link #memAddress0(Buffer)}. */
     public static long memAddress0(ShortBuffer buffer) {
-        return UNSAFE.getLong(buffer, ADDRESS);
+        return baseAddress(buffer);
     }
 
     /** {@code CharBuffer} version of {@link #memAddress0(Buffer)}. */
     public static long memAddress0(CharBuffer buffer) {
-        return UNSAFE.getLong(buffer, ADDRESS);
+        return baseAddress(buffer);
     }
 
     /** {@code IntBuffer} version of {@link #memAddress0(Buffer)}. */
     public static long memAddress0(IntBuffer buffer) {
-        return UNSAFE.getLong(buffer, ADDRESS);
+        return baseAddress(buffer);
     }
 
     /** {@code LongBuffer} version of {@link #memAddress0(Buffer)}. */
     public static long memAddress0(LongBuffer buffer) {
-        return UNSAFE.getLong(buffer, ADDRESS);
+        return baseAddress(buffer);
     }
 
     /** {@code FloatBuffer} version of {@link #memAddress0(Buffer)}. */
     public static long memAddress0(FloatBuffer buffer) {
-        return UNSAFE.getLong(buffer, ADDRESS);
+        return baseAddress(buffer);
     }
 
     /** {@code DoubleBuffer} version of {@link #memAddress0(Buffer)}. */
     public static long memAddress0(DoubleBuffer buffer) {
-        return UNSAFE.getLong(buffer, ADDRESS);
+        return baseAddress(buffer);
     }
 
     // --- [ Buffer address ] ---
@@ -918,7 +953,7 @@ public final class MemoryUtilities {
         } else {
             elementShift = 3;
         }
-        return address(buffer.position(), elementShift, UNSAFE.getLong(buffer, ADDRESS));
+        return address(buffer.position(), elementShift, baseAddress(buffer));
     }
 
     // --- [ Buffer address - Safe ] ---
@@ -1283,23 +1318,7 @@ public final class MemoryUtilities {
      * @return the duplicated buffer
      */
     public static ByteBuffer memDuplicate(ByteBuffer buffer) {
-        ByteBuffer target;
-        try {
-            target = (ByteBuffer) UNSAFE.allocateInstance(BUFFER_BYTE);
-        } catch (InstantiationException e) {
-            throw new UnsupportedOperationException(e);
-        }
-
-        UNSAFE.putLong(target, ADDRESS, UNSAFE.getLong(buffer, ADDRESS));
-        UNSAFE.putInt(target, MARK, UNSAFE.getInt(buffer, MARK));
-        UNSAFE.putInt(target, POSITION, UNSAFE.getInt(buffer, POSITION));
-        UNSAFE.putInt(target, LIMIT, UNSAFE.getInt(buffer, LIMIT));
-        UNSAFE.putInt(target, CAPACITY, UNSAFE.getInt(buffer, CAPACITY));
-
-        Object attachment = UNSAFE.getObject(buffer, PARENT_BYTE);
-        UNSAFE.putObject(target, PARENT_BYTE, attachment == null ? buffer : attachment);
-
-        return target.order(buffer.order());
+        return buffer.duplicate();
     }
 
     /**
@@ -1316,7 +1335,7 @@ public final class MemoryUtilities {
      * @return the duplicated buffer
      */
     public static ShortBuffer memDuplicate(ShortBuffer buffer) {
-        return duplicate(BUFFER_SHORT, buffer, PARENT_SHORT);
+        return buffer.duplicate();
     }
 
     /**
@@ -1333,7 +1352,7 @@ public final class MemoryUtilities {
      * @return the duplicated buffer
      */
     public static CharBuffer memDuplicate(CharBuffer buffer) {
-        return duplicate(BUFFER_CHAR, buffer, PARENT_CHAR);
+        return buffer.duplicate();
     }
 
     /**
@@ -1350,7 +1369,7 @@ public final class MemoryUtilities {
      * @return the duplicated buffer
      */
     public static IntBuffer memDuplicate(IntBuffer buffer) {
-        return duplicate(BUFFER_INT, buffer, PARENT_INT);
+        return buffer.duplicate();
     }
 
     /**
@@ -1367,7 +1386,7 @@ public final class MemoryUtilities {
      * @return the duplicated buffer
      */
     public static LongBuffer memDuplicate(LongBuffer buffer) {
-        return duplicate(BUFFER_LONG, buffer, PARENT_LONG);
+        return buffer.duplicate();
     }
 
     /**
@@ -1384,7 +1403,7 @@ public final class MemoryUtilities {
      * @return the duplicated buffer
      */
     public static FloatBuffer memDuplicate(FloatBuffer buffer) {
-        return duplicate(BUFFER_FLOAT, buffer, PARENT_FLOAT);
+        return buffer.duplicate();
     }
 
     /**
@@ -1401,7 +1420,7 @@ public final class MemoryUtilities {
      * @return the duplicated buffer
      */
     public static DoubleBuffer memDuplicate(DoubleBuffer buffer) {
-        return duplicate(BUFFER_DOUBLE, buffer, PARENT_DOUBLE);
+        return buffer.duplicate();
     }
 
     // --- [ Buffer slicing ] ---
@@ -1420,7 +1439,7 @@ public final class MemoryUtilities {
      * @return the sliced buffer
      */
     public static ByteBuffer memSlice(ByteBuffer buffer) {
-        return slice(buffer, memAddress0(buffer) + buffer.position(), buffer.remaining());
+        return buffer.slice().order(buffer.order());
     }
 
     /**
@@ -1437,12 +1456,7 @@ public final class MemoryUtilities {
      * @return the sliced buffer
      */
     public static ShortBuffer memSlice(ShortBuffer buffer) {
-        return slice(
-                BUFFER_SHORT,
-                buffer,
-                address(buffer.position(), 1, memAddress0(buffer)),
-                buffer.remaining(),
-                PARENT_SHORT);
+        return buffer.slice();
     }
 
     /**
@@ -1459,12 +1473,7 @@ public final class MemoryUtilities {
      * @return the sliced buffer
      */
     public static CharBuffer memSlice(CharBuffer buffer) {
-        return slice(
-                BUFFER_CHAR,
-                buffer,
-                address(buffer.position(), 1, memAddress0(buffer)),
-                buffer.remaining(),
-                PARENT_CHAR);
+        return buffer.slice();
     }
 
     /**
@@ -1481,12 +1490,7 @@ public final class MemoryUtilities {
      * @return the sliced buffer
      */
     public static IntBuffer memSlice(IntBuffer buffer) {
-        return slice(
-                BUFFER_INT,
-                buffer,
-                address(buffer.position(), 2, memAddress0(buffer)),
-                buffer.remaining(),
-                PARENT_INT);
+        return buffer.slice();
     }
 
     /**
@@ -1503,12 +1507,7 @@ public final class MemoryUtilities {
      * @return the sliced buffer
      */
     public static LongBuffer memSlice(LongBuffer buffer) {
-        return slice(
-                BUFFER_LONG,
-                buffer,
-                address(buffer.position(), 3, memAddress0(buffer)),
-                buffer.remaining(),
-                PARENT_LONG);
+        return buffer.slice();
     }
 
     /**
@@ -1525,12 +1524,7 @@ public final class MemoryUtilities {
      * @return the sliced buffer
      */
     public static FloatBuffer memSlice(FloatBuffer buffer) {
-        return slice(
-                BUFFER_FLOAT,
-                buffer,
-                address(buffer.position(), 2, memAddress0(buffer)),
-                buffer.remaining(),
-                PARENT_FLOAT);
+        return buffer.slice();
     }
 
     /**
@@ -1547,12 +1541,7 @@ public final class MemoryUtilities {
      * @return the sliced buffer
      */
     public static DoubleBuffer memSlice(DoubleBuffer buffer) {
-        return slice(
-                BUFFER_DOUBLE,
-                buffer,
-                address(buffer.position(), 3, memAddress0(buffer)),
-                buffer.remaining(),
-                PARENT_DOUBLE);
+        return buffer.slice();
     }
 
     /**
@@ -1578,7 +1567,10 @@ public final class MemoryUtilities {
         if (capacity < 0 || buffer.capacity() - position < capacity) {
             throw new IllegalArgumentException();
         }
-        return slice(buffer, memAddress0(buffer) + position, capacity);
+        ByteBuffer duplicate = buffer.duplicate();
+        duplicate.position(position);
+        duplicate.limit(position + capacity);
+        return duplicate.slice().order(buffer.order());
     }
 
     /**
@@ -1603,7 +1595,10 @@ public final class MemoryUtilities {
         if (capacity < 0 || buffer.capacity() - position < capacity) {
             throw new IllegalArgumentException();
         }
-        return slice(BUFFER_SHORT, buffer, address(position, 1, memAddress0(buffer)), capacity, PARENT_SHORT);
+        ShortBuffer duplicate = buffer.duplicate();
+        duplicate.position(position);
+        duplicate.limit(position + capacity);
+        return duplicate.slice();
     }
 
     /**
@@ -1628,7 +1623,10 @@ public final class MemoryUtilities {
         if (capacity < 0 || buffer.capacity() - position < capacity) {
             throw new IllegalArgumentException();
         }
-        return slice(BUFFER_CHAR, buffer, address(position, 1, memAddress0(buffer)), capacity, PARENT_CHAR);
+        CharBuffer duplicate = buffer.duplicate();
+        duplicate.position(position);
+        duplicate.limit(position + capacity);
+        return duplicate.slice();
     }
 
     /**
@@ -1653,7 +1651,10 @@ public final class MemoryUtilities {
         if (capacity < 0 || buffer.capacity() - position < capacity) {
             throw new IllegalArgumentException();
         }
-        return slice(BUFFER_INT, buffer, address(position, 2, memAddress0(buffer)), capacity, PARENT_INT);
+        IntBuffer duplicate = buffer.duplicate();
+        duplicate.position(position);
+        duplicate.limit(position + capacity);
+        return duplicate.slice();
     }
 
     /**
@@ -1678,7 +1679,10 @@ public final class MemoryUtilities {
         if (capacity < 0 || buffer.capacity() - position < capacity) {
             throw new IllegalArgumentException();
         }
-        return slice(BUFFER_LONG, buffer, address(position, 3, memAddress0(buffer)), capacity, PARENT_LONG);
+        LongBuffer duplicate = buffer.duplicate();
+        duplicate.position(position);
+        duplicate.limit(position + capacity);
+        return duplicate.slice();
     }
 
     /**
@@ -1703,7 +1707,10 @@ public final class MemoryUtilities {
         if (capacity < 0 || buffer.capacity() - position < capacity) {
             throw new IllegalArgumentException();
         }
-        return slice(BUFFER_FLOAT, buffer, address(position, 2, memAddress0(buffer)), capacity, PARENT_FLOAT);
+        FloatBuffer duplicate = buffer.duplicate();
+        duplicate.position(position);
+        duplicate.limit(position + capacity);
+        return duplicate.slice();
     }
 
     /**
@@ -1728,7 +1735,10 @@ public final class MemoryUtilities {
         if (capacity < 0 || buffer.capacity() - position < capacity) {
             throw new IllegalArgumentException();
         }
-        return slice(BUFFER_DOUBLE, buffer, address(position, 3, memAddress0(buffer)), capacity, PARENT_DOUBLE);
+        DoubleBuffer duplicate = buffer.duplicate();
+        duplicate.position(position);
+        duplicate.limit(position + capacity);
+        return duplicate.slice();
     }
 
     // --- [ memset ] ---
@@ -1812,7 +1822,7 @@ public final class MemoryUtilities {
      * @param dst the destination memory address
      */
     public static void memCopy(ByteBuffer src, ByteBuffer dst) {
-        UNSAFE.copyMemory(null, memAddress(src), null, memAddress(dst), src.remaining());
+        memCopy(memAddress(src), memAddress(dst), src.remaining());
     }
 
     /**
@@ -1822,7 +1832,7 @@ public final class MemoryUtilities {
      * @param dst the destination memory address
      */
     public static void memCopy(ShortBuffer src, ShortBuffer dst) {
-        UNSAFE.copyMemory(null, memAddress(src), null, memAddress(dst), (src.remaining() & 0xFFFF_FFFFL) << 1);
+        memCopy(memAddress(src), memAddress(dst), (src.remaining() & 0xFFFF_FFFFL) << 1);
     }
 
     /**
@@ -1832,7 +1842,7 @@ public final class MemoryUtilities {
      * @param dst the destination memory address
      */
     public static void memCopy(CharBuffer src, CharBuffer dst) {
-        UNSAFE.copyMemory(null, memAddress(src), null, memAddress(dst), (src.remaining() & 0xFFFF_FFFFL) << 1);
+        memCopy(memAddress(src), memAddress(dst), (src.remaining() & 0xFFFF_FFFFL) << 1);
     }
 
     /**
@@ -1842,7 +1852,7 @@ public final class MemoryUtilities {
      * @param dst the destination memory address
      */
     public static void memCopy(IntBuffer src, IntBuffer dst) {
-        UNSAFE.copyMemory(null, memAddress(src), null, memAddress(dst), (src.remaining() & 0xFFFF_FFFFL) << 2);
+        memCopy(memAddress(src), memAddress(dst), (src.remaining() & 0xFFFF_FFFFL) << 2);
     }
 
     /**
@@ -1852,7 +1862,7 @@ public final class MemoryUtilities {
      * @param dst the destination memory address
      */
     public static void memCopy(LongBuffer src, LongBuffer dst) {
-        UNSAFE.copyMemory(null, memAddress(src), null, memAddress(dst), (src.remaining() & 0xFFFF_FFFFL) << 3);
+        memCopy(memAddress(src), memAddress(dst), (src.remaining() & 0xFFFF_FFFFL) << 3);
     }
 
     /**
@@ -1862,7 +1872,7 @@ public final class MemoryUtilities {
      * @param dst the destination memory address
      */
     public static void memCopy(FloatBuffer src, FloatBuffer dst) {
-        UNSAFE.copyMemory(null, memAddress(src), null, memAddress(dst), (src.remaining() & 0xFFFF_FFFFL) << 2);
+        memCopy(memAddress(src), memAddress(dst), (src.remaining() & 0xFFFF_FFFFL) << 2);
     }
 
     /**
@@ -1872,11 +1882,11 @@ public final class MemoryUtilities {
      * @param dst the destination memory address
      */
     public static void memCopy(DoubleBuffer src, DoubleBuffer dst) {
-        UNSAFE.copyMemory(null, memAddress(src), null, memAddress(dst), (src.remaining() & 0xFFFF_FFFFL) << 3);
+        memCopy(memAddress(src), memAddress(dst), (src.remaining() & 0xFFFF_FFFFL) << 3);
     }
 
     /*
-     * ------------------------------------- ------------------------------------- UNSAFE MEMORY ACCESS API
+     * ------------------------------------- ------------------------------------- RAW MEMORY ACCESS API
      * ------------------------------------- -------------------------------------
      */
 
@@ -1892,11 +1902,11 @@ public final class MemoryUtilities {
      */
     public static void memSet(long ptr, int value, long bytes) {
         /*
-         * - Unsafe.setMemory is very slow. - A custom Java loop is fastest at small sizes, approximately up to 256
-         * bytes. - The native memset becomes fastest at bigger sizes, when the JNI overhead becomes negligible.
+         * - A bulk segment fill is slow at small sizes. - A custom Java loop is fastest at small sizes,
+         * approximately up to 256 bytes. - The segment fill becomes fastest at bigger sizes, when its fixed cost
+         * becomes negligible.
          */
 
-        // UNSAFE.setMemory(ptr, bytes, (byte)(value & 0xFF));
         if (bytes < 256L) {
             int p = (int) ptr;
             if (BITS64) {
@@ -1911,38 +1921,40 @@ public final class MemoryUtilities {
                 }
             }
         }
-        UNSAFE.setMemory(ptr, bytes, (byte) (value & 0xFF));
+        rawSegment(ptr, bytes).fill((byte) (value & 0xFF));
     }
 
     private static void memSet64(long ptr, int value, int bytes) {
+        MemorySegment segment = rawSegment(ptr, bytes);
         int aligned = bytes & ~7;
 
         // Aligned body
         long valuel = (value & 0xFF) * FILL_PATTERN_64;
         for (int i = 0; i < aligned; i += 8) {
-            UNSAFE.putLong(null, ptr + i, valuel);
+            segment.set(ValueLayout.JAVA_LONG_UNALIGNED, i, valuel);
         }
 
         // Unaligned tail
         byte valueb = (byte) (value & 0xFF);
         for (int i = aligned; i < bytes; i++) {
-            UNSAFE.putByte(null, ptr + i, valueb);
+            segment.set(ValueLayout.JAVA_BYTE, i, valueb);
         }
     }
 
     private static void memSet32(int ptr, int value, int bytes) {
+        MemorySegment segment = rawSegment(Integer.toUnsignedLong(ptr), bytes);
         int aligned = bytes & ~3;
 
         // Aligned body
         int vi = (value & 0xFF) * FILL_PATTERN_32;
         for (int i = 0; i < aligned; i += 4) {
-            UNSAFE.putInt(null, (ptr + i) & 0xFFFF_FFFFL, vi);
+            segment.set(ValueLayout.JAVA_INT_UNALIGNED, i, vi);
         }
 
         // Unaligned tail
         byte vb = (byte) (value & 0xFF);
         for (int i = aligned; i < bytes; i++) {
-            UNSAFE.putByte(null, (ptr + i) & 0xFFFF_FFFFL, vb);
+            segment.set(ValueLayout.JAVA_BYTE, i, vb);
         }
     }
 
@@ -1954,110 +1966,115 @@ public final class MemoryUtilities {
      * @param bytes the number of bytes to copy
      */
     public static void memCopy(long src, long dst, long bytes) {
-        UNSAFE.copyMemory(null, src, null, dst, bytes);
+        MemorySegment.copy(rawSegment(src, bytes), 0L, rawSegment(dst, bytes), 0L, bytes);
     }
 
     static void memCopyAligned64(long src, long dst, int bytes) {
+        MemorySegment source = rawSegment(src, bytes);
+        MemorySegment target = rawSegment(dst, bytes);
         int aligned = bytes & ~7;
 
         // Aligned body
         for (int i = 0; i < aligned; i += 8) {
-            UNSAFE.putLong(null, dst + i, UNSAFE.getLong(null, src + i));
+            target.set(
+                    ValueLayout.JAVA_LONG_UNALIGNED, i, source.get(ValueLayout.JAVA_LONG_UNALIGNED, i));
         }
 
         // Unaligned tail
         for (int i = aligned; i < bytes; i++) {
-            UNSAFE.putByte(null, dst + i, UNSAFE.getByte(null, src + i));
+            target.set(ValueLayout.JAVA_BYTE, i, source.get(ValueLayout.JAVA_BYTE, i));
         }
     }
 
     static void memCopyAligned32(int src, int dst, int bytes) {
+        MemorySegment source = rawSegment(Integer.toUnsignedLong(src), bytes);
+        MemorySegment target = rawSegment(Integer.toUnsignedLong(dst), bytes);
         int aligned = bytes & ~3;
 
         // Aligned body
         for (int i = 0; i < aligned; i += 4) {
-            UNSAFE.putInt(null, (dst + i) & 0xFFFF_FFFFL, UNSAFE.getInt(null, (src + i) & 0xFFFF_FFFFL));
+            target.set(ValueLayout.JAVA_INT_UNALIGNED, i, source.get(ValueLayout.JAVA_INT_UNALIGNED, i));
         }
 
         // Unaligned tail
         for (int i = aligned; i < bytes; i++) {
-            UNSAFE.putByte(null, (dst + i) & 0xFFFF_FFFFL, UNSAFE.getByte(null, (src + i) & 0xFFFF_FFFFL));
+            target.set(ValueLayout.JAVA_BYTE, i, source.get(ValueLayout.JAVA_BYTE, i));
         }
     }
 
     public static boolean memGetBoolean(long ptr) {
-        return UNSAFE.getByte(null, ptr) != 0;
+        return rawSegment(ptr, 1L).get(ValueLayout.JAVA_BYTE, 0L) != 0;
     }
 
     public static byte memGetByte(long ptr) {
-        return UNSAFE.getByte(null, ptr);
+        return rawSegment(ptr, 1L).get(ValueLayout.JAVA_BYTE, 0L);
     }
 
     public static short memGetShort(long ptr) {
-        return UNSAFE.getShort(null, ptr);
+        return rawSegment(ptr, 2L).get(ValueLayout.JAVA_SHORT_UNALIGNED, 0L);
     }
 
     public static int memGetInt(long ptr) {
-        return UNSAFE.getInt(null, ptr);
+        return rawSegment(ptr, 4L).get(ValueLayout.JAVA_INT_UNALIGNED, 0L);
     }
 
     public static long memGetLong(long ptr) {
-        return UNSAFE.getLong(null, ptr);
+        return rawSegment(ptr, 8L).get(ValueLayout.JAVA_LONG_UNALIGNED, 0L);
     }
 
     public static float memGetFloat(long ptr) {
-        return UNSAFE.getFloat(null, ptr);
+        return rawSegment(ptr, 4L).get(ValueLayout.JAVA_FLOAT_UNALIGNED, 0L);
     }
 
     public static double memGetDouble(long ptr) {
-        return UNSAFE.getDouble(null, ptr);
+        return rawSegment(ptr, 8L).get(ValueLayout.JAVA_DOUBLE_UNALIGNED, 0L);
     }
 
     public static long memGetCLong(long ptr) {
-        return CLONG_SIZE == 8 ? UNSAFE.getLong(null, ptr) : UNSAFE.getInt(null, ptr);
+        return CLONG_SIZE == 8 ? memGetLong(ptr) : memGetInt(ptr);
     }
 
     public static long memGetAddress(long ptr) {
-        return BITS64 ? UNSAFE.getLong(null, ptr) : UNSAFE.getInt(null, ptr) & 0xFFFF_FFFFL;
+        return BITS64 ? memGetLong(ptr) : memGetInt(ptr) & 0xFFFF_FFFFL;
     }
 
     public static void memPutByte(long ptr, byte value) {
-        UNSAFE.putByte(null, ptr, value);
+        rawSegment(ptr, 1L).set(ValueLayout.JAVA_BYTE, 0L, value);
     }
 
     public static void memPutShort(long ptr, short value) {
-        UNSAFE.putShort(null, ptr, value);
+        rawSegment(ptr, 2L).set(ValueLayout.JAVA_SHORT_UNALIGNED, 0L, value);
     }
 
     public static void memPutInt(long ptr, int value) {
-        UNSAFE.putInt(null, ptr, value);
+        rawSegment(ptr, 4L).set(ValueLayout.JAVA_INT_UNALIGNED, 0L, value);
     }
 
     public static void memPutLong(long ptr, long value) {
-        UNSAFE.putLong(null, ptr, value);
+        rawSegment(ptr, 8L).set(ValueLayout.JAVA_LONG_UNALIGNED, 0L, value);
     }
 
     public static void memPutFloat(long ptr, float value) {
-        UNSAFE.putFloat(null, ptr, value);
+        rawSegment(ptr, 4L).set(ValueLayout.JAVA_FLOAT_UNALIGNED, 0L, value);
     }
 
     public static void memPutDouble(long ptr, double value) {
-        UNSAFE.putDouble(null, ptr, value);
+        rawSegment(ptr, 8L).set(ValueLayout.JAVA_DOUBLE_UNALIGNED, 0L, value);
     }
 
     public static void memPutCLong(long ptr, long value) {
         if (CLONG_SIZE == 8) {
-            UNSAFE.putLong(null, ptr, value);
+            memPutLong(ptr, value);
         } else {
-            UNSAFE.putInt(null, ptr, (int) value);
+            memPutInt(ptr, (int) value);
         }
     }
 
     public static void memPutAddress(long ptr, long value) {
         if (BITS64) {
-            UNSAFE.putLong(null, ptr, value);
+            memPutLong(ptr, value);
         } else {
-            UNSAFE.putInt(null, ptr, (int) value);
+            memPutInt(ptr, (int) value);
         }
     }
 
@@ -2082,7 +2099,7 @@ public final class MemoryUtilities {
      */
 
     private static int write8(long target, int offset, int value) {
-        UNSAFE.putByte(null, target + Integer.toUnsignedLong(offset), (byte) value);
+        rawSegment(target + Integer.toUnsignedLong(offset), 1L).set(ValueLayout.JAVA_BYTE, 0L, (byte) value);
         return offset + 1;
     }
 
@@ -2090,12 +2107,13 @@ public final class MemoryUtilities {
         if (offset == maxLength) {
             throw new BufferOverflowException();
         }
-        UNSAFE.putByte(null, target + Integer.toUnsignedLong(offset), (byte) value);
+        rawSegment(target + Integer.toUnsignedLong(offset), 1L).set(ValueLayout.JAVA_BYTE, 0L, (byte) value);
         return offset + 1;
     }
 
     private static int write16(long target, int offset, char value) {
-        UNSAFE.putShort(null, target + Integer.toUnsignedLong(offset), (short) value);
+        rawSegment(target + Integer.toUnsignedLong(offset), 2L)
+                .set(ValueLayout.JAVA_SHORT_UNALIGNED, 0L, (short) value);
         return offset + 2;
     }
 
@@ -2556,10 +2574,11 @@ public final class MemoryUtilities {
         if (address == 0L) {
             throw new IllegalArgumentException("Null pointer");
         }
-        return BITS64 ? strlen64NT1(address, maxLength) : strlen32NT1(address, maxLength);
+        MemorySegment segment = rawSegment(address, maxLength);
+        return BITS64 ? strlen64NT1(segment, address, maxLength) : strlen32NT1(segment, address, maxLength);
     }
 
-    private static int strlen64NT1(long address, int maxLength) {
+    private static int strlen64NT1(MemorySegment segment, long address, int maxLength) {
         int i = 0;
 
         if (8 <= maxLength) {
@@ -2567,7 +2586,7 @@ public final class MemoryUtilities {
             if (misalignment != 0) {
                 // Align to 8 bytes
                 for (int len = 8 - misalignment; i < len; i++) {
-                    if (UNSAFE.getByte(null, address + i) == 0) {
+                    if (segment.get(ValueLayout.JAVA_BYTE, i) == 0) {
                         return i;
                     }
                 }
@@ -2575,7 +2594,7 @@ public final class MemoryUtilities {
 
             // Aligned longs for performance
             for (; i <= maxLength - 8; i += 8) {
-                if (mathHasZeroByte(UNSAFE.getLong(null, address + i))) {
+                if (mathHasZeroByte(segment.get(ValueLayout.JAVA_LONG_UNALIGNED, i))) {
                     break;
                 }
             }
@@ -2583,7 +2602,7 @@ public final class MemoryUtilities {
 
         // Tail
         for (; i < maxLength; i++) {
-            if (UNSAFE.getByte(null, address + i) == 0) {
+            if (segment.get(ValueLayout.JAVA_BYTE, i) == 0) {
                 break;
             }
         }
@@ -2591,7 +2610,7 @@ public final class MemoryUtilities {
         return i;
     }
 
-    private static int strlen32NT1(long address, int maxLength) {
+    private static int strlen32NT1(MemorySegment segment, long address, int maxLength) {
         int i = 0;
 
         if (4 <= maxLength) {
@@ -2599,7 +2618,7 @@ public final class MemoryUtilities {
             if (misalignment != 0) {
                 // Align to 4 bytes
                 for (int len = 4 - misalignment; i < len; i++) {
-                    if (UNSAFE.getByte(null, address + i) == 0) {
+                    if (segment.get(ValueLayout.JAVA_BYTE, i) == 0) {
                         return i;
                     }
                 }
@@ -2607,7 +2626,7 @@ public final class MemoryUtilities {
 
             // Aligned ints for performance
             for (; i <= maxLength - 4; i += 4) {
-                if (mathHasZeroByte(UNSAFE.getInt(null, address + i))) {
+                if (mathHasZeroByte(segment.get(ValueLayout.JAVA_INT_UNALIGNED, i))) {
                     break;
                 }
             }
@@ -2615,7 +2634,7 @@ public final class MemoryUtilities {
 
         // Tail
         for (; i < maxLength; i++) {
-            if (UNSAFE.getByte(null, address + i) == 0) {
+            if (segment.get(ValueLayout.JAVA_BYTE, i) == 0) {
                 break;
             }
         }
@@ -2644,10 +2663,11 @@ public final class MemoryUtilities {
         if (address == 0L) {
             throw new IllegalArgumentException("Null pointer");
         }
-        return BITS64 ? strlen64NT2(address, maxLength) : strlen32NT2((int) address, maxLength);
+        MemorySegment segment = rawSegment(address, maxLength);
+        return BITS64 ? strlen64NT2(segment, address, maxLength) : strlen32NT2(segment, address, maxLength);
     }
 
-    private static int strlen64NT2(long address, int maxLength) {
+    private static int strlen64NT2(MemorySegment segment, long address, int maxLength) {
         int i = 0;
 
         if (8 <= maxLength) {
@@ -2655,7 +2675,7 @@ public final class MemoryUtilities {
             if (misalignment != 0) {
                 // Align to 8 bytes
                 for (int len = 8 - misalignment; i < len; i += 2) {
-                    if (UNSAFE.getShort(null, address + i) == 0) {
+                    if (segment.get(ValueLayout.JAVA_SHORT_UNALIGNED, i) == 0) {
                         return i;
                     }
                 }
@@ -2663,7 +2683,7 @@ public final class MemoryUtilities {
 
             // Aligned longs for performance
             for (; i <= maxLength - 8; i += 8) {
-                if (mathHasZeroShort(UNSAFE.getLong(null, address + i))) {
+                if (mathHasZeroShort(segment.get(ValueLayout.JAVA_LONG_UNALIGNED, i))) {
                     break;
                 }
             }
@@ -2671,7 +2691,7 @@ public final class MemoryUtilities {
 
         // Tail
         for (; i < maxLength; i += 2) {
-            if (UNSAFE.getShort(null, address + i) == 0) {
+            if (segment.get(ValueLayout.JAVA_SHORT_UNALIGNED, i) == 0) {
                 break;
             }
         }
@@ -2679,7 +2699,7 @@ public final class MemoryUtilities {
         return i;
     }
 
-    private static int strlen32NT2(long address, int maxLength) {
+    private static int strlen32NT2(MemorySegment segment, long address, int maxLength) {
         int i = 0;
 
         if (4 <= maxLength) {
@@ -2687,7 +2707,7 @@ public final class MemoryUtilities {
             if (misalignment != 0) {
                 // Align to 4 bytes
                 for (int len = 4 - misalignment; i < len; i += 2) {
-                    if (UNSAFE.getShort(null, address + i) == 0) {
+                    if (segment.get(ValueLayout.JAVA_SHORT_UNALIGNED, i) == 0) {
                         return i;
                     }
                 }
@@ -2695,7 +2715,7 @@ public final class MemoryUtilities {
 
             // Aligned longs for performance
             while (i <= maxLength - 4) {
-                if (mathHasZeroShort(UNSAFE.getInt(null, address + i))) {
+                if (mathHasZeroShort(segment.get(ValueLayout.JAVA_INT_UNALIGNED, i))) {
                     break;
                 }
                 i += 4;
@@ -2704,7 +2724,7 @@ public final class MemoryUtilities {
 
         // Tail
         for (; i < maxLength; i += 2) {
-            if (UNSAFE.getShort(null, address + i) == 0) {
+            if (segment.get(ValueLayout.JAVA_SHORT_UNALIGNED, i) == 0) {
                 break;
             }
         }
@@ -3114,245 +3134,32 @@ public final class MemoryUtilities {
     // -------------------------------------------------
     // -------------------------------------------------
 
-    static sun.misc.Unsafe getUnsafeInstance() {
-        java.lang.reflect.Field[] fields = sun.misc.Unsafe.class.getDeclaredFields();
-
-        /*
-         * Different runtimes use different names for the Unsafe singleton, so we cannot use .getDeclaredField and we
-         * scan instead. For example: Oracle: theUnsafe PERC : m_unsafe_instance Android: THE_ONE
-         */
-        for (java.lang.reflect.Field field : fields) {
-            if (!field.getType().equals(sun.misc.Unsafe.class)) {
-                continue;
-            }
-
-            int modifiers = field.getModifiers();
-            if (!(java.lang.reflect.Modifier.isStatic(modifiers) && java.lang.reflect.Modifier.isFinal(modifiers))) {
-                continue;
-            }
-
-            try {
-                field.setAccessible(true);
-                return (sun.misc.Unsafe) field.get(null);
-            } catch (Exception ignored) {}
-            break;
-        }
-
-        throw new UnsupportedOperationException("LWJGL requires sun.misc.Unsafe to be available.");
-    }
-
-    private static long getFieldOffset(Class<?> containerType, Class<?> fieldType, LongPredicate predicate) {
-        Class<?> c = containerType;
-        while (c != Object.class) {
-            Field[] fields = c.getDeclaredFields();
-            for (Field field : fields) {
-                if (!field.getType().isAssignableFrom(fieldType) || Modifier.isStatic(field.getModifiers())
-                        || field.isSynthetic()) {
-                    continue;
-                }
-
-                long offset = UNSAFE.objectFieldOffset(field);
-                if (predicate.test(offset)) {
-                    return offset;
-                }
-            }
-            c = c.getSuperclass();
-        }
-        throw new UnsupportedOperationException("Failed to find field offset in class.");
-    }
-
-    private static Buffer offsetProbe(int mark, int position, int limit, int capacity) {
-        Buffer buffer = ByteBuffer.allocateDirect(capacity);
-        buffer.limit(limit).position(mark).mark().position(position);
-        return buffer;
-    }
-
-    private static long getFieldOffsetInt(Buffer first, int firstValue, Buffer second, int secondValue) {
-        return getFieldOffset(first.getClass(), int.class,
-                offset -> UNSAFE.getInt(first, offset) == firstValue && UNSAFE.getInt(second, offset) == secondValue);
-    }
-
-    private static long getFieldOffsetObject(Object container, Object value) {
-        return getFieldOffset(
-                container.getClass(),
-                value.getClass(),
-                offset -> UNSAFE.getObject(container, offset) == value);
-    }
-
-    private static long getAddressOffset() {
-        ByteBuffer bb = ByteBuffer.allocateDirect(0).order(NATIVE_ORDER);
-        return getFieldOffset(bb.getClass(), long.class, offset -> UNSAFE.getLong(bb, offset) != 0);
-    }
-
     static ByteBuffer wrapBufferByte(long address, int capacity) {
-        ByteBuffer buffer;
-        try {
-            buffer = (ByteBuffer) UNSAFE.allocateInstance(BUFFER_BYTE);
-        } catch (InstantiationException e) {
-            throw new UnsupportedOperationException(e);
-        }
-
-        UNSAFE.putLong(buffer, ADDRESS, address);
-        UNSAFE.putInt(buffer, MARK, -1);
-        UNSAFE.putInt(buffer, LIMIT, capacity);
-        UNSAFE.putInt(buffer, CAPACITY, capacity);
-
-        return buffer.order(NATIVE_ORDER);
+        return rawSegment(address, capacity).asByteBuffer().order(NATIVE_ORDER);
     }
 
     static ShortBuffer wrapBufferShort(long address, int capacity) {
-        ShortBuffer buffer;
-        try {
-            buffer = (ShortBuffer) UNSAFE.allocateInstance(BUFFER_SHORT);
-        } catch (InstantiationException e) {
-            throw new UnsupportedOperationException(e);
-        }
-
-        UNSAFE.putLong(buffer, ADDRESS, address);
-        UNSAFE.putInt(buffer, MARK, -1);
-        UNSAFE.putInt(buffer, LIMIT, capacity);
-        UNSAFE.putInt(buffer, CAPACITY, capacity);
-
-        return buffer;
+        return rawSegment(address, (long) capacity << 1).asByteBuffer().order(NATIVE_ORDER).asShortBuffer();
     }
 
     static CharBuffer wrapBufferChar(long address, int capacity) {
-        CharBuffer buffer;
-        try {
-            buffer = (CharBuffer) UNSAFE.allocateInstance(BUFFER_CHAR);
-        } catch (InstantiationException e) {
-            throw new UnsupportedOperationException(e);
-        }
-
-        UNSAFE.putLong(buffer, ADDRESS, address);
-        UNSAFE.putInt(buffer, MARK, -1);
-        UNSAFE.putInt(buffer, LIMIT, capacity);
-        UNSAFE.putInt(buffer, CAPACITY, capacity);
-
-        return buffer;
+        return rawSegment(address, (long) capacity << 1).asByteBuffer().order(NATIVE_ORDER).asCharBuffer();
     }
 
     static IntBuffer wrapBufferInt(long address, int capacity) {
-        IntBuffer buffer;
-        try {
-            buffer = (IntBuffer) UNSAFE.allocateInstance(BUFFER_INT);
-        } catch (InstantiationException e) {
-            throw new UnsupportedOperationException(e);
-        }
-
-        UNSAFE.putLong(buffer, ADDRESS, address);
-        UNSAFE.putInt(buffer, MARK, -1);
-        UNSAFE.putInt(buffer, LIMIT, capacity);
-        UNSAFE.putInt(buffer, CAPACITY, capacity);
-
-        return buffer;
+        return rawSegment(address, (long) capacity << 2).asByteBuffer().order(NATIVE_ORDER).asIntBuffer();
     }
 
     static LongBuffer wrapBufferLong(long address, int capacity) {
-        LongBuffer buffer;
-        try {
-            buffer = (LongBuffer) UNSAFE.allocateInstance(BUFFER_LONG);
-        } catch (InstantiationException e) {
-            throw new UnsupportedOperationException(e);
-        }
-
-        UNSAFE.putLong(buffer, ADDRESS, address);
-        UNSAFE.putInt(buffer, MARK, -1);
-        UNSAFE.putInt(buffer, LIMIT, capacity);
-        UNSAFE.putInt(buffer, CAPACITY, capacity);
-
-        return buffer;
+        return rawSegment(address, (long) capacity << 3).asByteBuffer().order(NATIVE_ORDER).asLongBuffer();
     }
 
     static FloatBuffer wrapBufferFloat(long address, int capacity) {
-        FloatBuffer buffer;
-        try {
-            buffer = (FloatBuffer) UNSAFE.allocateInstance(BUFFER_FLOAT);
-        } catch (InstantiationException e) {
-            throw new UnsupportedOperationException(e);
-        }
-
-        UNSAFE.putLong(buffer, ADDRESS, address);
-        UNSAFE.putInt(buffer, MARK, -1);
-        UNSAFE.putInt(buffer, LIMIT, capacity);
-        UNSAFE.putInt(buffer, CAPACITY, capacity);
-
-        return buffer;
+        return rawSegment(address, (long) capacity << 2).asByteBuffer().order(NATIVE_ORDER).asFloatBuffer();
     }
 
     static DoubleBuffer wrapBufferDouble(long address, int capacity) {
-        DoubleBuffer buffer;
-        try {
-            buffer = (DoubleBuffer) UNSAFE.allocateInstance(BUFFER_DOUBLE);
-        } catch (InstantiationException e) {
-            throw new UnsupportedOperationException(e);
-        }
-
-        UNSAFE.putLong(buffer, ADDRESS, address);
-        UNSAFE.putInt(buffer, MARK, -1);
-        UNSAFE.putInt(buffer, LIMIT, capacity);
-        UNSAFE.putInt(buffer, CAPACITY, capacity);
-
-        return buffer;
-    }
-
-    static ByteBuffer slice(ByteBuffer source, long address, int capacity) {
-        ByteBuffer target;
-        try {
-            target = (ByteBuffer) UNSAFE.allocateInstance(BUFFER_BYTE);
-        } catch (InstantiationException e) {
-            throw new UnsupportedOperationException(e);
-        }
-
-        UNSAFE.putLong(target, ADDRESS, address);
-        UNSAFE.putInt(target, MARK, -1);
-        UNSAFE.putInt(target, LIMIT, capacity);
-        UNSAFE.putInt(target, CAPACITY, capacity);
-
-        Object attachment = UNSAFE.getObject(source, PARENT_BYTE);
-        UNSAFE.putObject(target, PARENT_BYTE, attachment == null ? source : attachment);
-
-        return target.order(source.order());
-    }
-
-    @SuppressWarnings("unchecked")
-    static <T extends Buffer> T slice(Class<? extends T> clazz, T source, long address, int capacity,
-            long attachmentOffset) {
-        T target;
-        try {
-            target = (T) UNSAFE.allocateInstance(clazz);
-        } catch (InstantiationException e) {
-            throw new UnsupportedOperationException(e);
-        }
-
-        UNSAFE.putLong(target, ADDRESS, address);
-        UNSAFE.putInt(target, MARK, -1);
-        UNSAFE.putInt(target, LIMIT, capacity);
-        UNSAFE.putInt(target, CAPACITY, capacity);
-
-        UNSAFE.putObject(target, attachmentOffset, UNSAFE.getObject(source, attachmentOffset));
-
-        return target;
-    }
-
-    @SuppressWarnings("unchecked")
-    static <T extends Buffer> T duplicate(Class<? extends T> clazz, T source, long attachmentOffset) {
-        T target;
-        try {
-            target = (T) UNSAFE.allocateInstance(clazz);
-        } catch (InstantiationException e) {
-            throw new UnsupportedOperationException(e);
-        }
-
-        UNSAFE.putLong(target, ADDRESS, UNSAFE.getLong(source, ADDRESS));
-        UNSAFE.putInt(target, MARK, UNSAFE.getInt(source, MARK));
-        UNSAFE.putInt(target, POSITION, UNSAFE.getInt(source, POSITION));
-        UNSAFE.putInt(target, LIMIT, UNSAFE.getInt(source, LIMIT));
-        UNSAFE.putInt(target, CAPACITY, UNSAFE.getInt(source, CAPACITY));
-
-        UNSAFE.putObject(target, attachmentOffset, UNSAFE.getObject(source, attachmentOffset));
-
-        return target;
+        return rawSegment(address, (long) capacity << 3).asByteBuffer().order(NATIVE_ORDER).asDoubleBuffer();
     }
 
     private static String decodeUTF8(long source, int length) {
@@ -3360,6 +3167,7 @@ public final class MemoryUtilities {
             return "";
         }
 
+        MemorySegment segment = rawSegment(source, length);
         char[] string = length <= ARRAY_TLC_SIZE ? ARRAY_TLC_CHAR.get() : new char[length];
 
         int i = 0, position = 0;
@@ -3367,19 +3175,19 @@ public final class MemoryUtilities {
         while (position < length) {
             char c;
 
-            int b0 = UNSAFE.getByte(null, source + position++) & 0xFF;
+            int b0 = segment.get(ValueLayout.JAVA_BYTE, position++) & 0xFF;
             if (b0 < 0x80) {
                 c = (char) b0;
             } else {
-                int b1 = UNSAFE.getByte(null, source + position++) & 0x3F;
+                int b1 = segment.get(ValueLayout.JAVA_BYTE, position++) & 0x3F;
                 if ((b0 & 0xE0) == 0xC0) {
                     c = (char) (((b0 & 0x1F) << 6) | b1);
                 } else {
-                    int b2 = UNSAFE.getByte(null, source + position++) & 0x3F;
+                    int b2 = segment.get(ValueLayout.JAVA_BYTE, position++) & 0x3F;
                     if ((b0 & 0xF0) == 0xE0) {
                         c = (char) (((b0 & 0x0F) << 12) | (b1 << 6) | b2);
                     } else {
-                        int b3 = UNSAFE.getByte(null, source + position++) & 0x3F;
+                        int b3 = segment.get(ValueLayout.JAVA_BYTE, position++) & 0x3F;
                         int cp = ((b0 & 0x07) << 18) | (b1 << 12) | (b2 << 6) | b3;
 
                         if (i < length) {
