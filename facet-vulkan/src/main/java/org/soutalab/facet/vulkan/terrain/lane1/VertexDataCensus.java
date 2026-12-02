@@ -226,7 +226,7 @@ public final class VertexDataCensus {
                 wideHits++;
             }
             emit("axis", sectionX, sectionY, sectionZ, index, layer, ndc, zone,
-                    "axis=" + axis + " neg=" + (quad.negativeFacing() ? 1 : 0)
+                    "axis=" + quad.axis() + " neg=" + (quad.negativeFacing() ? 1 : 0)
                             + " min=(" + quad.minX() + "," + quad.minY() + "," + quad.minZ() + ")"
                             + " ext=(" + quad.extentU() + "," + quad.extentV() + ")"
                             + " tex=" + quad.textureIndex()
