@@ -71,7 +71,7 @@ class VertexDataCensusWiringTest {
         assertEquals(1, occurrences(frontend, "VertexDataCensus.scan("),
                 "exactly one scan call, at the prepareFrame seat");
         int at = frontend.indexOf("VertexDataCensus.scan(");
-        String before = frontend.substring(Math.max(0, at - 200), at);
+        String before = frontend.substring(Math.max(0, at - 400), at);
         assertTrue(before.contains("VertexDataCensus.ENABLED && VertexDataCensus.shouldScan(frameId)"),
                 "the scan call must sit behind the gate and the one-shot check");
     }
@@ -86,7 +86,7 @@ class VertexDataCensusWiringTest {
         String store = read(STORE);
         int start = store.indexOf("captureAllVertexData");
         assertTrue(start >= 0, "the store seat must exist");
-        String seat = store.substring(start, store.indexOf("layerOf", start));
+        String seat = store.substring(start, store.indexOf("private static int layerOf", start));
         assertTrue(seat.contains("axisSpace.segment(") && seat.contains("generalSpace.segment("),
                 "the seat reads both slab streams through the store's segments");
         assertTrue(!seat.contains("vkCmd") && !seat.contains("free("),

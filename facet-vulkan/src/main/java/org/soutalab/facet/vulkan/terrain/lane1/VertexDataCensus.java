@@ -25,7 +25,7 @@ import org.soutalab.facet.core.geometry.PackedAxisQuad;
  * <p>
  * The signature rectangle is the fragment's measured extent on the kept
  * presented frames (1280x720, x 355..551, y 266..409 - DIAG-R360-FRAGMENT-2026-12-02),
- * expressed in NDC: x [-0.4453, 0.3617], y [-0.1361, 0.2611] (Vulkan NDC y is
+ * expressed in NDC: x [-0.4453, -0.1391], y [-0.1361, 0.2611] (Vulkan NDC y is
  * up; image rows run down). Candidates print against both the exact rectangle
  * ({@code zone=exact}) and a margin-expanded one ({@code zone=wide}), so a
  * projection-convention slip shows up as a systematic offset between the two
@@ -57,7 +57,7 @@ public final class VertexDataCensus {
 
     /** Signature rectangle in NDC (see class doc for the measured pixel extent). */
     static final double RECT_X0 = -0.4453;
-    static final double RECT_X1 = 0.3617;
+    static final double RECT_X1 = -0.1391;
     static final double RECT_Y0 = -0.1361;
     static final double RECT_Y1 = 0.2611;
     /** Margin for the wide zone: catches a small projection-convention offset. */
