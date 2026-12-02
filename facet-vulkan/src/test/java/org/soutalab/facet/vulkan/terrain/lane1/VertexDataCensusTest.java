@@ -55,13 +55,14 @@ class VertexDataCensusTest {
     @Test
     void projectionPlacesAQuadAheadOfTheCameraInsideTheViewport() {
         float[] m = perspective();
-        // A 2x2 quad ten blocks ahead (camera looks down -z), centred on the axis.
+        // A 2x2 quad ten blocks ahead (camera looks down -z), centred at x=-3:
+        // the signature rectangle sits left of centre, so the quad must too.
         double[] ndc = VertexDataCensus.project(m, 0, 0, 0,
-                new double[]{-1, 1, -1, 1}, new double[]{-1, -1, 1, 1},
+                new double[]{-4, -2, -4, -2}, new double[]{-1, -1, 1, 1},
                 new double[]{-10, -10, -10, -10});
-        assertEquals(-0.1, ndc[0], 1e-9);
+        assertEquals(-0.4, ndc[0], 1e-9);
         assertEquals(-0.1, ndc[1], 1e-9);
-        assertEquals(0.1, ndc[2], 1e-9);
+        assertEquals(-0.2, ndc[2], 1e-9);
         assertEquals(0.1, ndc[3], 1e-9);
         assertTrue(VertexDataCensus.intersects(ndc,
                 VertexDataCensus.RECT_X0, VertexDataCensus.RECT_Y0,

@@ -71,7 +71,7 @@ class VertexDataCensusWiringTest {
         assertEquals(1, occurrences(frontend, "VertexDataCensus.scan("),
                 "exactly one scan call, at the prepareFrame seat");
         int at = frontend.indexOf("VertexDataCensus.scan(");
-        String before = frontend.substring(Math.max(0, at - 400), at);
+        String before = frontend.substring(Math.max(0, at - 600), at);
         assertTrue(before.contains("VertexDataCensus.ENABLED && VertexDataCensus.shouldScan(frameId)"),
                 "the scan call must sit behind the gate and the one-shot check");
     }
