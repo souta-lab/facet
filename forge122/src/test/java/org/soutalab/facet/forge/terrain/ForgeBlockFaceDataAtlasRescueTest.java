@@ -3,8 +3,8 @@ package org.soutalab.facet.forge.terrain;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import org.junit.jupiter.api.Test;
 
-import java.util.ArrayList;
-import java.util.List;
+import it.unimi.dsi.fastutil.floats.FloatArrayList;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -86,8 +86,8 @@ class ForgeBlockFaceDataAtlasRescueTest {
     // ------------------------------------------------------------------
 
     /** One pooled quad whose corners are the given sprite's frame corners. */
-    private static List<Float> atlasUvsOf(TextureAtlasSprite sprite) {
-        List<Float> atlasUvs = new ArrayList<>();
+    private static FloatArrayList atlasUvsOf(TextureAtlasSprite sprite) {
+        FloatArrayList atlasUvs = new FloatArrayList();
         atlasUvs.add(sprite.getMinU());
         atlasUvs.add(sprite.getMinV());
         atlasUvs.add(sprite.getMinU());
@@ -100,12 +100,12 @@ class ForgeBlockFaceDataAtlasRescueTest {
     }
 
     /** The pool lists of one quad declared with a null sprite (index 0). */
-    private static List<Integer> poolMeta() {
-        return new ArrayList<>(List.of(0, 0, -1, 255));
+    private static IntArrayList poolMeta() {
+        return new IntArrayList(new int[]{0, 0, -1, 255});
     }
 
-    private static List<Integer> poolUvs() {
-        return new ArrayList<>(List.of(0, 0, 0, 0));
+    private static IntArrayList poolUvs() {
+        return new IntArrayList(new int[]{0, 0, 0, 0});
     }
 
     @Test
@@ -113,10 +113,10 @@ class ForgeBlockFaceDataAtlasRescueTest {
         AtlasSpriteIndex index = new AtlasSpriteIndex();
         index.setAtlasSize(1024, 1024);
         TextureAtlasSprite belt = beltSprite();
-        List<Integer> meta = poolMeta();
+        IntArrayList meta = poolMeta();
         ForgeBlockFaceData.resetRescueCensus();
         ForgeBlockFaceData.correctMisdeclaredSprites(index, meta, poolUvs(),
-                atlasUvsOf(belt), List.of(0), (u, v) -> belt);
+                atlasUvsOf(belt), new IntArrayList(new int[]{0}), (u, v) -> belt);
         assertEquals(index.indexFor(belt), meta.get(0));
         // candidates, noFiniteUv, registered, fallbackUnavailable, fallbackRejected, rescued
         assertArrayEquals(new int[]{1, 0, 0, 0, 0, 1}, ForgeBlockFaceData.rescueCensusSnapshot());
@@ -127,10 +127,10 @@ class ForgeBlockFaceDataAtlasRescueTest {
         AtlasSpriteIndex index = new AtlasSpriteIndex();
         index.setAtlasSize(1024, 1024);
         TextureAtlasSprite belt = beltSprite();
-        List<Integer> meta = poolMeta();
+        IntArrayList meta = poolMeta();
         ForgeBlockFaceData.resetRescueCensus();
         ForgeBlockFaceData.correctMisdeclaredSprites(index, meta, poolUvs(),
-                atlasUvsOf(belt), List.of(0), (u, v) -> null);
+                atlasUvsOf(belt), new IntArrayList(new int[]{0}), (u, v) -> null);
         assertEquals(0, meta.get(0));
         assertArrayEquals(new int[]{1, 0, 0, 1, 0, 0}, ForgeBlockFaceData.rescueCensusSnapshot());
     }
@@ -142,7 +142,7 @@ class ForgeBlockFaceDataAtlasRescueTest {
         TextureAtlasSprite belt = beltSprite();
         // The quad's corners sit at frame three of the belt strip: inside the
         // allocation the UV index searches, outside the sprite's UV rectangle.
-        List<Float> atlasUvs = new ArrayList<>();
+        FloatArrayList atlasUvs = new FloatArrayList();
         float u0 = 256.0f / 1024.0f;
         float u1 = 272.0f / 1024.0f;
         float v0 = (512.0f + 48.0f) / 1024.0f;
@@ -155,10 +155,10 @@ class ForgeBlockFaceDataAtlasRescueTest {
         atlasUvs.add(v1);
         atlasUvs.add(u1);
         atlasUvs.add(v0);
-        List<Integer> meta = poolMeta();
+        IntArrayList meta = poolMeta();
         ForgeBlockFaceData.resetRescueCensus();
         ForgeBlockFaceData.correctMisdeclaredSprites(index, meta, poolUvs(),
-                atlasUvs, List.of(0), (u, v) -> belt);
+                atlasUvs, new IntArrayList(new int[]{0}), (u, v) -> belt);
         assertEquals(0, meta.get(0));
         assertArrayEquals(new int[]{1, 0, 0, 0, 1, 0}, ForgeBlockFaceData.rescueCensusSnapshot());
     }
@@ -169,10 +169,10 @@ class ForgeBlockFaceDataAtlasRescueTest {
         index.setAtlasSize(1024, 1024);
         TextureAtlasSprite declared = sprite("minecraft:blocks/stone", 256, 512, 16, 16);
         index.indexFor(declared);
-        List<Integer> meta = poolMeta();
+        IntArrayList meta = poolMeta();
         ForgeBlockFaceData.resetRescueCensus();
         ForgeBlockFaceData.correctMisdeclaredSprites(index, meta, poolUvs(),
-                atlasUvsOf(declared), List.of(0),
+                atlasUvsOf(declared), new IntArrayList(new int[]{0}),
                 (u, v) -> {
                     throw new AssertionError("the atlas must not be consulted");
                 });

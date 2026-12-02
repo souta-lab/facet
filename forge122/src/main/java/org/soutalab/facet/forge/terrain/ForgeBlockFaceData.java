@@ -1,6 +1,11 @@
 package org.soutalab.facet.forge.terrain;
 
+import it.unimi.dsi.fastutil.bytes.ByteArrayList;
+import it.unimi.dsi.fastutil.bytes.ByteList;
+import it.unimi.dsi.fastutil.floats.FloatArrayList;
+import it.unimi.dsi.fastutil.floats.FloatList;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
+import it.unimi.dsi.fastutil.ints.IntList;
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockBreakable;
 import net.minecraft.block.BlockLeaves;
@@ -279,12 +284,19 @@ public final class ForgeBlockFaceData implements BlockFaceData {
             }
             tables.resolvesActual[id] = dynamic;
         }
-        List<Float> positions = new ArrayList<>();
-        List<Integer> meta = new ArrayList<>();
-        List<Integer> uvs = new ArrayList<>();
-        List<Float> atlasUvs = new ArrayList<>();
-        List<Integer> needsCorrection = new ArrayList<>();
-        List<Byte> cullFaces = new ArrayList<>();
+        // The pool accumulators are primitive buffers, not boxed lists (R-354): the
+        // values are only ever appended in quad order and read back by index, and in
+        // a large modpack the boxed form's build-time peak - one Float/Integer object
+        // per value on top of the reference array - measured about 1.4G against the
+        // finished tables' about 0.21G and OOM-killed the first terrain setup
+        // (HPROF-RETENTION-ANALYSIS-2026-12-02). The primitive form holds the same
+        // values in the same order at 4 B (1 B for cullFaces) per value.
+        FloatArrayList positions = new FloatArrayList();
+        IntArrayList meta = new IntArrayList();
+        IntArrayList uvs = new IntArrayList();
+        FloatArrayList atlasUvs = new FloatArrayList();
+        IntArrayList needsCorrection = new IntArrayList();
+        ByteArrayList cullFaces = new ByteArrayList();
         // The escape census counts inside fillRow, so its reset precedes the loop
         // (the rescue census below counts after the loop and resets there instead).
         resetAxisCellEscapeCensus();
@@ -301,22 +313,10 @@ public final class ForgeBlockFaceData implements BlockFaceData {
         correctMisdeclaredSprites(sprites, meta, uvs, atlasUvs, needsCorrection);
         printRescueCensus();
         printAxisCellEscapeCensus();
-        tables.quadPositions = new float[positions.size()];
-        for (int i = 0; i < positions.size(); i++) {
-            tables.quadPositions[i] = positions.get(i);
-        }
-        tables.quadMeta = new int[meta.size()];
-        for (int i = 0; i < meta.size(); i++) {
-            tables.quadMeta[i] = meta.get(i);
-        }
-        tables.quadUvs = new int[uvs.size()];
-        for (int i = 0; i < uvs.size(); i++) {
-            tables.quadUvs[i] = uvs.get(i);
-        }
-        tables.quadCullFaces = new byte[cullFaces.size()];
-        for (int i = 0; i < cullFaces.size(); i++) {
-            tables.quadCullFaces[i] = cullFaces.get(i);
-        }
+        tables.quadPositions = positions.toFloatArray();
+        tables.quadMeta = meta.toIntArray();
+        tables.quadUvs = uvs.toIntArray();
+        tables.quadCullFaces = cullFaces.toByteArray();
         // Resolve only the distinct model tint indices used by this state; the
         // section scanner reads the finished rows without walking model quads.
         IntArrayList indices = new IntArrayList();
@@ -465,22 +465,23 @@ public final class ForgeBlockFaceData implements BlockFaceData {
      * ({@link #atlasCandidateAt} plus {@link #verifiedAtlasCandidate}); quads with no
      * containing sprite anywhere keep their provisional (clamped) values.
      */
-    private static void correctMisdeclaredSprites(AtlasSpriteIndex sprites, List<Integer> meta,
-                                                  List<Integer> uvs, List<Float> atlasUvs,
-                                                  List<Integer> needsCorrection) {
+    private static void correctMisdeclaredSprites(AtlasSpriteIndex sprites, IntList meta,
+                                                  IntList uvs, FloatList atlasUvs,
+                                                  IntList needsCorrection) {
         correctMisdeclaredSprites(sprites, meta, uvs, atlasUvs, needsCorrection,
                 ForgeBlockFaceData::atlasCandidateAt);
     }
 
     /**
-     * As {@link #correctMisdeclaredSprites(AtlasSpriteIndex, List, List, List, List)}, with
+     * As {@link #correctMisdeclaredSprites(AtlasSpriteIndex, IntList, IntList, FloatList,
+     * IntList)}, with
      * the atlas-wide candidate source injectable so the contract test can drive the whole
      * branch split without a game. Every branch outcome is counted in the rescue census
      * (see {@link #printRescueCensus}).
      */
-    static void correctMisdeclaredSprites(AtlasSpriteIndex sprites, List<Integer> meta,
-                                          List<Integer> uvs, List<Float> atlasUvs,
-                                          List<Integer> needsCorrection,
+    static void correctMisdeclaredSprites(AtlasSpriteIndex sprites, IntList meta,
+                                          IntList uvs, FloatList atlasUvs,
+                                          IntList needsCorrection,
                                           java.util.function.BiFunction<Float, Float,
                                                   TextureAtlasSprite> atlasCandidateSource) {
         for (int poolIndex : needsCorrection) {
@@ -489,8 +490,8 @@ public final class ForgeBlockFaceData implements BlockFaceData {
             float centroidV = 0.0f;
             int finite = 0;
             for (int c = 0; c < 4; c++) {
-                float u = atlasUvs.get(poolIndex * 8 + c * 2);
-                float v = atlasUvs.get(poolIndex * 8 + c * 2 + 1);
+                float u = atlasUvs.getFloat(poolIndex * 8 + c * 2);
+                float v = atlasUvs.getFloat(poolIndex * 8 + c * 2 + 1);
                 if (Float.isFinite(u) && Float.isFinite(v)) {
                     centroidU += u;
                     centroidV += v;
@@ -530,8 +531,8 @@ public final class ForgeBlockFaceData implements BlockFaceData {
             float du = found.getMaxU() - found.getMinU();
             float dv = found.getMaxV() - found.getMinV();
             for (int c = 0; c < 4; c++) {
-                float u = atlasUvs.get(poolIndex * 8 + c * 2);
-                float v = atlasUvs.get(poolIndex * 8 + c * 2 + 1);
+                float u = atlasUvs.getFloat(poolIndex * 8 + c * 2);
+                float v = atlasUvs.getFloat(poolIndex * 8 + c * 2 + 1);
                 uvs.set(poolIndex * 4 + c, org.soutalab.facet.core.geometry.GeneralQuad.packUv(
                         (u - found.getMinU()) / du, (v - found.getMinV()) / dv));
             }
@@ -810,9 +811,9 @@ public final class ForgeBlockFaceData implements BlockFaceData {
     }
 
     private static void fillRow(Tables t, AtlasSpriteIndex sprites, int id, IBlockState state,
-                                List<Float> positions, List<Integer> meta, List<Integer> uvs,
-                                List<Float> atlasUvs, List<Integer> needsCorrection,
-                                List<Byte> cullFaces,
+                                FloatList positions, IntList meta, IntList uvs,
+                                FloatList atlasUvs, IntList needsCorrection,
+                                ByteList cullFaces,
                                 @org.jetbrains.annotations.Nullable
                                 org.soutalab.facet.shader.block_rendering.BlockRenderingSettings packSettings) {
         Block block = state.getBlock();
@@ -973,7 +974,7 @@ public final class ForgeBlockFaceData implements BlockFaceData {
                     // so substitute the fluid's own sprite in the pool record: still
                     // for the horizontal faces, flowing for the sides. A model that
                     // offers a real sprite (a modded fluid's own model) keeps it.
-                    int normalPacked = meta.get(meta.size() - 3);
+                    int normalPacked = meta.getInt(meta.size() - 3);
                     float ny = org.soutalab.facet.core.geometry.GeneralQuad
                             .unpackNormalComponent(normalPacked, 10);
                     TextureAtlasSprite sprite = Math.abs(ny) > 0.5f ? liquidStill : liquidFlow;
@@ -1410,10 +1411,10 @@ public final class ForgeBlockFaceData implements BlockFaceData {
      * the quad's baked vertex-colour alpha in the second byte ({@link #bakedAlphaByte}).
      * Package-private for the contract test.
      */
-    static boolean appendQuad(List<Float> positions, List<Integer> meta, List<Integer> uvs,
-                                      List<Float> atlasUvs, List<Integer> needsCorrection,
+    static boolean appendQuad(FloatList positions, IntList meta, IntList uvs,
+                                      FloatList atlasUvs, IntList needsCorrection,
                                       AtlasSpriteIndex sprites, BakedQuad quad,
-                                      List<Byte> cullFaces, int cullFace) {
+                                      ByteList cullFaces, int cullFace) {
         int[] vertexData = quad.getVertexData();
         VertexFormat format = quad.getFormat();
         int positionOffset = -1;

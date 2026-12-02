@@ -8,7 +8,10 @@ import net.minecraft.client.renderer.vertex.VertexFormatElement;
 import net.minecraft.util.EnumFacing;
 import org.junit.jupiter.api.Test;
 
-import java.util.ArrayList;
+import it.unimi.dsi.fastutil.bytes.ByteArrayList;
+import it.unimi.dsi.fastutil.floats.FloatArrayList;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
+
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -139,12 +142,12 @@ class ForgeBlockFaceDataBeltUvFormatTest {
     /** The pool lists of one append, with the sprite index on a 1024 atlas. */
     private static final class Pool {
         final AtlasSpriteIndex sprites = new AtlasSpriteIndex();
-        final List<Float> positions = new ArrayList<>();
-        final List<Integer> meta = new ArrayList<>();
-        final List<Integer> uvs = new ArrayList<>();
-        final List<Float> atlasUvs = new ArrayList<>();
-        final List<Integer> needsCorrection = new ArrayList<>();
-        final List<Byte> cullFaces = new ArrayList<>();
+        final FloatArrayList positions = new FloatArrayList();
+        final IntArrayList meta = new IntArrayList();
+        final IntArrayList uvs = new IntArrayList();
+        final FloatArrayList atlasUvs = new FloatArrayList();
+        final IntArrayList needsCorrection = new IntArrayList();
+        final ByteArrayList cullFaces = new ByteArrayList();
 
         Pool() {
             sprites.setAtlasSize(1024, 1024);
@@ -209,6 +212,34 @@ class ForgeBlockFaceDataBeltUvFormatTest {
         assertTrue(pool.append(noUvQuad(stone)));
         assertEquals(pool.sprites.indexFor(stone), pool.meta.get(0));
         assertTrue(pool.needsCorrection.isEmpty());
+    }
+
+    /**
+     * The R-354 accumulator identity pin: the pool lists are primitive buffers
+     * (fastutil), and what an append stores - and what the build's copy stage reads
+     * back through {@code toFloatArray()} / {@code toByteArray()} - is value-for-value
+     * what the boxed lists held, in the same order. The finished tables are built
+     * from exactly these arrays, so this pins the table identity across the
+     * primitive conversion.
+     */
+    @Test
+    void appendedValuesLandInThePrimitivePoolVerbatim() {
+        TextureAtlasSprite belt = beltSprite();
+        Pool pool = new Pool();
+        assertTrue(pool.append(floatUvBeltQuad()));
+        assertEquals(12, pool.positions.size());
+        assertArrayEquals(new float[]{0, 1, 0, 0, 1, 1, 1, 1, 1, 1, 1, 0},
+                pool.positions.toFloatArray(), 0.0f);
+        assertEquals(8, pool.atlasUvs.size());
+        assertArrayEquals(new float[]{belt.getMinU(), belt.getMinV(),
+                        belt.getMinU(), belt.getMaxV(),
+                        belt.getMaxU(), belt.getMaxV(),
+                        belt.getMaxU(), belt.getMinV()},
+                pool.atlasUvs.toFloatArray(), 0.0f);
+        assertEquals(4, pool.meta.size());
+        assertEquals(-1, pool.meta.getInt(2));
+        assertEquals(4, pool.uvs.size());
+        assertArrayEquals(new byte[]{-1}, pool.cullFaces.toByteArray());
     }
 
     @Test
