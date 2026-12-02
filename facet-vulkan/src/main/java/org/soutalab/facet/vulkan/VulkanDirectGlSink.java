@@ -282,6 +282,9 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
             refuseDraw(PIPELINE_FAILED, "graphics pipeline creation failed");
             return;
         }
+        if (LightChainDump.ENABLED) {
+            dumpLightChainLayout(state.programHandle(), vertices, program);
+        }
         if (GuiDrawCensus.ENABLED) {
             // The R-118 census's Lane 3 seat: one note per accepted draw, taken here - after the
             // pipeline exists, before the direct/held split - so a held draw counts exactly once.
@@ -294,12 +297,15 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
             long drawLayout = programLayoutFor(program);
             try {
                 if (hasBlocks) {
-                    programSet = allocateProgramSet(stack, program, slot);
+                    programSet = allocateProgramSet(stack, program, slot, state.programHandle());
                     uniforms = null;
                 } else {
                     uniforms = snapshotUniforms(program, slot, stack);
                 }
                 samplerSet = samplers == null ? VK_NULL_HANDLE : allocateSamplerSet(stack, samplers);
+                if (LightChainDump.ENABLED && samplers != null) {
+                    dumpLightChainSamplers(state.programHandle(), program, samplers);
+                }
             } catch (RuntimeException | LinkageError failure) {
                 refuseDraw(descriptorStageReason(failure), failure.toString());
                 return;
@@ -642,7 +648,7 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
             long layout = programLayoutFor(rec);
             try {
                 if (hasBlocks) {
-                    programSet = allocateProgramSet(stack, rec, slot);
+                    programSet = allocateProgramSet(stack, rec, slot, program.handle());
                 } else {
                     uniforms = snapshotUniforms(rec, slot, stack);
                 }
@@ -1764,7 +1770,8 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
         this.programSetPoolUsed.add(0);
     }
 
-    private ProgramSetDraw allocateProgramSet(MemoryStack stack, ProgramRec program, int slot) {
+    private ProgramSetDraw allocateProgramSet(MemoryStack stack, ProgramRec program, int slot,
+                                              long programHandle) {
         LongBuffer handle = stack.mallocLong(1);
         ensureProgramSetPool(stack, handle);
         int poolIndex = this.programSetPools.size() - 1;
@@ -1809,12 +1816,19 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
                 buffer = ensureDummyBuffer();
                 offset = 0;
                 range = DUMMY_BYTES;
+                if (LightChainDump.ENABLED) {
+                    dumpLightChainBlock(programHandle, program, binding, null, 0L, 0L, 0L, true);
+                }
             } else {
                 buffer = guest.buffer.buffer();
                 offset = resolved.offsetBytes();
                 long available = guest.size - offset;
                 range = resolved.sizeBytes() > 0 ? Math.min(resolved.sizeBytes(), available) : available;
                 referenced.add(guest);
+                if (LightChainDump.ENABLED) {
+                    dumpLightChainBlock(programHandle, program, binding, guest,
+                            resolved.bufferHandle(), offset, range, false);
+                }
             }
             infos.get(i + 1).buffer(buffer).offset(offset).range(range);
             writes.get(i + 1).sType$Default().dstSet(set).dstBinding(binding.binding()).descriptorCount(1)
@@ -1824,6 +1838,83 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
         }
         VK10.vkUpdateDescriptorSets(this.device, writes, null);
         return new ProgramSetDraw(set, snapshot == null ? 0 : snapshot.offset(), List.copyOf(referenced));
+    }
+
+    /**
+     * The light-chain dump's layout seat (see {@link LightChainDump}): the effective
+     * attribute list the pipeline's vertex input state is built from for this draw -
+     * the span's own list when the producer supplied one, else the program's
+     * registered list, the same selection {@link #createPipeline} makes - with the
+     * cumulative offsets it assigns. Observation only: nothing here feeds the draw.
+     * Called behind the {@code LightChainDump.ENABLED} guard.
+     */
+    private void dumpLightChainLayout(long programHandle, VertexBindingSpan vertices, ProgramRec program) {
+        if (!LightChainDump.accepts(programHandle)) {
+            return;
+        }
+        boolean fromSpan = vertices != null && vertices.attribs() != null && vertices.attribs().length > 0;
+        AttribDesc[] layout = fromSpan ? vertices.attribs() : program.attribs;
+        int[] locations = new int[layout.length];
+        int[] formats = new int[layout.length];
+        int[] offsets = new int[layout.length];
+        int offset = 0;
+        for (int i = 0; i < layout.length; i++) {
+            locations[i] = layout[i].location();
+            formats[i] = layout[i].vkFormat();
+            offsets[i] = offset;
+            offset += attribByteSize(layout[i].vkFormat());
+        }
+        LightChainDump.noteLayout(programHandle, vertices == null ? 0 : vertices.strideBytes(),
+                fromSpan, locations, formats, offsets);
+    }
+
+    /**
+     * The light-chain dump's sampler seat: the resolved mirrors a draw's sampler
+     * set names, in unit order, against the program's GL sampler table. Called
+     * behind the {@code LightChainDump.ENABLED} guard.
+     */
+    private void dumpLightChainSamplers(long programHandle, ProgramRec program, VulkanGlTexture[] samplers) {
+        if (LightChainDump.accepts(programHandle)) {
+            LightChainDump.noteSamplers(programHandle,
+                    program.samplerTextures == null ? new long[0] : program.samplerTextures, samplers);
+        }
+    }
+
+    /**
+     * The light-chain dump's block seat: one block a program-set build resolved -
+     * the guest buffer it names (or the zero stand-in, {@code dummy}), with the
+     * head of the buffer's mapped contents at the descriptor's offset, read at
+     * the build that names it for a draw. Called behind the
+     * {@code LightChainDump.ENABLED} guard.
+     */
+    private void dumpLightChainBlock(long programHandle, ProgramRec program,
+                                     DirectGlBlockPlan.Binding binding, BufferRec guest,
+                                     long sinkBufferId, long offset, long range, boolean dummy) {
+        if (!LightChainDump.accepts(programHandle)) {
+            return;
+        }
+        String name = null;
+        if (program.blocks != null) {
+            for (BlockDesc block : program.blocks) {
+                if (block.binding() == binding.binding()) {
+                    name = block.name();
+                    break;
+                }
+            }
+        }
+        byte[] head = null;
+        if (!dummy && guest != null && guest.buffer.mappedAddress() != 0L) {
+            long readable = Math.min(Math.min(range, (long) LightChainDump.BLOCK_HEAD_BYTES),
+                    guest.size - offset);
+            if (readable > 0L) {
+                head = MemorySegment.ofAddress(guest.buffer.mappedAddress())
+                        .reinterpret(guest.size)
+                        .asSlice(offset, readable)
+                        .toArray(java.lang.foreign.ValueLayout.JAVA_BYTE);
+            }
+        }
+        LightChainDump.noteBlock(programHandle, binding.binding(), name, binding.storage(),
+                sinkBufferId, dummy ? 0L : guest.buffer.buffer(), offset, range, dummy, head);
     }
 
     /** The executor's resolved buffer for the block at one set-0 binding, or null when unbound. */
