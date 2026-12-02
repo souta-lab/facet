@@ -170,9 +170,31 @@ public final class MemoryUtilities {
         return MemorySegment.ofAddress(address).reinterpret(byteSize);
     }
 
-    /** Returns the base address of the specified buffer, or 0 for heap buffers (which have no native address). */
+    /**
+     * Returns the base address of the specified buffer, or 0 for heap buffers (which have no native address).
+     *
+     * <p>
+     * {@link MemorySegment#ofBuffer} models the buffer's remaining window {@code [position, limit)}, so the
+     * segment's address is the base address shifted by the current position; the shift is subtracted back out here.
+     * </p>
+     */
     private static long baseAddress(Buffer buffer) {
-        return buffer.isDirect() ? MemorySegment.ofBuffer(buffer).address() : 0L;
+        if (!buffer.isDirect()) {
+            return 0L;
+        }
+        int elementSize;
+        if (buffer instanceof ByteBuffer) {
+            elementSize = 1;
+        } else if (buffer instanceof ShortBuffer || buffer instanceof CharBuffer) {
+            elementSize = 2;
+        } else if (buffer instanceof IntBuffer || buffer instanceof FloatBuffer) {
+            elementSize = 4;
+        } else if (buffer instanceof LongBuffer || buffer instanceof DoubleBuffer) {
+            elementSize = 8;
+        } else {
+            return MemorySegment.ofBuffer(buffer).address();
+        }
+        return MemorySegment.ofBuffer(buffer).address() - (long) buffer.position() * elementSize;
     }
 
     private static final StdlibAllocator ALLOC = new StdlibAllocator();
@@ -1318,7 +1340,8 @@ public final class MemoryUtilities {
      * @return the duplicated buffer
      */
     public static ByteBuffer memDuplicate(ByteBuffer buffer) {
-        return buffer.duplicate();
+        // Buffer.duplicate() resets the byte order to BIG_ENDIAN; the duplicated buffer must keep the source order.
+        return buffer.duplicate().order(buffer.order());
     }
 
     /**

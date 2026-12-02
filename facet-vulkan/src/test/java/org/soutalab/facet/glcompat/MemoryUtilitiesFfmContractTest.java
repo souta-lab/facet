@@ -53,17 +53,18 @@ class MemoryUtilitiesFfmContractTest {
         long address = MemoryUtilities.nmemAllocChecked(64);
         try {
             // Unsafe accessors never required alignment; the FFM form must not either.
+            // (Offsets are unaligned but non-overlapping, so no write clobbers another value.)
             MemoryUtilities.memPutShort(address + 1, (short) 0x1234);
             MemoryUtilities.memPutInt(address + 3, 0x0BADF00D);
-            MemoryUtilities.memPutLong(address + 5, 0x1122334455667788L);
-            MemoryUtilities.memPutFloat(address + 7, 3.25f);
-            MemoryUtilities.memPutDouble(address + 9, 6.5d);
+            MemoryUtilities.memPutLong(address + 9, 0x1122334455667788L);
+            MemoryUtilities.memPutFloat(address + 19, 3.25f);
+            MemoryUtilities.memPutDouble(address + 25, 6.5d);
 
             assertEquals((short) 0x1234, MemoryUtilities.memGetShort(address + 1));
             assertEquals(0x0BADF00D, MemoryUtilities.memGetInt(address + 3));
-            assertEquals(0x1122334455667788L, MemoryUtilities.memGetLong(address + 5));
-            assertEquals(3.25f, MemoryUtilities.memGetFloat(address + 7));
-            assertEquals(6.5d, MemoryUtilities.memGetDouble(address + 9));
+            assertEquals(0x1122334455667788L, MemoryUtilities.memGetLong(address + 9));
+            assertEquals(3.25f, MemoryUtilities.memGetFloat(address + 19));
+            assertEquals(6.5d, MemoryUtilities.memGetDouble(address + 25));
         } finally {
             MemoryUtilities.nmemFree(address);
         }
@@ -187,6 +188,18 @@ class MemoryUtilitiesFfmContractTest {
         assertEquals(base + 8L, MemoryUtilities.memAddress0(slice));
         assertEquals(base + 8L, MemoryUtilities.memAddress(slice));
 
+        // The base address must not move with the position (MemorySegment.ofBuffer
+        // reports the start of the remaining window, not the base).
+        direct.position(12);
+        assertEquals(base, MemoryUtilities.memAddress0(direct));
+        assertEquals(base + 12L, MemoryUtilities.memAddress(direct));
+
+        IntBuffer intView = direct.asIntBuffer();
+        assertEquals(base + 12L, MemoryUtilities.memAddress0(intView));
+        intView.position(2);
+        assertEquals(base + 12L, MemoryUtilities.memAddress0(intView));
+        assertEquals(base + 20L, MemoryUtilities.memAddress(intView));
+
         ByteBuffer heap = ByteBuffer.allocate(64);
         assertEquals(0L, MemoryUtilities.memAddress0(heap));
     }
@@ -308,7 +321,9 @@ class MemoryUtilitiesFfmContractTest {
     void textCodecsRoundTrip() {
         ByteBuffer ascii = MemoryUtilities.memASCII("Facet-123", true);
         try {
-            assertEquals("Facet-123", MemoryUtilities.memASCII(ascii));
+            // The address form decodes up to the null terminator; the buffer form decodes
+            // remaining() bytes verbatim (the legacy contract of both overloads).
+            assertEquals("Facet-123", MemoryUtilities.memASCII(MemoryUtilities.memAddress(ascii)));
             assertEquals(9, MemoryUtilities.memByteBufferNT1(MemoryUtilities.memAddress(ascii)).capacity());
         } finally {
             MemoryUtilities.memFree(ascii);
