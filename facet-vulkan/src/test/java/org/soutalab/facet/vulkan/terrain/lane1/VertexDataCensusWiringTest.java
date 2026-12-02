@@ -61,8 +61,14 @@ class VertexDataCensusWiringTest {
                 "the gate must be the shared boolean parse under the registered property");
         String flags = read(FLAGS);
         assertTrue(flags.contains("\"facet.debug.vertexDataCensus\""));
-        assertTrue(flags.contains("\"facet.debug.vertexDataCensusFrame\""));
-        assertTrue(flags.contains("\"facet.debug.vertexDataCensusMax\""));
+        // The frame/budget knobs ride the consolidated probe mechanism
+        // (FacetDebugFlags.probeInt), not direct properties, so they stay out
+        // of the registered direct set the R-352 ceiling caps - the same shape
+        // as the arrival census' budget knob.
+        assertTrue(census.contains("FacetDebugFlags.probeInt(")
+                        && census.contains("\"facet.debug.vertexDataCensusFrame\"")
+                        && census.contains("\"facet.debug.vertexDataCensusMax\""),
+                "the sub-knobs must be probeInt reads");
     }
 
     @Test

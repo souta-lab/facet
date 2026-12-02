@@ -63,8 +63,6 @@ public final class FacetDebugFlags {
             "facet.debug.periodicLogs",
             "facet.debug.skipDrawCalls",
             "facet.debug.vertexDataCensus",
-            "facet.debug.vertexDataCensusFrame",
-            "facet.debug.vertexDataCensusMax",
             "facet.glless.census",
             "facet.vulkan.atlasReadback",
             "facet.vulkan.failFenceWait",
