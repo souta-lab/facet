@@ -28,7 +28,9 @@ import org.soutalab.facet.core.state.LightStateRegister;
 import org.soutalab.facet.core.state.RenderStateKey;
 import org.soutalab.facet.glcompat.GLSMMatrices;
 import org.soutalab.facet.shader.features.PackCompilerCapabilities;
+import org.soutalab.facet.vulkan.BufferStorageRecord;
 import org.soutalab.facet.vulkan.FramebufferBindings;
+import org.soutalab.facet.vulkan.GlsmBufferState;
 import static org.soutalab.facet.glcompat.backend.DirectGlRuntime.*;
 
 /**
@@ -1337,6 +1339,11 @@ final class DirectGlDrawAssembler {
         if (GlProbeDrawUvLog.enabled()) {
             this.pendingDrawUvLine = describeDrawUv(attribs, rangeStart, rangeCount);
         }
+        if (QuadSupplyDump.enabled() && QuadSupplyDump.isQuadFamily(program)) {
+            QuadSupplyDump.noteDraw(this.shell.programStore.currentProgram,
+                    quadSupplyViews(attribs, rangeStart, rangeCount, firstInstance),
+                    rangeStart, rangeCount, firstInstance, instanceCount);
+        }
 
         IndexSpan indexSpan = null;
         DrawCommand command;
@@ -1511,8 +1518,13 @@ final class DirectGlDrawAssembler {
             // The block seat beside the sampler push: the guest buffers feeding the
             // program's named blocks are resolved against the bindings as they stand
             // for this draw, so a rebind since the last draw is what the sink sees.
-            this.shell.sink().shaderOps().setProgramBlockBuffers(program.sinkHandle,
-                    DirectGlBlockBuffers.resolve(program, this.shell.resourceStore));
+            DirectGlVulkanSink.BlockBufferDesc[] blockBuffers =
+                    DirectGlBlockBuffers.resolve(program, this.shell.resourceStore);
+            this.shell.sink().shaderOps().setProgramBlockBuffers(program.sinkHandle, blockBuffers);
+            if (QuadSupplyDump.enabled()) {
+                QuadSupplyDump.noteBlocks(this.shell.programStore.currentProgram, program,
+                        this.shell.resourceStore, blockBuffers);
+            }
         }
         DirectGlDrawState state = new DirectGlDrawState(this.shell.stateTracker.stateKey(), program.sinkHandle, topology,
                 renderTargetId);
@@ -1521,6 +1533,78 @@ final class DirectGlDrawAssembler {
             GlProbeDrawUvLog.drawLine(this.pendingDrawUvLine);
             this.pendingDrawUvLine = null;
         }
+    }
+
+    /**
+     * The QuadSupplyDump attribute views for the draw being assembled: one per
+     * resolved attribute, carrying the declaration the span is built from, the
+     * supply state of its buffer on the store side and the capture-mirror side,
+     * the first vertex's bytes at the exact source the span copies from (the
+     * broadcast element for a divisor attribute), and the first offset at
+     * which the shadow and the mirror disagree over the span this draw reads.
+     * Read-only by construction: the gate above already adopted every enabled
+     * array's buffer for this draw, so the views state the supply as the span
+     * will consume it, and nothing here refreshes or materializes.
+     */
+    private java.util.List<QuadSupplyDump.AttribView> quadSupplyViews(
+            java.util.List<ResolvedAttrib> attribs, int rangeStart, int rangeCount, int firstInstance) {
+        var views = new java.util.ArrayList<QuadSupplyDump.AttribView>(attribs.size());
+        GlsmBufferState mirrorState = GlsmBufferState.current();
+        for (ResolvedAttrib attrib : attribs) {
+            if (attrib.generic()) {
+                float[] generic = this.genericAttribs[attrib.index()];
+                byte[] bytes = new byte[Math.min(4, attrib.size()) * Float.BYTES];
+                ByteBuffer view = ByteBuffer.wrap(bytes).order(ByteOrder.nativeOrder());
+                for (int c = 0; c < bytes.length / Float.BYTES; c++) {
+                    view.putFloat(c * Float.BYTES, generic[c]);
+                }
+                views.add(new QuadSupplyDump.AttribView(attrib.index(), 0, attrib.size(), attrib.type(),
+                        attrib.normalized(), attrib.integer(), attrib.effectiveStride(), attrib.offset(),
+                        attrib.divisor(), true, -1, -1L, -2, -1, -1, -1, bytes, -2L));
+                continue;
+            }
+            DirectGlRecords.Buffer record = this.shell.resourceStore.buffers.get(attrib.buffer());
+            ByteBuffer shadow = record != null ? record.shadow : null;
+            ByteBuffer mirror = mirrorState.storage(attrib.buffer());
+            int mirrorLogical = mirror != null
+                    ? BufferStorageRecord.current().logicalSizeOf(attrib.buffer(), mirror.capacity()) : -1;
+            int mirrorGeneration = mirror != null ? mirrorState.generation(attrib.buffer()) : -1;
+            long src = attrib.divisor() > 0
+                    ? attrib.offset() + divisorElementIndex(firstInstance & 0xFFFFFFFFL, 0L, attrib.divisor())
+                            * attrib.effectiveStride()
+                    : attrib.offset() + (long) rangeStart * attrib.effectiveStride();
+            byte[] first = new byte[0];
+            if (shadow != null && src >= 0 && src + attrib.byteSize() <= shadow.capacity()) {
+                first = new byte[attrib.byteSize()];
+                ByteBuffer dup = shadow.duplicate();
+                dup.position((int) src);
+                dup.get(first);
+            }
+            long spanDiff = -2L;
+            if (shadow != null && mirror != null) {
+                long spanBytes = attrib.divisor() > 0 ? attrib.byteSize()
+                        : Math.min((long) rangeCount * attrib.effectiveStride(),
+                                QuadSupplyDump.SPAN_COMPARE_BYTES);
+                if (src >= Math.max(0, mirrorLogical)) {
+                    // The span starts at or past the mirror's logical extent:
+                    // its first byte is already content the mirror does not hold.
+                    spanDiff = src;
+                } else {
+                    int bound = (int) Math.max(0L, Math.min(spanBytes,
+                            Math.min((long) shadow.capacity(), (long) Math.max(0, mirrorLogical)) - src));
+                    spanDiff = QuadSupplyDump.firstDiffRange(shadow, mirror, src, bound);
+                }
+            }
+            views.add(new QuadSupplyDump.AttribView(attrib.index(), attrib.buffer(), attrib.size(),
+                    attrib.type(), attrib.normalized(), attrib.integer(), attrib.effectiveStride(),
+                    attrib.offset(), attrib.divisor(), false,
+                    shadow != null ? shadow.capacity() : -1,
+                    record != null ? record.sinkCapacity : -1L,
+                    record != null ? record.mirrorGeneration : -2,
+                    mirror != null ? mirror.capacity() : -1, mirrorGeneration, mirrorLogical,
+                    first, spanDiff));
+        }
+        return views;
     }
 
     /**

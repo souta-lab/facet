@@ -2,7 +2,7 @@
 
 生成: `python3 scripts/instrument-index.py`。手で編集しない。
 
-システムプロパティの読み取りキー **59 個**／文字列内マーカー **575 個**。
+システムプロパティの読み取りキー **61 個**／文字列内マーカー **579 個**。
 機能設定・故障注入も含む。すべてが計測用スイッチという意味ではない。
 
 名前を検索してリンク先の実装を読む。既定値・有効条件・出力上限は推測で掲載しない。
@@ -17,7 +17,7 @@
 | 名前空間 | 読み取りキー数 |
 |---|---|
 | [facet.allowCompetitors](#group-facet-allowCompetitors) | 1 |
-| [facet.debug](#group-facet-debug) | 29 |
+| [facet.debug](#group-facet-debug) | 31 |
 | [facet.dynamicLights](#group-facet-dynamicLights) | 1 |
 | [facet.f3](#group-facet-f3) | 1 |
 | [facet.glless](#group-facet-glless) | 1 |
@@ -69,6 +69,8 @@
 | `facet.debug.packAttachmentReadbackTargets` | `System.getProperty` | [PackAttachmentReadbackProbe.java:206](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/pack/PackAttachmentReadbackProbe.java#L206>) |
 | `facet.debug.periodicLogs` | `DebugProps.bool`, `System.getProperty` | [PeriodicLog.java:14](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/PeriodicLog.java#L14>), [PeriodicLog.java:34](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/PeriodicLog.java#L34>) |
 | `facet.debug.probes` | `System.getProperty` | [FacetDebugFlags.java:111](<../facet-core/src/main/java/org/soutalab/facet/core/FacetDebugFlags.java#L111>) |
+| `facet.debug.quadSupplyDump` | `DebugProps.bool` | [QuadSupplyDump.java:88](<../facet-vulkan/src/main/java/org/soutalab/facet/glcompat/backend/QuadSupplyDump.java#L88>) |
+| `facet.debug.quadSupplyDumpLimit` | `Integer.getInteger` | [QuadSupplyDump.java:65](<../facet-vulkan/src/main/java/org/soutalab/facet/glcompat/backend/QuadSupplyDump.java#L65>) |
 | `facet.debug.sampledTexelCapture` | `System.getProperty` | [SampledTexelCapture.java:69](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/terrain/lane1/SampledTexelCapture.java#L69>) |
 | `facet.debug.skipDrawCalls` | `DebugProps.bool` | [VulkanDynamicMesh.java:861](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanDynamicMesh.java#L861>) |
 
@@ -587,6 +589,10 @@
 | `FACET_PUBLISH_FRAME_DEPTH_TEXTURE_REFUSED` | [Lane2ImmediateRecorder.java:8615](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2ImmediateRecorder.java#L8615>) |
 | `FACET_PUBLISH_FRAME_TEXTURE_REFUSED` | [Lane2ImmediateRecorder.java:8428](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2ImmediateRecorder.java#L8428>) |
 | `FACET_PUBLISH_REGISTRY_REFUSED` | [Lane2ImmediateRecorder.java:8640](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2ImmediateRecorder.java#L8640>) |
+| `FACET_QUAD_BLOCK` | [QuadSupplyDump.java:374](<../facet-vulkan/src/main/java/org/soutalab/facet/glcompat/backend/QuadSupplyDump.java#L374>) |
+| `FACET_QUAD_SUPPLY` | [QuadSupplyDump.java:188](<../facet-vulkan/src/main/java/org/soutalab/facet/glcompat/backend/QuadSupplyDump.java#L188>) |
+| `FACET_QUAD_SUPPLY_CAP` | [QuadSupplyDump.java:552](<../facet-vulkan/src/main/java/org/soutalab/facet/glcompat/backend/QuadSupplyDump.java#L552>) |
+| `FACET_QUAD_SUPPLY_CENSUS` | [QuadSupplyDump.java:192](<../facet-vulkan/src/main/java/org/soutalab/facet/glcompat/backend/QuadSupplyDump.java#L192>) |
 | `FACET_RAW_ATTACH` | [FacetGllessHint.java:2215](<../forge122/src/main/java/org/soutalab/facet/core/FacetGllessHint.java#L2215>) |
 | `FACET_RAW_ATTACH_RELATCH` | [Lane2ImmediateRecorder.java:7272](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2ImmediateRecorder.java#L7272>) |
 | `FACET_RAW_BIND_GAME_FRAMEBUFFER` | [Lane2ImmediateRecorder.java:7329](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2ImmediateRecorder.java#L7329>) |
@@ -672,7 +678,7 @@
 | `FACET_STAGING_RELEASED` | [VulkanGlTexture.java:4892](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanGlTexture.java#L4892>) |
 | `FACET_STALE_COLOR_TEXTURE` | [Lane2ImmediateRecorder.java:8126](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2ImmediateRecorder.java#L8126>) |
 | `FACET_STALL` | [FrameCoordinator.java:1809](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/FrameCoordinator.java#L1809>) |
-| `FACET_STREAM_SLICE_REFUSED` | [DirectGlDrawAssembler.java:1837](<../facet-vulkan/src/main/java/org/soutalab/facet/glcompat/backend/DirectGlDrawAssembler.java#L1837>) |
+| `FACET_STREAM_SLICE_REFUSED` | [DirectGlDrawAssembler.java:1921](<../facet-vulkan/src/main/java/org/soutalab/facet/glcompat/backend/DirectGlDrawAssembler.java#L1921>) |
 | `FACET_SUBMIT_FAULT` | [VulkanSubmitFault.java:41](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanSubmitFault.java#L41>) |
 | `FACET_SURFACE_WAYLAND` | [VulkanSwapchain.java:1158](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanSwapchain.java#L1158>) |
 | `FACET_SURFACE_WIN32` | [VulkanSwapchain.java:1099](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanSwapchain.java#L1099>) |
