@@ -80,6 +80,12 @@ final class DirectGlDrawAssembler {
     // The armed GlProbeDrawUvLog line for the draw being assembled, built beside the
     // span and consumed by submit() so the line only prints for a draw that submits.
     private String pendingDrawUvLine;
+    // The GL_DRAW_INDIRECT_BUFFER offset the indirect decoders are decoding
+    // from, carried to the assembleDraw seat for the LightLevelDump pass split
+    // (a multipass family's pass is the call offset over the 20-byte command
+    // stride); -1 outside a decoder. A decoder sets it before its command
+    // loop and clears it on return, so a non-indirect draw never inherits one.
+    private long pendingIndirectBase = -1L;
     // The attribute the most recent repack() failed on, for the drop census context;
     // -1 when that failure was not an attribute bounds failure.
     private int lastRepackAttribIndex = -1;
@@ -991,11 +997,16 @@ final class DirectGlDrawAssembler {
     public void multiDrawArraysIndirect(int mode, long indirect, int drawcount, int stride) {
         Integer bufferId = this.shell.resourceStore.boundBuffers.get(0x8F3F); // GL_DRAW_INDIRECT_BUFFER
         DirectGlRecords.Buffer buffer = bufferId == null ? null : this.shell.resourceStore.buffers.get(bufferId);
+        if (IndirectGateDump.enabled()) {
+            IndirectGateDump.noteGate(this.shell.resourceStore, "arrays", bufferId, buffer,
+                    this.shell.programStore.currentProgram, this.boundVertexArray);
+        }
         if (buffer == null || buffer.shadow == null) {
             noteDrop(DirectGlDropCensus.Reason.INDIRECT_BUFFER_UNREADY);
             return;
         }
         int step = stride == 0 ? 16 : stride;
+        this.pendingIndirectBase = indirect;
         for (int i = 0; i < drawcount; i++) {
             long at = indirect + (long) i * step;
             if (at + 16 > buffer.shadow.capacity()) {
@@ -1031,16 +1042,22 @@ final class DirectGlDrawAssembler {
             int firstInstance = buffer.shadow.getInt((int) at + 12);
             assembleDraw(mode, first, count, false, 0, 0L, null, instances, 0, firstInstance, true);
         }
+        this.pendingIndirectBase = -1L;
     }
 
     public void multiDrawElementsIndirect(int mode, int type, long indirect, int drawcount, int stride) {
         Integer bufferId = this.shell.resourceStore.boundBuffers.get(0x8F3F);
         DirectGlRecords.Buffer buffer = bufferId == null ? null : this.shell.resourceStore.buffers.get(bufferId);
+        if (IndirectGateDump.enabled()) {
+            IndirectGateDump.noteGate(this.shell.resourceStore, "elements", bufferId, buffer,
+                    this.shell.programStore.currentProgram, this.boundVertexArray);
+        }
         if (buffer == null || buffer.shadow == null) {
             noteDrop(DirectGlDropCensus.Reason.INDIRECT_BUFFER_UNREADY);
             return;
         }
         int step = stride == 0 ? 20 : stride;
+        this.pendingIndirectBase = indirect;
         for (int i = 0; i < drawcount; i++) {
             long at = indirect + (long) i * step;
             if (at + 20 > buffer.shadow.capacity()) {
@@ -1064,6 +1081,7 @@ final class DirectGlDrawAssembler {
             assembleDraw(mode, 0, count, true, type,
                     (long) firstIndex * typeSize(type), null, instances, baseVertex, firstInstance, true);
         }
+        this.pendingIndirectBase = -1L;
     }
 
     public void dispatchCompute(int numGroupsX, int numGroupsY, int numGroupsZ) {
@@ -1337,6 +1355,9 @@ final class DirectGlDrawAssembler {
         if (GlProbeDrawUvLog.enabled()) {
             this.pendingDrawUvLine = describeDrawUv(attribs, rangeStart, rangeCount);
         }
+        if (LightLevelDump.enabled()) {
+            noteLightLevel(program, attribs, indexed, baseVertex, rangeStart, rangeCount, firstInstance);
+        }
 
         IndexSpan indexSpan = null;
         DrawCommand command;
@@ -1521,6 +1542,95 @@ final class DirectGlDrawAssembler {
             GlProbeDrawUvLog.drawLine(this.pendingDrawUvLine);
             this.pendingDrawUvLine = null;
         }
+    }
+
+    /**
+     * The LightLevelDump census for one draw: the FP2 terrain family's
+     * {@code in_light} values split by the tile's LOD level and the indirect
+     * pass, the split that separates H-SB (dark vertices on tiles the guest
+     * never selected) from H-L (dark on selected surface tiles). The family
+     * is identified by the program's declared attribute names - a program
+     * declaring both {@code in_light} and {@code in_tile_position} - the same
+     * name-based identification the light census used, and the light column
+     * is read in the census's own form: the vertex span the assembler
+     * resolved, from the same base, linearly. The level is the third int
+     * component of the tile attribute's first-instance element (the
+     * component the vertex shader surfaces as {@code tile_position.w}); the
+     * pass is the decoding call's indirect offset over the 20-byte command
+     * stride, or -1 for a non-indirect draw. A column the census cannot read
+     * in the family's form (a generic constant, no shadow, a non-ubyte
+     * column, an out-of-range span) is noted in the unreadable form instead
+     * of being skipped silently.
+     */
+    private void noteLightLevel(DirectGlRecords.Program program,
+                                java.util.List<ResolvedAttrib> attribs,
+                                boolean indexed, int baseVertex,
+                                int rangeStart, int rangeCount, int firstInstance) {
+        if (program.compiled == null) {
+            return;
+        }
+        Integer lightLocation = null;
+        Integer tileLocation = null;
+        for (org.soutalab.facet.vulkan.shader.ModGlslTranslator.Attribute attribute
+                : program.compiled.attributes()) {
+            if ("in_light".equals(attribute.name())) {
+                lightLocation = attribute.location();
+            } else if ("in_tile_position".equals(attribute.name())) {
+                tileLocation = attribute.location();
+            }
+        }
+        if (lightLocation == null || tileLocation == null) {
+            return;
+        }
+        ResolvedAttrib light = null;
+        ResolvedAttrib tile = null;
+        for (ResolvedAttrib attrib : attribs) {
+            if (attrib.index() == lightLocation) {
+                light = attrib;
+            } else if (attrib.index() == tileLocation) {
+                tile = attrib;
+            }
+        }
+        int prog = this.shell.programStore.currentProgram;
+        int pass = this.pendingIndirectBase >= 0 ? (int) (this.pendingIndirectBase / 20) : -1;
+        int level = -2;
+        int tileX = 0;
+        int tileZ = 0;
+        if (tile != null && !tile.generic() && tile.divisor() >= 1
+                && tile.type() == 0x1404 && tile.size() >= 3) { // GL_INT
+            DirectGlRecords.Buffer tileRecord = this.shell.resourceStore.buffers.get(tile.buffer());
+            if (tileRecord != null && tileRecord.shadow != null) {
+                long element = (firstInstance & 0xFFFFFFFFL) / tile.divisor();
+                long src = tile.offset() + element * tile.effectiveStride();
+                ByteBuffer shadow = tileRecord.shadow.duplicate();
+                shadow.order(tileRecord.shadow.order());
+                if (src >= 0 && src + 12 <= shadow.capacity()) {
+                    tileX = shadow.getInt((int) src);
+                    tileZ = shadow.getInt((int) src + 4);
+                    level = shadow.getInt((int) src + 8);
+                }
+            }
+        }
+        if (light == null || light.generic() || light.type() != GL_UNSIGNED_BYTE
+                || light.size() < 2 || !light.normalized()) {
+            LightLevelDump.noteDraw(prog, pass, level, tileX, tileZ, -1, 0, 0, 0);
+            return;
+        }
+        DirectGlRecords.Buffer lightRecord = this.shell.resourceStore.buffers.get(light.buffer());
+        if (lightRecord == null || lightRecord.shadow == null) {
+            LightLevelDump.noteDraw(prog, pass, level, tileX, tileZ, -1, 0, 0, 0);
+            return;
+        }
+        ByteBuffer shadow = lightRecord.shadow.duplicate();
+        shadow.order(lightRecord.shadow.order());
+        long srcStart = (long) rangeStart + (indexed ? baseVertex : 0L);
+        long base = light.offset() + srcStart * light.effectiveStride();
+        long[] scan = LightLevelDump.scanLight(shadow, base, light.effectiveStride(), rangeCount);
+        if (scan == null) {
+            LightLevelDump.noteDraw(prog, pass, level, tileX, tileZ, -1, 0, 0, 0);
+            return;
+        }
+        LightLevelDump.noteDraw(prog, pass, level, tileX, tileZ, scan[0], scan[1], scan[2], scan[3]);
     }
 
     /**
