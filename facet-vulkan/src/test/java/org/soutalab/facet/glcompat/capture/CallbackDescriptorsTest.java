@@ -114,6 +114,111 @@ class CallbackDescriptorsTest {
                 "the trampolines route descriptor construction through the tolerant factory");
     }
 
+    /**
+     * The same rule as {@link #glTrampolinesNeverConstructsDescriptorsDirectly}, for every main source in
+     * the repo: the 2026-12-03 Android failure entered through an install path, not through the
+     * trampolines themselves, so the ban on direct construction is tree-wide. Comments are stripped
+     * before the scan (the factory's own javadoc names the direct form to explain why it is banned).
+     */
+    @Test
+    void noMainSourceConstructsDescriptorsDirectly() throws IOException {
+        Path root = repoRoot();
+        String[] modules = {"facet-core", "facet-vulkan", "forge122"};
+        int scanned = 0;
+        for (String module : modules) {
+            Path mainJava = root.resolve(module).resolve("src/main/java");
+            assertTrue(Files.isDirectory(mainJava), "expected main sources at " + mainJava);
+            try (var walk = Files.walk(mainJava)) {
+                for (Path file : walk.filter(p -> p.toString().endsWith(".java")).toList()) {
+                    scanned++;
+                    String code = stripComments(Files.readString(file));
+                    assertTrue(!code.contains("new Callback.Descriptor("),
+                            file + " constructs Callback.Descriptor directly; the constructor's shape "
+                                    + "differs between LWJGL builds (3.4.1: (Lookup, FFICIF); 3.4.2+: "
+                                    + "(Class, Lookup, FFICIF)), so a direct call dies with "
+                                    + "NoSuchMethodError on the other build - route through "
+                                    + "CallbackDescriptors.create");
+                }
+            }
+        }
+        assertTrue(scanned > 100, "the tree scan must actually cover the sources, scanned=" + scanned);
+    }
+
+    /**
+     * The class-init half of the same contract: {@link GlTrampolines}' descriptor holders start unbuilt
+     * and the class has no static initializer, so a runtime whose descriptor shape is unexpected cannot
+     * poison the class at load time (the 2026-12-03 launch's second warning: every later touch of the
+     * class surfaced as {@code NoClassDefFoundError}). Construction lives in the lazy accessors only.
+     */
+    @Test
+    void trampolineDescriptorHoldersStartUnbuilt() throws IOException {
+        String code = stripComments(Files.readString(locate(
+                "facet-vulkan/src/main/java/org/soutalab/facet/glcompat/capture/GlTrampolines.java")));
+        assertTrue(!code.contains("static {"),
+                "GlTrampolines must not gain a static initializer: descriptor work at class-init time "
+                        + "poisons the class for the whole launch when it fails");
+        for (String holder : new String[] {"uniformDescriptor", "float4Descriptor", "double1Descriptor"}) {
+            assertTrue(code.contains("Callback.Descriptor " + holder + ";"),
+                    "holder " + holder + " must be declared without an initializer (built lazily)");
+            assertTrue(!code.contains("Callback.Descriptor " + holder + " ="),
+                    "holder " + holder + " must not be initialized at declaration time");
+        }
+    }
+
+    /** The repository root: the first ancestor of the located GlTrampolines file holding every module. */
+    private static Path repoRoot() {
+        Path dir = locate(
+                "facet-vulkan/src/main/java/org/soutalab/facet/glcompat/capture/GlTrampolines.java")
+                .toAbsolutePath()
+                .getParent();
+        while (dir != null
+                && !(Files.isDirectory(dir.resolve("facet-vulkan"))
+                        && Files.isDirectory(dir.resolve("forge122")))) {
+            dir = dir.getParent();
+        }
+        if (dir == null) {
+            throw new IllegalStateException("cannot derive the repository root from GlTrampolines");
+        }
+        return dir;
+    }
+
+    /** Removes line and block comments (string and char literals are preserved verbatim). */
+    private static String stripComments(String source) {
+        StringBuilder out = new StringBuilder(source.length());
+        int i = 0;
+        while (i < source.length()) {
+            char c = source.charAt(i);
+            if (c == '"' || c == '\'') {
+                int end = i + 1;
+                while (end < source.length()) {
+                    if (source.charAt(end) == '\\') {
+                        end++;
+                    } else if (source.charAt(end) == c) {
+                        break;
+                    }
+                    end++;
+                }
+                out.append(source, i, Math.min(end + 1, source.length()));
+                i = end + 1;
+            } else if (c == '/' && i + 1 < source.length() && source.charAt(i + 1) == '/') {
+                while (i < source.length() && source.charAt(i) != '\n') {
+                    i++;
+                }
+            } else if (c == '/' && i + 1 < source.length() && source.charAt(i + 1) == '*') {
+                i += 2;
+                while (i + 1 < source.length()
+                        && !(source.charAt(i) == '*' && source.charAt(i + 1) == '/')) {
+                    i++;
+                }
+                i += 2;
+            } else {
+                out.append(c);
+                i++;
+            }
+        }
+        return out.toString();
+    }
+
     private static Path locate(String repoRelative) {
         Path direct = Paths.get(repoRelative);
         if (Files.exists(direct)) {
