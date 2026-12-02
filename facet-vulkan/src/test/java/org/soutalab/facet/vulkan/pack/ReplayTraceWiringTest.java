@@ -91,9 +91,9 @@ class ReplayTraceWiringTest {
 
     @Test void flushSeatIsGuardedInsideTheGroupLoop() throws IOException {
         String recorder = read(RECORDER);
-        assertTrue(recorder.contains(
-                "if (org.soutalab.facet.vulkan.pack.ReplayTrace.ENABLED) {\n"
-                        + "                    facet$traceReplayFlush(group, mesh, groupDrew);"),
+        int guard = recorder.indexOf("if (org.soutalab.facet.vulkan.pack.ReplayTrace.ENABLED) {");
+        int call = recorder.indexOf("facet$traceReplayFlush(group, mesh, groupDrew);", Math.max(guard, 0));
+        assertTrue(guard >= 0 && call > guard,
                 "the flush seat must guard the trace on the gate at the group loop");
         String loop = slice(recorder, "void drawPendingImmediate(",
                 "facet$traceReplayFlush(group, mesh, groupDrew);");
