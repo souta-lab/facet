@@ -170,8 +170,9 @@ class PackTextureResolutionContractTest {
                     "gaux1 folds to colortex4: " + composite);
             assertTrue(byName(composite, "gaux1").isEmpty(),
                     "the legacy spelling itself is gone: " + composite);
-            assertTrue(byName(composite, "iris_centerDepthSmooth").isPresent(),
-                    "the centre-depth read is redirected to the injected sampler: " + composite);
+            assertTrue(byName(composite, "iris_centerDepthSmooth").isEmpty(),
+                    "no injected centre-depth sampler: the uniform reads the std140 block"
+                            + " (audit P1-3): " + composite);
 
             assertTrue(byName(composite, "shadowtex0").orElseThrow().shadowSampler(),
                     "sampler2DShadow is a shadow sampler");
@@ -349,12 +350,13 @@ class PackTextureResolutionContractTest {
                 "comparison selection must not come from the name prefix (T0-5f)");
         assertTrue(executor.contains("shadowByBinding"),
                 "the executor carries the declaration-type shadow flags");
-        assertTrue(executor.contains("iris_centerDepthSmooth"),
-                "the executor supplies the centre-depth sampler (T0-5d)");
+        assertFalse(executor.contains("iris_centerDepthSmooth"),
+                "the executor carries no centre-depth sampler branch (audit P1-3)");
         assertTrue(executor.contains("loadNoise"),
                 "the executor registers the noise texture (T0-5c)");
-        assertTrue(executor.contains("setCenterDepthSmooth"),
-                "the executor feeds the centre-depth value per frame");
+        assertFalse(executor.contains("setCenterDepthSmooth"),
+                "the executor feeds no centre-depth texture: the poll publishes the value"
+                        + " (audit P1-3)");
 
         String transformer = readRepoFile(
                 "facet-vulkan/src/main/java/org/soutalab/facet/shader/transform/ShaderTransformer.java");

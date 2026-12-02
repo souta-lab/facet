@@ -14,10 +14,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * The centre-depth value computation contract (ledger R-171, Wave 3
  * carry-over from T0-5): T0-5 landed the supply seat - the frame state's
- * {@code centerDepthSmooth} feeding the std140 uniform and the 1x1
- * {@code iris_centerDepthSmooth} texture - with no computation behind it, so
- * the value sat at its 0.5 placeholder and BSL's depth of field focused at a
- * constant wrong depth. This contract pins the computation seat:
+ * {@code centerDepthSmooth} feeding the std140 uniform, with no computation
+ * behind it, so the value sat at its 0.5 placeholder and BSL's depth of
+ * field focused at a constant wrong depth. This contract pins the
+ * computation seat:
  *
  * <ul>
  *   <li>the smoothing recurrence itself: first sample snaps, the approach is
@@ -25,10 +25,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *       sample, a zero frame time moves nothing, and a NaN sample never
  *       enters the series;</li>
  *   <li>the frame-state connection: a polled sample is published into
- *       {@code ShaderFrameState.centerDepthSmooth}, the field both supply
- *       paths read;</li>
- *   <li>the executor wiring by source shape: the poll runs before the T0-5
- *       supply in {@code executeFrame}, the sample is recorded from
+ *       {@code ShaderFrameState.centerDepthSmooth}, the field the std140
+ *       supply reads;</li>
+ *   <li>the executor wiring by source shape: the poll runs at the head of
+ *       {@code executeFrame}, the sample is recorded from
  *       {@code depthtex0} through the attachments' centre-texel copy into a
  *       transfer-destination readback buffer, and the sampler's lifetime is
  *       the executor's.</li>
@@ -155,13 +155,22 @@ class PackCenterDepthSmoothContractTest {
     }
 
     @Test
-    void pollRunsBeforeTheSupplyInExecuteFrame() throws IOException {
+    void pollRunsAtTheFrameHeadAndTheTextureSupplyIsGone() throws IOException {
         String executor = source("org/soutalab/facet/vulkan/pack/PackFrameExecutor.java");
         int poll = executor.indexOf("centerDepthSampler.pollSample(slot, pack.frameState());");
-        int supply = executor.indexOf("textures.setCenterDepthSmooth(pack.frameState().centerDepthSmooth);");
         assertTrue(poll >= 0, "the poll seat exists in executeFrame");
-        assertTrue(supply >= 0, "the T0-5 supply seat exists in executeFrame");
-        assertTrue(poll < supply, "the poll must run before the supply reads the state");
+        assertFalse(executor.contains("setCenterDepthSmooth"),
+                "no texture supply call survives in the executor (audit P1-3)");
+        assertFalse(executor.contains("recordCenterDepthUpload"),
+                "no texture upload is recorded at the frame head (audit P1-3)");
+        assertFalse(executor.contains("iris_centerDepthSmooth"),
+                "no binding branch answers the abolished sampler name (audit P1-3)");
+
+        String textures = source("org/soutalab/facet/vulkan/pack/PackTextures.java");
+        assertFalse(textures.contains("iris_centerDepthSmooth"),
+                "the 1x1 centre-depth texture is abolished (audit P1-3)");
+        assertFalse(textures.contains("recordCenterDepthUpload"),
+                "the recorded upload seat is abolished (audit P1-3)");
     }
 
     @Test

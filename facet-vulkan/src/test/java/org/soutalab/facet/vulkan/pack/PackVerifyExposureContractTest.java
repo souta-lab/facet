@@ -7,14 +7,14 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * The Wave 4 verify exposure slice's contract (smoke pack section 4): the
- * four readings a pack leg consumes - the forge seat's swallowed
- * world-pass-end failures, the centre-depth supply seat's current value and
- * real upload count, and the last settled capture's shadow block-entity pair -
+ * readings a pack leg consumes - the forge seat's swallowed
+ * world-pass-end failures, the centre-depth publication seat's current
+ * value, and the last settled capture's shadow block-entity pair -
  * print on the FACET_VERIFY line, fed from the seats the pack names. Exposure
  * only: no reading here may steer the supply or the capture.
  */
@@ -28,27 +28,16 @@ class PackVerifyExposureContractTest {
         return Files.readString(Path.of("facet-vulkan").resolve(direct));
     }
 
-    private static int occurrences(String text, String needle) {
-        int count = 0;
-        int at = 0;
-        while ((at = text.indexOf(needle, at)) >= 0) {
-            count++;
-            at += needle.length();
-        }
-        return count;
-    }
-
     @Test
     void verifySummaryCarriesTheWave4ExposureReadings() {
         String summary = ShaderPackRuntime.verifySummary();
         assertTrue(summary.contains(" worldPassEndFailures=" + WorldPassEndFailures.count()),
                 "the pack fragment prints the registry count: " + summary);
         assertTrue(summary.contains(
-                        " packCenterDepthSmooth=" + PackTextures.centerDepthSmoothValue()),
-                "the pack fragment prints the supplied centre-depth value: " + summary);
-        assertTrue(summary.contains(
-                        " packCenterDepthUploads=" + PackTextures.centerDepthSmoothUploads()),
-                "the pack fragment prints the real upload count: " + summary);
+                        " packCenterDepthSmooth=" + PackCenterDepthSampler.lastPublishedValue()),
+                "the pack fragment prints the published centre-depth value: " + summary);
+        assertFalse(summary.contains("packCenterDepthUploads="),
+                "the abolished texture upload has no count to print (audit P1-3): " + summary);
     }
 
     @Test
@@ -61,20 +50,20 @@ class PackVerifyExposureContractTest {
     }
 
     @Test
-    void centreDepthSupplySeatMirrorsTheValueAndCountsOnlyRealUploads() throws IOException {
+    void centreDepthPublicationSeatMirrorsTheValue() throws IOException {
+        String sampler = source("org/soutalab/facet/vulkan/pack/PackCenterDepthSampler.java");
+        int publish = sampler.indexOf("static void applySample(");
+        int next = sampler.indexOf("public void close()", publish);
+        assertTrue(publish >= 0 && next > publish, "publication seat not found");
+        assertTrue(sampler.substring(publish, next).contains(
+                        "lastPublishedValue = state.centerDepthSmooth;"),
+                "the publication seat mirrors the frame state's value for the summary");
+
         String textures = source("org/soutalab/facet/vulkan/pack/PackTextures.java");
-        int supply = textures.indexOf("void setCenterDepthSmooth(float value)");
-        int getter = textures.indexOf("TextureImage centerDepthSmooth()");
-        assertTrue(supply >= 0 && getter > supply, "supply seat not found");
-        assertTrue(textures.substring(supply, getter).contains("lastCenterDepthSmooth = value;"),
-                "the supply seat mirrors the frame state's value for the summary");
-        int upload = textures.indexOf("void recordCenterDepthUpload(VkCommandBuffer cmd, int slot)");
-        int next = textures.indexOf("private TextureImage uploadPng");
-        assertTrue(upload >= 0 && next > upload, "upload seat not found");
-        assertTrue(textures.substring(upload, next).contains("CENTER_DEPTH_UPLOADS.incrementAndGet();"),
-                "the real upload seat counts the upload");
-        assertEquals(1, occurrences(textures, "CENTER_DEPTH_UPLOADS.incrementAndGet()"),
-                "the upload count advances at the one real upload seat only");
+        assertFalse(textures.contains("setCenterDepthSmooth"),
+                "the texture supply seat is abolished (audit P1-3)");
+        assertFalse(textures.contains("recordCenterDepthUpload"),
+                "the texture upload seat is abolished (audit P1-3)");
     }
 
     @Test
