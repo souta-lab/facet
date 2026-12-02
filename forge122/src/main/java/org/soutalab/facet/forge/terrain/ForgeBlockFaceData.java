@@ -1406,8 +1406,8 @@ public final class ForgeBlockFaceData implements BlockFaceData {
      * post-build correction ({@link #correctMisdeclaredSprites}); a quad with no usable UV
      * element gets the canonical full-sprite UV - and, when its sprite is unusable too, is
      * still flagged for the correction, which counts it (as a centroid-less candidate)
-     * instead of letting it vanish silently. The quad's directional shade is captured
-     * alongside ({@link #bakedShadeByte}), packed into the shade meta slot's low byte with
+     * instead of letting it vanish silently. The quad's directional shade is supplied
+     * alongside ({@link #diffuseShadeByte}), packed into the shade meta slot's low byte with
      * the quad's baked vertex-colour alpha in the second byte ({@link #bakedAlphaByte}).
      * Package-private for the contract test.
      */
@@ -1458,7 +1458,7 @@ public final class ForgeBlockFaceData implements BlockFaceData {
         meta.add(sprites.indexFor(quad.getSprite()));
         meta.add(normalPacked);
         meta.add(quad.getTintIndex());
-        meta.add(bakedShadeByte(quad) | (bakedAlphaByte(quad) << 8));
+        meta.add(diffuseShadeByte(quad) | (bakedAlphaByte(quad) << 8));
 
         float[] cornerUv = new float[8];
         boolean hasUv = extractAtlasUvs(quad, cornerUv);
@@ -1512,40 +1512,78 @@ public final class ForgeBlockFaceData implements BlockFaceData {
     }
 
     /**
-     * The directional shade byte of one baked quad (GRASS-SHADE-ORIGIN-CHECK-2026-11-29
-     * section 6): the red channel of corner 0's COLOR element - the grey FaceBakery baked
-     * from the model element's {@code shade} flag and its JSON facing (white, 255, for
-     * {@code shade: false} elements such as the cross model's, whose 45-degree geometric
-     * normals carry no directional shade in vanilla at all). FaceBakery writes one colour
-     * per face, so corner 0 speaks for the quad; a mod quad with per-corner colours keeps
-     * corner 0's, the same single value the record can carry. A quad whose vertex format
-     * has no COLOR element falls back to the vanilla per-facing table
-     * ({@link TerrainDirs#SHADE}) of its baked facing - the table FaceBakery itself uses -
-     * or to 255 when the quad has no facing either.
+     * The directional shade byte of one baked quad: the diffuse factor the game's own
+     * terrain lighter (Forge's {@code VertexLighterFlat}, whose smooth/AO subclass only
+     * adds the occlusion term) would multiply into this quad's vertex colours, computed
+     * at table build because the record carries one byte per quad where the lighter
+     * shades per vertex. Two facts of the lighter are reproduced exactly:
+     * <ul>
+     *   <li>a quad whose model element is {@code shade: false} applies no diffuse at
+     *   all - {@link BakedQuad#shouldApplyDiffuseLighting()} is false and the factor
+     *   is 1.0 (255). The cross models' diagonal elements are the standing example;
+     *   their 45-degree normals carry no directional shade in the game either.</li>
+     *   <li>otherwise the factor is {@code LightUtil.diffuseLight} of the vertex
+     *   normal, {@code min(x*x*0.6 + y*y*((3+y)/4) + z*z*0.8, 1)} - corner 0's normal
+     *   speaks for the quad, the same corner the record's other captures read. On
+     *   axis normals the formula returns the vanilla facing table
+     *   ({@link TerrainDirs#SHADE}: down 0.5, up 1.0, north/south 0.8, west/east 0.6)
+     *   exactly, so a general-path face agrees with the axis path's directly written
+     *   table value for the same facing. The normal source mirrors
+     *   {@link #appendQuad}'s own packing: the NORMAL element when the format carries
+     *   one, else the baked facing's direction vector; a quad with neither keeps
+     *   255.</li>
+     * </ul>
+     * The baked vertex colour is NOT a shade source: it used to be read here on the
+     * premise that FaceBakery's grey survives into the runtime's quads, but the
+     * shade-capture census (LEG-GRASS-SHADE-CENSUS-2026-12-02) measured all 61,115
+     * quads of a real face-table build reading 255 from their COLOR element - the
+     * runtime's bake writes white whatever the element's shade flag - so every
+     * general quad rendered at factor 1.0 and the directional shade was lost whole
+     * (ledger R-363: grass sides at the raw texel brightness). The flag and the
+     * normal are the carriers that do survive the bake, and they are what the
+     * lighter itself consumes.
      */
-    static int bakedShadeByte(BakedQuad quad) {
+    static int diffuseShadeByte(BakedQuad quad) {
+        if (!quad.shouldApplyDiffuseLighting()) {
+            return 255;
+        }
         int[] vertexData = quad.getVertexData();
         VertexFormat format = quad.getFormat();
-        int colorOffset = -1;
+        int normalOffset = -1;
         int elementByteOffset = 0;
         for (VertexFormatElement element : format.getElements()) {
-            if (element.getUsage() == VertexFormatElement.EnumUsage.COLOR) {
-                colorOffset = elementByteOffset / 4;
+            if (element.getUsage() == VertexFormatElement.EnumUsage.NORMAL) {
+                normalOffset = elementByteOffset / 4;
             }
             elementByteOffset += element.getSize();
         }
-        if (colorOffset >= 0 && vertexData.length > colorOffset) {
-            return (vertexData[colorOffset] >>> 16) & 0xFF;
+        float nx;
+        float ny;
+        float nz;
+        if (normalOffset >= 0 && vertexData.length > normalOffset) {
+            int packed = vertexData[normalOffset];
+            nx = (byte) (packed & 0xFF) / 127.0f;
+            ny = (byte) ((packed >>> 8) & 0xFF) / 127.0f;
+            nz = (byte) ((packed >>> 16) & 0xFF) / 127.0f;
+        } else if (quad.getFace() != null) {
+            net.minecraft.util.math.Vec3i vec = quad.getFace().getDirectionVec();
+            nx = vec.getX();
+            ny = vec.getY();
+            nz = vec.getZ();
+        } else {
+            return 255;
         }
-        EnumFacing face = quad.getFace();
-        return face == null ? 255 : TerrainDirs.SHADE[face.getIndex()];
+        float diffuse = Math.min(nx * nx * 0.6f + ny * ny * ((3.0f + ny) / 4.0f)
+                + nz * nz * 0.8f, 1.0f);
+        return Math.round(diffuse * 255.0f);
     }
 
     /**
      * The baked vertex-colour alpha byte of one baked quad (WATER-02): bits 24..31 of corner
-     * 0's COLOR element - the top byte of the same ARGB int {@link #bakedShadeByte} reads its
-     * red channel from. FaceBakery writes 0xFF there ({@code getFaceShadeColor} composes
-     * {@code 0xFF000000 | shade}), Forge's BakedFluid writes the fluid colour's alpha, and
+     * 0's COLOR element. Unlike the shade byte ({@link #diffuseShadeByte}, which the bake's
+     * white does not carry and which is therefore computed from the quad's diffuse flag and
+     * normal), the alpha IS baker data: FaceBakery writes 0xFF there ({@code getFaceShadeColor}
+     * composes {@code 0xFF000000 | shade}), Forge's BakedFluid writes the fluid colour's alpha, and
      * vanilla's model renderer preserves the byte end to end (its colour multiplier touches
      * RGB only), so this byte is the alpha the terrain vertex colour carries in vanilla. A
      * quad whose vertex format has no COLOR element is opaque (255): vanilla's fluid
