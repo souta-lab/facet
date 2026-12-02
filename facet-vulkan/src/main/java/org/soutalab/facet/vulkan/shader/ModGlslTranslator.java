@@ -754,6 +754,18 @@ public final class ModGlslTranslator {
                 : renameReserved(strip(geometrySource), modernDialect(geometrySource));
         vertex = renameBuiltinCollidingFunctions(vertex, dialectVersion(vertexSource));
         fragment = renameBuiltinCollidingFunctions(fragment, dialectVersion(fragmentSource));
+        if (DebugProps.bool("facet.debug.r287LightOverride")) {
+            // R-287 D1 instrument (DIAG-R287-G7-DOWNSTREAM section 5): replace the
+            // fp2 terrain fragment's lightmap fetch with a constant 1.0, at this
+            // fetch seat only, so one leg separates "the sampled light is dark"
+            // (D1) from every downstream presentation term. The exact source
+            // spelling is fp2's block.frag form; any other program is untouched.
+            String needle = "texture(lightmap_texture, fs_in.light)";
+            if (fragment.contains(needle)) {
+                fragment = fragment.replace(needle, "vec4(1.0)");
+                System.out.println("[Facet] R287LIGHTOVERRIDE applied prog fragment lightmap fetch -> vec4(1.0)");
+            }
+        }
         if (geometry != null) {
             geometry = renameBuiltinCollidingFunctions(geometry, dialectVersion(geometrySource));
         }

@@ -63,6 +63,7 @@ public final class FacetDebugFlags {
             "facet.debug.lightLevelDumpLimit",
             "facet.debug.r287CmdTrace",
             "facet.debug.r287CmdTraceLimit",
+            "facet.debug.r287LightOverride",
             "facet.debug.lineNoDepth",
             "facet.debug.lineStreamDump",
             "facet.debug.logLinesPerTag",

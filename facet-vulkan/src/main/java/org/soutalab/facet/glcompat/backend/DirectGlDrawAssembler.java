@@ -1425,7 +1425,8 @@ final class DirectGlDrawAssembler {
             this.pendingDrawUvLine = describeDrawUv(attribs, rangeStart, rangeCount);
         }
         if (LightLevelDump.enabled() || CaptureSpanDump.enabled() || R287CmdTrace.enabled()) {
-            noteLightLevel(program, attribs, indexed, baseVertex, rangeStart, rangeCount, firstInstance);
+            noteLightLevel(program, attribs, indexed, baseVertex, rangeStart, rangeCount, firstInstance,
+                    indexValues, indexCount);
         }
 
         IndexSpan indexSpan = null;
@@ -1648,7 +1649,8 @@ final class DirectGlDrawAssembler {
     private void noteLightLevel(DirectGlRecords.Program program,
                                 java.util.List<ResolvedAttrib> attribs,
                                 boolean indexed, int baseVertex,
-                                int rangeStart, int rangeCount, int firstInstance) {
+                                int rangeStart, int rangeCount, int firstInstance,
+                                int[] indexValues, int indexCount) {
         int prog = this.shell.programStore.currentProgram;
         if (program.compiled == null) {
             LightLevelDump.noteShape(prog, "compiled=0");
@@ -1742,6 +1744,16 @@ final class DirectGlDrawAssembler {
             return;
         }
         LightLevelDump.noteDraw(prog, pass, level, tileX, tileZ, scan[0], scan[1], scan[2], scan[3]);
+        if (indexed && indexValues != null) {
+            // D2 (DIAG-R287-G7-DOWNSTREAM section 5): the same draw's census over
+            // only the vertices its indices actually reference, paired in the
+            // same bucket so span dark rate and referenced dark rate compare.
+            long[] ref = LightLevelDump.scanReferenced(shadow, light.offset(),
+                    light.effectiveStride(), indexValues, indexCount, baseVertex);
+            if (ref != null) {
+                LightLevelDump.noteRefDraw(prog, pass, level, ref[0], ref[1]);
+            }
+        }
         if (R287CmdTrace.enabled()) {
             R287CmdTrace.noteDrawPair(prog, pass, firstInstance, tileX, tileZ, level, tileW,
                     baseVertex, rangeStart, scan[0], scan[1]);

@@ -87,7 +87,11 @@ public final class LightLevelDump {
     private static final int A_C0Z = 3;
     private static final int A_C1Z = 4;
     private static final int A_UNREADABLE = 5;
-    private static final int A_SLOTS = 6;
+    // D2 census (DIAG-R287-G7-DOWNSTREAM section 5): distinct index-referenced
+    // vertices of the same draws, paired against the span-linear slots above.
+    private static final int A_REFVERTS = 6;
+    private static final int A_REFDARK = 7;
+    private static final int A_SLOTS = 8;
 
     /** Programs whose shape line may still print. */
     static final int SHAPE_PROGRAMS = 32;
@@ -210,6 +214,48 @@ public final class LightLevelDump {
         return new long[]{scanned, dark, c0z, c1z};
     }
 
+    /**
+     * The D2 referenced-vertex census of one draw: the distinct vertices its
+     * index buffer actually references (source vertex = baseVertex + index),
+     * read from the same light column. Returns {@code {refVerts, refDark}},
+     * or null when no referenced vertex lands inside the shadow.
+     */
+    static long[] scanReferenced(java.nio.ByteBuffer shadow, long lightOffset, int stride,
+                                 int[] indices, int indexCount, int baseVertex) {
+        if (indices == null || indexCount <= 0 || stride < 2 || lightOffset < 0) {
+            return null;
+        }
+        java.util.Set<Integer> seen = new java.util.HashSet<>();
+        long refVerts = 0;
+        long refDark = 0;
+        int n = Math.min(indexCount, indices.length);
+        for (int i = 0; i < n && seen.size() < SCAN_CAP; i++) {
+            int idx = indices[i];
+            if (!seen.add(idx)) {
+                continue;
+            }
+            long at = lightOffset + (long) (baseVertex + idx) * stride;
+            if (at < 0 || at + 2 > shadow.capacity()) {
+                continue;
+            }
+            refVerts++;
+            if ((shadow.get((int) at) & 0xFF) == 0 && (shadow.get((int) at + 1) & 0xFF) == 0) {
+                refDark++;
+            }
+        }
+        return refVerts > 0 ? new long[]{refVerts, refDark} : null;
+    }
+
+    /** One draw's referenced-vertex census, folded into the same bucket as its span census. */
+    public static synchronized void noteRefDraw(int prog, int pass, int level, long refVerts, long refDark) {
+        if (!enabled) {
+            return;
+        }
+        long[] bucket = TABLE.computeIfAbsent(key(prog, pass, level), k -> new long[A_SLOTS]);
+        bucket[A_REFVERTS] += refVerts;
+        bucket[A_REFDARK] += refDark;
+    }
+
     /** The dark-heavy detail line's field string. */
     static String detailLine(int prog, int pass, int level, int tileX, int tileZ, long verts, long dark) {
         return "prog=" + prog + " pass=" + pass + " level=" + level
@@ -223,7 +269,9 @@ public final class LightLevelDump {
                 + " draws=" + bucket[A_DRAWS] + " verts=" + bucket[A_VERTS]
                 + " dark=" + bucket[A_DARK] + " darkPct=" + pct(bucket[A_DARK], bucket[A_VERTS])
                 + " c0z=" + bucket[A_C0Z] + " c1z=" + bucket[A_C1Z]
-                + " unreadable=" + bucket[A_UNREADABLE];
+                + " unreadable=" + bucket[A_UNREADABLE]
+                + " refVerts=" + bucket[A_REFVERTS] + " refDark=" + bucket[A_REFDARK]
+                + " refDarkPct=" + pct(bucket[A_REFDARK], bucket[A_REFVERTS]);
     }
 
     /** The full snapshot: a header carrying the covered family-draw total, then one line per bucket, sorted. */

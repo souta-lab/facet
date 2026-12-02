@@ -52,6 +52,19 @@ class LightLevelDumpTest {
     }
 
     @Test
+    void referencedScanCountsOnlyDistinctReferencedVertices() {
+        // Vertices 0..4 as in span(); indices reference {4,1,4,0} with baseVertex 0:
+        // distinct referenced = {0,1,4}, of which vertex 0 alone is dark.
+        ByteBuffer shadow = span(new int[][]{{0, 0}, {14, 200}, {0, 5}, {0, 0}, {255, 255}});
+        long[] ref = LightLevelDump.scanReferenced(shadow, 4, 12, new int[]{4, 1, 4, 0}, 4, 0);
+        assertArrayEquals(new long[]{3, 1}, ref);
+        // Unreferenced vertices are never counted, however dark they are.
+        long[] ref2 = LightLevelDump.scanReferenced(shadow, 4, 12, new int[]{1, 4}, 2, 0);
+        assertArrayEquals(new long[]{2, 0}, ref2);
+        assertNull(LightLevelDump.scanReferenced(shadow, 4, 12, new int[]{}, 0, 0));
+    }
+
+    @Test
     void scanRefusesSpansOutsideTheShadow() {
         ByteBuffer shadow = span(new int[][]{{0, 0}, {1, 1}});
         assertNull(LightLevelDump.scanLight(shadow, 4, 12, 3));
@@ -86,11 +99,11 @@ class LightLevelDumpTest {
     @Test
     void tableLineDecodesItsBucketKey() {
         Map<Long, long[]> table = Map.of(LightLevelDump.key(41, 3, 5),
-                new long[]{7, 1000, 250, 300, 280, 0});
+                new long[]{7, 1000, 250, 300, 280, 0, 800, 200});
         List<String> lines = LightLevelDump.tableLines(32768, table);
         assertEquals("SNAPSHOT draws=32768 buckets=1", lines.get(0));
         assertEquals("prog=41 pass=3 level=5 draws=7 verts=1000 dark=250 darkPct=25.0"
-                + " c0z=300 c1z=280 unreadable=0", lines.get(1));
+                + " c0z=300 c1z=280 unreadable=0 refVerts=800 refDark=200 refDarkPct=25.0", lines.get(1));
     }
 
     @Test
