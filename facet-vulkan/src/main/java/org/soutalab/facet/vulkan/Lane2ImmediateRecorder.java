@@ -12234,6 +12234,30 @@ this.frame.frameBufferOpen = false;
         return neverCounted ? pending : pending - indexCount;
     }
 
+    /**
+     * The replay trace's flush seat (see
+     * {@link org.soutalab.facet.vulkan.pack.ReplayTrace}): notes one group the
+     * window loop of {@code drawPendingImmediate} just finished with, handing the
+     * trace the group's queue frame (its stamp), its identity and its placement,
+     * so a group stamped in an earlier frame and drawn only now - the cross-frame
+     * flush replay - is named as it is drawn. Observation only: the queue, the
+     * recorded list and the group itself are read, never mutated, and the stamp
+     * is not refreshed - a group observed here keeps the frame it was queued in.
+     * Called behind the {@code ReplayTrace.ENABLED} guard.
+     */
+    private void facet$traceReplayFlush(ImmediateGroup group, VulkanDynamicMesh mesh, boolean groupDrew) {
+        long groupFrame = group.stamp == null ? -1L : group.stamp.frameId;
+        float[] modelView = group.modelView;
+        boolean placed = modelView != null && modelView.length >= 15;
+        org.soutalab.facet.vulkan.pack.ReplayTrace.noteFlushGroup(this.frame.frameId, groupFrame,
+                System.identityHashCode(group), mesh == null ? 0 : System.identityHashCode(mesh),
+                groupDrew, group.formatId, mesh == null ? 0 : mesh.vertexCount(), group.batches,
+                group.texture, group.target == this.targetRegistry.mainIdentity(),
+                group.stamp != null && group.stamp.meshBorrowed, group.modelRun != null,
+                placed ? modelView[12] : 0.0f, placed ? modelView[13] : 0.0f,
+                placed ? modelView[14] : 0.0f);
+    }
+
 
     /**
      * {@return whether a still-queued group counts toward the pending-index counter} at the flush-end recompute.
@@ -22737,6 +22761,9 @@ this.frame.frameBufferOpen = false;
                         this.pendingImmediateIndices, group.modelRun != null || group.indexFlushExempt,
                         mesh.indexCount());
                 this.frame.recordedImmediateGroups.add(group); // until submit success; not freed here
+                if (org.soutalab.facet.vulkan.pack.ReplayTrace.ENABLED) {
+                    facet$traceReplayFlush(group, mesh, groupDrew);
+                }
                 if (org.soutalab.facet.vulkan.GpuPassTimingReport.enabled()) {
                     // Format, texture, index count and blend: enough to name which draw a large delta belongs to.
                     this.frame.gpuMark("g" + group.formatId + "/t" + group.texture + "/i" + mesh.indexCount()

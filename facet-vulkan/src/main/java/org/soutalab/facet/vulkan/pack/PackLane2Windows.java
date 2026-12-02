@@ -463,6 +463,13 @@ public final class PackLane2Windows implements PackFrameEnvironment.Lane2Windows
                       org.soutalab.facet.core.shader.NonTerrainPackTarget target) {
         Lane2CaptureLedger ledger = session.ledger();
         Lane2CaptureLedger.SkipReason skip = tryDraw(input, programName, shadow, cmd, target);
+        if (ReplayTrace.ENABLED) {
+            // The replay trace's window seat (see ReplayTrace): every window draw
+            // of a captured input is named with its registration identity and
+            // outcome. Observation only - the consumption below is untouched.
+            ReplayTrace.noteWindowDraw(session.frameId(), input, session.payload(input.id()),
+                    shadow, skip);
+        }
         if (skip == null) {
             if (shadow) {
                 ledger.consumeDrawnShadow(input.id());
