@@ -4,8 +4,12 @@ import it.unimi.dsi.fastutil.bytes.ByteArrayList;
 import it.unimi.dsi.fastutil.bytes.ByteList;
 import it.unimi.dsi.fastutil.floats.FloatArrayList;
 import it.unimi.dsi.fastutil.floats.FloatList;
+import it.unimi.dsi.fastutil.ints.Int2IntMap;
+import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntList;
+import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
+import it.unimi.dsi.fastutil.ints.IntSet;
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockBreakable;
 import net.minecraft.block.BlockLeaves;
@@ -26,11 +30,14 @@ import net.minecraft.util.EnumFacing;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.IBlockAccess;
 import net.minecraftforge.registries.IRegistryDelegate;
+import org.soutalab.facet.core.DebugProps;
 import org.soutalab.facet.forge.mixin.terrain.BlockColorsAccessor;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
@@ -299,7 +306,9 @@ public final class ForgeBlockFaceData implements BlockFaceData {
         ByteArrayList cullFaces = new ByteArrayList();
         // The escape census counts inside fillRow, so its reset precedes the loop
         // (the rescue census below counts after the loop and resets there instead).
+        // The shade capture census counts inside appendQuad, on the same side.
         resetAxisCellEscapeCensus();
+        resetShadeCaptureCensus();
         for (int id = 0; id < tables.size; id++) {
             IBlockState state = states.get(id);
             if (state == null) {
@@ -313,6 +322,7 @@ public final class ForgeBlockFaceData implements BlockFaceData {
         correctMisdeclaredSprites(sprites, meta, uvs, atlasUvs, needsCorrection);
         printRescueCensus();
         printAxisCellEscapeCensus();
+        printShadeCaptureCensus();
         tables.quadPositions = positions.toFloatArray();
         tables.quadMeta = meta.toIntArray();
         tables.quadUvs = uvs.toIntArray();
@@ -1458,7 +1468,11 @@ public final class ForgeBlockFaceData implements BlockFaceData {
         meta.add(sprites.indexFor(quad.getSprite()));
         meta.add(normalPacked);
         meta.add(quad.getTintIndex());
-        meta.add(bakedShadeByte(quad) | (bakedAlphaByte(quad) << 8));
+        int shadeByte = bakedShadeByte(quad);
+        meta.add(shadeByte | (bakedAlphaByte(quad) << 8));
+        if (SHADE_CAPTURE_CENSUS) {
+            recordShadeCapture(quad, shadeByte);
+        }
 
         float[] cornerUv = new float[8];
         boolean hasUv = extractAtlasUvs(quad, cornerUv);
@@ -1525,15 +1539,7 @@ public final class ForgeBlockFaceData implements BlockFaceData {
      */
     static int bakedShadeByte(BakedQuad quad) {
         int[] vertexData = quad.getVertexData();
-        VertexFormat format = quad.getFormat();
-        int colorOffset = -1;
-        int elementByteOffset = 0;
-        for (VertexFormatElement element : format.getElements()) {
-            if (element.getUsage() == VertexFormatElement.EnumUsage.COLOR) {
-                colorOffset = elementByteOffset / 4;
-            }
-            elementByteOffset += element.getSize();
-        }
+        int colorOffset = colorElementOffset(quad.getFormat());
         if (colorOffset >= 0 && vertexData.length > colorOffset) {
             return (vertexData[colorOffset] >>> 16) & 0xFF;
         }
@@ -1554,7 +1560,20 @@ public final class ForgeBlockFaceData implements BlockFaceData {
      */
     static int bakedAlphaByte(BakedQuad quad) {
         int[] vertexData = quad.getVertexData();
-        VertexFormat format = quad.getFormat();
+        int colorOffset = colorElementOffset(quad.getFormat());
+        if (colorOffset >= 0 && vertexData.length > colorOffset) {
+            return (vertexData[colorOffset] >>> 24) & 0xFF;
+        }
+        return 255;
+    }
+
+    /**
+     * The int offset of the format's COLOR element, or -1 when the format carries
+     * none. VertexFormatElement carries no offset getter in 1.12.2, so the offset
+     * accumulates in element order - the walk {@link #bakedShadeByte} and
+     * {@link #bakedAlphaByte} both read corner 0's colour through.
+     */
+    static int colorElementOffset(VertexFormat format) {
         int colorOffset = -1;
         int elementByteOffset = 0;
         for (VertexFormatElement element : format.getElements()) {
@@ -1563,10 +1582,165 @@ public final class ForgeBlockFaceData implements BlockFaceData {
             }
             elementByteOffset += element.getSize();
         }
-        if (colorOffset >= 0 && vertexData.length > colorOffset) {
-            return (vertexData[colorOffset] >>> 24) & 0xFF;
+        return colorOffset;
+    }
+
+    // ------------------------------------------------------------------
+    // FACET_SHADE_CAPTURE_CENSUS: the candidate-1 discriminator of
+    // DIAG-GRASS-SIDE-BRIGHT-2026-12-02 section 4.2. The measured grass
+    // side band renders as the raw base texel times about 0.9-1.0, which
+    // the general path's composition (tint, aoFactor and light all at
+    // most 1.0) can only reach when the captured shade byte is 255 - yet
+    // FaceBakery's original writes the directional grey (153 for a
+    // west/east face) into the vertex colour, and the contract test pins
+    // only that a synthetic quad's written grey is captured faithfully.
+    // Whether the live (Cleanroom) bake writes the grey or white is a
+    // runtime fact no static reading settled, so an armed build
+    // (-Dfacet.debug.shadeCaptureCensus=1) aggregates, per sprite and
+    // facing, the shade byte appendQuad actually captured, split by
+    // source - read from the COLOR element, or the facing-table fallback
+    // of bakedShadeByte - with the COLOR element's walked int offset.
+    // The verdict the print carries: grass_side reading 255 from COLOR
+    // convicts the live bake (candidate 1); 153 acquits the capture and
+    // moves the seat to the consumer side. Default off; an unarmed build
+    // pays one boolean check per quad.
+    // ------------------------------------------------------------------
+
+    private static final boolean SHADE_CAPTURE_CENSUS =
+            DebugProps.bool("facet.debug.shadeCaptureCensus");
+
+    /** One sprite-and-facing cell of the shade capture census. */
+    static final class ShadeCaptureBucket {
+        final String spriteName;
+        final int facingIndex;
+        /** Captured shade byte -> quad count. */
+        final Int2IntOpenHashMap bytes = new Int2IntOpenHashMap();
+        /** Every COLOR int offset walked for this cell (-1 = no COLOR element). */
+        final IntOpenHashSet colorOffsets = new IntOpenHashSet();
+        long fromColor;
+        long fromFallback;
+
+        ShadeCaptureBucket(String spriteName, int facingIndex) {
+            this.spriteName = spriteName;
+            this.facingIndex = facingIndex;
         }
-        return 255;
+
+        long total() {
+            return fromColor + fromFallback;
+        }
+    }
+
+    private static final Map<String, ShadeCaptureBucket> shadeCaptureCensus = new TreeMap<>();
+
+    static void resetShadeCaptureCensus() {
+        shadeCaptureCensus.clear();
+    }
+
+    /** The census cells by "sprite|facingIndex" key, for the contract test. */
+    static Map<String, ShadeCaptureBucket> shadeCaptureCensusSnapshot() {
+        return shadeCaptureCensus;
+    }
+
+    static void recordShadeCapture(BakedQuad quad, int shadeByte) {
+        TextureAtlasSprite sprite = quad.getSprite();
+        String spriteName = sprite == null ? "<null>" : sprite.getIconName();
+        EnumFacing face = quad.getFace();
+        int colorOffset = colorElementOffset(quad.getFormat());
+        // The source split mirrors bakedShadeByte's own read condition, so a
+        // COLOR element the vertex data is too short to reach counts as the
+        // fallback it actually was, not as a colour read.
+        boolean fromColor = colorOffset >= 0 && quad.getVertexData().length > colorOffset;
+        recordShadeCapture(spriteName, face == null ? -1 : face.getIndex(),
+                shadeByte, colorOffset, fromColor);
+    }
+
+    static void recordShadeCapture(String spriteName, int facingIndex, int shadeByte,
+                                   int colorOffset, boolean fromColor) {
+        ShadeCaptureBucket bucket = shadeCaptureCensus.computeIfAbsent(
+                spriteName + '|' + facingIndex,
+                key -> new ShadeCaptureBucket(spriteName, facingIndex));
+        bucket.bytes.addTo(shadeByte, 1);
+        bucket.colorOffsets.add(colorOffset);
+        if (fromColor) {
+            bucket.fromColor++;
+        } else {
+            bucket.fromFallback++;
+        }
+    }
+
+    private static String shadeCaptureFacingName(int facingIndex) {
+        return facingIndex < 0 ? "none" : EnumFacing.getFront(facingIndex).getName();
+    }
+
+    private static String shadeCaptureByteHistogram(Int2IntOpenHashMap bytes) {
+        int[] keys = bytes.keySet().toIntArray();
+        Arrays.sort(keys);
+        StringBuilder out = new StringBuilder("{");
+        for (int i = 0; i < keys.length; i++) {
+            if (i > 0) {
+                out.append(", ");
+            }
+            out.append(keys[i]).append(':').append(bytes.get(keys[i]));
+        }
+        return out.append('}').toString();
+    }
+
+    private static String shadeCaptureOffsets(IntSet offsets) {
+        int[] values = offsets.toIntArray();
+        Arrays.sort(values);
+        StringBuilder out = new StringBuilder("{");
+        for (int i = 0; i < values.length; i++) {
+            if (i > 0) {
+                out.append(", ");
+            }
+            out.append(values[i]);
+        }
+        return out.append('}').toString();
+    }
+
+    private static void printShadeCaptureCensus() {
+        if (!SHADE_CAPTURE_CENSUS) {
+            return;
+        }
+        long total = 0;
+        long fromColor = 0;
+        IntOpenHashSet allOffsets = new IntOpenHashSet();
+        Map<Integer, Int2IntOpenHashMap> byFacing = new TreeMap<>();
+        for (ShadeCaptureBucket bucket : shadeCaptureCensus.values()) {
+            total += bucket.total();
+            fromColor += bucket.fromColor;
+            allOffsets.addAll(bucket.colorOffsets);
+            Int2IntOpenHashMap histogram = byFacing.computeIfAbsent(
+                    bucket.facingIndex, key -> new Int2IntOpenHashMap());
+            for (Int2IntMap.Entry entry : bucket.bytes.int2IntEntrySet()) {
+                histogram.addTo(entry.getIntKey(), entry.getIntValue());
+            }
+        }
+        System.out.println("[Facet] FACET_SHADE_CAPTURE_CENSUS quads=" + total
+                + " fromColor=" + fromColor + " fromFallback=" + (total - fromColor)
+                + " colorOffsets=" + shadeCaptureOffsets(allOffsets));
+        for (Map.Entry<Integer, Int2IntOpenHashMap> entry : byFacing.entrySet()) {
+            System.out.println("[Facet] FACET_SHADE_CAPTURE_CENSUS facing="
+                    + shadeCaptureFacingName(entry.getKey())
+                    + " bytes=" + shadeCaptureByteHistogram(entry.getValue()));
+        }
+        // The decision detail: the grass family and the dirt control, spelled out
+        // per sprite and facing. The cap keeps a pathological atlas from turning
+        // the print into the log; the aggregates above are never capped.
+        int details = 0;
+        for (ShadeCaptureBucket bucket : shadeCaptureCensus.values()) {
+            if (!bucket.spriteName.contains("grass") && !bucket.spriteName.endsWith("dirt")) {
+                continue;
+            }
+            if (details++ >= 64) {
+                break;
+            }
+            System.out.println("[Facet] FACET_SHADE_CAPTURE_CENSUS sprite=" + bucket.spriteName
+                    + " facing=" + shadeCaptureFacingName(bucket.facingIndex)
+                    + " fromColor=" + bucket.fromColor + " fromFallback=" + bucket.fromFallback
+                    + " colorOffsets=" + shadeCaptureOffsets(bucket.colorOffsets)
+                    + " bytes=" + shadeCaptureByteHistogram(bucket.bytes));
+        }
     }
 
     // ---------------------------------------------------------------------------------------------
