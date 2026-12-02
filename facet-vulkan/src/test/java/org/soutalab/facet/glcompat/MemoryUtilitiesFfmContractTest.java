@@ -11,6 +11,7 @@ import java.nio.IntBuffer;
 
 import org.junit.jupiter.api.Test;
 import org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities;
+import org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.Pointer;
 
 /**
  * Equivalence contract for the FFM implementation of the LWJGL2 {@link MemoryUtilities}. The class used to be
@@ -42,7 +43,11 @@ class MemoryUtilitiesFfmContractTest {
             assertEquals(1.5f, MemoryUtilities.memGetFloat(address + 32));
             assertEquals(-2.25d, MemoryUtilities.memGetDouble(address + 40));
             assertEquals(0x0102030405060708L, MemoryUtilities.memGetAddress(address + 48));
-            assertEquals(0x0A0B0C0D0E0F1011L, MemoryUtilities.memGetCLong(address + 56));
+            // C long is 4 bytes on Windows (LLP64): the value round-trips truncated there.
+            long expectedCLong = Pointer.CLONG_SIZE == 8
+                    ? 0x0A0B0C0D0E0F1011L
+                    : (long) (int) 0x0A0B0C0D0E0F1011L;
+            assertEquals(expectedCLong, MemoryUtilities.memGetCLong(address + 56));
         } finally {
             MemoryUtilities.nmemFree(address);
         }
@@ -332,14 +337,16 @@ class MemoryUtilitiesFfmContractTest {
         String japanese = "影パック互換";
         ByteBuffer utf8 = MemoryUtilities.memUTF8(japanese, true);
         try {
-            assertEquals(japanese, MemoryUtilities.memUTF8(utf8));
+            // The address forms decode up to the null terminator (the buffer forms decode
+            // remaining() bytes verbatim, terminator included, as in the legacy contract).
+            assertEquals(japanese, MemoryUtilities.memUTF8(MemoryUtilities.memAddress(utf8)));
         } finally {
             MemoryUtilities.memFree(utf8);
         }
 
         ByteBuffer utf16 = MemoryUtilities.memUTF16(japanese, true);
         try {
-            assertEquals(japanese, MemoryUtilities.memUTF16(utf16));
+            assertEquals(japanese, MemoryUtilities.memUTF16(MemoryUtilities.memAddress(utf16)));
         } finally {
             MemoryUtilities.memFree(utf16);
         }
