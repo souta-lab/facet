@@ -22,7 +22,7 @@ public final class FacetDebugFlags {
      * The ceiling's bite is the registration requirement, and it applies to every new
      * direct read from here.
      */
-    public static final int MAX_DIRECT_PROPERTIES = 53;
+    public static final int MAX_DIRECT_PROPERTIES = 55;
 
     /** Single consolidated property for opt-in internal diagnostic probes ({@code k1,k2=val}). */
     public static final String PROBES_PROPERTY = "facet.debug.probes";
@@ -61,6 +61,8 @@ public final class FacetDebugFlags {
             "facet.debug.indirectGateDumpLimit",
             "facet.debug.lightLevelDump",
             "facet.debug.lightLevelDumpLimit",
+            "facet.debug.r287CmdTrace",
+            "facet.debug.r287CmdTraceLimit",
             "facet.debug.lineNoDepth",
             "facet.debug.lineStreamDump",
             "facet.debug.logLinesPerTag",
