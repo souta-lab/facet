@@ -184,9 +184,9 @@
 | `FACET_ANIM_ANNOUNCE` | [Lane2ImmediateRecorder.java:5672](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2ImmediateRecorder.java#L5672>) |
 | `FACET_ANIM_TICK` | [TextureAtlasMixin.java:330](<../forge122/src/main/java/org/soutalab/facet/forge/mixin/features/textures/TextureAtlasMixin.java#L330>) |
 | `FACET_ANNOUNCE_EXTENT` | [VulkanTextureRegistry.java:1661](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanTextureRegistry.java#L1661>) |
-| `FACET_ARENA_CENSUS` | [ArenaCensus.java:385](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/ArenaCensus.java#L385>) |
+| `FACET_ARENA_CENSUS` | [ArenaCensus.java:386](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/ArenaCensus.java#L386>) |
 | `FACET_ARENA_CENSUS_ARM` | [ArenaCensus.java:136](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/ArenaCensus.java#L136>) |
-| `FACET_ARENA_CENSUS_CANDIDATE` | [ArenaCensus.java:445](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/ArenaCensus.java#L445>) |
+| `FACET_ARENA_CENSUS_CANDIDATE` | [ArenaCensus.java:446](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/ArenaCensus.java#L446>) |
 | `FACET_ARENA_CENSUS_SUMMARY` | [ArenaCensus.java:147](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/ArenaCensus.java#L147>) |
 | `FACET_ARENA_FRAGMENTATION` | [VulkanArena.java:815](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanArena.java#L815>) |
 | `FACET_ARENA_UPLOAD` | [VulkanArena.java:633](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanArena.java#L633>) |
