@@ -72,7 +72,7 @@
 | `facet.debug.packAttachmentReadbackRegions` | `System.getProperty` | [PackAttachmentReadbackProbe.java:207](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/pack/PackAttachmentReadbackProbe.java#L207>) |
 | `facet.debug.packAttachmentReadbackTargets` | `System.getProperty` | [PackAttachmentReadbackProbe.java:206](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/pack/PackAttachmentReadbackProbe.java#L206>) |
 | `facet.debug.periodicLogs` | `DebugProps.bool`, `System.getProperty` | [PeriodicLog.java:14](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/PeriodicLog.java#L14>), [PeriodicLog.java:34](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/PeriodicLog.java#L34>) |
-| `facet.debug.probes` | `System.getProperty` | [FacetDebugFlags.java:129](<../facet-core/src/main/java/org/soutalab/facet/core/FacetDebugFlags.java#L129>) |
+| `facet.debug.probes` | `System.getProperty` | [FacetDebugFlags.java:130](<../facet-core/src/main/java/org/soutalab/facet/core/FacetDebugFlags.java#L130>) |
 | `facet.debug.quadCensusSections` | `System.getProperty` | [SectionQuadCensus.java:105](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/SectionQuadCensus.java#L105>) |
 | `facet.debug.r287CmdTrace` | `DebugProps.bool` | [R287CmdTrace.java:51](<../facet-vulkan/src/main/java/org/soutalab/facet/glcompat/backend/R287CmdTrace.java#L51>) |
 | `facet.debug.r287CmdTraceLimit` | `Integer.getInteger` | [R287CmdTrace.java:40](<../facet-vulkan/src/main/java/org/soutalab/facet/glcompat/backend/R287CmdTrace.java#L40>) |
