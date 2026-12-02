@@ -283,6 +283,7 @@ final class PostRastSeatProbe {
                         .dstAccessMask(VK10.VK_ACCESS_TRANSFER_READ_BIT);
                 toSrc.get(0).subresourceRange().aspectMask(VK10.VK_IMAGE_ASPECT_COLOR_BIT)
                         .baseMipLevel(0).levelCount(1).baseArrayLayer(0).layerCount(1);
+                BackendCallCounters.noteBarrier();
                 VK10.vkCmdPipelineBarrier(cmd,
                         VK10.VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
                         VK10.VK_PIPELINE_STAGE_TRANSFER_BIT,
@@ -312,6 +313,7 @@ final class PostRastSeatProbe {
                                 | VK10.VK_ACCESS_TRANSFER_WRITE_BIT);
                 back.get(0).subresourceRange().aspectMask(VK10.VK_IMAGE_ASPECT_COLOR_BIT)
                         .baseMipLevel(0).levelCount(1).baseArrayLayer(0).layerCount(1);
+                BackendCallCounters.noteBarrier();
                 VK10.vkCmdPipelineBarrier(cmd,
                         VK10.VK_PIPELINE_STAGE_TRANSFER_BIT,
                         VK10.VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
@@ -335,6 +337,7 @@ final class PostRastSeatProbe {
                         .dstAccessMask(VK10.VK_ACCESS_TRANSFER_READ_BIT);
                 toSrc.get(0).subresourceRange().aspectMask(barrierAspect)
                         .baseMipLevel(0).levelCount(1).baseArrayLayer(0).layerCount(1);
+                BackendCallCounters.noteBarrier();
                 VK10.vkCmdPipelineBarrier(cmd,
                         VK10.VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
                         VK10.VK_PIPELINE_STAGE_TRANSFER_BIT,
@@ -364,6 +367,7 @@ final class PostRastSeatProbe {
                                 | VK10.VK_ACCESS_TRANSFER_WRITE_BIT);
                 back.get(0).subresourceRange().aspectMask(barrierAspect)
                         .baseMipLevel(0).levelCount(1).baseArrayLayer(0).layerCount(1);
+                BackendCallCounters.noteBarrier();
                 VK10.vkCmdPipelineBarrier(cmd,
                         VK10.VK_PIPELINE_STAGE_TRANSFER_BIT,
                         VK10.VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,

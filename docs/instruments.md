@@ -599,11 +599,11 @@
 | `FACET_PUBLISH_FRAME_TEXTURE_REFUSED` | [Lane2ImmediateRecorder.java:8429](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2ImmediateRecorder.java#L8429>) |
 | `FACET_PUBLISH_REGISTRY_REFUSED` | [Lane2ImmediateRecorder.java:8641](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2ImmediateRecorder.java#L8641>) |
 | `FACET_R360_SEAT_ARM` | [PostRastSeatProbe.java:175](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/PostRastSeatProbe.java#L175>) |
-| `FACET_R360_SEAT_BEGIN` | [PostRastSeatProbe.java:416](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/PostRastSeatProbe.java#L416>) |
-| `FACET_R360_SEAT_ERROR` | [PostRastSeatProbe.java:170](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/PostRastSeatProbe.java#L170>), [PostRastSeatProbe.java:496](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/PostRastSeatProbe.java#L496>) |
-| `FACET_R360_SEAT_PRE_PRESENT` | [PostRastSeatProbe.java:479](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/PostRastSeatProbe.java#L479>), [PostRastSeatProbe.java:488](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/PostRastSeatProbe.java#L488>) |
-| `FACET_R360_SEAT_SLOT` | [PostRastSeatProbe.java:440](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/PostRastSeatProbe.java#L440>) |
-| `FACET_R360_SEAT_SUMMARY` | [PostRastSeatProbe.java:493](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/PostRastSeatProbe.java#L493>) |
+| `FACET_R360_SEAT_BEGIN` | [PostRastSeatProbe.java:420](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/PostRastSeatProbe.java#L420>) |
+| `FACET_R360_SEAT_ERROR` | [PostRastSeatProbe.java:170](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/PostRastSeatProbe.java#L170>), [PostRastSeatProbe.java:500](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/PostRastSeatProbe.java#L500>) |
+| `FACET_R360_SEAT_PRE_PRESENT` | [PostRastSeatProbe.java:483](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/PostRastSeatProbe.java#L483>), [PostRastSeatProbe.java:492](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/PostRastSeatProbe.java#L492>) |
+| `FACET_R360_SEAT_SLOT` | [PostRastSeatProbe.java:444](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/PostRastSeatProbe.java#L444>) |
+| `FACET_R360_SEAT_SUMMARY` | [PostRastSeatProbe.java:497](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/PostRastSeatProbe.java#L497>) |
 | `FACET_RAW_ATTACH` | [FacetGllessHint.java:2215](<../forge122/src/main/java/org/soutalab/facet/core/FacetGllessHint.java#L2215>) |
 | `FACET_RAW_ATTACH_RELATCH` | [Lane2ImmediateRecorder.java:7273](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2ImmediateRecorder.java#L7273>) |
 | `FACET_RAW_BIND_GAME_FRAMEBUFFER` | [Lane2ImmediateRecorder.java:7330](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2ImmediateRecorder.java#L7330>) |
