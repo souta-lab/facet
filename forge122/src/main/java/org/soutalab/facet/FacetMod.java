@@ -53,6 +53,7 @@ public class FacetMod {
         FacetCompetitors.check(loader);
         VERSION = Loader.instance().getIndexedModList().get(MODID).getVersion();
         MinecraftForge.EVENT_BUS.register(new FacetF3Overlay());
+        org.soutalab.facet.forge.light.SkylightSupplyProbe.registerIfArmed();
     }
 
     @EventHandler

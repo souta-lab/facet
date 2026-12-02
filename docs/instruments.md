@@ -2,7 +2,7 @@
 
 生成: `python3 scripts/instrument-index.py`。手で編集しない。
 
-システムプロパティの読み取りキー **63 個**／文字列内マーカー **582 個**。
+システムプロパティの読み取りキー **63 個**／文字列内マーカー **586 個**。
 機能設定・故障注入も含む。すべてが計測用スイッチという意味ではない。
 
 名前を検索してリンク先の実装を読む。既定値・有効条件・出力上限は推測で掲載しない。
@@ -664,6 +664,10 @@
 | `FACET_SHARED_LAYOUT_UNBOUND` | [VulkanGlTexture.java:969](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanGlTexture.java#L969>) |
 | `FACET_SIGN_TEXT_CACHE` | [SignTextCache.java:64](<../forge122/src/main/java/org/soutalab/facet/impl/render/producer/SignTextCache.java#L64>) |
 | `FACET_SKIP_DECISION` | [VulkanTextureRegistry.java:1229](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanTextureRegistry.java#L1229>) |
+| `FACET_SKYLIGHT_PROBE_ARMED` | [SkylightSupplyProbe.java:120](<../forge122/src/main/java/org/soutalab/facet/forge/light/SkylightSupplyProbe.java#L120>) |
+| `FACET_SKYLIGHT_PROBE_ERROR` | [SkylightSupplyProbe.java:178](<../forge122/src/main/java/org/soutalab/facet/forge/light/SkylightSupplyProbe.java#L178>), [SkylightSupplyProbe.java:198](<../forge122/src/main/java/org/soutalab/facet/forge/light/SkylightSupplyProbe.java#L198>) |
+| `FACET_SKYLIGHT_PROBE_START` | [SkylightSupplyProbe.java:175](<../forge122/src/main/java/org/soutalab/facet/forge/light/SkylightSupplyProbe.java#L175>) |
+| `FACET_SKYLIGHT_PROBE_SUMMARY` | [SkylightSupplyProbe.java:264](<../forge122/src/main/java/org/soutalab/facet/forge/light/SkylightSupplyProbe.java#L264>) |
 | `FACET_SKY_DRAW` | [Lane2ImmediateRecorder.java:22566](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2ImmediateRecorder.java#L22566>) |
 | `FACET_SKY_FAN` | [Lane2ImmediateRecorder.java:9107](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2ImmediateRecorder.java#L9107>) |
 | `FACET_SKY_FRAME` | [Lane2ImmediateRecorder.java:9094](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2ImmediateRecorder.java#L9094>) |
