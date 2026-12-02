@@ -277,7 +277,7 @@ public final class QuadSupplyDump {
                     ? "light=(" + (bytes[0] & 0xFF) + ',' + (bytes[1] & 0xFF) + ')' : "";
             case 3 -> bytes.length >= 3
                     ? "color=(" + (bytes[0] & 0xFF) + ',' + (bytes[1] & 0xFF) + ','
-                            + (bytes[2] & 0xFF) + (bytes.length >= 4 ? ',' + (bytes[3] & 0xFF) : "") + ')'
+                            + (bytes[2] & 0xFF) + (bytes.length >= 4 ? "," + (bytes[3] & 0xFF) : "") + ')'
                     : "";
             case 4 -> bytes.length >= 2
                     ? "posHoriz=(" + (bytes[0] & 0xFF) + ',' + (bytes[1] & 0xFF) + ')' : "";
