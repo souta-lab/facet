@@ -279,6 +279,67 @@ public final class TerrainSectionStore {
         return true;
     }
 
+    /**
+     * R-360 vertex-data census seat: walks every resident section's stored quads
+     * through the ranges its current descriptor points at - the same presented
+     * re-read {@link #capturePresentedSlab} performs per watched section, here
+     * for the whole resident set and per quad instead of aggregated, because the
+     * census' question is positional (which stored quad projects onto the
+     * fragment's rectangle), not cellular. Each quad is reported with the layer
+     * range it belongs to (the layer offsets are section-local quad indices in
+     * slab order, axis quads first in each layer's own stream), or -1 when it
+     * lies outside every layer range and so cannot be drawn. Observation only:
+     * the segments are read, never written. Returns the number of resident
+     * sections scanned.
+     */
+    public synchronized int captureAllVertexData(VertexDataCensus.Sink sink) {
+        int scanned = 0;
+        for (Resident resident : sections.values()) {
+            if (resident.desc == null) {
+                continue;
+            }
+            scanned++;
+            SectionDesc desc = resident.desc;
+            int sx = desc.sectionX();
+            int sy = desc.sectionY();
+            int sz = desc.sectionZ();
+            int axisCount = desc.axisQuadCount();
+            if (axisCount > 0) {
+                MemorySegment segment = axisSpace.segment(desc.axisSlabOffset(),
+                        (long) axisCount * PackedAxisQuad.BYTE_SIZE);
+                for (int i = 0; i < axisCount; i++) {
+                    PackedAxisQuad quad = PackedAxisQuad.readFrom(segment,
+                            (long) i * PackedAxisQuad.BYTE_SIZE);
+                    sink.axis(sx, sy, sz, i, layerOf(resident.layers, i, true), quad);
+                }
+            }
+            int generalCount = desc.generalQuadCount();
+            if (generalCount > 0) {
+                MemorySegment segment = generalSpace.segment(desc.generalSlabOffset(),
+                        (long) generalCount * GeneralQuad.BYTE_SIZE);
+                for (int i = 0; i < generalCount; i++) {
+                    GeneralQuad quad = GeneralQuad.readFrom(segment,
+                            (long) i * GeneralQuad.BYTE_SIZE);
+                    sink.general(sx, sy, sz, i, layerOf(resident.layers, i, false), quad);
+                }
+            }
+        }
+        return scanned;
+    }
+
+    /** The layer a section-local quad index belongs to, or -1 outside every layer range. */
+    private static int layerOf(LayerRange[] layers, int index, boolean axis) {
+        for (int layer = 0; layer < LAYER_COUNT; layer++) {
+            LayerRange range = layers[layer];
+            int offset = axis ? range.axisQuadOffset() : range.generalQuadOffset();
+            int count = axis ? range.axisQuadCount() : range.generalQuadCount();
+            if (index >= offset && index < offset + count) {
+                return layer;
+            }
+        }
+        return -1;
+    }
+
     /** The per-layer ranges of a resident section (the store side table the cull stage uploads). */
     public synchronized LayerRange[] layerRanges(int sectionX, int sectionY, int sectionZ) {
         Resident resident = sections.get(sectionKey(sectionX, sectionY, sectionZ));

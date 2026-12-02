@@ -721,6 +721,15 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
         double camX = origin.x();
         double camY = origin.y();
         double camZ = origin.z();
+        if (VertexDataCensus.ENABLED && VertexDataCensus.shouldScan(frameId)) {
+            // R-360 vertex-data census: one-shot presented-state scan of every
+            // resident section's stored quads against this frame's projection.
+            // Observation only - the census reads the store and prints.
+            TerrainSectionStore current = store;
+            if (current != null) {
+                VertexDataCensus.scan(current, viewProj16, camX, camY, camZ, frameId);
+            }
+        }
         stageDescriptors();
         MemorySegment lightSegment = MemorySegment.ofAddress(lightBuffer.mappedAddress())
                 .reinterpret(LightGridBuilder.UBO_BYTES);
