@@ -209,8 +209,10 @@ class LightChainDumpTest {
                         + " loc2=buf5/GL_UNSIGNED_SHORT(5123)/sz=2/norm=1/off=12/stride=16");
         assertTrue(line.contains("FACET_LIGHTCHAIN_LAYOUT_ASM prog=36 sinkProg=7"), line);
         assertTrue(line.contains("form=repack stride=16 attribs=2"), line);
-        assertTrue(line.contains("loc0=R32G32B32_SFLOAT(106)/SFLOAT/norm=0/off=0"), line);
-        assertTrue(line.contains("loc2=R16G16_UNORM(83)/UNORM/norm=1/off=12"),
+        assertTrue(line.contains("loc0=R32G32B32_SFLOAT(" + VK10.VK_FORMAT_R32G32B32_SFLOAT
+                + ")/FLOAT/norm=0/off=0"), line);
+        assertTrue(line.contains("loc2=R16G16_UNORM(" + VK10.VK_FORMAT_R16G16_UNORM
+                + ")/UNORM/norm=1/off=12"),
                 "the converted side carries the sink walk's cumulative offsets: " + line);
         assertTrue(line.contains("guest: loc0=buf5/GL_FLOAT(5126)"), line);
         assertTrue(line.contains("loc2=buf5/GL_UNSIGNED_SHORT(5123)/sz=2/norm=1/off=12/stride=16"),
@@ -313,7 +315,7 @@ class LightChainDumpTest {
         assertTrue(out.contains("unit0={gl=19, view=5, image=6, 16x16,"
                 + " fmt=R8G8B8A8_UNORM(37), full=1}"), out);
         assertTrue(out.contains("unit1={gl=77, view=0, image=0, 0x0,"
-                + " fmt=VK_FORMAT(0), full=0}"),
+                + " fmt=VK_FORMAT_0(0), full=0}"),
                 "a unit whose pushed id names no mirror prints zeroed, never another unit's facts: " + out);
     }
 

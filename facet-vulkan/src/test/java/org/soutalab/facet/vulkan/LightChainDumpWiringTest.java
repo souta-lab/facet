@@ -97,7 +97,7 @@ class LightChainDumpWiringTest {
 
     @Test void executorPushSeatsCarryTheSamplerAndBlockReadouts() {
         String ops = slice(sinkSource(), "public void setProgramSamplerTextures(",
-                "public long uploadUniformRange(");
+                "public long createProgram(");
         assertTrue(ops.contains("if (LightChainDump.ENABLED) {\n"
                         + "                VulkanDirectGlSink.this.dumpLightChainSamplersPushed(programHandle, rec, textures);"),
                 "the sampler push resolves the pushed ids behind the gate");
