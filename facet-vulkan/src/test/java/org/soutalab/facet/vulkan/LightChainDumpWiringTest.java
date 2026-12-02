@@ -35,7 +35,9 @@ class LightChainDumpWiringTest {
             Path candidate = base.resolve(relative);
             if (Files.exists(candidate)) {
                 try {
-                    return Files.readString(candidate);
+                    // Windows checkouts hand the test CRLF sources; the pins are
+                    // written against LF, so normalize before matching.
+                    return Files.readString(candidate).replace("\r\n", "\n");
                 } catch (IOException failure) {
                     throw new UncheckedIOException(failure);
                 }
