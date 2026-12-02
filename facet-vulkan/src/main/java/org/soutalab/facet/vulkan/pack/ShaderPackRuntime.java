@@ -480,11 +480,10 @@ public final class ShaderPackRuntime {
                 + " oneShotWaitFailures=" + oneShotWaitFailures.get()
                 // The Wave 4 exposure slice (smoke pack section 4): the forge
                 // seat's swallowed world-pass-end failures, read from the core
-                // registry they are counted into, and the centre-depth supply
-                // seat's current value and real upload count.
+                // registry they are counted into, and the centre-depth
+                // publication seat's current value.
                 + " worldPassEndFailures=" + WorldPassEndFailures.count()
-                + " packCenterDepthSmooth=" + PackTextures.centerDepthSmoothValue()
-                + " packCenterDepthUploads=" + PackTextures.centerDepthSmoothUploads()
+                + " packCenterDepthSmooth=" + PackCenterDepthSampler.lastPublishedValue()
                 // The fallback census (symptom-5 discrimination): how many image
                 // bindings the executor answered with the 1x1 white fallback,
                 // split by why - an environment-owned name supplied nothing

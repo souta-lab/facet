@@ -3,7 +3,6 @@ package org.soutalab.facet.shader.transform;
 import org.soutalab.facet.shader.model.ShaderType;
 import org.soutalab.facet.shader.transform.parameter.Parameters;
 import org.taumc.glsl.Transformer;
-import org.taumc.glsl.grammar.GLSLLexer;
 
 class CompositeDepthTransformer {
 
@@ -16,14 +15,14 @@ class CompositeDepthTransformer {
 			CoreTransformHelper.injectCompositeVertexAttributes(transformer);
 		}
 
-		final int type = transformer.findType("centerDepthSmooth");
-		// Only redirect when the pack relies on the engine-provided uniform. Packs like
-		// Derivative declare their own `flat out/in float centerDepthSmooth` varying and
-		// compute it themselves; rewriting those references would turn assignments into
-		// `texture(...).r = ...`, which the driver rejects as a non-lvalue assignment.
-		if (type != 0 && transformer.findQualifiers(GLSLLexer.UNIFORM).containsKey("centerDepthSmooth")) {
-			transformer.injectVariable("uniform sampler2D iris_centerDepthSmooth;");
-			transformer.replaceExpression("centerDepthSmooth", "texture(iris_centerDepthSmooth, vec2(0.5)).r");
-		}
+		// No centre-depth redirect (pack conversion audit P1-3): a pack's
+		// `uniform float centerDepthSmooth` reads the std140 block member the
+		// centre-depth sampler publishes into the frame state, exactly like
+		// every other per-frame uniform. The Iris form - an injected 1x1
+		// sampler the expression was rewritten to sample - existed only
+		// because Iris computed the value in a fullscreen pass; Facet
+		// computes it on the CPU, so the texture was a second supply of a
+		// value the block already carried. A pack's own varying of the same
+		// name is untouched either way: it never was a uniform reference.
 	}
 }

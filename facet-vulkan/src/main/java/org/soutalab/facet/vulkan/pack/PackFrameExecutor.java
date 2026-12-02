@@ -240,7 +240,7 @@ public final class PackFrameExecutor implements AutoCloseable {
             builtDescriptors = new PackDescriptorManager(context, this.framesInFlight);
             builtPipelines = new PackPipelineFactory(context);
             builtSsboArena = new PackSsboArena(context, pack.sourcePack().getBufferObjects());
-            builtTextures = new PackTextures(context, submitter, this.framesInFlight);
+            builtTextures = new PackTextures(context, submitter);
             builtCustomImages = new PackCustomImages(context, plan.customImages());
             builtAttachmentReadback = PackAttachmentReadbackProbe.create(context, this.framesInFlight);
             builtCenterDepthSampler = new PackCenterDepthSampler(context, this.framesInFlight);
@@ -597,13 +597,9 @@ public final class PackFrameExecutor implements AutoCloseable {
             // the probe's frame window, under the same slot discipline.
             attachmentReadback.poll(slot);
         }
-        // The centre-depth supply (diagnosis T0-5d): the frame state's smoothed
-        // value into the executor's 1x1 float texture before any pass binds it.
-        // A no-op while the value is unchanged. The transfer is recorded into
-        // this frame's own command buffer (ledger R-214): the frame path
-        // carries no synchronous submission.
-        textures.setCenterDepthSmooth(pack.frameState().centerDepthSmooth);
-        textures.recordCenterDepthUpload(cmd, slot);
+        // The centre-depth value reaches programs through the frame state's
+        // std140 member alone (pack conversion audit P1-3): the sampler's
+        // poll is its only supply, and no texture transfer rides the frame.
         if (env.lane2() instanceof PackLane2Windows windows) {
             // The Lane 2 windows draw through this executor for this frame: the
             // per-slot window rings reset here, under the frames-in-flight discipline.
@@ -1890,10 +1886,6 @@ public final class PackFrameExecutor implements AutoCloseable {
                 return PackDescriptorManager.Write.sampledImage(binding.binding(),
                         overrides.texture().imageView());
             }
-            if ("iris_centerDepthSmooth".equals(name)) {
-                return PackDescriptorManager.Write.sampledImage(binding.binding(),
-                        textures.centerDepthSmooth().imageView());
-            }
             if (name != null) {
                 // A pack-declared custom texture under this name wins over the
                 // render target of the same name (hunt H3-05 evidence 3 / O-7):
@@ -1957,13 +1949,6 @@ public final class PackFrameExecutor implements AutoCloseable {
                 && PackFrameEnvironment.isAtlasTextureName(name)) {
             return PackDescriptorManager.Write.combinedImage(binding.binding(),
                     overrides.texture().imageView(), overrides.texture().sampler());
-        }
-        // The injected centre-depth sampler (diagnosis T0-5d): fed from the frame
-        // state's value at the head of executeFrame, never a render target.
-        if ("iris_centerDepthSmooth".equals(name)) {
-            PackTextures.TextureImage centerDepth = textures.centerDepthSmooth();
-            return PackDescriptorManager.Write.combinedImage(binding.binding(),
-                    centerDepth.imageView(), centerDepth.sampler());
         }
         if (name != null) {
             // The same custom-texture priority as the sampled branch (hunt

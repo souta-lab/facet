@@ -26,11 +26,11 @@ import java.lang.foreign.ValueLayout;
  * (the frame owner has waited on it, the same guarantee
  * {@code readBackTimings} relies on), the value is folded into the smoothing
  * series on the CPU and written into the frame state <em>before</em> the
- * T0-5 supply reads it, so both supply paths (the std140 uniform and the
- * 1x1 {@code iris_centerDepthSmooth} texture) carry the freshest value in
- * the same frame. No per-frame full-image readback, no pipeline stall: the
- * only cost is one extra layout transition pair on the depth image and a
- * 4-byte transfer per frame.
+ * frame's uniform packing reads it, so the std140 block member - the
+ * value's only supply (pack conversion audit P1-3) - carries the freshest
+ * value in the same frame. No per-frame full-image readback, no pipeline
+ * stall: the only cost is one extra layout transition pair on the depth
+ * image and a 4-byte transfer per frame.
  *
  * <p>The smoothing half-life is the one design constant of this seat. Its
  * value is {@link #HALF_LIFE_SECONDS}; the decay form
@@ -49,6 +49,19 @@ final class PackCenterDepthSampler implements AutoCloseable {
 
     private static final long SLOT_BYTES = 4L;
     private static final String DEPTH_TARGET = "depthtex0";
+
+    /**
+     * The verify summary's reading of this seat (Wave 4 smoke pack section
+     * 4): the frame state's current smoothed centre depth, mirrored at the
+     * publication seat - its standing default, 0.5, until the first sample
+     * is published. Exposure only: the reading never feeds the supply.
+     */
+    private static volatile float lastPublishedValue = 0.5f;
+
+    /** The frame state's current smoothed centre depth, as last published. */
+    static float lastPublishedValue() {
+        return lastPublishedValue;
+    }
 
     private final PackGpuBuffer readback;
     private final boolean[] pending;
@@ -74,7 +87,7 @@ final class PackCenterDepthSampler implements AutoCloseable {
     /**
      * Folds the sample {@code slot} recorded on its previous frame into the
      * frame state. Called at the head of {@code executeFrame} for the current
-     * slot, before the centre-depth supply reads the state.
+     * slot, before the frame's uniform packing reads the state.
      */
     void pollSample(int slot, ShaderFrameState state) {
         if (!pending[slot]) {
@@ -95,6 +108,7 @@ final class PackCenterDepthSampler implements AutoCloseable {
         if (smoothing.initialized()) {
             state.centerDepthSmooth = smoothing.value();
         }
+        lastPublishedValue = state.centerDepthSmooth;
     }
 
     @Override
