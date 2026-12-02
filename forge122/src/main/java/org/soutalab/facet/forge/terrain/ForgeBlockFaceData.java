@@ -1668,8 +1668,13 @@ public final class ForgeBlockFaceData implements BlockFaceData {
         }
     }
 
+    /** Facing names in TerrainDirs order (the baked facing's index space). */
+    private static final String[] SHADE_CAPTURE_FACING_NAMES =
+            {"down", "up", "north", "south", "west", "east"};
+
     private static String shadeCaptureFacingName(int facingIndex) {
-        return facingIndex < 0 ? "none" : EnumFacing.getFront(facingIndex).getName();
+        return facingIndex < 0 || facingIndex >= SHADE_CAPTURE_FACING_NAMES.length
+                ? "none" : SHADE_CAPTURE_FACING_NAMES[facingIndex];
     }
 
     private static String shadeCaptureByteHistogram(Int2IntOpenHashMap bytes) {
