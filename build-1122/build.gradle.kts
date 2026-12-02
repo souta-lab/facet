@@ -66,3 +66,13 @@ allprojects {
         })
     }
 }
+
+// census-java25-lint (2026-12-02): one-off measurement branch for the Java 25 deprecation
+// census. Adds deprecation/removal lint to every JavaCompile task in this build and lifts
+// javac's default 100-warning cap so the CI log carries the full warning population.
+// This branch is never landed; it exists only to produce the census numbers.
+allprojects {
+    tasks.withType<JavaCompile>().configureEach {
+        options.compilerArgs.addAll(listOf("-Xlint:deprecation", "-Xlint:removal", "-Xmaxwarns", "100000"))
+    }
+}

@@ -63,3 +63,8 @@ gradlePlugin {
         }
     }
 }
+// census-java25-lint (2026-12-02): same one-off lint addition as build-1122 (separate build,
+// so that build's allprojects block never reaches this one). Never landed.
+tasks.withType<JavaCompile>().configureEach {
+    options.compilerArgs.addAll(listOf("-Xlint:deprecation", "-Xlint:removal", "-Xmaxwarns", "100000"))
+}
