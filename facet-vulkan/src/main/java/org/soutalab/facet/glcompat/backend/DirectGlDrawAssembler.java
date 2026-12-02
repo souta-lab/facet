@@ -1615,7 +1615,7 @@ final class DirectGlDrawAssembler {
                                           VertexBindingSpan span, boolean canonical,
                                           boolean indexed, int baseVertex,
                                           int rangeStart, int rangeCount) {
-        long glProgram = this.state.currentProgram;
+        long glProgram = this.shell.programStore.currentProgram;
         if (!LightChainDump.acceptsEither(glProgram, program.sinkHandle)) {
             return null;
         }
@@ -1685,7 +1685,7 @@ final class DirectGlDrawAssembler {
                 break;
             }
         }
-        long glProgram = this.state.currentProgram;
+        long glProgram = this.shell.programStore.currentProgram;
         if (light == null) {
             // The program declares the attribute but this draw's resolution
             // holds no column for it at all.
@@ -1696,7 +1696,7 @@ final class DirectGlDrawAssembler {
             return LightChainDump.lightFormLine(glProgram, program.sinkHandle, location,
                     light.buffer(), light.type(), light.size(), light.normalized(), "generic");
         }
-        DirectGlResourceStore.BufferRec record =
+        DirectGlRecords.Buffer record =
                 this.shell.resourceStore.buffers.get(light.buffer());
         if (record == null || record.shadow == null) {
             return LightChainDump.lightFormLine(glProgram, program.sinkHandle, location,
