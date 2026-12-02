@@ -1070,12 +1070,18 @@ final class DirectGlDrawAssembler {
         this.shell.resourceStore.syncComputeShadow(buffer);
         int step = stride == 0 ? 20 : stride;
         this.pendingIndirectBase = indirect;
+        int traceCountPos = 0;
+        int traceInstPos = 0;
         for (int i = 0; i < drawcount; i++) {
             long at = indirect + (long) i * step;
             if (at + 20 > buffer.shadow.capacity()) {
                 break;
             }
             int count = buffer.shadow.getInt((int) at);
+            if (R287CmdTrace.enabled()) {
+                if (count > 0) traceCountPos++;
+                if (buffer.shadow.getInt((int) at + 4) > 0) traceInstPos++;
+            }
             if (count == 0) {
                 // Zero-count command: a defined no-op in a sparse indirect array,
                 // skipped without a drop or a Breach (see multiDrawArraysIndirect).
@@ -1093,15 +1099,33 @@ final class DirectGlDrawAssembler {
             assembleDraw(mode, 0, count, true, type,
                     (long) firstIndex * typeSize(type), null, instances, baseVertex, firstInstance, true);
         }
+        if (R287CmdTrace.enabled()) {
+            R287CmdTrace.noteDecode(drawcount, traceCountPos, traceInstPos,
+                    R287CmdTrace.instanceDistributionHash(buffer.shadow, indirect, drawcount),
+                    R287CmdTrace.commandHash(buffer.shadow, indirect));
+        }
         this.pendingIndirectBase = -1L;
     }
 
     public void dispatchCompute(int numGroupsX, int numGroupsY, int numGroupsZ) {
         DirectGlRecords.Program program = this.shell.programStore.programs.get(this.shell.programStore.currentProgram);
+        if (R287CmdTrace.enabled()) {
+            R287CmdTrace.noteDispatch(this.shell.programStore.currentProgram,
+                    program != null && program.linked,
+                    program == null ? 0L : program.sinkHandle,
+                    program == null || program.compiled == null ? -1 : program.compiled.blocks().size(),
+                    program == null ? "early:program-null" : !program.linked ? "early:not-linked"
+                            : this.shell.sink() == null ? "early:no-sink" : "entry");
+        }
         if (program == null || !program.linked || this.shell.sink() == null) {
             return;
         }
         if (program.sinkHandle == 0L && !this.shell.programStore.ensureProgramInSink(program)) {
+            if (R287CmdTrace.enabled()) {
+                R287CmdTrace.noteDispatch(this.shell.programStore.currentProgram, true, 0L,
+                        program.compiled == null ? -1 : program.compiled.blocks().size(),
+                        "early:ensure-sink-failed");
+            }
             return;
         }
         this.shell.programStore.flushUniforms(program);
@@ -1144,6 +1168,12 @@ final class DirectGlDrawAssembler {
                     if (rec != null && rec.sinkCreated) {
                         rec.computeWritten = true;
                     }
+                    if (R287CmdTrace.enabled()) {
+                        R287CmdTrace.noteMark(this.shell.programStore.currentProgram, point, guestBuffer,
+                                rec != null && rec.sinkCreated, rec != null && rec.sinkCreated);
+                    }
+                } else if (R287CmdTrace.enabled()) {
+                    R287CmdTrace.noteMark(this.shell.programStore.currentProgram, point, 0, false, false);
                 }
             }
         }
@@ -1394,7 +1424,7 @@ final class DirectGlDrawAssembler {
         if (GlProbeDrawUvLog.enabled()) {
             this.pendingDrawUvLine = describeDrawUv(attribs, rangeStart, rangeCount);
         }
-        if (LightLevelDump.enabled() || CaptureSpanDump.enabled()) {
+        if (LightLevelDump.enabled() || CaptureSpanDump.enabled() || R287CmdTrace.enabled()) {
             noteLightLevel(program, attribs, indexed, baseVertex, rangeStart, rangeCount, firstInstance);
         }
 
@@ -1670,6 +1700,7 @@ final class DirectGlDrawAssembler {
         int level = -2;
         int tileX = 0;
         int tileZ = 0;
+        int tileW = 0;
         if (tile != null && !tile.generic() && tile.divisor() >= 1
                 && tile.type() == 0x1404 && tile.size() >= 3) { // GL_INT
             DirectGlRecords.Buffer tileRecord = this.shell.resourceStore.buffers.get(tile.buffer());
@@ -1682,6 +1713,9 @@ final class DirectGlDrawAssembler {
                     tileX = shadow.getInt((int) src);
                     tileZ = shadow.getInt((int) src + 4);
                     level = shadow.getInt((int) src + 8);
+                    if (src + 16 <= shadow.capacity()) {
+                        tileW = shadow.getInt((int) src + 12);
+                    }
                 }
             }
         }
@@ -1708,6 +1742,10 @@ final class DirectGlDrawAssembler {
             return;
         }
         LightLevelDump.noteDraw(prog, pass, level, tileX, tileZ, scan[0], scan[1], scan[2], scan[3]);
+        if (R287CmdTrace.enabled()) {
+            R287CmdTrace.noteDrawPair(prog, pass, firstInstance, tileX, tileZ, level, tileW,
+                    baseVertex, rangeStart, scan[0], scan[1]);
+        }
         if (CaptureSpanDump.enabled()) {
             // The same span read against the call-time image the capture
             // entry recorded: the H-D1/H-D2 split of DIAG-R287-B-LEG section

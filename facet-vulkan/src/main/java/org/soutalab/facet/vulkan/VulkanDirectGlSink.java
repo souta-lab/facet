@@ -749,6 +749,10 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
         VkCommandBuffer cmd = DirectGlFrameBridge.commandBuffer();
         int slot = cmd == null ? -1 : this.context.directGlFrameSlot();
         if (slot < 0) {
+            if (org.soutalab.facet.glcompat.backend.R287CmdTrace.enabled()) {
+                org.soutalab.facet.glcompat.backend.R287CmdTrace.noteSinkDispatch(
+                        program == null ? 0L : program.handle(), -1, false, false, "none", true);
+            }
             DirectGlRefusalCensus.note(NO_FRAME, "compute dispatch outside a frame recording");
             return;
         }
@@ -768,6 +772,11 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
         if (rec.samplerCount > 0) {
             samplers = resolveSamplers(cmd, rec, null);
             if (samplers == null) return;
+        }
+        if (org.soutalab.facet.glcompat.backend.R287CmdTrace.enabled()) {
+            org.soutalab.facet.glcompat.backend.R287CmdTrace.noteSinkDispatch(program.handle(),
+                    rec.samplerCount, hasBlocks, hostReadableCompute,
+                    hostReadableCompute ? "pending" : "frame", false);
         }
         VkCommandBuffer targetCmd;
         if (hostReadableCompute) {

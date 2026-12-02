@@ -2071,15 +2071,25 @@ final class DirectGlResourceStore {
      * CPU shadow with its initial {@code instanceCount = 1} (R-287).
      */
     void syncComputeShadow(DirectGlRecords.Buffer rec) {
+        boolean trace = R287CmdTrace.enabled() && rec != null;
+        long hashBefore = trace ? R287CmdTrace.commandHash(rec.shadow, 0L) : 0L;
         if (rec == null || !rec.computeWritten || !rec.sinkCreated || rec.shadow == null
                 || this.shell.sink() == null) {
+            if (trace) {
+                R287CmdTrace.noteSync(0, rec.computeWritten, rec.sinkCreated, null, hashBefore, hashBefore);
+            }
             return;
         }
         ByteBuffer view = rec.shadow.duplicate();
         view.position(0);
         view.limit(view.capacity());
-        if (this.shell.sink().bufferOps().readBuffer(rec.sinkId, 0L, MemorySegment.ofBuffer(view))) {
+        boolean readOk = this.shell.sink().bufferOps().readBuffer(rec.sinkId, 0L, MemorySegment.ofBuffer(view));
+        if (readOk) {
             rec.computeWritten = false;
+        }
+        if (trace) {
+            R287CmdTrace.noteSync(0, true, true, readOk, hashBefore,
+                    R287CmdTrace.commandHash(rec.shadow, 0L));
         }
     }
 
