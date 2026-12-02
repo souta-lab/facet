@@ -117,7 +117,7 @@ public final class ReplayTrace {
      * stamp frame, or -1 when unstamped. Enabled only - the caller guards on
      * {@link #ENABLED}.
      */
-    static void noteFlushGroup(long frameId, long groupFrame, int groupIdentity, int meshIdentity,
+    public static void noteFlushGroup(long frameId, long groupFrame, int groupIdentity, int meshIdentity,
                                boolean drew, int formatId, int vertexCount, int batches,
                                int texture, boolean onMain, boolean borrowed, boolean modelRun,
                                float mvx, float mvy, float mvz) {
