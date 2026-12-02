@@ -38,6 +38,23 @@ public final class VulkanImmediateDrawer {
         return glMode == GL11.GL_POINTS;
     }
 
+    /**
+     * {@return whether this mode's primitives form one continuous stream over the whole vertex
+     * list, so that two batches of the mode concatenated in one list do NOT draw as the two
+     * batches would separately}. A strip walks every consecutive vertex triple, a fan or polygon
+     * fans every triangle around the list's first vertex, a quad strip pairs the list off in
+     * order and a line strip/loop joins every consecutive pair (and, for the loop, the seam back
+     * to the first vertex): re-expanding a joined list under the one mode bridges the seam
+     * between the batches (R-118). The remaining modes (quads, triangles, lines, points) are
+     * independent primitives per fixed-size group of vertices, so concatenation is faithful for
+     * them.
+     */
+    public static boolean isPrimitiveStreamMode(int glMode) {
+        return glMode == GL11.GL_TRIANGLE_STRIP || glMode == GL11.GL_TRIANGLE_FAN
+                || glMode == GL11.GL_POLYGON || glMode == GL11.GL_QUAD_STRIP
+                || glMode == GL11.GL_LINE_STRIP || glMode == GL11.GL_LINE_LOOP;
+    }
+
     /** {@return a human-readable reason why a mode is not drawable here, or null when it is} */
     public static String unsupportedReason(int glMode) {
         switch (glMode) {
