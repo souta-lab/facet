@@ -42,10 +42,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *       floor 0.0001) are live through the same wiring - before it, the
  *       {@code ProgramId} default seats had no consumer at all and the data
  *       was dead;</li>
- *   <li>every other program, non-terrain and terrain alike, resolves
- *       {@link DepthCompareOp#LESS} - the value the pipeline factory hardcoded
- *       before the comparison became spec-carried, so no pre-existing program
- *       changes behaviour;</li>
+ *   <li>every other non-terrain program resolves {@link DepthCompareOp#LESS} -
+ *       the value the pipeline factory hardcoded before the comparison became
+ *       spec-carried, so no pre-existing program changes behaviour. Terrain
+ *       programs are the one further exception: axis and general alike carry
+ *       {@link DepthCompareOp#LESS_OR_EQUAL} explicitly, the vanilla terrain
+ *       state (GL_LEQUAL 515, set by Minecraft at startup;
+ *       NEON-R363-DUAL-SPRITE-2026-12-02 ruling, R-363);</li>
  *   <li>a pack declaration still wins over the built-in default.</li>
  * </ul>
  */
@@ -206,10 +209,10 @@ class PackCanonicalStateContractTest {
             for (TerrainPassKind kind : TerrainPassKind.values()) {
                 TerrainStageProgram axis = pack.terrainPrograms().programFor(kind).orElseThrow();
                 TerrainStageProgram general = pack.terrainPrograms().generalProgramFor(kind).orElseThrow();
-                assertEquals(DepthCompareOp.LESS, axis.depthCompareOp(),
-                        kind + " axis program keeps LESS");
-                assertEquals(DepthCompareOp.LESS, general.depthCompareOp(),
-                        kind + " general program keeps LESS");
+                assertEquals(DepthCompareOp.LESS_OR_EQUAL, axis.depthCompareOp(),
+                        kind + " axis program carries LESS_OR_EQUAL, the vanilla terrain compare");
+                assertEquals(DepthCompareOp.LESS_OR_EQUAL, general.depthCompareOp(),
+                        kind + " general program carries LESS_OR_EQUAL, the vanilla terrain compare");
             }
         }
     }

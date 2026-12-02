@@ -1639,6 +1639,12 @@ final class DirectGlDrawAssembler {
         long needed = (long) packedStride * rangeCount;
         ByteBuffer stream = streamScratch(true, needed);
         if (stream == null) {
+            // The slice is past the servable bound (streamScratch refused it):
+            // the drop context names the range, like a bounds refusal's does -
+            // the attribute fields stay at their -1 reset, as this refusal is
+            // not an attribute's.
+            this.lastRepackRangeStart = rangeStart;
+            this.lastRepackRangeCount = rangeCount;
             return null;
         }
         // Per-instance (divisor) attributes reach the repack only under the head
@@ -1720,6 +1726,14 @@ final class DirectGlDrawAssembler {
         }
         stream.position(0);
         StreamSlice slice = claimStreamSlice(true, needed);
+        if (slice == null) {
+            // Refused at the ring claim (the scratch's bound and the claim's
+            // bound are the same, so this is the belt to the staging check's
+            // braces): same drop shape as the staging refusal above.
+            this.lastRepackRangeStart = rangeStart;
+            this.lastRepackRangeCount = rangeCount;
+            return null;
+        }
         this.shell.sink().bufferOps().writeBuffer(slice.bufferId(), slice.offsetBytes(),
                 MemorySegment.ofBuffer(stream).asSlice(0L, needed));
         return new VertexBindingSpan(slice.bufferId(), slice.offsetBytes(), packedStride,
@@ -1733,8 +1747,67 @@ final class DirectGlDrawAssembler {
     private static final long STREAM_RING_ALIGNMENT = 256L;
     private static final long STREAM_RING_MIN_BYTES = 1L << 16;
 
+    /**
+     * The largest ring the growth in {@link #claimStreamSlice} will build. Past
+     * this size a full ring is retired and replaced by a fresh ring of the same
+     * size instead of a doubled one, so the ring's resident size is bounded no
+     * matter how much a scene streams over a session. The unbounded doubling
+     * this caps walked the capacities up the powers of two until a growth asked
+     * the device for exactly 2^32 bytes - past maxMemoryAllocationSize
+     * (2^32 - 4 on the measured RX 6400) - and the device was lost two frames
+     * later (leg-fp2-b2-reaccept, 2026-12-02: the far-tile draws B2 un-refused
+     * repack every frame, and the ring ate the session's streamed bytes without
+     * ever reusing a slice). A slice larger than the cap still sizes its own
+     * ring (the max with the aligned slice in {@link #freshStreamRingCapacity});
+     * the cap binds the growth, never the slice.
+     */
+    private static final long STREAM_RING_MAX_BYTES = 1L << 28;
+
+    /**
+     * The largest single streamed slice that is served at all. The CPU staging
+     * is int-indexed end to end (the scratch's capacity cast, the repack's int
+     * cursors), so a slice at or past 2 GiB cannot even be packed correctly;
+     * and a multi-GiB single device allocation is the device-loss family the
+     * ring cap above exists to stay clear of (the measured device limit is
+     * 2^32 - 4, and the 2^32 allocation there "succeeded" and killed the
+     * device at submit time). A slice past this bound is refused - counted by
+     * the caller's drop census like every other unservable draw, and printed
+     * once per tag by {@link #streamSliceRefused} - instead of being
+     * staged corruptly or handed to the device.
+     */
+    private static final long STREAM_SLICE_MAX_BYTES = (1L << 31) - 1;
+
     private static long alignStreamSlice(long bytes) {
         return (bytes + STREAM_RING_ALIGNMENT - 1) & -STREAM_RING_ALIGNMENT;
+    }
+
+    /**
+     * The capacity of the ring that replaces a full one: the current capacity
+     * doubled, bounded by {@link #STREAM_RING_MAX_BYTES}, floored by
+     * {@link #STREAM_RING_MIN_BYTES}, and never smaller than the slice that
+     * forced the growth (so an oversized slice still gets a ring of its own
+     * size, and the growth after it settles back to the cap).
+     */
+    static long freshStreamRingCapacity(long capacity, long aligned) {
+        long doubled = Math.min(capacity * 2, STREAM_RING_MAX_BYTES);
+        return Math.max(aligned, Math.max(STREAM_RING_MIN_BYTES, doubled));
+    }
+
+    /**
+     * Whether a streamed slice of {@code bytes} is past
+     * {@link #STREAM_SLICE_MAX_BYTES}; a refusal is printed (bounded per tag by
+     * the log limiter on System.out) so the record names the size that was
+     * refused, beside the caller's counted drop.
+     */
+    private static boolean streamSliceRefused(boolean vertex, long bytes) {
+        if (bytes <= STREAM_SLICE_MAX_BYTES) {
+            return false;
+        }
+        System.out.println("[Facet] FACET_STREAM_SLICE_REFUSED stream="
+                + (vertex ? "vertex" : "index") + " bytes=" + bytes
+                + " limit=" + STREAM_SLICE_MAX_BYTES
+                + " (a single streamed slice past the servable bound; the draw is dropped and counted)");
+        return true;
     }
 
     /**
@@ -1745,20 +1818,31 @@ final class DirectGlDrawAssembler {
      * rewrite the first draw's data in place before it executes (glprobe seat 3).
      * The original shape enforced that with one sink buffer per upload, retired by
      * the next; the ring enforces the same invariant with offsets - slices are
-     * bump-allocated and never reused for the ring's whole life, and a ring that
-     * fills up is retired whole and replaced by a larger one. Retiring is safe
+     * bump-allocated and never reused while their ring lives, and a ring that
+     * fills up is retired whole and replaced by a fresh one: larger while the
+     * growth is under {@link #STREAM_RING_MAX_BYTES}, the same size at the cap
+     * (the ring recycles; see the cap's documentation for the 2^32 allocation
+     * the unbounded growth produced). Retiring is safe
      * mid-frame - the sink defers the freed range past the frame's timeline
      * completion. What the ring removes is the per-draw cost the one-buffer shape
      * paid: a vkCreateBuffer plus a fresh slab allocation (64KiB minimum) on every
      * streamed draw (R4-17).
+     *
+     * @return the claimed slice, or null when the slice itself is past
+     *         {@link #STREAM_SLICE_MAX_BYTES} and refused; the callers turn the
+     *         null into their counted drop, the same shape as a repack bounds
+     *         refusal
      */
     private StreamSlice claimStreamSlice(boolean vertex, long bytes) {
         long id = vertex ? this.streamVertexSinkId : this.streamIndexSinkId;
         long capacity = vertex ? this.streamVertexRingCapacity : this.streamIndexRingCapacity;
         long cursor = vertex ? this.streamVertexRingCursor : this.streamIndexRingCursor;
         long aligned = alignStreamSlice(Math.max(bytes, 1L));
+        if (streamSliceRefused(vertex, aligned)) {
+            return null;
+        }
         if (id == 0L || cursor + aligned > capacity) {
-            long freshCapacity = Math.max(aligned, Math.max(STREAM_RING_MIN_BYTES, capacity * 2));
+            long freshCapacity = freshStreamRingCapacity(capacity, aligned);
             long fresh = this.shell.sink().bufferOps().createStreamBuffer(freshCapacity, 0);
             if (id != 0L) {
                 this.shell.sink().bufferOps().destroyBuffer(id);
@@ -1785,11 +1869,22 @@ final class DirectGlDrawAssembler {
      * The reusable CPU staging one streamed upload is packed into, grown
      * geometrically. Safe to share across uploads because the sink's writeBuffer
      * copies out of the segment before the next upload is packed.
+     *
+     * @return the staging buffer, or null when {@code needed} is past
+     *         {@link #STREAM_SLICE_MAX_BYTES}: the staging is int-indexed (the
+     *         capacity cast below, and the repack's cursors), so a larger slice
+     *         cannot be packed at all and is refused here, before any staging
+     *         is allocated - the growth is capped at the same bound, so the
+     *         doubling of a large resident scratch cannot wrap the cast either
      */
     private ByteBuffer streamScratch(boolean vertex, long needed) {
+        if (streamSliceRefused(vertex, needed)) {
+            return null;
+        }
         ByteBuffer scratch = vertex ? this.streamVertexScratch : this.streamIndexScratch;
         if (scratch == null || scratch.capacity() < needed) {
-            long capacity = Math.max(needed, scratch == null ? 0L : scratch.capacity() * 2L);
+            long capacity = Math.min(STREAM_SLICE_MAX_BYTES,
+                    Math.max(needed, scratch == null ? 0L : scratch.capacity() * 2L));
             scratch = ByteBuffer.allocateDirect((int) capacity).order(ByteOrder.nativeOrder());
             if (vertex) {
                 this.streamVertexScratch = scratch;
@@ -1829,6 +1924,11 @@ final class DirectGlDrawAssembler {
         boolean wide = glType == GL_UNSIGNED_INT;
         long bytes = (long) length * (wide ? 4 : 2);
         ByteBuffer shadow = streamScratch(false, bytes);
+        if (shadow == null) {
+            // Past the servable slice bound (streamScratch refused it): the
+            // callers turn the null into the counted INDEX_SPAN_FAILED drop.
+            return null;
+        }
         for (int i = 0; i < length; i++) {
             int value = values[offset + i];
             if (wide) {
@@ -1839,6 +1939,11 @@ final class DirectGlDrawAssembler {
         }
         shadow.position(0);
         StreamSlice slice = claimStreamSlice(false, bytes);
+        if (slice == null) {
+            // Refused at the ring claim: same null shape as the staging
+            // refusal above, counted by the callers the same way.
+            return null;
+        }
         this.shell.sink().bufferOps().writeBuffer(slice.bufferId(), slice.offsetBytes(),
                 MemorySegment.ofBuffer(shadow).asSlice(0L, bytes));
         return new IndexSpan(slice.bufferId(), slice.offsetBytes(), length,

@@ -1839,14 +1839,17 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
                     .sType(VK10.VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO)
                     .depthTestEnable(true)
                     .depthWriteEnable(program.depthWrite())
-                    // LESS is the vanilla terrain compare: the game never sets a depth
-                    // function around its block layers, so GlStateManager's default 513
-                    // (LESS) is the state that persists there. The baked LESS_OR_EQUAL
-                    // this replaces made the later draw win exactly coplanar pairs,
-                    // where vanilla keeps the earlier one (ZFIGHT-STATIC-HUNT-2026-11-30
-                    // section 1, settling the item R-136 left undecided; pinned by
-                    // TerrainDepthFuncContractTest).
-                    .depthCompareOp(VK10.VK_COMPARE_OP_LESS)
+                    // LESS_OR_EQUAL is the vanilla terrain compare: Minecraft itself
+                    // sets depthFunc(515) (GL_LEQUAL) at startup and the terrain pass
+                    // never switches it (SOL-XA-COLOR-2026-11-30 line 19; RenderGlobal
+                    // line 703 also restores 515 explicitly). The LESS baked here before
+                    // rested on ZFIGHT-STATIC-HUNT-2026-11-30 section 1, whose source
+                    // set missed Minecraft.java; under LESS every exactly coplanar
+                    // later quad (grass_side_overlay over grass_side, R-363) is
+                    // discarded, where vanilla's LEQUAL lets the later draw win.
+                    // Restored by the NEON-R363-DUAL-SPRITE-2026-12-02 ruling;
+                    // pinned by TerrainDepthFuncContractTest.
+                    .depthCompareOp(VK10.VK_COMPARE_OP_LESS_OR_EQUAL)
                     .depthBoundsTestEnable(false)
                     .stencilTestEnable(false);
             AttachmentBlendSpec blendSpec = program.blendSpec().forAttachment(0);

@@ -15,15 +15,18 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * The baked-shade contract (GRASS-SHADE-ORIGIN-CHECK-2026-11-29 section 6, closing the
  * L-1b line of ledger R-116): the general vertex shader multiplies the record's shade
- * word - the grey FaceBakery baked into the quad's vertex colour, captured at table
- * build - into fragColor beside the tint and the corner AO factor. The pre-fix form
- * derived the shade from the packed normal's dominant axis (the L-1b transcription
- * this test used to pin): axis normals agreed with vanilla's table, but a cross
- * quad's 45-degree normal tied to the X shade 0.6 where vanilla applies no shade at
- * all ({@code shade: false} bakes white), so every cross plant rendered a uniform
- * 0.6 darker. The derivation is deleted, not adjusted: these pins hold the shader to
- * the record word and forbid the derivation's return. The face table itself is
- * pinned beside its definition (forge122's shade-capture test).
+ * word into fragColor beside the tint and the corner AO factor. The pre-2026-11-29
+ * form derived the shade in the shader from the packed normal's dominant axis (the
+ * L-1b transcription this test used to pin): axis normals agreed with vanilla's
+ * table, but a cross quad's 45-degree normal tied to the X shade 0.6 where vanilla
+ * applies no shade at all ({@code shade: false}), so every cross plant rendered a
+ * uniform 0.6 darker. The shader-side derivation is deleted, not adjusted: these
+ * pins hold the shader to the record word and forbid the derivation's return. The
+ * word's supply at table build was itself corrected by R-363: the vertex-colour
+ * capture it originally read measured white on every quad of the real runtime
+ * (LEG-GRASS-SHADE-CENSUS-2026-12-02), so the table now computes the game's own
+ * lighter diffuse from the quad's shade flag and corner normal - pinned beside its
+ * definition (forge122's shade-supply test).
  */
 class GeneralShaderShadeContractTest {
 

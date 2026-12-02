@@ -9,8 +9,10 @@ import java.util.Objects;
  * is already translated to facet's 16 B / 64 B (+ mc_Entity) vertex inputs, the blend state already
  * reflects the pack's stained-glass depth rule, the alpha threshold already carries the pass
  * default (solid 0.0, cutout 0.1, translucent 0.0001) or the pack's override, and the depth
- * comparison already carries the resolved value ({@link DepthCompareOp#DEFAULT} for every
- * terrain kind). The HAL only builds pipelines from it; it decides nothing.
+ * comparison already carries the resolved value ({@link DepthCompareOp#LESS_OR_EQUAL} for
+ * pack terrain programs - the vanilla GL_LEQUAL terrain state, carried explicitly so the
+ * {@link DepthCompareOp#DEFAULT} shared with non-terrain programs stays untouched). The
+ * HAL only builds pipelines from it; it decides nothing.
  */
 public record TerrainStageProgram(
         TerrainPassKind passKind,

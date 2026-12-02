@@ -393,6 +393,11 @@ public final class FacetPackCompiler {
             boolean depthWrite = resolveDepthWrite(kind);
             boolean faceCull = !isShadowKind;
 
+            // Terrain programs carry LESS_OR_EQUAL explicitly, not the DEFAULT:
+            // vanilla terrain runs under GL_LEQUAL (515), set by Minecraft at
+            // startup, so an exactly coplanar overlay quad (grass_side_overlay)
+            // must pass over its base. DepthCompareOp.DEFAULT stays LESS for the
+            // non-terrain programs that share it (NEON-R363-DUAL-SPRITE ruling).
             TerrainStageProgram generalProgram = new TerrainStageProgram(
                     kind,
                     compiledGeneral.spirv(),
@@ -402,7 +407,9 @@ public final class FacetPackCompiler {
                     depthWrite,
                     faceCull,
                     withFetchBindings(src.getName(), compiledGeneral.bindings(), true),
-                    true);
+                    true,
+                    null,
+                    DepthCompareOp.LESS_OR_EQUAL);
             terrainPrograms.put(kind, new TerrainStageProgram(
                     kind,
                     compiled.spirv(),
@@ -414,7 +421,7 @@ public final class FacetPackCompiler {
                     withFetchBindings(src.getName(), compiled.bindings(), false),
                     false,
                     generalProgram,
-                    DepthCompareOp.DEFAULT));
+                    DepthCompareOp.LESS_OR_EQUAL));
         }
 
         TerrainVertexRequirements combinedReqs = new TerrainVertexRequirements(

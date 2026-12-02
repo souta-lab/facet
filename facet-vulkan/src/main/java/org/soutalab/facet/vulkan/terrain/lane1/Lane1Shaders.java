@@ -303,11 +303,14 @@ public final class Lane1Shaders {
                         + (uint(d.axisCount) + localQuad) * 2u + (gslot >> 1u)];
                 uint gfield = (glightWord >> ((gslot & 1u) * 16u)) & 0xFFFFu;
                 float aoFactor = float((gfield >> 12) & 15u) / 15.0;
-                // The directional shade is the record's baked shade word (word 20):
-                // the grey FaceBakery wrote into the quad's vertex colour, captured at
-                // table build - 255 for shade:false elements (vanilla cross plants),
-                // which a derivation from the geometric normal cannot express (their
-                // 45-degree normals took the west/east 0.6 in the pre-fix form).
+                // The directional shade is the record's shade word (word 20): the
+                // diffuse factor of the game's own terrain lighter, computed at table
+                // build from the quad's shade flag and corner normal - 255 for
+                // shade:false elements (vanilla cross plants), and the facing table's
+                // values on axis faces. The baked vertex colour is not the source: the
+                // runtime's bake writes it white for every quad (measured by the R-363
+                // shade census), so the old capture from it read a factor of 1.0
+                // everywhere and the directional shade was lost whole.
                 int shadeWord = floatBitsToInt(generalWords[wordBase + 20u]);
                 float shade = float(shadeWord & 255) / 255.0;
                 // The shade word's second byte is the baked vertex-colour alpha
