@@ -576,6 +576,19 @@ public final class VulkanBackendAdapter implements VulkanRenderer, PackStageStat
             org.soutalab.facet.core.shader.TerrainPassKind kind =
                     org.soutalab.facet.core.shader.TerrainPassKind.values()[layerOrdinal];
             int passSlot = this.funnel.facet$beginNamedPassTimestamp();
+            boolean r360Armed = PostRastSeatProbe.ENABLED
+                    && this.funnel.postRastSeatProbe.isArmedFor(this.frameCoordinator.frameId);
+            if (r360Armed) {
+                this.funnel.postRastSeatProbe.recordCheckpoint(
+                        this.frameCoordinator.context, this.frameCoordinator.commandBuffer,
+                        this.frameCoordinator.frameId,
+                        "PRE_L1_" + kind.name(),
+                        "layer=" + layerOrdinal
+                                + " main=" + this.funnel.targetRegistry.currentIsMain()
+                                + " id=0x" + Long.toHexString(this.funnel.activeImmediateTarget),
+                        this.funnel.frameTarget, this.funnel.offTargetTarget(),
+                        this.funnel.targetWidth, this.funnel.targetHeight);
+            }
             vkCmdBeginRenderPass(this.frameCoordinator.commandBuffer, begin, VK_SUBPASS_CONTENTS_INLINE);
             this.frameCoordinator.commandState.beginPass(this.funnel.activeImmediateTarget);
             try {
@@ -621,6 +634,15 @@ public final class VulkanBackendAdapter implements VulkanRenderer, PackStageStat
             } finally {
                 vkCmdEndRenderPass(this.frameCoordinator.commandBuffer);
                 this.frameCoordinator.commandState.endPass();
+                if (r360Armed) {
+                    this.funnel.postRastSeatProbe.recordCheckpoint(
+                            this.frameCoordinator.context, this.frameCoordinator.commandBuffer,
+                            this.frameCoordinator.frameId,
+                            "POST_L1_" + kind.name(),
+                            "layer=" + layerOrdinal,
+                            this.funnel.frameTarget, this.funnel.offTargetTarget(),
+                            this.funnel.targetWidth, this.funnel.targetHeight);
+                }
                 this.funnel.facet$closeNamedPassTimestamp(passSlot, Lane2ImmediateRecorder.facet$lane1PassTimingName(kind));
             }
         }

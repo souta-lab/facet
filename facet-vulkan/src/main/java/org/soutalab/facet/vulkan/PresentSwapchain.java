@@ -930,6 +930,11 @@ final class PresentSwapchain {
                         + " skyDraws=" + funnel.skyDrawsThisFrame
                         + " " + PixelSignatures.facet$skyBandSignature(presentFramePixels, funnel.targetWidth, funnel.targetHeight));
             }
+            if (PostRastSeatProbe.ENABLED) {
+                funnel.postRastSeatProbe.finalizeAtPrePresent(
+                        frame.context, funnel, seatOwner, frame.frameId,
+                        funnel.frameTarget.borrowedPresentImage() != null);
+            }
             if (funnel.frameTarget.borrowedPresentImage() != null) {
                 funnel.lastPresentResult = funnel.swapchain.presentDirect(funnel.frameTarget);
             } else {

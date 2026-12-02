@@ -1205,6 +1205,7 @@ public final class Lane2ImmediateRecorder {
 
     /** Vanilla's framebuffer composites (framebufferRenderExt), drawn as native operations. */
     final NativeFramebufferCompositor framebufferCompositor = new NativeFramebufferCompositor(this);
+    final PostRastSeatProbe postRastSeatProbe = new PostRastSeatProbe();
 
 
     /** Native replay of compiled model display lists: the per-group mesh path and the instanced runs. */
@@ -13964,6 +13965,7 @@ public final class Lane2ImmediateRecorder {
         // this method is about to empty, against the render pass this world is giving up.
         facet$closePipelinePrewarm();
         this.framebufferCompositor.release();
+        this.postRastSeatProbe.release(this.context);
         // Prepared materials retain these pipeline objects too. Terrain pass enums survive a world switch, so
         // comparing lastUiPass alone cannot invalidate materials whose Vulkan pipelines were just destroyed.
         java.util.Arrays.fill(this.prepareCache, null);
@@ -16935,6 +16937,22 @@ public final class Lane2ImmediateRecorder {
         this.frame.gpuMark(this.targetRegistry.currentIsMain() ? "win-begin" : "offwin-begin");
         FramePassTimings.begin("winBeginPass");
         BackendCallCounters.noteFboSwitch();
+        int r360SeatWinIdx = -1;
+        long r360DrawnBefore = 0L;
+        if (PostRastSeatProbe.ENABLED && this.postRastSeatProbe.isArmedFor(this.frame.frameId)) {
+            r360SeatWinIdx = this.postRastSeatProbe.nextL2WindowIndex();
+            r360DrawnBefore = this.immediateStatistics.immediateGroupsDrawn();
+            long curId = this.targetRegistry.currentIdentity();
+            this.postRastSeatProbe.recordCheckpoint(
+                    this.context, this.frame.commandBuffer, this.frame.frameId,
+                    "PRE_L2_W" + r360SeatWinIdx,
+                    "main=" + this.targetRegistry.currentIsMain()
+                            + " id=0x" + Long.toHexString(curId)
+                            + " trig=" + this.pendingWindowTrigger
+                            + " cause=" + this.pendingGlDrawCause
+                            + " groups=" + countGroupsForTarget(curId),
+                    this.frameTarget, offTargetTarget(), this.targetWidth, this.targetHeight);
+        }
         vkCmdBeginRenderPass(this.frame.commandBuffer, begin, VK_SUBPASS_CONTENTS_INLINE);
         this.openPassRenderPass = passRenderPass;
         FramePassTimings.end("winBeginPass");
@@ -17007,6 +17025,16 @@ public final class Lane2ImmediateRecorder {
         vkCmdEndRenderPass(this.frame.commandBuffer);
         this.frame.commandState.endPass();
         this.openPassRenderPass = 0L;
+        if (r360SeatWinIdx >= 0) {
+            long drawnDelta = this.immediateStatistics.immediateGroupsDrawn() - r360DrawnBefore;
+            this.postRastSeatProbe.recordCheckpoint(
+                    this.context, this.frame.commandBuffer, this.frame.frameId,
+                    "POST_L2_W" + r360SeatWinIdx,
+                    "main=" + this.targetRegistry.currentIsMain()
+                            + " id=0x" + Long.toHexString(this.activeImmediateTarget)
+                            + " drawnDelta=" + drawnDelta,
+                    this.frameTarget, offTargetTarget(), this.targetWidth, this.targetHeight);
+        }
         org.soutalab.facet.vulkan.VulkanDisplayListCensus.setRenderPassOpen(false);
         if (offTarget != null && windowSharedDepthUsed && windowDepthKey != 0L) {
             offTarget.recordChainPairAttachRelease(windowChainIdentity, windowDepthKey);
