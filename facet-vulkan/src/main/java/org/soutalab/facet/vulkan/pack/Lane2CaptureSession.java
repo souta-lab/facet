@@ -69,6 +69,13 @@ public final class Lane2CaptureSession {
     private long frameId;
     private final Lane2CaptureLedger ledger = new Lane2CaptureLedger(256);
     private final List<Payload> payloads = new ArrayList<>();
+    /**
+     * The registered-input vertex dump (DIAG-HAND-TRANSFORM-2026-12-02
+     * section 4, step 1), or null while its debug gate is off: the
+     * session's disarmed state is the absence of the dump, so the capture
+     * below pays one null check per input and nothing else.
+     */
+    private final HandVertexDump vertexDump = HandVertexDump.create();
     private long shadowGatheredBlockEntities;
     private long shadowBlockEntityCastersDrawn;
     private long shadowSweepFrustumHits;
@@ -149,6 +156,13 @@ public final class Lane2CaptureSession {
         // Ids are sequential from 1 and payloads append in capture order, so the
         // payload of id n sits at index n - 1.
         payloads.add(payload);
+        if (vertexDump != null && !shadowSupplySweepActive) {
+            // The dump observes the main pass' registered inputs at the
+            // funnel (both capture seats pass through here, and the
+            // payload is immutable from this point on). The sweep's
+            // shadow-only captures are not its subject.
+            vertexDump.observe(frameId, id, kind, boundTextureName, payload);
+        }
         return id;
     }
 
