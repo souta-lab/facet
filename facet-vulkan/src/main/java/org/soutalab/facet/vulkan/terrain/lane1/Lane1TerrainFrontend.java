@@ -730,6 +730,13 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
                 VertexDataCensus.scan(current, viewProj16, camX, camY, camZ, frameId);
             }
         }
+        if (org.soutalab.facet.vulkan.ArenaCensus.ENABLED) {
+            // R-360 frame-arena census: this prepareFrame opens the census's
+            // one-frame window (and closes the previous one); the recorder's
+            // draw seats report every Lane 2 draw recorded inside it.
+            // Observation only - the census reads mapped memory and prints.
+            org.soutalab.facet.vulkan.ArenaCensus.beginFrame(frameId);
+        }
         stageDescriptors();
         MemorySegment lightSegment = MemorySegment.ofAddress(lightBuffer.mappedAddress())
                 .reinterpret(LightGridBuilder.UBO_BYTES);

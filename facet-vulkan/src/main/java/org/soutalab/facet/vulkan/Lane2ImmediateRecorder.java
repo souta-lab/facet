@@ -21181,6 +21181,13 @@ public final class Lane2ImmediateRecorder {
             }
         }
         int stride = mesh.layout().stride;
+        if (ArenaCensus.ENABLED) {
+            // R-360 frame-arena census: the segment entries this capture feeds
+            // draw with this group's layout under this pipeline key; the stash
+            // is what the flush's draw sink reads back at the draw seat.
+            ArenaCensus.notePipelineLayout(pipelineKey, stride, mesh.layout().position,
+                    group.formatId);
+        }
         java.nio.ByteBuffer vertices = org.lwjgl.system.MemoryUtil.memByteBuffer(
                 mesh.vertexAddress(), mesh.vertexCount() * stride);
         // The translucent rule, in the entry pack's own shape: a particle group is ordered
@@ -21365,6 +21372,12 @@ public final class Lane2ImmediateRecorder {
             this.drawRecords.noteSetBound();
             mesh.bindAndDrawInstanced(this.frame.commandBuffer, recordIndex);
         }
+        if (ArenaCensus.ENABLED && ArenaCensus.armed()) {
+            // R-360 frame-arena census: this fallback draw's mesh range, read
+            // back with its record's matrix.
+            ArenaCensus.noteMeshDraw(ArenaCensus.SEAT_PARTICLE, mesh,
+                    this.drawRecords.recordAddress(recordIndex), group.formatId, group.texture);
+        }
         // The binds above bypass the flush's bind cache: whatever it believes is bound no longer is.
         java.util.Arrays.fill(this.immediateBindCache, -1L);
         if (BATCH_TIMINGS) this.particleDrawNanos += System.nanoTime() - variantStart;
@@ -21511,6 +21524,12 @@ public final class Lane2ImmediateRecorder {
             facet$bindTwinDraw(twin, prepared, push, stack);
             mesh.bindAndDrawInstanced(this.frame.commandBuffer, recordIndex);
         }
+        if (ArenaCensus.ENABLED && ArenaCensus.armed()) {
+            // R-360 frame-arena census: this direct draw's mesh range, read
+            // back with its record's matrix.
+            ArenaCensus.noteMeshDraw(ArenaCensus.SEAT_DIRECT, mesh,
+                    this.drawRecords.recordAddress(recordIndex), group.formatId, group.texture);
+        }
         // The binds above bypass the flush's bind cache: whatever it believes is bound no longer is.
         java.util.Arrays.fill(this.immediateBindCache, -1L);
         facet$noteTwinDraw(twin.family, variantStart);
@@ -21613,6 +21632,15 @@ public final class Lane2ImmediateRecorder {
         // point, and the record refusal returned earlier still, so this is the census's drawn half.
         if (group.drawMode >= 0 && group.drawMode < this.nonQuadEmittedByMode.length) {
             this.nonQuadEmittedByMode[group.drawMode]++;
+        }
+        if (ArenaCensus.ENABLED && ArenaCensus.armed()) {
+            // R-360 frame-arena census: this emission's staged ring range,
+            // read back with its record's matrix.
+            ArenaCensus.noteEmissionDraw(
+                    this.context.facet$frameLinearRing().mappedAddress(this.frame.frameSlot, 0L),
+                    emission.vertexOffset, emission.indexOffset, emission.indexCount,
+                    emission.vertexCount, group.drawMode, stride, mesh.layout().position,
+                    this.drawRecords.recordAddress(recordIndex), group.formatId, group.texture);
         }
         // The binds above bypass the flush's bind cache: whatever it believes is bound no longer is.
         java.util.Arrays.fill(this.immediateBindCache, -1L);
@@ -21719,6 +21747,8 @@ public final class Lane2ImmediateRecorder {
         private float issuedLineWidth = Float.NaN;
         private int textureSlot = Integer.MIN_VALUE;
         private boolean textureDropped;
+        /** The pipeline key bindPipeline last bound in this execution (R-360 arena census seat). */
+        private int censusPipelineKey = -1;
         /** Whether set 0 currently holds the bindless texture array (bound with an array twin). */
         private boolean arraySetBound;
 
@@ -21728,6 +21758,7 @@ public final class Lane2ImmediateRecorder {
 
         @Override
         public void bindPipeline(int pipelineKey) {
+            this.censusPipelineKey = pipelineKey;
             this.twin = batchTwinBindings.get(pipelineKey);
             vkCmdBindPipeline(Lane2ImmediateRecorder.this.frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, this.twin.pipeline);
             facet$issueFrontFace(this.twin.frontFace);
@@ -21871,6 +21902,16 @@ public final class Lane2ImmediateRecorder {
                         org.lwjgl.system.MemoryUtil.memByteBuffer(address, this.twin.pushBytes));
             }
             vkCmdDrawIndexed(Lane2ImmediateRecorder.this.frame.commandBuffer, indexCount, instanceCount, firstIndex, vertexOffset, firstInstance);
+            if (ArenaCensus.ENABLED && ArenaCensus.armed()) {
+                // R-360 frame-arena census: this entry's drawn range of the
+                // frame linear ring, read back with its record's matrix.
+                ArenaCensus.noteSegmentDraw(
+                        Lane2ImmediateRecorder.this.context.facet$frameLinearRing()
+                                .mappedAddress(Lane2ImmediateRecorder.this.frame.frameSlot, 0L),
+                        this.censusPipelineKey, firstIndex, indexCount, instanceCount,
+                        vertexOffset, firstInstance, drawRecords.recordAddress(firstInstance),
+                        this.twin.array ? -2 : this.textureSlot, this.twin.array);
+            }
             return true;
         }
     }
