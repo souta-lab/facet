@@ -92,6 +92,28 @@ public final class LightLevelDump {
     /** Programs whose shape line may still print. */
     static final int SHAPE_PROGRAMS = 32;
 
+    // Mirror-pair aggregate slots per (program, pass) bucket: the same span
+    // scanned in the executor shadow and in the capture mirror, so a zero
+    // that exists only on one side names its seat (mirror healthy + shadow
+    // zero = the adoption/refresh path; both zero = the guest's own bytes).
+    private static final int M_DRAWS = 0;
+    private static final int M_VERTS = 1;
+    private static final int M_S_DARK = 2;
+    private static final int M_M_DARK = 3;
+    private static final int M_S_C1Z = 4;
+    private static final int M_M_C1Z = 5;
+    private static final int M_DIFFVERTS = 6;
+    private static final int M_DIFFDRAWS = 7;
+    private static final int M_NOMIRROR = 8;
+    private static final int M_SLOTS = 9;
+
+    /** Detail lines for shadow-dark / mirror-healthy draws, process-wide. */
+    static final int MDIFF_DRAWS = 64;
+
+    private static final Map<Long, long[]> MTABLE = new HashMap<>();
+    private static long mirrorDraws;
+    private static int mdiffLines;
+
     private static volatile boolean enabled = DebugProps.bool("facet.debug.lightLevelDump");
     private static int lines;
     private static int suppressed;
@@ -210,6 +232,140 @@ public final class LightLevelDump {
         return new long[]{scanned, dark, c0z, c1z};
     }
 
+    /**
+     * The paired census of one draw's vertex span: the light column read from
+     * the executor shadow and from the capture mirror over the same base and
+     * stride. Returns {@code {scanned, shadowDark, shadowC1z, mirrorDark,
+     * mirrorC1z, diffVerts, firstDiffVertex}} (diffVerts counts vertices whose
+     * byte pair differs between the two sides; firstDiffVertex is the first
+     * such vertex index, -1 when none), or null when either span leaves its
+     * buffer.
+     */
+    static long[] scanLightPair(java.nio.ByteBuffer shadow, java.nio.ByteBuffer mirror,
+                                long base, int stride, int count) {
+        int scanned = Math.min(count, SCAN_CAP);
+        if (scanned <= 0 || base < 0 || stride < 2) {
+            return null;
+        }
+        long end = base + (long) (scanned - 1) * stride + 2;
+        if (end > shadow.capacity() || end > mirror.capacity()) {
+            return null;
+        }
+        long sDark = 0;
+        long sC1z = 0;
+        long mDark = 0;
+        long mC1z = 0;
+        long diffVerts = 0;
+        long firstDiff = -1;
+        for (int v = 0; v < scanned; v++) {
+            long at = base + (long) v * stride;
+            int s0 = shadow.get((int) at) & 0xFF;
+            int s1 = shadow.get((int) at + 1) & 0xFF;
+            int m0 = mirror.get((int) at) & 0xFF;
+            int m1 = mirror.get((int) at + 1) & 0xFF;
+            if (s1 == 0) {
+                sC1z++;
+            }
+            if (m1 == 0) {
+                mC1z++;
+            }
+            if (s0 == 0 && s1 == 0) {
+                sDark++;
+            }
+            if (m0 == 0 && m1 == 0) {
+                mDark++;
+            }
+            if (s0 != m0 || s1 != m1) {
+                diffVerts++;
+                if (firstDiff < 0) {
+                    firstDiff = v;
+                }
+            }
+        }
+        return new long[]{scanned, sDark, sC1z, mDark, mC1z, diffVerts, firstDiff};
+    }
+
+    /**
+     * One family draw's paired census, noted by the assembler seat beside
+     * {@link #noteDraw}. A null {@code pair} is the no-mirror form (the mirror
+     * storage was absent or the span left it): only the bucket's no-mirror
+     * count moves. Snapshot lines ride the same cadence as the main table.
+     */
+    public static synchronized void noteMirrorDraw(int prog, int pass, long base, long[] pair) {
+        if (!enabled) {
+            return;
+        }
+        mirrorDraws++;
+        long[] bucket = MTABLE.computeIfAbsent(key(prog, pass, -2), k -> new long[M_SLOTS]);
+        bucket[M_DRAWS]++;
+        if (pair == null) {
+            bucket[M_NOMIRROR]++;
+        } else {
+            bucket[M_VERTS] += pair[0];
+            bucket[M_S_DARK] += pair[1];
+            bucket[M_S_C1Z] += pair[2];
+            bucket[M_M_DARK] += pair[3];
+            bucket[M_M_C1Z] += pair[4];
+            bucket[M_DIFFVERTS] += pair[5];
+            if (pair[5] > 0) {
+                bucket[M_DIFFDRAWS]++;
+            }
+            // The seat signature: the shadow reads dark while the mirror over
+            // the same span does not - the zero entered between the two.
+            if (mdiffLines < MDIFF_DRAWS && pair[0] >= 16 && pair[1] * 2 >= pair[0]
+                    && pair[3] * 10 < pair[0]) {
+                mdiffLines++;
+                emitMirror("MDIFF prog=" + prog + " pass=" + pass + " base=" + base
+                        + " verts=" + pair[0] + " sDark=" + pair[1] + " mDark=" + pair[3]
+                        + " sC1z=" + pair[2] + " mC1z=" + pair[4]
+                        + " diffVerts=" + pair[5] + " firstDiffVert=" + pair[6]);
+            }
+        }
+        if (mirrorDraws % TABLE_EVERY == 0) {
+            for (String line : mirrorTableLines(mirrorDraws, MTABLE)) {
+                emitMirror(line);
+            }
+        }
+    }
+
+    /** One mirror bucket's table line. */
+    static String mirrorTableLine(int prog, int pass, long[] bucket) {
+        return "prog=" + prog + " pass=" + pass
+                + " draws=" + bucket[M_DRAWS] + " verts=" + bucket[M_VERTS]
+                + " sDark=" + bucket[M_S_DARK] + " sDarkPct=" + pct(bucket[M_S_DARK], bucket[M_VERTS])
+                + " mDark=" + bucket[M_M_DARK] + " mDarkPct=" + pct(bucket[M_M_DARK], bucket[M_VERTS])
+                + " sC1z=" + bucket[M_S_C1Z] + " mC1z=" + bucket[M_M_C1Z]
+                + " diffVerts=" + bucket[M_DIFFVERTS] + " diffDraws=" + bucket[M_DIFFDRAWS]
+                + " noMirror=" + bucket[M_NOMIRROR];
+    }
+
+    /** The mirror snapshot: a header, then one line per (program, pass) bucket, sorted. */
+    static List<String> mirrorTableLines(long coveredDraws, Map<Long, long[]> table) {
+        List<String> out = new ArrayList<>();
+        out.add("MSNAPSHOT draws=" + coveredDraws + " buckets=" + table.size());
+        List<Long> keys = new ArrayList<>(table.keySet());
+        keys.sort(null);
+        for (long k : keys) {
+            int prog = (int) (k >> 24 & 0xFFFFFF);
+            int pass = (int) (k >> 12 & 0xFFF) - 2;
+            out.add(mirrorTableLine(prog, pass, table.get(k)));
+        }
+        return out;
+    }
+
+    private static void emitMirror(String fields) {
+        if (lines >= MAX_LINES) {
+            suppressed++;
+            if (!capMarked) {
+                capMarked = true;
+                System.out.println("[Facet] FACET_LIGHTLEVEL_CAP limit=" + MAX_LINES);
+            }
+            return;
+        }
+        lines++;
+        System.out.println("[Facet] FACET_LIGHTLEVEL_MIRROR " + fields);
+    }
+
     /** The dark-heavy detail line's field string. */
     static String detailLine(int prog, int pass, int level, int tileX, int tileZ, long verts, long dark) {
         return "prog=" + prog + " pass=" + pass + " level=" + level
@@ -275,6 +431,15 @@ public final class LightLevelDump {
         detailLines = 0;
         TABLE.clear();
         SHAPES.clear();
+        MTABLE.clear();
+        mirrorDraws = 0;
+        mdiffLines = 0;
+    }
+
+    static synchronized Map<Long, long[]> mirrorTableForTest() {
+        Map<Long, long[]> copy = new HashMap<>();
+        MTABLE.forEach((k, v) -> copy.put(k, v.clone()));
+        return copy;
     }
 
     static synchronized Map<Long, long[]> tableForTest() {

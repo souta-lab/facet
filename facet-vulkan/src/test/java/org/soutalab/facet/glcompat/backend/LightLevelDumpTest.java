@@ -123,4 +123,39 @@ class LightLevelDumpTest {
         assertEquals(0, LightLevelDump.familyDrawsForTest());
         assertTrue(LightLevelDump.tableForTest().isEmpty());
     }
+
+    @Test
+    void pairedScanSplitsShadowOnlyZerosFromGuestZeros() {
+        // stride 12, light pair at offset 4: vertex 0 dark on both sides,
+        // vertex 1 dark only in the shadow, vertex 2 healthy on both.
+        java.nio.ByteBuffer shadow = java.nio.ByteBuffer.allocate(36);
+        java.nio.ByteBuffer mirror = java.nio.ByteBuffer.allocate(36);
+        shadow.put(17, (byte) 0); // vertex 1 shadow comp1 = 0 (dark with comp0)
+        mirror.put(16, (byte) 34);
+        mirror.put(17, (byte) 255); // vertex 1 mirror healthy
+        shadow.put(28, (byte) 34);
+        shadow.put(29, (byte) 255);
+        mirror.put(28, (byte) 34);
+        mirror.put(29, (byte) 255);
+        long[] pair = LightLevelDump.scanLightPair(shadow, mirror, 4, 12, 3);
+        org.junit.jupiter.api.Assertions.assertArrayEquals(
+                new long[]{3, 2, 2, 1, 1, 1, 1}, pair);
+    }
+
+    @Test
+    void pairedScanRefusesASpanPastEitherBuffer() {
+        java.nio.ByteBuffer shadow = java.nio.ByteBuffer.allocate(36);
+        java.nio.ByteBuffer mirror = java.nio.ByteBuffer.allocate(24);
+        assertEquals(null, LightLevelDump.scanLightPair(shadow, mirror, 4, 12, 3));
+    }
+
+    @Test
+    void mirrorNoteAggregatesIntoItsOwnTable() {
+        LightLevelDump.noteMirrorDraw(41, 0, 48, new long[]{100, 40, 48, 5, 9, 12, 3});
+        LightLevelDump.noteMirrorDraw(41, 0, 96, null);
+        long[] bucket = LightLevelDump.mirrorTableForTest().get(LightLevelDump.key(41, 0, -2));
+        org.junit.jupiter.api.Assertions.assertArrayEquals(
+                new long[]{2, 100, 40, 5, 48, 9, 12, 1, 1}, bucket);
+        assertTrue(LightLevelDump.mirrorTableLine(41, 0, bucket).contains("noMirror=1"));
+    }
 }

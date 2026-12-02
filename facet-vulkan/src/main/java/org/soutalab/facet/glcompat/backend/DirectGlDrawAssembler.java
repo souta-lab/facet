@@ -1666,6 +1666,21 @@ final class DirectGlDrawAssembler {
             return;
         }
         LightLevelDump.noteDraw(prog, pass, level, tileX, tileZ, scan[0], scan[1], scan[2], scan[3]);
+        // The paired reading over the same span: the capture mirror holds the
+        // guest's bytes as its own calls delivered them, the shadow is what
+        // the store adopted from it - a comp1 zero present on only one side
+        // names the half of the supply chain that introduced it.
+        java.nio.ByteBuffer mirror =
+                org.soutalab.facet.vulkan.GlsmBufferState.current().storage(light.buffer());
+        if (mirror == null) {
+            LightLevelDump.noteMirrorDraw(prog, pass, base, null);
+            return;
+        }
+        java.nio.ByteBuffer mirrorView = mirror.duplicate();
+        mirrorView.order(mirror.order());
+        long[] pair = LightLevelDump.scanLightPair(shadow, mirrorView, base,
+                light.effectiveStride(), rangeCount);
+        LightLevelDump.noteMirrorDraw(prog, pass, base, pair);
     }
 
     /** The LightLevelDump shape string for one program: what the seat could see of it. */
