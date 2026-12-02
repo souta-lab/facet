@@ -9862,8 +9862,32 @@ public final class Lane2ImmediateRecorder {
                 geometry.vertexCount(), drawMode, geometry);
     }
 
+    /**
+     * The R-360 discrimination trace's seat (record DIAG-R360-FRAGMENT-2026-12-02 §4):
+     * a BLOCK-format batch received during the world pass is noted with the modelView
+     * translation it will be placed with, the mirror's dirty flag at arrival and its
+     * caller stack, so the floating fragment's issuer can be named from a real run.
+     * The translation is read from the state mirror's live stack top - the array the
+     * accept path copies into {@code glModelView} whenever the dirty flag is set, and
+     * the values {@code glModelView} already holds when it is clear - so the note is a
+     * pure observation: it never refreshes the mirror and never consumes the flag.
+     * Called only behind {@link BlockBatchTrace#ENABLED}; with the gate off the seat is
+     * the one static-boolean read in {@link #submitGeometryBatch}.
+     */
+    private void facet$traceBlockBatch(int formatId, int vertexCount, int drawMode, boolean retained) {
+        if (formatId != VulkanImmediateFormats.BLOCK || !this.worldPassActive || vertexCount <= 0) {
+            return;
+        }
+        float[] modelView = this.immediateState.peekMatrix(Lane2ImmediateState.MATRIX_MODE_MODELVIEW);
+        BlockBatchTrace.noteBlockBatch(this.frame.frameId, vertexCount, drawMode, retained,
+                modelView[12], modelView[13], modelView[14], this.matricesDirty);
+    }
+
     boolean submitGeometryBatch(Object vertexFormat, int vertexStride, int formatId, long vertexAddress,
                                         int vertexCount, int drawMode, NativeGeometryBuffer retained) {
+        if (BlockBatchTrace.ENABLED) {
+            facet$traceBlockBatch(formatId, vertexCount, drawMode, retained != null);
+        }
         // The Lane 2 capture seat (Sol ruling, SOL-LANE2WINDOWS-RULING-2026-11-29):
         // while a capture zone is open, a main-target batch offered inside the world
         // pass is registered into the frame's capture session before the fixed path
