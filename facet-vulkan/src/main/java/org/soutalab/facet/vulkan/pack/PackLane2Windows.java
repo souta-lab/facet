@@ -39,6 +39,14 @@ import java.util.List;
 public final class PackLane2Windows implements PackFrameEnvironment.Lane2Windows {
 
     private final Lane2CaptureSession session;
+    /**
+     * The window submission dump (R-358 step 2), or null while its debug
+     * gate is off: the windows' disarmed state is the absence of the dump,
+     * so a draw that reaches the uniform patch pays one null check. The
+     * windows are rebuilt per frame beside their capture session, so the
+     * dump's per-kind budget is a per-frame budget by construction.
+     */
+    private final HandWindowDump windowDump = HandWindowDump.create();
     private PackFrameExecutor executor;
     private int slot;
     private PackFrameEnvironment env;
@@ -518,10 +526,24 @@ public final class PackLane2Windows implements PackFrameEnvironment.Lane2Windows
                         payload.textureView(), payload.textureSampler())
                 : null;
         long set = executor.windowDrawSet(programName, slot, cmd, env, ubo, drawTexture);
+        long layout = executor.pipelineLayoutFor(programName);
+        if (windowDump != null) {
+            // The step-2 observation seat: every fact of the submission is
+            // settled here - the slice holds the patch's values, the repack
+            // and staging are final, and the descriptor set states whether
+            // the draw will be recorded at all (0 = the staging skip below,
+            // whose patched values the dump still prints).
+            windowDump.observe(new HandWindowDump.Submission(
+                    session.frameId(), input.id(), input.kind(), programName, shadow,
+                    payload, repacked, attributes, staged.buffer(), staged.offset(),
+                    ubo.segment(), executor::windowUniformFieldOffset,
+                    pipeline, layout, set, drawTexture != null,
+                    target.renderTargets().width(), target.renderTargets().height(),
+                    executor.windowBakedState(programName, target.renderTargets())));
+        }
         if (set == 0L) {
             return Lane2CaptureLedger.SkipReason.STAGING_OVERFLOW;
         }
-        long layout = executor.pipelineLayoutFor(programName);
         try (org.lwjgl.system.MemoryStack stack = org.lwjgl.system.MemoryStack.stackPush()) {
             PackPipelineFactory.bindGraphics(cmd, pipeline,
                     target.renderTargets().width(), target.renderTargets().height());

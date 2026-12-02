@@ -2155,6 +2155,18 @@ public final class PackFrameExecutor implements AutoCloseable {
     record WindowVertices(long buffer, long offset) {
     }
 
+    /**
+     * The baked pipeline state of one window draw: the composition facts
+     * {@link #nonTerrainPipeline} built the draw's pipeline from, carried
+     * as values so an observer can print what the pipeline was baked with
+     * beside what the draw submitted (the step-2 hand window dump).
+     */
+    record WindowBakedState(boolean depthTest, boolean depthWrite, boolean cullBack,
+                            int topology,
+                            org.soutalab.facet.core.shader.DepthCompareOp depthCompareOp,
+                            int depthFormat) {
+    }
+
     /** One frame slot's vertex staging chain, with its pure placement state. */
     private static final class WindowStaging {
         final List<PackGpuBuffer> buffers = new ArrayList<>();
@@ -2286,6 +2298,28 @@ public final class PackFrameExecutor implements AutoCloseable {
                     input.name(), input.vectorWidth(), scalar, input.location()));
         }
         return List.copyOf(attributes);
+    }
+
+    /**
+     * The baked pipeline state of one window draw of a program into a
+     * target, read from the same spec and target {@link #nonTerrainPipeline}
+     * composes the draw's pipeline request from - the depth test follows
+     * the target's depth format, the depth write / face culling / depth
+     * comparison are the program spec's, and the topology is the window
+     * path's triangle list - so the values an observer reads here are the
+     * values the pipeline was baked with, not a second derivation. Null
+     * when the pack does not define the program.
+     */
+    WindowBakedState windowBakedState(String programName, ActiveRenderTargets targets) {
+        var spec = pack.nonTerrainPrograms().program(programName);
+        if (spec.isEmpty()) {
+            return null;
+        }
+        int depthFormat = targets.depthAttachment() != null
+                ? targets.depthAttachment().format() : 0;
+        return new WindowBakedState(depthFormat != 0, spec.get().depthWrite(),
+                spec.get().faceCullEnabled(), VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
+                spec.get().depthCompareOp(), depthFormat);
     }
 
     /** The byte offset of one field of the pack uniform block, or -1 when undeclared. */
