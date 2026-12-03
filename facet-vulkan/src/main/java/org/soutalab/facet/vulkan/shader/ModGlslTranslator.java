@@ -754,6 +754,33 @@ public final class ModGlslTranslator {
                 : renameReserved(strip(geometrySource), modernDialect(geometrySource));
         vertex = renameBuiltinCollidingFunctions(vertex, dialectVersion(vertexSource));
         fragment = renameBuiltinCollidingFunctions(fragment, dialectVersion(fragmentSource));
+        if (DebugProps.bool("facet.debug.r287LightCoordClamp")) {
+            // R-287 D1-internal instrument (facet-r287-d1-sepleg): clamp the fp2
+            // terrain fragment's lightmap fetch coordinate to the texel centres
+            // of the 16x16 lightmap (0.5/16 .. 15.5/16), at this fetch seat only.
+            // Separates the end-coordinate seat (coordinate exactly 1.0 at
+            // nibble 15, where wrap/filter edge behaviour lives) from the
+            // sampler-state seat: if the dark patches survive centre-clamped
+            // coordinates, the edge is not the seat.
+            String needle = "texture(lightmap_texture, fs_in.light)";
+            if (fragment.contains(needle)) {
+                fragment = fragment.replace(needle,
+                        "texture(lightmap_texture, clamp(fs_in.light, vec2(0.03125), vec2(0.96875)))");
+                System.out.println("[Facet] R287LIGHTCOORDCLAMP applied prog fragment lightmap fetch -> texel-centre clamp");
+            }
+        }
+        if (DebugProps.bool("facet.debug.r287LightLod0")) {
+            // R-287 D1-internal instrument (facet-r287-d1-sepleg): force LOD 0
+            // on the fp2 terrain fragment's lightmap fetch, at this fetch seat
+            // only. Separates the mip/LOD half of the sampler-state seat from
+            // wrap/filter: if the dark patches survive an explicit LOD 0, the
+            // sampler's mip selection is not the seat.
+            String needle = "texture(lightmap_texture, fs_in.light)";
+            if (fragment.contains(needle)) {
+                fragment = fragment.replace(needle, "textureLod(lightmap_texture, fs_in.light, 0.0)");
+                System.out.println("[Facet] R287LIGHTLOD0 applied prog fragment lightmap fetch -> textureLod 0.0");
+            }
+        }
         if (DebugProps.bool("facet.debug.r287LightOverride")) {
             // R-287 D1 instrument (DIAG-R287-G7-DOWNSTREAM section 5): replace the
             // fp2 terrain fragment's lightmap fetch with a constant 1.0, at this

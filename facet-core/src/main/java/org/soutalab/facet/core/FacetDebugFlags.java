@@ -16,14 +16,15 @@ public final class FacetDebugFlags {
      * Hard upper bound on distinct direct {@code -Dfacet.*} JVM system properties in {@code src/main}.
      * Pinned at the measured tree state of 2026-12-03 (52 direct reads plus the probes switch
      * itself in {@link #REGISTERED_PROPERTIES}, +1 for the registered R-287 D1 light-override
-     * instrument): the R-287 dump instruments had added four
+     * instrument, +2 for the registered R-287 D1-internal instruments
+     * {@code r287LightCoordClamp}/{@code r287LightLod0}): the R-287 dump instruments had added four
      * unregistered direct reads ({@code indirectGateDump}/{@code lightLevelDump} and their
      * limits) that the contract test never caught, because the scan reads other modules'
      * sources - not task inputs - so the test only re-runs when facet-core itself changes.
      * The ceiling's bite is the registration requirement, and it applies to every new
      * direct read from here.
      */
-    public static final int MAX_DIRECT_PROPERTIES = 56;
+    public static final int MAX_DIRECT_PROPERTIES = 58;
 
     /** Single consolidated property for opt-in internal diagnostic probes ({@code k1,k2=val}). */
     public static final String PROBES_PROPERTY = "facet.debug.probes";
@@ -65,6 +66,8 @@ public final class FacetDebugFlags {
             "facet.debug.r287CmdTrace",
             "facet.debug.r287CmdTraceLimit",
             "facet.debug.r287LightOverride",
+            "facet.debug.r287LightCoordClamp",
+            "facet.debug.r287LightLod0",
             "facet.debug.lineNoDepth",
             "facet.debug.lineStreamDump",
             "facet.debug.logLinesPerTag",
