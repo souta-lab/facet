@@ -22,7 +22,7 @@ public final class FacetDebugFlags {
      * The ceiling's bite is the registration requirement, and it applies to every new
      * direct read from here.
      */
-    public static final int MAX_DIRECT_PROPERTIES = 53;
+    public static final int MAX_DIRECT_PROPERTIES = 55;
 
     /** Single consolidated property for opt-in internal diagnostic probes ({@code k1,k2=val}). */
     public static final String PROBES_PROPERTY = "facet.debug.probes";
@@ -50,6 +50,7 @@ public final class FacetDebugFlags {
             "facet.spirvCache.enabled",
             // Active test / script / verification-traps switches
             "facet.debug.bindlessSlotDump",
+            "facet.debug.drawDiagnostics",
             "facet.debug.faceTableWatch",
             "facet.debug.flickerArm",
             "facet.debug.flickerDump",
@@ -74,6 +75,7 @@ public final class FacetDebugFlags {
             "facet.debug.packAttachmentReadbackPoints",
             "facet.debug.packAttachmentReadbackRegions",
             "facet.debug.packAttachmentReadbackTargets",
+            "facet.debug.perfSampler",
             "facet.debug.periodicLogs",
             "facet.debug.quadCensusSections",
             "facet.debug.skipDrawCalls",
