@@ -89,6 +89,19 @@ public interface PackTerrainDriver {
     }
 
     /**
+     * The resident terrain store's change generation: a monotonic counter the terrain lane
+     * bumps whenever a section is added, removed or rebuilt - block edits, chunk arrivals,
+     * and the dirty-section rebuilds they trigger. Consumers that cache a product of the
+     * terrain content across frames (the shadow map's thinning rebuild, #429-9) compare this
+     * value against the one they last used and treat any movement as "the casters changed".
+     * Drivers with no resident store answer 0, which never changes and therefore never
+     * forces a rebuild by itself.
+     */
+    default long terrainGeneration() {
+        return 0L;
+    }
+
+    /**
      * Dispatches main-view GPU frustum culling into the slot's dual indirect draw buffers
      * outside any rendering scope (P1-1 / R-369). Drivers without GPU culling leave no-op.
      */

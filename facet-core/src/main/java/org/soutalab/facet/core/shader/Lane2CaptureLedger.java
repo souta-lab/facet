@@ -88,7 +88,14 @@ public final class Lane2CaptureLedger {
          * is real and enabled, but too far from the viewpoint to enter the
          * shadow map (issue #442).
          */
-        DISTANCE_CULLED
+        DISTANCE_CULLED,
+        /**
+         * The frame sampled the previous frame's shadow map instead of redrawing
+         * it (#429-9's cadence): the caster is real and enabled, but its shadow is
+         * the one the last rebuild drew, at most {@code cadence - 1} frames old.
+         * Counted rather than drawn, so the per-frame ledger stays complete.
+         */
+        SHADOW_MAP_REUSED
     }
 
     /**

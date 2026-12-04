@@ -444,6 +444,23 @@ public final class PackLane2Windows implements PackFrameEnvironment.Lane2Windows
      * sweep drove it precisely for this window; the pack's directive gate is
      * applied by the caller, unchanged for both populations.
      */
+    /**
+     * #429-9: this frame reused the previous frame's shadow map, so the window draws
+     * nothing. The captured casters are still consumed - once each, under
+     * {@code SHADOW_MAP_REUSED} - because a silently unconsumed input would read as a
+     * dropped draw in the session census. Both phases are consumed here: the whole
+     * shadow window is skipped, not one half of it.
+     */
+    @Override
+    public void noteShadowReuse() {
+        for (Lane2CaptureLedger.Input input : session.ledger().inputs()) {
+            if (isShadowInput(input, false) || isShadowInput(input, true)) {
+                session.ledger().consumeSkippedShadow(input.id(),
+                        Lane2CaptureLedger.SkipReason.SHADOW_MAP_REUSED);
+            }
+        }
+    }
+
     static boolean isShadowInput(Lane2CaptureLedger.Input input, boolean translucentPhase) {
         return (input.castsShadow() || input.shadowOnly())
                 && input.translucent() == translucentPhase;

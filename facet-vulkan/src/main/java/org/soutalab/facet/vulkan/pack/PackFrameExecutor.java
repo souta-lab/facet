@@ -197,6 +197,17 @@ public final class PackFrameExecutor implements AutoCloseable {
 
     private int skippedComputePasses;
     private int skippedFinalPasses;
+    /** #429-9: shadow stages that sampled the previous frame's map instead of redrawing it. */
+    private int reusedShadowPasses;
+    /**
+     * #429-9: the shadow map's thinning-rebuild tracker (cadence cap plus change
+     * detection). One instance per executor, so a recompiled pack starts from a
+     * fresh map; a resize or a directive change invalidates through the
+     * configuration key instead.
+     */
+    private final ShadowMapReuse.Tracker shadowMapReuse = new ShadowMapReuse.Tracker();
+    /** Whether this frame's shadow stage was skipped in favour of the previous map. */
+    private boolean shadowMapReused;
     /**
      * Rendering instances this executor has opened and not yet closed (ruling Q-A
      * section 2): every begin/end in this class goes through the tracked helpers
@@ -724,6 +735,40 @@ public final class PackFrameExecutor implements AutoCloseable {
         readBackTimings(slot);
         pipelines.noteFrame(ctx.frameId());
 
+        // #429-9: the shadow map's thinning rebuild (N-frame cadence plus change
+        // detection). The decision is taken here, ahead of this frame's uniform
+        // write, because a reuse frame must pack the matrices the map on screen was
+        // drawn with - packing this frame's matrices over a frozen map would shift
+        // every shadow by the camera's motion. The shadow stage and its cull
+        // dispatch below are skipped when the map is reused.
+        boolean hasShadow = pack.terrainPrograms().hasShadowPass();
+        shadowMapReused = false;
+        if (hasShadow) {
+            var frameState = pack.frameState();
+            long shadowConfiguration = shadowConfigurationKey();
+            long terrainGeneration = terrainDriver.terrainGeneration();
+            ShadowMapReuse.Decision decision = shadowMapReuse.decide(
+                    ctx.frameId(), frameState.celestialAngle,
+                    frameState.cameraPosition.x, frameState.cameraPosition.y,
+                    frameState.cameraPosition.z, terrainGeneration, shadowConfiguration);
+            if (decision.rebuild()) {
+                shadowMapReuse.noteRebuildInputs(frameState.celestialAngle,
+                        frameState.cameraPosition.x, frameState.cameraPosition.y,
+                        frameState.cameraPosition.z, terrainGeneration, shadowConfiguration);
+                shadowMapReuse.captureMatrices(frameState.shadowModelView,
+                        frameState.shadowModelViewInverse, frameState.shadowProjection,
+                        frameState.shadowProjectionInverse);
+            } else {
+                // The snapshot install is the correctness core of the reuse: the map
+                // and the matrices that sample it stay the pair the drawing frame
+                // produced. A missing snapshot (never on this branch, but reported
+                // honestly) reads as "reuse refused" and the stage redraws.
+                shadowMapReused = shadowMapReuse.installMatrices(frameState.shadowModelView,
+                        frameState.shadowModelViewInverse, frameState.shadowProjection,
+                        frameState.shadowProjectionInverse);
+            }
+        }
+
         // P0: pack uniforms for this frame (built-ins + custom), then the weather feed.
         // One write per stage slice: the matrix aliases are stage-relative (diagnosis
         // T0-4b), so the shadow and fullscreen stages bind their own slices, written here
@@ -750,7 +795,6 @@ public final class PackFrameExecutor implements AutoCloseable {
         // views outside any rendering scope so both stages execute via dual-buffer
         // vkCmdDrawIndexedIndirectCount.
         terrainDriver.recordMainCullDispatch(cmd.address(), slot);
-        boolean hasShadow = pack.terrainPrograms().hasShadowPass();
         if (hasShadow) {
             terrainDriver.prepareShadowView(env.shadowCamera(), env.shadowFrustum(),
                     env.shadowDistance(), ctx.frameId());
@@ -761,7 +805,14 @@ public final class PackFrameExecutor implements AutoCloseable {
                     terrainDriver.prepareShadowCulling(shadowPass.culling());
                 }
             }
-            terrainDriver.recordShadowCullDispatch(cmd.address(), slot);
+            // #429-9: a reuse frame draws nothing into the map, so its cull
+            // dispatch is dead work - the previous frame's indirect buffers are
+            // never read by this frame. The prepare* calls above still install
+            // this frame's shadow view, so a later rebuild frame starts from a
+            // coherent state.
+            if (!shadowMapReused) {
+                terrainDriver.recordShadowCullDispatch(cmd.address(), slot);
+            }
         }
 
         // The executor census' started half (diagnosis section 7.3): past the
@@ -812,6 +863,19 @@ public final class PackFrameExecutor implements AutoCloseable {
                 runLodTier1Compose(cmd, activeLod, seatFrameSlot, seatFrameId);
                 int lodEnd = writeTimestamp(cmd, slot);
                 recordStageSpan("lodCompose", lodStart, lodEnd);
+            }
+            if (shadowMapReused && pass instanceof PackExecutionPlan.OrderedPass.ShadowPass) {
+                // #429-9: this frame samples the previous frame's map, so the stage
+                // records nothing - not even its timestamp pair, which would report a
+                // near-zero shadow span and read as a win this frame did not earn.
+                // The window still consumes its shadow casters under their own skip
+                // reason, so the capture ledger stays complete for the frame.
+                stagesRan.add("shadowReused");
+                reusedShadowPasses++;
+                if (env.lane2() instanceof PackLane2Windows windows) {
+                    windows.noteShadowReuse();
+                }
+                continue;
             }
             String stage = stageNameOf(pass);
             stagesRan.add(stage);
@@ -1027,6 +1091,28 @@ public final class PackFrameExecutor implements AutoCloseable {
      */
     public boolean lastFrameFinalCompleted() {
         return lastFinalCompleted;
+    }
+
+    /**
+     * #429-9: the frame's shadow configuration identity - every input of the shadow map
+     * besides the celestial angle and the camera position. A change here invalidates the
+     * frozen map immediately: the directives shape the projection, the texel snap and the
+     * caster side, a resize recreates the target images, and a different pack instance
+     * means a different plan (different casters, different programs).
+     */
+    private long shadowConfigurationKey() {
+        var frameState = pack.frameState();
+        long key = 0x9E3779B97F4A7C15L;
+        key = key * 31L + Float.floatToIntBits(frameState.shadowDistance);
+        key = key * 31L + Float.floatToIntBits(frameState.shadowNearPlane);
+        key = key * 31L + Float.floatToIntBits(frameState.shadowFarPlane);
+        key = key * 31L + Float.floatToIntBits(frameState.shadowIntervalSize);
+        key = key * 31L + Float.floatToIntBits(frameState.sunPathRotation);
+        key = key * 31L + (frameState.shadowFov == null
+                ? 0x7FC00000 : Float.floatToIntBits(frameState.shadowFov));
+        key = key * 31L + attachments.resizeGeneration();
+        key = key * 31L + System.identityHashCode(pack);
+        return key;
     }
 
     private static String stageNameOf(PackExecutionPlan.OrderedPass pass) {
@@ -2818,6 +2904,8 @@ public final class PackFrameExecutor implements AutoCloseable {
         return "pack executor: programs=" + programs.size()
                 + " skippedCompute=" + skippedComputePasses
                 + " skippedFinal=" + skippedFinalPasses
+                + " shadowReused=" + reusedShadowPasses
+                + " shadowReuse=[" + shadowMapReuse.summary() + "]"
                 + " openRenderingDepth=" + renderingDepth
                 + " stageTimings=" + stageTimingsNanos.keySet()
                 + " correspondence=[" + PackFrameCorrespondence.summary() + "]";

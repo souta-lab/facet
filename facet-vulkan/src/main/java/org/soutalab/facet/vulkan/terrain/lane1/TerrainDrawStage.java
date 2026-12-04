@@ -262,6 +262,17 @@ public final class TerrainDrawStage implements PackTerrainDriver {
         }
     }
 
+    /**
+     * The resident store's change generation (#429-9): the terrain-caster signal the pack
+     * executor's shadow-map reuse compares across frames. {@code TerrainSectionStore}
+     * bumps it on every section add / remove / rebuild, so a block edit or a chunk
+     * arrival invalidates a frozen shadow map on the next frame.
+     */
+    @Override
+    public long terrainGeneration() {
+        return world.store().generation();
+    }
+
     float shadowGateDistance() {
         return shadowGateDistance;
     }

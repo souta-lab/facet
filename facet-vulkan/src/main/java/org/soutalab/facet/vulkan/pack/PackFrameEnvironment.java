@@ -114,6 +114,15 @@ public interface PackFrameEnvironment {
                         List<ShadowBlockEntity> blockEntities, boolean translucentPhase);
 
         /**
+         * Notes that this frame sampled the previous frame's shadow map instead of
+         * redrawing it (#429-9's cadence). The window draws nothing; its captured shadow
+         * casters are consumed under {@code SkipReason.SHADOW_MAP_REUSED} so the frame's
+         * capture ledger stays complete and the census tells the reuse story.
+         */
+        default void noteShadowReuse() {
+        }
+
+        /**
          * The sky inside the gbuffer stage, ahead of every terrain kind (the opaque side,
          * before TRANSLUCENT): the seat the Sol ruling (SOL-LANE2WINDOWS-RULING-2026-11-29)
          * found empty - sky programs compiled but nothing emitted sky geometry into them.
