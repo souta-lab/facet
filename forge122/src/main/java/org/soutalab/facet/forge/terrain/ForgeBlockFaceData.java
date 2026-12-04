@@ -273,6 +273,37 @@ public final class ForgeBlockFaceData implements BlockFaceData {
     }
 
     /**
+     * Whether the baked model is CTM's context model (ConnectedTexturesMod, the
+     * {@code team.chisel.ctm} baked-model family). CTM does not declare its
+     * per-cell inputs through the block-state container: its coremod transformer
+     * rewrites {@code Block.getExtendedState} so every state arrives at the model
+     * wrapped in CTM's own extended state carrying the world and position, and
+     * the model answers quads for THAT context (the connected-tile remapping).
+     * The container test above therefore cannot see a CTM state's per-cell
+     * nature - Chisel's blocks use a plain container - and a pooled bake calls
+     * the model with the bare registry state, which it answers with its
+     * context-less fallback quads (declared sprite missingno, faces split 2x2,
+     * default-tile UVs; measured on the Neeyo subset leg, q-facet-v040-0126:
+     * 768 such quads, all from Chisel temple states, rendered for every cell).
+     * The GL reference re-asks per chunk with the extended state, so a CTM
+     * state belongs on the dynamic capture path, whose
+     * {@link #captureDynamicCell} resolves {@code getExtendedState} against the
+     * live world exactly as the reference does. Detection is by class-hierarchy
+     * name: Facet carries no compile dependency on CTM, and the family root is
+     * the load-bearing name (every CTM context model extends it, directly or
+     * through CTM's own subclasses).
+     */
+    static boolean isCtmContextModel(IBakedModel model) {
+        for (Class<?> type = model == null ? null : model.getClass();
+             type != null; type = type.getSuperclass()) {
+            if (type.getName().startsWith("team.chisel.ctm.")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * The dense table id of a registered block state, or -1 when the state is not one
      * of the table's rows - a state assembled outside the registry's valid-state lists
      * (a mod's actual state carrying unlisted properties, say). Callers degrade to the
@@ -1117,6 +1148,15 @@ public final class ForgeBlockFaceData implements BlockFaceData {
         }
         boolean opaqueCube = opaque && fullBox;
         IBakedModel model = modelFor(state);
+        if (!t.dynamicModel[id] && model != null && isCtmContextModel(model)) {
+            // CTM context models declare their per-cell inputs through the
+            // coremod-patched getExtendedState, not the state container, so the
+            // container-based predicate above misses them; route them to the
+            // same per-cell capture (see isCtmContextModel). Retrieving the
+            // baked model here is the registry lookup every row already pays -
+            // no quad is requested from it at build time.
+            t.dynamicModel[id] = true;
+        }
         // Axis-path eligibility (NEON-G1-DEPTH-RULING section 3.2 Step 3, honouring the
         // NEON-UV-RULING section 5.3 routing invariant): leaves and glass-like blocks
         // are never opaque cubes, so the opaque test alone routed them to the general

@@ -112,6 +112,21 @@ class DynamicModelMeshContractTest {
     }
 
     @Test
+    void ctmContextModelIsDetectedByHierarchyName() {
+        assertTrue(ForgeBlockFaceData.isCtmContextModel(
+                new team.chisel.ctm.client.model.CtmShapedModelStub()));
+        assertTrue(ForgeBlockFaceData.isCtmContextModel(
+                new team.chisel.ctm.client.model.CtmShapedModelStub() {
+                }), "a subclass of a CTM model is still a CTM context model");
+    }
+
+    @Test
+    void plainModelIsNotCtmContextModel() {
+        assertFalse(ForgeBlockFaceData.isCtmContextModel(model(null, null)));
+        assertFalse(ForgeBlockFaceData.isCtmContextModel(null));
+    }
+
+    @Test
     void nonModelRenderTypeIsNotDynamicEvenWithUnlistedProperties() {
         Block block = new Block(Material.ROCK) {
             @Override
