@@ -289,5 +289,10 @@ public final class PatchGroups {
               "LittleTiles structures stop presenting: without the token redirect their tile-entity buffer caches are never built, and the terrain driver's direct consumption of them has nothing to consume; every other mod and all vanilla terrain are untouched",
               "compat.LittleTilesRenderingThreadMixin"
         );
+        group("compat_mcpatcher", "MCPatcher pack features", false,
+              "pack Custom Colors and CIT armor textures stop applying and blocks and armor fall back to the vanilla colours and textures; vanilla rendering and all other pack features are untouched",
+              "mcpatcher.BlockColorsCustomColorsMixin",
+              "mcpatcher.ItemCitArmorMixin"
+        );
     }
 }
