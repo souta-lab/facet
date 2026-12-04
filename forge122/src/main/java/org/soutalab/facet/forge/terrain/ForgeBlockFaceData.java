@@ -29,11 +29,14 @@ import net.minecraft.world.IBlockAccess;
 import net.minecraftforge.common.property.ExtendedBlockState;
 import net.minecraftforge.registries.IRegistryDelegate;
 import org.soutalab.facet.forge.mixin.terrain.BlockColorsAccessor;
+import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
@@ -273,10 +276,11 @@ public final class ForgeBlockFaceData implements BlockFaceData {
     }
 
     /**
-     * Whether the baked model is CTM's context model (ConnectedTexturesMod, the
-     * {@code team.chisel.ctm} baked-model family). CTM does not declare its
-     * per-cell inputs through the block-state container: its coremod transformer
-     * rewrites {@code Block.getExtendedState} so every state arrives at the model
+     * Whether the baked model is, or wraps, CTM's context model
+     * (ConnectedTexturesMod, the {@code team.chisel.ctm} baked-model family).
+     * CTM does not declare its per-cell inputs through the block-state
+     * container: its coremod transformer rewrites
+     * {@code Block.getExtendedState} so every state arrives at the model
      * wrapped in CTM's own extended state carrying the world and position, and
      * the model answers quads for THAT context (the connected-tile remapping).
      * The container test above therefore cannot see a CTM state's per-cell
@@ -292,12 +296,101 @@ public final class ForgeBlockFaceData implements BlockFaceData {
      * name: Facet carries no compile dependency on CTM, and the family root is
      * the load-bearing name (every CTM context model extends it, directly or
      * through CTM's own subclasses).
+     * <p>
+     * The hierarchy test alone is not enough: a blockstate whose variant is a
+     * LIST of models is wrapped by Forge's variant machinery in a composite
+     * model (WeightedBakedModel, MultipartBakedModel, Forge's MultiModel)
+     * whose own hierarchy carries no CTM name, so the CTM models inside stayed
+     * pooled (bdisc6 leg residual, q-facet-v040-0134: candidates=96, all from
+     * Chisel temple/templemossy cobble-0 and plate-cracked-0 - the only two
+     * temple variants declared as multi-model lists). The predicate therefore
+     * also unwraps composite models: it walks the model's reachable submodels
+     * (fields holding models, collections and maps of models, and the entry
+     * objects of weighted lists) by structure, never by field name, so SRG
+     * field renaming cannot break it. Quads and sprites are leaves - they
+     * never contain a submodel - and are not descended into.
      */
     static boolean isCtmContextModel(IBakedModel model) {
-        for (Class<?> type = model == null ? null : model.getClass();
-             type != null; type = type.getSuperclass()) {
+        return model != null && containsCtmContextModel(model,
+                Collections.newSetFromMap(new IdentityHashMap<Object, Boolean>()), 0);
+    }
+
+    /** Deepest wrapper nesting the unwrap follows; real variant composites nest at most twice. */
+    private static final int MAX_MODEL_WRAPPER_DEPTH = 8;
+
+    private static boolean containsCtmContextModel(Object node, Set<Object> seen, int depth) {
+        if (node == null || depth > MAX_MODEL_WRAPPER_DEPTH || !seen.add(node)) {
+            return false;
+        }
+        for (Class<?> type = node.getClass(); type != null; type = type.getSuperclass()) {
             if (type.getName().startsWith("team.chisel.ctm.")) {
                 return true;
+            }
+        }
+        if (node instanceof Map) {
+            for (Object value : ((Map<?, ?>) node).values()) {
+                if (containsCtmContextModel(value, seen, depth + 1)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        if (node instanceof Iterable) {
+            for (Object value : (Iterable<?>) node) {
+                if (containsCtmContextModel(value, seen, depth + 1)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        if (node instanceof Object[]) {
+            for (Object value : (Object[]) node) {
+                if (containsCtmContextModel(value, seen, depth + 1)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        if (node instanceof IBakedModel || isModelHolder(node.getClass())) {
+            return unwrapModelFields(node, seen, depth);
+        }
+        return false;
+    }
+
+    /**
+     * A non-model object that can carry submodels in its fields: the entry
+     * objects of composite models (WeightedBakedModel's weighted entries and
+     * their kin). Identified by package, the same structural style as the CTM
+     * family test - vanilla and Forge model classes live in these two trees.
+     */
+    private static boolean isModelHolder(Class<?> type) {
+        String name = type.getName();
+        return name.startsWith("net.minecraft.client.renderer.block.model.")
+                || name.startsWith("net.minecraftforge.client.model.");
+    }
+
+    private static boolean unwrapModelFields(Object node, Set<Object> seen, int depth) {
+        for (Class<?> type = node.getClass(); type != null && type != Object.class;
+             type = type.getSuperclass()) {
+            for (Field field : type.getDeclaredFields()) {
+                if (java.lang.reflect.Modifier.isStatic(field.getModifiers())
+                        || field.getType().isPrimitive()) {
+                    continue;
+                }
+                Object value;
+                try {
+                    field.setAccessible(true);
+                    value = field.get(node);
+                } catch (RuntimeException | IllegalAccessException e) {
+                    continue;
+                }
+                if (value == null || value instanceof BakedQuad
+                        || value instanceof TextureAtlasSprite) {
+                    continue;
+                }
+                if (containsCtmContextModel(value, seen, depth + 1)) {
+                    return true;
+                }
             }
         }
         return false;

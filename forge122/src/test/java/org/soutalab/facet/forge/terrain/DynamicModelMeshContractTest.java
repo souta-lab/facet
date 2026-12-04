@@ -121,6 +121,31 @@ class DynamicModelMeshContractTest {
     }
 
     @Test
+    void ctmModelInsideWeightedWrapperIsDetected() {
+        assertTrue(ForgeBlockFaceData.isCtmContextModel(new net.minecraft.client.renderer.block.model.WeightedWrapperStub(
+                new team.chisel.ctm.client.model.CtmShapedModelStub())),
+                "a CTM model wrapped in a weighted variant list is still a CTM context model");
+    }
+
+    @Test
+    void plainModelInsideWeightedWrapperIsNotCtm() {
+        assertFalse(ForgeBlockFaceData.isCtmContextModel(
+                new net.minecraft.client.renderer.block.model.WeightedWrapperStub(model(null, null))));
+    }
+
+    @Test
+    void ctmModelInsideMultipartWrapperIsDetected() {
+        assertTrue(ForgeBlockFaceData.isCtmContextModel(new MultipartWrapperStub(
+                new team.chisel.ctm.client.model.CtmShapedModelStub())));
+    }
+
+    @Test
+    void plainModelInsideMultipartWrapperIsNotCtm() {
+        assertFalse(ForgeBlockFaceData.isCtmContextModel(
+                new MultipartWrapperStub(model(null, null))));
+    }
+
+    @Test
     void plainModelIsNotCtmContextModel() {
         assertFalse(ForgeBlockFaceData.isCtmContextModel(model(null, null)));
         assertFalse(ForgeBlockFaceData.isCtmContextModel(null));
