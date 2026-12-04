@@ -20699,6 +20699,17 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
         if (prepared == null || mesh == null || this.drawRecords == null) {
             return false;
         }
+        if (facet$isRetainedGeometryGroup(group)) {
+            // Retained VBO meshes (e.g., ForgeCloudCellsMixin's cloud cells) already reside in
+            // immutable GPU-visible buffers (VulkanHostBuffer -> HOST_VISIBLE | HOST_COHERENT,
+            // which is uncached write-combining memory on discrete GPUs such as RX 6400).
+            // Capturing them into the batcher would CPU-read every vertex back out of WC memory
+            // for both facet$batchDistanceKey and batchRing writes (~8.4 ms/frame on RX 6400
+            // for 2x12k cloud vertices vs ~0.1 ms on UHD 630 cached unified memory). Bypassing
+            // batch capture routes them through facet$drawGroupDirect -> bindAndDrawInstanced,
+            // binding the resident GPU buffer directly with zero CPU readback or re-copy.
+            return false;
+        }
         if (!mesh.usesSharedQuadIndex() || mesh.vertexCount() <= 0 || (mesh.vertexCount() & 3) != 0
                 || mesh.vertexAddress() == 0L || mesh.layout() == null || mesh.layout().stride <= 0) {
             return false;
@@ -20715,6 +20726,14 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
         }
         return pipeline instanceof VulkanImmediateTextureRecordsPipeline
                 || pipeline instanceof VulkanImmediateColourRecordsPipeline;
+    }
+
+    /**
+     * {@return whether this group draws a retained {@link NativeGeometryBuffer} mesh that already
+     * lives in an immutable GPU-visible buffer and must not be CPU-read back into the batch ring}.
+     */
+    static boolean facet$isRetainedGeometryGroup(ImmediateGroup group) {
+        return group != null && group.geometryLease != null;
     }
 
 
