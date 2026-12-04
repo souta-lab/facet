@@ -12,6 +12,7 @@ import java.awt.image.BufferedImage;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import javax.imageio.ImageIO;
@@ -338,15 +339,14 @@ public final class FacetFontAtlas {
         boolean[] present = new boolean[FacetFontAtlasPacking.PAGE_COUNT];
         int measuredPage = 256;
         boolean pageMeasured = false;
+        builtCustomUnicode = false;
         for (int p = 0; p < 256; p++) {
-            ResourceLocation pageLoc = pageLocation(p);
-            if (!sheetExists(mc, pageLoc)) {
+            if (!unicodePagePresent(mc, p)) {
                 continue;
             }
             present[p] = true;
             if (!pageMeasured) {
-                BufferedImage page = loadSheet("unicode page", pageLoc,
-                        () -> mc.getResourceManager().getResource(pageLoc).getInputStream());
+                BufferedImage page = loadUnicodePage(mc, p);
                 if (page != null) {
                     measuredPage = page.getWidth();
                 }
@@ -409,6 +409,47 @@ public final class FacetFontAtlas {
         return new ResourceLocation(String.format("textures/font/unicode_page_%02x.png", p));
     }
 
+    /** Whether the atlas raster came from a pack unicode page (alternate path or custom metrics). */
+    private static boolean builtCustomUnicode;
+
+    /**
+     * {@return whether any enabled pack serves unicode page {@code p}} - at the vanilla path or at a
+     * {@link PackFont} alternate ({@code mcpatcher/} / {@code optifine/}). Probing only the vanilla path
+     * missed packs that ship the page solely under an alternate root (q-facet-v041-0056).
+     */
+    private static boolean unicodePagePresent(Minecraft mc, int p) {
+        if (sheetExists(mc, pageLocation(p))) {
+            return true;
+        }
+        for (String root : List.of("mcpatcher", "optifine")) {
+            if (sheetExists(mc, new ResourceLocation(
+                    String.format("%s/font/unicode_page_%02x.png", root, p)))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Loads unicode page {@code p} the way {@link PackFont} resolves the ASCII sheet: the first readable
+     * alternate wins over the vanilla sheet, so a pack replacing {@code unicode_page_XX} under
+     * {@code mcpatcher/font/} or {@code optifine/font/} reaches the atlas instead of being silently
+     * ignored while the vanilla page shows (q-facet-v041-0056). Falls back to the counted
+     * {@link #loadSheet} path when no pack page decodes.
+     */
+    private static BufferedImage loadUnicodePage(Minecraft mc, int p) {
+        ResourceLocation pageLoc = pageLocation(p);
+        PackFont.Page page = FontPackResources.load(mc.getResourceManager(), pageLoc);
+        if (page != null) {
+            if (!page.path().equals(pageLoc.getPath()) || page.metrics() != null) {
+                builtCustomUnicode = true;
+            }
+            return page.image();
+        }
+        return loadSheet("unicode page", pageLoc,
+                () -> mc.getResourceManager().getResource(pageLoc).getInputStream());
+    }
+
     /**
      * {@return whether the resource manager serves {@code location}, without decoding it}. The stream is opened
      * and closed unused: existence is what the packing decision needs, and a missing sheet is the expected case.
@@ -428,9 +469,7 @@ public final class FacetFontAtlas {
             if (current != null && !current.shipped(p)) {
                 continue;
             }
-            ResourceLocation pageLoc = pageLocation(p);
-            BufferedImage page = loadSheet("unicode page", pageLoc,
-                    () -> mc.getResourceManager().getResource(pageLoc).getInputStream());
+            BufferedImage page = loadUnicodePage(mc, p);
             // A missing page (or a counted load failure) leaves its cell blank, like the per-page path.
             if (page != null && (page.getWidth() != unicodeDim || page.getHeight() != unicodeDim
                     || !org.soutalab.facet.vulkan.GrayAlphaImage.blit(image, page,
@@ -453,9 +492,7 @@ public final class FacetFontAtlas {
             if (current != null && !current.shipped(p)) {
                 continue;
             }
-            ResourceLocation pageLoc = pageLocation(p);
-            BufferedImage page = loadSheet("unicode page", pageLoc,
-                    () -> mc.getResourceManager().getResource(pageLoc).getInputStream());
+            BufferedImage page = loadUnicodePage(mc, p);
             // A missing page (or a counted load failure) leaves its cell blank, like the per-page path.
             if (page != null) {
                 g.drawImage(page, (int) pageOriginX(p), (int) pageOriginY(p), null);
@@ -512,7 +549,8 @@ public final class FacetFontAtlas {
                 if (mc == null) return;
                 PackFont.Page page = FontPackResources.load(resourceManager, ASCII_LOCATION);
                 if (this.uploaded && packSignature(mc).isEmpty() && "".equals(builtPackSignature)
-                        && !builtCustomAscii && (page == null || page.metrics() == null)) {
+                        && !builtCustomAscii && !builtCustomUnicode
+                        && (page == null || page.metrics() == null)) {
                     return;
                 }
                 this.content = rasterise(mc, page);

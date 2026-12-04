@@ -103,6 +103,29 @@ class PackFontContractTest {
     }
 
     @Test
+    void unicodePageAlternateWinsOverVanilla() throws IOException {
+        Map<String, byte[]> files = new HashMap<>();
+        files.put("textures/font/unicode_page_2a.png", png(sheet(128, 8)));
+        files.put("mcpatcher/font/unicode_page_2a.png", png(sheet(128, 5)));
+        PackFont.Page page = PackFont.load("textures/font/unicode_page_2a.png", resources(files));
+        assertNotNull(page);
+        assertEquals("mcpatcher/font/unicode_page_2a.png", page.path());
+        assertNotNull(page.metrics());
+        assertEquals(5.0F, page.metrics().inkWidth(65), 0.001F);
+    }
+
+    @Test
+    void unicodePageServedOnlyUnderOptifineRootIsFound() throws IOException {
+        Map<String, byte[]> files = new HashMap<>();
+        files.put("optifine/font/unicode_page_00.png", png(sheet(256, 5)));
+        PackFont.Page page = PackFont.load("textures/font/unicode_page_00.png", resources(files));
+        assertNotNull(page);
+        assertEquals("optifine/font/unicode_page_00.png", page.path());
+        assertNotNull(page.metrics());
+        assertTrue(page.metrics().linear());
+    }
+
+    @Test
     void missingOrMalformedSheetsYieldNoPage() throws IOException {
         assertNull(PackFont.load("textures/font/ascii.png", resources(Map.of())));
         Map<String, byte[]> files = new HashMap<>();
