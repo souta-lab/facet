@@ -24,7 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class FacetLodDriverClipmapAndDiskTest {
 
-    private static final class StubBackend implements FacetBackend {
+    private static class StubBackend implements FacetBackend {
         @Override
         public String getName() {
             return "stub";
@@ -41,6 +41,54 @@ class FacetLodDriverClipmapAndDiskTest {
 
         @Override
         public void delete() {
+        }
+    }
+
+    /** Backend whose Lane 1 residency is a fixed set of section-Y values for chunk (0,0). */
+    private static final class SectionStubBackend extends StubBackend {
+        private final java.util.Set<Integer> residentSy = new java.util.HashSet<>();
+
+        SectionStubBackend(int... syValues) {
+            for (int sy : syValues) {
+                residentSy.add(sy);
+            }
+        }
+
+        @Override
+        public boolean facet$lane1HasSection(int x, int y, int z) {
+            return x == 0 && z == 0 && residentSy.contains(y);
+        }
+    }
+
+    /** An 8x8 chunk grid whose only filled layer is at {@code layerY} (height {@code h}). */
+    private static ColumnarSpan.ColumnGrid chunkGridAtLayer(LodPalette palette, int materialId,
+                                                            int layerY, int h) {
+        int w = 8;
+        int[] mats = new int[w * h * w];
+        for (int z = 0; z < w; z++) {
+            for (int x = 0; x < w; x++) {
+                mats[(layerY * w + z) * w + x] = materialId;
+            }
+        }
+        return LodColumnIngester.ingestDenseGrid(w, h, mats, null, null, null, palette);
+    }
+
+    @Test
+    void nearOverlapMaskRequiresSurfaceSectionResidency(@TempDir Path tmp) throws Exception {
+        LodPalette palette = new LodPalette();
+        int stone = palette.registerSynthetic(0x7F7F7F, LodQuad.MAX_ALPHA_6, 0,
+                LodQuad.MATERIAL_SAND_STONE, false);
+        LodDiskStore writer = new LodDiskStore(tmp);
+        // Surface layer at y=32 => topmost span lives in section sy=2.
+        writer.writeChunk(0, 0, 0, chunkGridAtLayer(palette, stone, 32, 48), palette);
+
+        try (FacetLodDriver driver = new FacetLodDriver(tmp)) {
+            assertEquals(0, driver.computeNearOverlapMask16(0, 0, 0, new SectionStubBackend(0)),
+                    "only an underground section (sy=0) resident must not mask the surface");
+            assertEquals(0, driver.computeNearOverlapMask16(0, 0, 0, new SectionStubBackend()),
+                    "no resident section must not mask");
+            assertEquals(1, driver.computeNearOverlapMask16(0, 0, 0, new SectionStubBackend(2)),
+                    "surface section (sy=2) resident masks chunk (0,0) = bit 0");
         }
     }
 
