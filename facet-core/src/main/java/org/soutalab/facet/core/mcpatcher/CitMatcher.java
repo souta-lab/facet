@@ -16,9 +16,10 @@ import java.util.regex.Pattern;
  * priority, not a random choice; damage percentages convert as
  * {@code (100 * damage) / maxDamage} truncated; {@code nbt.*}
  * conditions support the {@code !} negation and the
- * {@code regex:}/{@code pattern:} value forms. The MCPatcher-only
- * {@code damageMask} key is not carried by {@link CitRule} yet and is
- * recorded as a grammar residue in the lane record.</p>
+ * {@code regex:}/{@code pattern:} value forms. The MCPatcher
+ * {@code damageMask} key is carried by {@link CitRule} and ANDed with
+ * the stack damage before comparison (before the percent conversion
+ * when {@code damagePercentage} is set).</p>
  */
 public final class CitMatcher {
 
@@ -79,7 +80,14 @@ public final class CitMatcher {
     }
 
     private static boolean damageMatches(CitRule rule, CitItemView stack) {
-        int value = rule.damagePercent() ? stack.damagePercent() : stack.damage();
+        int damage = rule.damageMask() != 0 ? stack.damage() & rule.damageMask() : stack.damage();
+        int value;
+        if (rule.damagePercent()) {
+            // Same truncated form as CitItemView.damagePercent(), on the masked damage.
+            value = stack.maxDamage() <= 0 ? 0 : (int) (100L * damage / stack.maxDamage());
+        } else {
+            value = damage;
+        }
         return rule.damageMatches(value);
     }
 

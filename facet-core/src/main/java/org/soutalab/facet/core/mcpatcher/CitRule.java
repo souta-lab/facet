@@ -22,6 +22,7 @@ public record CitRule(
         int damageMin,
         int damageMax,
         boolean damagePercent,
+        int damageMask,
         int stackMin,
         int stackMax,
         List<Integer> enchantmentIds,
@@ -63,12 +64,28 @@ public record CitRule(
                 props.get("model"),
                 damage[0], damage[1],
                 props.getBoolean("damagePercentage", false),
+                parseMask(props.get("damageMask")),
                 stack[0], stack[1],
                 ints(props.tokens("enchantmentIDs")),
                 ints(props.tokens("enchantmentLevels")),
                 Map.copyOf(nbt),
                 props.getInt("weight", 0),
                 sourceName);
+    }
+
+    /** {@code damageMask}: decimal or {@code 0x}-hex bit mask; 0 (absent/garbled) means no masking. */
+    static int parseMask(String s) {
+        if (s == null || s.isBlank()) {
+            return 0;
+        }
+        String t = s.trim();
+        try {
+            return t.startsWith("0x") || t.startsWith("0X")
+                    ? Integer.parseInt(t.substring(2), 16)
+                    : Integer.parseInt(t);
+        } catch (NumberFormatException e) {
+            return 0;
+        }
     }
 
     /** {@code a}, {@code a-b} or {@code a-} range grammar; null/garbled keeps the fallback span. */
