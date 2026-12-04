@@ -2015,6 +2015,9 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
             if (pyramid.levels > 4) {
                 // C-2b: each continuation step samples the single-level view of the
                 // level below its write range and stores the next up-to-four levels.
+                // Clamp both the source level and destination levels to pyramid.levels - 1:
+                // at 1280x720 / 1920x1080 pyramid.levels is 11, so step 2 (firstLevel=12)
+                // is never dispatched but still populates a valid descriptor binding.
                 VkWriteDescriptorSet.Buffer continueWrites =
                         VkWriteDescriptorSet.calloc(HIZ_SPD_CONTINUE_STEPS * 5, stack);
                 for (int step = 0; step < HIZ_SPD_CONTINUE_STEPS; step++) {
@@ -2022,11 +2025,12 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
                     long set = hiZSpdContinueProgram.sets[
                             (setBank * FRAME_SLOTS + slot) * HIZ_SPD_CONTINUE_STEPS + step];
                     int base = step * 5;
+                    int sourceLevel = hiZContinueSourceLevel(firstLevel, pyramid.levels);
                     imageWrite(stack, continueWrites.get(base), set, 0,
                             VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-                            pyramid.levelViews[Math.max(0, firstLevel - 1)], hiZSampler);
+                            pyramid.levelViews[sourceLevel], hiZSampler);
                     for (int m = 0; m < 4; m++) {
-                        int level = Math.min(firstLevel + m, pyramid.levels - 1);
+                        int level = hiZContinueDestLevel(firstLevel, m, pyramid.levels);
                         imageWrite(stack, continueWrites.get(base + 1 + m), set, 1 + m,
                                 VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, pyramid.levelViews[level],
                                 VK10.VK_NULL_HANDLE);
@@ -2040,6 +2044,14 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
             bound.pyramid.release();
         }
         bound.pyramid = pyramid;
+    }
+
+    static int hiZContinueSourceLevel(int firstLevel, int pyramidLevels) {
+        return Math.min(Math.max(0, firstLevel - 1), pyramidLevels - 1);
+    }
+
+    static int hiZContinueDestLevel(int firstLevel, int offset, int pyramidLevels) {
+        return Math.min(firstLevel + offset, pyramidLevels - 1);
     }
 
     private static final class HiZSlot {

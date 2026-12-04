@@ -201,6 +201,8 @@ final class CopyReadSide {
         int sourceFrom = target.sharedDepthLayout(sourceKey);
         int destFrom = target.sharedDepthLayout(destKey);
         org.lwjgl.vulkan.VkCommandBuffer commands = frame.context.beginCommands();
+        int depthAspect = GllessFrameTarget.facet$depthAspectMask(
+                VulkanDepthFormat.chosen(frame.context.physicalDevice()));
         try (org.lwjgl.system.MemoryStack stack = org.lwjgl.system.MemoryStack.stackPush()) {
             org.lwjgl.vulkan.VkImageMemoryBarrier.Buffer barriers =
                     org.lwjgl.vulkan.VkImageMemoryBarrier.calloc(2, stack);
@@ -211,7 +213,7 @@ final class CopyReadSide {
                     .dstQueueFamilyIndex(org.lwjgl.vulkan.VK10.VK_QUEUE_FAMILY_IGNORED)
                     .srcAccessMask(depthLayoutAccess(sourceFrom))
                     .dstAccessMask(org.lwjgl.vulkan.VK10.VK_ACCESS_TRANSFER_READ_BIT);
-            sourceBarrier.subresourceRange().set(org.lwjgl.vulkan.VK10.VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1);
+            sourceBarrier.subresourceRange().set(depthAspect, 0, 1, 0, 1);
             org.lwjgl.vulkan.VkImageMemoryBarrier destBarrier = barriers.get(1);
             destBarrier.sType$Default().image(destImage)
                     .oldLayout(destFrom).newLayout(org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)
@@ -219,16 +221,16 @@ final class CopyReadSide {
                     .dstQueueFamilyIndex(org.lwjgl.vulkan.VK10.VK_QUEUE_FAMILY_IGNORED)
                     .srcAccessMask(depthLayoutAccess(destFrom))
                     .dstAccessMask(org.lwjgl.vulkan.VK10.VK_ACCESS_TRANSFER_WRITE_BIT);
-            destBarrier.subresourceRange().set(org.lwjgl.vulkan.VK10.VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1);
+            destBarrier.subresourceRange().set(depthAspect, 0, 1, 0, 1);
             BackendCallCounters.noteBarrier();
             org.lwjgl.vulkan.VK10.vkCmdPipelineBarrier(commands,
                     org.lwjgl.vulkan.VK10.VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
                     org.lwjgl.vulkan.VK10.VK_PIPELINE_STAGE_TRANSFER_BIT, 0, null, null, barriers);
 
             org.lwjgl.vulkan.VkImageCopy.Buffer region = org.lwjgl.vulkan.VkImageCopy.calloc(1, stack);
-            region.get(0).srcSubresource().set(org.lwjgl.vulkan.VK10.VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1);
+            region.get(0).srcSubresource().set(depthAspect, 0, 0, 1);
             region.get(0).srcOffset().set(x, y, 0);
-            region.get(0).dstSubresource().set(org.lwjgl.vulkan.VK10.VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1);
+            region.get(0).dstSubresource().set(depthAspect, 0, 0, 1);
             region.get(0).dstOffset().set(xoffset, yoffset, 0);
             region.get(0).extent().set(width, height, 1);
             org.lwjgl.vulkan.VK10.vkCmdCopyImage(commands, sourceImage,
@@ -248,7 +250,7 @@ final class CopyReadSide {
                     .dstAccessMask(org.lwjgl.vulkan.VK10.VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT
                             | org.lwjgl.vulkan.VK10.VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT
                             | org.lwjgl.vulkan.VK10.VK_ACCESS_SHADER_READ_BIT);
-            sourceBack.subresourceRange().set(org.lwjgl.vulkan.VK10.VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1);
+            sourceBack.subresourceRange().set(depthAspect, 0, 1, 0, 1);
             org.lwjgl.vulkan.VkImageMemoryBarrier destBack = back.get(1);
             destBack.sType$Default().image(destImage)
                     .oldLayout(org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)
@@ -257,7 +259,7 @@ final class CopyReadSide {
                     .dstQueueFamilyIndex(org.lwjgl.vulkan.VK10.VK_QUEUE_FAMILY_IGNORED)
                     .srcAccessMask(org.lwjgl.vulkan.VK10.VK_ACCESS_TRANSFER_WRITE_BIT)
                     .dstAccessMask(org.lwjgl.vulkan.VK10.VK_ACCESS_SHADER_READ_BIT);
-            destBack.subresourceRange().set(org.lwjgl.vulkan.VK10.VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1);
+            destBack.subresourceRange().set(depthAspect, 0, 1, 0, 1);
             BackendCallCounters.noteBarrier();
             org.lwjgl.vulkan.VK10.vkCmdPipelineBarrier(commands,
                     org.lwjgl.vulkan.VK10.VK_PIPELINE_STAGE_TRANSFER_BIT,

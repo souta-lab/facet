@@ -1251,8 +1251,10 @@ public final class VulkanGlTexture {
     public static VulkanGlTexture shareExternalDepth(VulkanContext context, long image, long view, int width,
             int height, int declaredLayout, boolean nearestFilter, boolean nearestMinFilter,
             boolean wrapRepeatU, boolean wrapRepeatV, boolean compareEnable, int compareOp) {
+        int depthAspect = GllessFrameTarget.facet$depthAspectMask(
+                VulkanDepthFormat.chosen(context.physicalDevice()));
         return shareExternalInternal(context, image, view, width, height, declaredLayout,
-                VK_IMAGE_ASPECT_DEPTH_BIT, nearestFilter, nearestMinFilter, wrapRepeatU, wrapRepeatV,
+                depthAspect, nearestFilter, nearestMinFilter, wrapRepeatU, wrapRepeatV,
                 compareEnable, compareOp);
     }
 
