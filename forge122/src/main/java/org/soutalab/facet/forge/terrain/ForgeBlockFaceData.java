@@ -617,8 +617,7 @@ public final class ForgeBlockFaceData implements BlockFaceData {
             } else {
                 rescueCensusRegistered++;
             }
-            if (diagNeeyoRescueSamples < 24) {
-                diagNeeyoRescueSamples++;
+            {
                 TextureAtlasSprite declared = sprites.spriteAt(meta.getInt(poolIndex * 4));
                 float minU = Float.POSITIVE_INFINITY, maxU = Float.NEGATIVE_INFINITY;
                 float minV = Float.POSITIVE_INFINITY, maxV = Float.NEGATIVE_INFINITY;
@@ -630,13 +629,23 @@ public final class ForgeBlockFaceData implements BlockFaceData {
                 }
                 boolean allInside = minU >= found.getMinU() && maxU <= found.getMaxU()
                         && minV >= found.getMinV() && maxV <= found.getMaxV();
-                System.out.println("[Facet] DIAG_NEEYO_RESCUE declared="
-                        + (declared == null ? "<null>" : declared.getIconName())
-                        + " found=" + found.getIconName()
-                        + " foundRect=[" + found.getMinU() + "," + found.getMinV()
-                        + " -> " + found.getMaxU() + "," + found.getMaxV() + "]"
-                        + " quadUvRect=[" + minU + "," + minV + " -> " + maxU + "," + maxV + "]"
-                        + " allCornersInsideFound=" + allInside);
+                String declaredName = declared == null ? "<null>" : declared.getIconName();
+                diagNeeyoDeclared.merge(declaredName, 1, Integer::sum);
+                diagNeeyoFound.merge(found.getIconName(), 1, Integer::sum);
+                if (allInside) {
+                    diagNeeyoInside++;
+                } else {
+                    diagNeeyoSpanning++;
+                    if (diagNeeyoRescueSamples < 24) {
+                        diagNeeyoRescueSamples++;
+                        System.out.println("[Facet] DIAG_NEEYO_RESCUE_SPAN declared="
+                                + declaredName
+                                + " found=" + found.getIconName()
+                                + " foundRect=[" + found.getMinU() + "," + found.getMinV()
+                                + " -> " + found.getMaxU() + "," + found.getMaxV() + "]"
+                                + " quadUvRect=[" + minU + "," + minV + " -> " + maxU + "," + maxV + "]");
+                    }
+                }
             }
             meta.set(poolIndex * 4, sprites.indexFor(found));
             float du = found.getMaxU() - found.getMinU();
@@ -694,6 +703,10 @@ public final class ForgeBlockFaceData implements BlockFaceData {
     // ------------------------------------------------------------------
 
     private static int diagNeeyoRescueSamples;
+    private static int diagNeeyoInside;
+    private static int diagNeeyoSpanning;
+    private static final java.util.Map<String, Integer> diagNeeyoDeclared = new java.util.TreeMap<>();
+    private static final java.util.Map<String, Integer> diagNeeyoFound = new java.util.TreeMap<>();
 
     private static int rescueCensusCandidates;
     private static int rescueCensusNoFiniteUv;
@@ -718,6 +731,11 @@ public final class ForgeBlockFaceData implements BlockFaceData {
         rescueCensusSamples.clear();
         rescueCensusTailSamples.clear();
         lastAtlasCandidateFailure = "none";
+        diagNeeyoRescueSamples = 0;
+        diagNeeyoInside = 0;
+        diagNeeyoSpanning = 0;
+        diagNeeyoDeclared.clear();
+        diagNeeyoFound.clear();
     }
 
     /** The census counters in print order, for the contract test. */
@@ -745,6 +763,10 @@ public final class ForgeBlockFaceData implements BlockFaceData {
                 + " rescued=" + rescueCensusRescued
                 + " samples=" + rescueCensusSamples
                 + " tailSamples=" + rescueCensusTailSamples);
+        System.out.println("[Facet] DIAG_NEEYO_SUMMARY inside=" + diagNeeyoInside
+                + " spanning=" + diagNeeyoSpanning
+                + " declared=" + diagNeeyoDeclared
+                + " found=" + diagNeeyoFound);
     }
 
     // ------------------------------------------------------------------
