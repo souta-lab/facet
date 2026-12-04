@@ -192,6 +192,14 @@ public final class VulkanBackendAdapter implements VulkanRenderer, PackStageStat
                 rotate, logoOffset, logo, forge, font, titles, messages, steps, totals, angle);
     }
 
+    public int[] presentCustomLoadingProgress(int width, int height,
+            java.util.function.BiFunction<Integer, Integer, java.awt.image.BufferedImage> renderer,
+            boolean progressStarted) {
+        if (!this.windowBackend || this.frameCoordinator.gpuStalled || !ensureSwapchain()) return null;
+        return this.loadingSurface.presentCustom(this.context, this.funnel.swapchain, width, height,
+                renderer, progressStarted);
+    }
+
     public void finishLoadingProgress() {
         this.loadingSurface.finish(() -> this.frameCoordinator.settleGpu("loading screen finished"));
     }

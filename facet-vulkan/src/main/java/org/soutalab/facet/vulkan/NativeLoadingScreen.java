@@ -74,8 +74,6 @@ final class NativeLoadingScreen {
             BufferedImage fontImage, Bar[] bars, int angle) {
         if (this.canvas == null || this.canvas.getWidth() != width || this.canvas.getHeight() != height) {
             this.canvas = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
-            if (this.pixels != null) MemoryUtil.memFree(this.pixels);
-            this.pixels = MemoryUtil.memAlloc(Math.multiplyExact(Math.multiplyExact(width, height), 4));
         }
         if (fontImage != null && fontImage != this.font) {
             readFont(fontImage);
@@ -113,10 +111,23 @@ final class NativeLoadingScreen {
         } finally {
             g.dispose();
         }
+        return upload(this.canvas);
+    }
+
+    /** Upload a TYPE_INT_ARGB frame owned by the splash renderer. */
+    VulkanGlTexture upload(BufferedImage frame) {
+        int width = frame.getWidth();
+        int height = frame.getHeight();
+        int bytes = Math.multiplyExact(Math.multiplyExact(width, height), 4);
+        if (this.pixels == null || this.pixels.capacity() != bytes) {
+            ByteBuffer next = MemoryUtil.memAlloc(bytes);
+            if (this.pixels != null) MemoryUtil.memFree(this.pixels);
+            this.pixels = next;
+        }
         // The shared presenter reads a bottom-origin source, as it does for the world's Vulkan frame image. Converted
         // from the raster's own int array: the per-row getRGB form cost most of a frame at 1920x1080, and this frame is
         // drawn on the thread that is loading the game.
-        int[] argb = ((java.awt.image.DataBufferInt) this.canvas.getRaster().getDataBuffer()).getData();
+        int[] argb = ((java.awt.image.DataBufferInt) frame.getRaster().getDataBuffer()).getData();
         java.nio.IntBuffer out = this.pixels.clear().order(java.nio.ByteOrder.LITTLE_ENDIAN).asIntBuffer();
         int[] row = new int[width];
         for (int y = height - 1, dst = 0; y >= 0; y--, dst += width) {
@@ -128,7 +139,7 @@ final class NativeLoadingScreen {
             }
             out.put(dst, row);
         }
-        this.pixels.limit(width * height * 4);
+        this.pixels.limit(bytes);
         if (this.image == null) this.image = VulkanGlTexture.create(this.context, width, height, true);
         this.image.uploadFromImage(width, height, this.pixels);
         return this.image;

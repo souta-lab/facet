@@ -1,6 +1,7 @@
 package org.soutalab.facet.vulkan;
 
 import java.awt.image.BufferedImage;
+import java.util.function.BiFunction;
 import java.util.function.BooleanSupplier;
 import org.soutalab.facet.harness.HarnessConfig;
 
@@ -84,6 +85,21 @@ public final class LoadingScreenSurface {
         if (!this.dumped && directory != null
                 && DUMP_LOADING_PROGRESS && steps.length > 0 && steps[0] > 0) {
             swapchain.requestPresentedImageDump(java.nio.file.Paths.get(directory, "forge-loading-progress.png"));
+            this.dumped = true;
+        }
+        swapchain.presentImage(image.image(), image.samplingLayout(), size[0], size[1]);
+        return size;
+    }
+
+    int[] presentCustom(VulkanContext context, VulkanSwapchain swapchain, int width, int height,
+            BiFunction<Integer, Integer, BufferedImage> renderer, boolean progressStarted) {
+        int[] size = layoutSize(width, height, swapchain.width(), swapchain.height());
+        BufferedImage frame = renderer.apply(size[0], size[1]);
+        if (frame == null) return null;
+        if (this.screen == null) this.screen = new NativeLoadingScreen(context);
+        VulkanGlTexture image = this.screen.upload(frame);
+        if (!this.dumped && FRAME_DUMP_DIR != null && DUMP_LOADING_PROGRESS && progressStarted) {
+            swapchain.requestPresentedImageDump(java.nio.file.Paths.get(FRAME_DUMP_DIR, "cls-loading-progress.png"));
             this.dumped = true;
         }
         swapchain.presentImage(image.image(), image.samplingLayout(), size[0], size[1]);
