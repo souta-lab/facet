@@ -617,6 +617,27 @@ public final class ForgeBlockFaceData implements BlockFaceData {
             } else {
                 rescueCensusRegistered++;
             }
+            if (diagNeeyoRescueSamples < 24) {
+                diagNeeyoRescueSamples++;
+                TextureAtlasSprite declared = sprites.spriteAt(meta.getInt(poolIndex * 4));
+                float minU = Float.POSITIVE_INFINITY, maxU = Float.NEGATIVE_INFINITY;
+                float minV = Float.POSITIVE_INFINITY, maxV = Float.NEGATIVE_INFINITY;
+                for (int c = 0; c < 4; c++) {
+                    float u = atlasUvs.getFloat(poolIndex * 8 + c * 2);
+                    float v = atlasUvs.getFloat(poolIndex * 8 + c * 2 + 1);
+                    minU = Math.min(minU, u); maxU = Math.max(maxU, u);
+                    minV = Math.min(minV, v); maxV = Math.max(maxV, v);
+                }
+                boolean allInside = minU >= found.getMinU() && maxU <= found.getMaxU()
+                        && minV >= found.getMinV() && maxV <= found.getMaxV();
+                System.out.println("[Facet] DIAG_NEEYO_RESCUE declared="
+                        + (declared == null ? "<null>" : declared.getIconName())
+                        + " found=" + found.getIconName()
+                        + " foundRect=[" + found.getMinU() + "," + found.getMinV()
+                        + " -> " + found.getMaxU() + "," + found.getMaxV() + "]"
+                        + " quadUvRect=[" + minU + "," + minV + " -> " + maxU + "," + maxV + "]"
+                        + " allCornersInsideFound=" + allInside);
+            }
             meta.set(poolIndex * 4, sprites.indexFor(found));
             float du = found.getMaxU() - found.getMinU();
             float dv = found.getMaxV() - found.getMinV();
@@ -671,6 +692,8 @@ public final class ForgeBlockFaceData implements BlockFaceData {
     // outcome). Samples are capped: the census names the branch, the leg
     // log keeps the evidence.
     // ------------------------------------------------------------------
+
+    private static int diagNeeyoRescueSamples;
 
     private static int rescueCensusCandidates;
     private static int rescueCensusNoFiniteUv;
