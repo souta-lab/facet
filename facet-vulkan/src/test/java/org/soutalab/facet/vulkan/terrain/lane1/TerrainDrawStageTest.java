@@ -446,4 +446,31 @@ class TerrainDrawStageTest {
         assertEquals(1, cull.visibleSections(xPositive()).size());
         assertEquals(10, TerrainCullStage.hiZPyramidLevels(1920, 1080));
     }
+
+    @Test
+    void opaqueCpuFallbackEmitsSectionsFrontToBackForEarlyZ() {
+        TerrainSectionStore store = new TerrainSectionStore(new HostSlabSpace(1 << 20),
+                new HostSlabSpace(1 << 20), new HostSlabSpace(1 << 16));
+        List<PackedAxisQuad> quads = List.of(
+                PackedAxisQuad.of(0, 0, 0, 1, false, 1, 1, 0, 0, 0, 15, 15, 255, 0, 0, 0, 0));
+        SectionGeometry geometry = new SectionGeometry(quads, List.of(), List.of(),
+                List.of(), List.of(), List.of(), new short[0]);
+        // TerrainSectionStore orders slots by key: (0,0,0)=slot 0, (5,0,0)=slot 1, (10,0,0)=slot 2.
+        // Place camera at (168, 8, 8) (centre of slot 2) so slot order is strictly back-to-front.
+        store.upload(10, 0, 0, geometry, 1L);
+        store.upload(5, 0, 0, geometry, 1L);
+        store.upload(0, 0, 0, geometry, 1L);
+        TerrainWorld world = new TerrainWorld(store);
+        PackedDraws drawn = new PackedDraws();
+        TerrainDrawStage stage = new TerrainDrawStage(world, new TerrainCullStage(world), drawn);
+        stage.setFaceBucketCulling(false);
+        stage.prepareMainView(new CameraPose(168.0, 8.0, 8.0, 0f, 0f), allInside(), 1L);
+        ActiveRenderTargets targets = new ActiveRenderTargets(List.of(), null, 64, 64);
+        stage.recordTerrainPass(new FakeStream(), TerrainPassKind.MAIN_SOLID, program(), targets);
+        assertEquals(3, drawn.count, "all three visible sections must emit");
+        // Packed command layout: [firstQuad, quadCount, slot, stream].
+        assertEquals(2, drawn.copy[2], "nearest section (slot 2) must emit first");
+        assertEquals(1, drawn.copy[6], "middle section (slot 1) must emit second");
+        assertEquals(0, drawn.copy[10], "farthest section (slot 0) must emit last");
+    }
 }

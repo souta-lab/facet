@@ -561,16 +561,35 @@ final class PackAttachments implements AutoCloseable {
         }
     }
 
+    /**
+     * Whether Compute SPD mipmap generation should be enabled for a colour target on
+     * {@code deviceType}. On integrated GPUs (specifically Intel Gen9/9.5 UHD 630 under
+     * Mesa ANV), adding {@code VK_IMAGE_USAGE_STORAGE_BIT} to primary colour attachments
+     * ({@code colortex0}, {@code colortex1}, etc.) disables CCS_E lossless colour
+     * compression across every mip level, saturating shared DDR4 UMA bandwidth across
+     * gbuffers, deferred, and composite passes. Keeping {@code VK_IMAGE_USAGE_STORAGE_BIT}
+     * off non-storage targets on integrated GPUs preserves CCS_E and lets the few passes
+     * that actually request mipmaps use ANV's CCS-preserving BLORP {@code vkCmdBlitImage}.
+     * Targets already bound as storage images by the pack carry {@code STORAGE_BIT} anyway
+     * and remain eligible for Compute SPD.
+     */
+    static boolean shouldUseComputeMipSpd(int deviceType, boolean alreadyStorageTarget) {
+        return alreadyStorageTarget
+                || deviceType != org.lwjgl.vulkan.VK13.VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
+    }
+
     private void createImage(Target target, TargetImage out) {
         org.lwjgl.vulkan.VkDevice device = context.device();
         boolean depth = isDepth(target.spec);
+        boolean isStorageTarget = !depth && storageTargets.contains(target.spec.name());
         int usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT
                 | VK_IMAGE_USAGE_TRANSFER_DST_BIT
                 | (depth ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT
                          : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
         target.spdMipEligible = !depth && target.mipLevels > 1
+                && shouldUseComputeMipSpd(context.deviceType(), isStorageTarget)
                 && mipSpd.supportsFormat(target.spec.format());
-        if (!depth && (storageTargets.contains(target.spec.name()) || target.spdMipEligible)) {
+        if (isStorageTarget || target.spdMipEligible) {
             usage |= VK_IMAGE_USAGE_STORAGE_BIT;
         }
         try (MemoryStack stack = MemoryStack.stackPush()) {
@@ -855,13 +874,31 @@ final class PackAttachments implements AutoCloseable {
     }
 
     void transitionToAttachment(VkCommandBuffer cmd, String name, boolean alternate) {
+        transitionToAttachment(cmd, name, alternate, false);
+    }
+
+    /**
+     * Transitions a target's write (or read, when {@code alternate == false}) image to its
+     * attachment layout. When {@code discardPrevious} is true for a colour target, the barrier
+     * keeps the prior layout's source stage/access masks for synchronization while declaring
+     * {@code oldLayout = VK_IMAGE_LAYOUT_UNDEFINED}, letting Mesa ANV / RADV discard prior
+     * colour and CCS/DCC aux contents without a decompress/resolve before full-screen overwrite.
+     */
+    void transitionToAttachment(VkCommandBuffer cmd, String name, boolean alternate,
+                                boolean discardPrevious) {
         Target target = targets.get(name);
         if (target == null) {
             return;
         }
-        transition(cmd, target, alternate ? target.write() : target.read(),
-                isDepth(target.spec) ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL
-                        : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+        boolean depth = isDepth(target.spec);
+        int newLayout = depth ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL
+                : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        TargetImage image = alternate ? target.write() : target.read();
+        if (discardPrevious && !depth) {
+            transitionDiscarding(cmd, target, image, newLayout);
+        } else {
+            transition(cmd, target, image, newLayout);
+        }
     }
 
     /** Transitions the read image of a target to shader-read layout, mip chain requested. */
@@ -979,11 +1016,12 @@ final class PackAttachments implements AutoCloseable {
             return;
         }
         barrierLevel(cmd, target, image, 0, image.layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+        barrierLevels(cmd, target, image, 1, target.mipLevels - 1,
+                VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
         int width = target.width;
         int height = target.height;
+        int lastLevel = target.mipLevels - 1;
         for (int level = 1; level < target.mipLevels; level++) {
-            barrierLevel(cmd, target, image, level,
-                    VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
             int nextWidth = Math.max(1, width >> 1);
             int nextHeight = Math.max(1, height >> 1);
             // The blit reads level-1's chain state and this level's fresh
@@ -1009,12 +1047,18 @@ final class PackAttachments implements AutoCloseable {
                         image.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                         blits, mipFilterFor(isDepth(target.spec)));
             }
-            barrierLevel(cmd, target, image, level,
-                    VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+            if (level < lastLevel) {
+                barrierLevel(cmd, target, image, level,
+                        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+            }
             width = nextWidth;
             height = nextHeight;
         }
-        image.layout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        barrierLevels(cmd, target, image, 0, lastLevel,
+                VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        barrierLevel(cmd, target, image, lastLevel,
+                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        image.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     }
 
     /**
@@ -1087,6 +1131,18 @@ final class PackAttachments implements AutoCloseable {
         appendFolded(pendingBarriers, new PendingBarrier(image.image,
                 isDepth(target.spec) ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT,
                 0, target.mipLevels, image.layout, newLayout,
+                stageMaskForLayout(image.layout), accessMaskFor(image.layout),
+                stageMaskForLayout(newLayout), accessMaskFor(newLayout)));
+        image.layout = newLayout;
+    }
+
+    private void transitionDiscarding(VkCommandBuffer cmd, Target target, TargetImage image, int newLayout) {
+        if (image.layout == newLayout) {
+            return;
+        }
+        appendFolded(pendingBarriers, new PendingBarrier(image.image,
+                isDepth(target.spec) ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT,
+                0, target.mipLevels, VK_IMAGE_LAYOUT_UNDEFINED, newLayout,
                 stageMaskForLayout(image.layout), accessMaskFor(image.layout),
                 stageMaskForLayout(newLayout), accessMaskFor(newLayout)));
         image.layout = newLayout;

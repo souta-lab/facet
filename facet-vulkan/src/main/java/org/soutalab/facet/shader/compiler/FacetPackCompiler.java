@@ -579,7 +579,7 @@ public final class FacetPackCompiler {
         this.activeFullscreenPatches = fullscreenPatches;
         this.activeComputePatches = computePatches;
         try {
-            passes = buildOrderedPasses(programSet, directives, terrainProgramSet.hasShadowPass(),
+            passes = buildOrderedPasses(programSet, resolver, directives, terrainProgramSet.hasShadowPass(),
                     caps, namedBindings, computeModules, computeIndirectPointers,
                     terrainDrawTargets, nonTerrainDrawTargets, renderTargetNames, uniformPacker.layout(),
                     enablement, translucentCatalogNames);
@@ -759,8 +759,16 @@ public final class FacetPackCompiler {
      */
     private static List<String> mipmappedInputNames(
             ProgramSource source, java.util.Collection<String> renderTargetNames) {
-        java.util.TreeSet<Integer> indices =
-                new java.util.TreeSet<>(source.getDirectives().getMipmappedBuffers());
+        return mipmappedInputNamesFromIndices(
+                source.getDirectives().getMipmappedBuffers(), renderTargetNames);
+    }
+
+    private static List<String> mipmappedInputNamesFromIndices(
+            java.util.Collection<Integer> rawIndices, java.util.Collection<String> renderTargetNames) {
+        if (rawIndices.isEmpty()) {
+            return List.of();
+        }
+        java.util.TreeSet<Integer> indices = new java.util.TreeSet<>(rawIndices);
         List<String> names = new ArrayList<>(indices.size());
         for (int index : indices) {
             String name = "colortex" + index;
@@ -769,6 +777,27 @@ public final class FacetPackCompiler {
             }
         }
         return List.copyOf(names);
+    }
+
+    private static List<String> collectStageMipmappedInputs(
+            ProgramSet programSet, ProgramFallbackResolver resolver,
+            List<TerrainPassKind> terrainKinds,
+            java.util.function.Predicate<ProgramId> catalogFilter,
+            java.util.Collection<String> renderTargetNames) {
+        Set<Integer> indices = new LinkedHashSet<>();
+        for (TerrainPassKind kind : terrainKinds) {
+            resolveTerrainSource(resolver, programSet, kind)
+                    .filter(ProgramSource::isValid)
+                    .ifPresent(src -> indices.addAll(src.getDirectives().getMipmappedBuffers()));
+        }
+        for (ProgramId id : NON_TERRAIN_PROGRAM_IDS) {
+            if (catalogFilter.test(id)) {
+                resolver.resolve(id)
+                        .filter(ProgramSource::isValid)
+                        .ifPresent(src -> indices.addAll(src.getDirectives().getMipmappedBuffers()));
+            }
+        }
+        return mipmappedInputNamesFromIndices(indices, renderTargetNames);
     }
 
     /**
@@ -1107,7 +1136,7 @@ public final class FacetPackCompiler {
                 if (passes.get(i) instanceof OrderedPass.HandPass hand) {
                     passes.set(i, new OrderedPass.HandPass(
                             hand.name(), hand.inputTargets(), hand.outputTargets(),
-                            hand.barrier(), true));
+                            hand.barrier(), true, hand.mipmappedInputs()));
                 }
             }
         }
@@ -1188,6 +1217,7 @@ public final class FacetPackCompiler {
 
     private List<OrderedPass> buildOrderedPasses(
             ProgramSet programSet,
+            ProgramFallbackResolver resolver,
             PackDirectives directives,
             boolean hasShadowPass,
             PackCompilerCapabilities caps,
@@ -1293,6 +1323,9 @@ public final class FacetPackCompiler {
                     ? BarrierSpec.NONE
                     : barriers.consumeBeginOrShadowBarrier();
             barriers.noteDepthWrite();
+            List<String> shadowMipmappedInputs = collectStageMipmappedInputs(
+                    programSet, resolver, shadowKinds,
+                    id -> isShadowCatalogProgram(id.getSourceName()), renderTargetNames);
             passes.add(new OrderedPass.ShadowPass(
                     "shadow",
                     List.copyOf(shadowKinds),
@@ -1306,7 +1339,8 @@ public final class FacetPackCompiler {
                     shadowDir.getEntityShadowDistanceMul(),
                     shadowDir.shouldRenderPlayer(),
                     new ShadowCulling(shadowDir.isSafeZoneRequested()
-                            ? shadowDir.getVoxelDistance() : 0.0f)));
+                            ? shadowDir.getVoxelDistance() : 0.0f),
+                    shadowMipmappedInputs));
 
             // The shadow stage's compute runs AFTER the shadow rendering: the
             // shadow companions (shadow.csh) and the shadowcomp programs read
@@ -1445,6 +1479,12 @@ public final class FacetPackCompiler {
         // contract, split in time - while their input lists are split per half
         // (O-3, above). The depthtex semantics this order implements are
         // canonical in docs/shaderpack-semantics.md (Depth textures).
+        List<String> opaqueMipmappedInputs = collectStageMipmappedInputs(
+                programSet, resolver, opaqueKinds,
+                id -> !isShadowCatalogProgram(id.getSourceName())
+                        && !translucentCatalogNames.contains(id.getSourceName())
+                        && id != ProgramId.Hand && id != ProgramId.HandWater,
+                renderTargetNames);
         BarrierSpec gbufferEntryBarrier = barriers.consumeGBufferEntryBarrier(hasShadowPass);
         barriers.noteDepthWrite();
         passes.add(new OrderedPass.GBufferPass(
@@ -1453,7 +1493,8 @@ public final class FacetPackCompiler {
                 List.copyOf(opaqueInputs),
                 List.copyOf(gbufferOutputs),
                 gbufferEntryBarrier,
-                false));
+                false,
+                opaqueMipmappedInputs));
         passes.add(new OrderedPass.DepthCopyPass(
                 "depthtex1-copy", "depthtex0", "depthtex1", BarrierSpec.NONE));
 
@@ -1488,6 +1529,10 @@ public final class FacetPackCompiler {
             }
         }
 
+        List<String> translucentMipmappedInputs = collectStageMipmappedInputs(
+                programSet, resolver, translucentKinds,
+                id -> translucentCatalogNames.contains(id.getSourceName()),
+                renderTargetNames);
         BarrierSpec translucentBarrier = barriers.consumeGBufferSubpassBarrier();
         barriers.noteDepthWrite();
         passes.add(new OrderedPass.GBufferPass(
@@ -1496,7 +1541,8 @@ public final class FacetPackCompiler {
                 List.copyOf(translucentInputs),
                 List.copyOf(gbufferOutputs),
                 translucentBarrier,
-                true));
+                true,
+                translucentMipmappedInputs));
 
         // The hand pass (EXE-04), seated between the depthtex2 snapshot and the
         // composite passes over the G-buffer stage's attachment scope. Its input
@@ -1509,13 +1555,19 @@ public final class FacetPackCompiler {
                 hasShadowPass ? List.of("shadowtex0", "shadowtex1", "shadowcolor0") : List.of());
         addSampledTargets(handInputs, namedBindings.get("gbuffers_hand"), renderTargetNames);
         addSampledTargets(handInputs, namedBindings.get("gbuffers_hand_water"), renderTargetNames);
+        List<String> handMipmappedInputs = collectStageMipmappedInputs(
+                programSet, resolver, List.of(),
+                id -> id == ProgramId.Hand || id == ProgramId.HandWater,
+                renderTargetNames);
         BarrierSpec handBarrier = barriers.consumeGBufferSubpassBarrier();
         barriers.noteDepthWrite();
         passes.add(new OrderedPass.HandPass(
                 "gbuffers_hand",
                 List.copyOf(handInputs),
                 List.copyOf(gbufferOutputs),
-                handBarrier));
+                handBarrier,
+                false,
+                handMipmappedInputs));
 
         // Composite passes, each followed by its own compute companions.
         ProgramSource[] compositeSources = programSet.getComposite();

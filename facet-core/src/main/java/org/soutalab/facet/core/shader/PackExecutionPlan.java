@@ -495,9 +495,10 @@ public record PackExecutionPlan(
         record ShadowPass(String name, List<TerrainPassKind> terrainKinds, List<String> inputTargets,
                           List<String> outputTargets, BarrierSpec barrier,
                           boolean renderEntities, boolean renderBlockEntities,
-                         float distanceRenderMul, boolean distanceRenderMulExplicit,
-                         float entityShadowDistanceMul,
-                         boolean renderPlayer, ShadowCulling culling) implements OrderedPass {
+                          float distanceRenderMul, boolean distanceRenderMulExplicit,
+                          float entityShadowDistanceMul,
+                          boolean renderPlayer, ShadowCulling culling,
+                          List<String> mipmappedInputs) implements OrderedPass {
             public ShadowPass {
                 name = requireName(name);
                 terrainKinds = List.copyOf(terrainKinds);
@@ -505,6 +506,20 @@ public record PackExecutionPlan(
                 outputTargets = List.copyOf(outputTargets);
                 Objects.requireNonNull(barrier, "barrier");
                 Objects.requireNonNull(culling, "culling");
+                mipmappedInputs = mipmappedInputs == null ? List.of() : List.copyOf(mipmappedInputs);
+            }
+
+            /** Full shape without per-stage mipmap list (defaults to empty). */
+            public ShadowPass(String name, List<TerrainPassKind> terrainKinds,
+                              List<String> inputTargets, List<String> outputTargets,
+                              BarrierSpec barrier, boolean renderEntities,
+                              boolean renderBlockEntities, float distanceRenderMul,
+                              boolean distanceRenderMulExplicit, float entityShadowDistanceMul,
+                              boolean renderPlayer, ShadowCulling culling) {
+                this(name, terrainKinds, inputTargets, outputTargets, barrier,
+                        renderEntities, renderBlockEntities, distanceRenderMul,
+                        distanceRenderMulExplicit, entityShadowDistanceMul,
+                        renderPlayer, culling, List.of());
             }
 
             /** The pre-directive shape: every caster kind renders, no distance culling, culling at its defaults. */
@@ -696,13 +711,21 @@ public record PackExecutionPlan(
          */
         record GBufferPass(String name, List<TerrainPassKind> terrainKinds, List<String> inputTargets,
                            List<String> outputTargets, BarrierSpec barrier,
-                           boolean translucent) implements OrderedPass {
+                           boolean translucent, List<String> mipmappedInputs) implements OrderedPass {
+            public GBufferPass(String name, List<TerrainPassKind> terrainKinds,
+                               List<String> inputTargets, List<String> outputTargets,
+                               BarrierSpec barrier, boolean translucent) {
+                this(name, terrainKinds, inputTargets, outputTargets, barrier,
+                        translucent, List.of());
+            }
+
             public GBufferPass {
                 name = requireName(name);
                 terrainKinds = List.copyOf(terrainKinds);
                 inputTargets = List.copyOf(inputTargets);
                 outputTargets = List.copyOf(outputTargets);
                 Objects.requireNonNull(barrier, "barrier");
+                mipmappedInputs = mipmappedInputs == null ? List.of() : List.copyOf(mipmappedInputs);
             }
 
             @Override
@@ -724,10 +747,16 @@ public record PackExecutionPlan(
          * window's, under the {@code gbuffers_hand} catalog program.
          */
         record HandPass(String name, List<String> inputTargets, List<String> outputTargets,
-                        BarrierSpec barrier, boolean depthEchoToDepthtex1) implements OrderedPass {
+                        BarrierSpec barrier, boolean depthEchoToDepthtex1,
+                        List<String> mipmappedInputs) implements OrderedPass {
             public HandPass(String name, List<String> inputTargets, List<String> outputTargets,
                             BarrierSpec barrier) {
-                this(name, inputTargets, outputTargets, barrier, false);
+                this(name, inputTargets, outputTargets, barrier, false, List.of());
+            }
+
+            public HandPass(String name, List<String> inputTargets, List<String> outputTargets,
+                            BarrierSpec barrier, boolean depthEchoToDepthtex1) {
+                this(name, inputTargets, outputTargets, barrier, depthEchoToDepthtex1, List.of());
             }
 
             public HandPass {
@@ -735,6 +764,7 @@ public record PackExecutionPlan(
                 inputTargets = List.copyOf(inputTargets);
                 outputTargets = List.copyOf(outputTargets);
                 Objects.requireNonNull(barrier, "barrier");
+                mipmappedInputs = mipmappedInputs == null ? List.of() : List.copyOf(mipmappedInputs);
             }
 
             @Override

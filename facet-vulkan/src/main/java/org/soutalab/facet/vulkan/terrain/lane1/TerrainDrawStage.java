@@ -99,6 +99,15 @@ public final class TerrainDrawStage implements PackTerrainDriver {
     private float[][] cacheCentroids = new float[0][];
     private boolean[] cacheCoplanar = new boolean[0];
     private int[] cacheSlots = new int[0];
+    // Front-to-back emission order for opaque/cutout/shadow CPU fallback (UHD 630 / iGPU
+    // where GPU cull + Hi-Z default off): emitting nearest sections first lets hardware
+    // Early-Z / HiZ reject occluded fragments before running heavy shader-pack gbuffer
+    // fragment shaders (~6,000 SPIR-V words) and 3-4 MRT writes. Kept separate from
+    // cacheSlots so TranslucentOrder's cache-index fingerprint stays untouched.
+    private int[] opaqueOrder = new int[0];
+    private int[] opaqueOrderScratch = new int[0];
+    private double[] opaqueDistances = new double[0];
+    private double[] opaqueDistanceScratch = new double[0];
     private int cacheCount;
     private int[] packed = new int[0];
 
@@ -461,6 +470,10 @@ public final class TerrainDrawStage implements PackTerrainDriver {
             if (descriptors.length > cacheSlots.length) {
                 int capacity = Math.max(descriptors.length, Math.max(16, cacheSlots.length * 2));
                 cacheSlots = Arrays.copyOf(cacheSlots, capacity);
+                opaqueOrder = new int[capacity];
+                opaqueOrderScratch = new int[capacity];
+                opaqueDistances = new double[capacity];
+                opaqueDistanceScratch = new double[capacity];
                 cacheDescs = Arrays.copyOf(cacheDescs, capacity);
                 cacheRanges = Arrays.copyOf(cacheRanges, capacity);
                 cacheFaceCounts = Arrays.copyOf(cacheFaceCounts, capacity);
@@ -503,6 +516,15 @@ public final class TerrainDrawStage implements PackTerrainDriver {
                 cacheCentroids[count] = snapshot.translucentCentroids()[slot];
                 cacheCoplanar[count] = snapshot.translucentCoplanar()[slot];
                 cacheSlots[count] = slot;
+                opaqueOrder[count] = count;
+                if (pose != null) {
+                    double cx = desc.sectionX() * 16.0 + 8.0 - pose.x();
+                    double cy = desc.sectionY() * 16.0 + 8.0 - pose.y();
+                    double cz = desc.sectionZ() * 16.0 + 8.0 - pose.z();
+                    opaqueDistances[count] = cx * cx + cy * cy + cz * cz;
+                } else {
+                    opaqueDistances[count] = 0.0;
+                }
                 TerrainSectionStore.LayerRange translucentRange =
                         cacheRanges[count][TerrainSectionStore.LAYER_TRANSLUCENT];
                 if (translucentRange.axisQuadCount() + translucentRange.generalQuadCount() > 0) {
@@ -511,6 +533,9 @@ public final class TerrainDrawStage implements PackTerrainDriver {
                     translucentVisibleHash = translucentVisibleHash * 31L + slot;
                 }
                 count++;
+            }
+            if (pose != null && count > 1) {
+                mergeSortFrontToBack(0, count);
             }
             if (count < cacheCount) {
                 Arrays.fill(cacheDescs, count, cacheCount, null);
@@ -571,7 +596,7 @@ public final class TerrainDrawStage implements PackTerrainDriver {
                 && pose != null && (shadowSolid || faceBucketCulling);
         int shadowFaceKeepMask = shadowSolid && pose != null ? ShadowCullGpuParams.faceKeepMask(pose) : 0;
         for (int e = 0; e < emissionCount; e++) {
-            int i = translucent ? sort.order[e] : e;
+            int i = translucent ? sort.order[e] : opaqueOrder[e];
             SectionDesc desc = cacheDescs[i];
             int slot = cacheSlots[i];
             TerrainSectionStore.LayerRange range = cacheRanges[i][layer];
@@ -935,8 +960,50 @@ public final class TerrainDrawStage implements PackTerrainDriver {
     }
 
     /**
-     * Stable merge sort of {@code state.order[lo, hi)} by descending distance.
-     * Candidates are collected in cache order, and the merge takes the left run on ties,
+     * Stable front-to-back merge sort of {@link #opaqueOrder} by ascending squared distance
+     * from the active camera pose: nearest sections emit first for hardware Early-Z / HiZ
+     * rejection on the CPU fallback path, while ties preserve descriptor slot order.
+     */
+    private void mergeSortFrontToBack(int lo, int hi) {
+        if (hi - lo < 2) {
+            return;
+        }
+        int mid = (lo + hi) >>> 1;
+        mergeSortFrontToBack(lo, mid);
+        mergeSortFrontToBack(mid, hi);
+        System.arraycopy(opaqueOrder, lo, opaqueOrderScratch, lo, hi - lo);
+        System.arraycopy(opaqueDistances, lo, opaqueDistanceScratch, lo, hi - lo);
+        int i = lo;
+        int j = mid;
+        int k = lo;
+        while (i < mid && j < hi) {
+            if (opaqueDistanceScratch[i] <= opaqueDistanceScratch[j]) {
+                opaqueOrder[k] = opaqueOrderScratch[i];
+                opaqueDistances[k] = opaqueDistanceScratch[i];
+                i++;
+            } else {
+                opaqueOrder[k] = opaqueOrderScratch[j];
+                opaqueDistances[k] = opaqueDistanceScratch[j];
+                j++;
+            }
+            k++;
+        }
+        while (i < mid) {
+            opaqueOrder[k] = opaqueOrderScratch[i];
+            opaqueDistances[k] = opaqueDistanceScratch[i];
+            i++;
+            k++;
+        }
+        while (j < hi) {
+            opaqueOrder[k] = opaqueOrderScratch[j];
+            opaqueDistances[k] = opaqueDistanceScratch[j];
+            j++;
+            k++;
+        }
+    }
+
+    /**
+     * Stable merge sort of {@code state.order[lo, hi)} by descending {@code state.distances},
      * so equal-distance sections keep descriptor (key) order.
      */
     private void mergeSortBackToFront(TranslucentOrder state, int lo, int hi) {

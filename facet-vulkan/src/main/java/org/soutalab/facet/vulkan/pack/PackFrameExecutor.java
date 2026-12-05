@@ -514,6 +514,16 @@ public final class PackFrameExecutor implements AutoCloseable {
                 map.put(passKey(pass.name()), pass.mipmappedInputs());
             } else if (pass instanceof PackExecutionPlan.OrderedPass.ComputePass) {
                 map.put(computeKey(pass.name()), pass.mipmappedInputs());
+            } else if (pass instanceof PackExecutionPlan.OrderedPass.ShadowPass shadow) {
+                for (TerrainPassKind kind : shadow.terrainKinds()) {
+                    map.put(terrainKey(kind), shadow.mipmappedInputs());
+                    map.put(terrainGeneralKey(kind), shadow.mipmappedInputs());
+                }
+            } else if (pass instanceof PackExecutionPlan.OrderedPass.GBufferPass gbuffer) {
+                for (TerrainPassKind kind : gbuffer.terrainKinds()) {
+                    map.put(terrainKey(kind), gbuffer.mipmappedInputs());
+                    map.put(terrainGeneralKey(kind), gbuffer.mipmappedInputs());
+                }
             }
         }
         return map;
@@ -1209,7 +1219,8 @@ public final class PackFrameExecutor implements AutoCloseable {
                                   long seatFrameId, int seatFrameSlot) {
         applyBarrier(cmd, pass.barrier());
         for (String input : pass.inputTargets()) {
-            attachments.transitionReadToSampled(cmd, input);
+            attachments.transitionReadToSampled(cmd, input,
+                    isMipRequestedForStage(pass.mipmappedInputs(), input));
         }
         // Every attachment the stage's programs bind is transitioned here, ahead
         // of any rendering scope: descriptor resolution itself records no
@@ -1279,7 +1290,7 @@ public final class PackFrameExecutor implements AutoCloseable {
         if (attachments.has("shadowtex1")) {
             attachments.copyReadToWrite(cmd, "shadowtex0", "shadowtex1");
             attachments.transitionWriteToAttachment(cmd, "shadowtex0");
-            attachments.transitionReadToSampled(cmd, "shadowtex1");
+            attachments.transitionReadToSampled(cmd, "shadowtex1", false);
         }
     }
 
@@ -1327,7 +1338,8 @@ public final class PackFrameExecutor implements AutoCloseable {
                                    long seatFrameId, int seatFrameSlot) {
         applyBarrier(cmd, pass.barrier());
         for (String input : pass.inputTargets()) {
-            attachments.transitionReadToSampled(cmd, input);
+            attachments.transitionReadToSampled(cmd, input,
+                    isMipRequestedForStage(pass.mipmappedInputs(), input));
         }
         // Binding-driven transitions for the stage's programs, ahead of any
         // rendering scope (see runShadowStage).
@@ -1422,7 +1434,8 @@ public final class PackFrameExecutor implements AutoCloseable {
                               int slot, PackFrameEnvironment env) {
         applyBarrier(cmd, pass.barrier());
         for (String input : pass.inputTargets()) {
-            attachments.transitionReadToSampled(cmd, input);
+            attachments.transitionReadToSampled(cmd, input,
+                    isMipRequestedForStage(pass.mipmappedInputs(), input));
         }
         List<String> alternateOutputs = alternateOutputsOf(
                 pass.outputTargets(), pass.inputTargets());
@@ -1757,6 +1770,8 @@ public final class PackFrameExecutor implements AutoCloseable {
         // operative truth, including storage-bound inputs the list's sampled
         // reading would have missed.
         transitionProgramInputs(cmd, key);
+        boolean fullOpaqueNoDiscard = (viewport == null || viewport.isFull())
+                && isOpaqueFullOverwrite(key, outputs, blendSpec);
         ActiveRenderTargets targets;
         if (swapchain != null) {
             targets = swapchain;
@@ -1768,7 +1783,10 @@ public final class PackFrameExecutor implements AutoCloseable {
             // is decided once, at plan construction (flip parity, canonical in
             // docs/shaderpack-semantics.md); this seat only applies it.
             for (String output : outputs) {
-                attachments.transitionToAttachment(cmd, output, flipTargets.contains(output));
+                boolean flip = flipTargets.contains(output);
+                boolean discardPrev = fullOpaqueNoDiscard
+                        && (flip || !programReadsTarget(key, output));
+                attachments.transitionToAttachment(cmd, output, flip, discardPrev);
             }
             targets = attachments.activeTargets(outputs, true, flipTargets);
             if (viewport == null || viewport.isFull()) {
@@ -1921,7 +1939,7 @@ public final class PackFrameExecutor implements AutoCloseable {
             return;
         }
         attachments.transitionToAttachment(cmd, "colortex0", false);
-        attachments.transitionReadToSampled(cmd, "depthtex1");
+        attachments.transitionReadToSampled(cmd, "depthtex1", false);
         attachments.flushBarriers(cmd);
 
         long colorView = attachments.readAttachmentView("colortex0");
@@ -2065,6 +2083,46 @@ public final class PackFrameExecutor implements AutoCloseable {
      */
     private boolean mipRequested(String programKey, String name) {
         return isMipRequested(mipmappedInputsByProgram, programKey, name);
+    }
+
+    private boolean isOpaqueFullOverwrite(String programKey, List<String> outputs,
+                                          BlendStateSpec blendSpec) {
+        if (outputs == null || outputs.isEmpty()) {
+            return false;
+        }
+        int colorCount = 0;
+        for (String output : outputs) {
+            if (attachments.has(output) && !PackAttachments.isDepth(attachments.spec(output))) {
+                colorCount++;
+            }
+        }
+        if (colorCount == 0) {
+            return false;
+        }
+        if (blendSpec != null) {
+            BlendStateSpec covering = blendSpec.covering(colorCount);
+            for (int i = 0; i < colorCount; i++) {
+                AttachmentBlendSpec state = covering.forAttachment(i);
+                if (state.blendEnabled() || state.colorWriteMask() != AttachmentBlendSpec.WRITE_RGBA) {
+                    return false;
+                }
+            }
+        }
+        ProgramInfo info = programs.get(programKey);
+        return info != null && !info.fragmentHasDiscard;
+    }
+
+    private boolean programReadsTarget(String programKey, String targetName) {
+        ProgramInfo info = programs.get(programKey);
+        return info != null && info.nameByBinding.containsValue(targetName);
+    }
+
+    static boolean isMipRequestedForStage(List<String> stageMipmappedInputs, String targetName) {
+        if (targetName != null
+                && (targetName.startsWith("shadowtex") || targetName.startsWith("shadowcolor"))) {
+            return true;
+        }
+        return stageMipmappedInputs != null && stageMipmappedInputs.contains(targetName);
     }
 
     static boolean isMipRequested(Map<String, List<String>> mipmappedInputsByProgram,

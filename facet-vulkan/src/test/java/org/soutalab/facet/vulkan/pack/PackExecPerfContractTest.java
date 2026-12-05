@@ -337,4 +337,90 @@ class PackExecPerfContractTest {
         assertTrue(src.contains("info != null && info.computeLocalSize != null"),
                 "B-6a: runComputePass must use cached computeLocalSize before falling back");
     }
+
+    @Test
+    void igpuComputeMipSpdAvoidsStorageBitOnNonStorageColorAttachments() {
+        assertFalse(PackAttachments.shouldUseComputeMipSpd(
+                        org.lwjgl.vulkan.VK13.VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU, false),
+                "iGPU non-storage colour targets must skip Compute SPD to preserve Intel Gen9/9.5 CCS_E");
+        assertTrue(PackAttachments.shouldUseComputeMipSpd(
+                        org.lwjgl.vulkan.VK13.VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU, true),
+                "iGPU targets already bound as storage images remain eligible for Compute SPD");
+        assertTrue(PackAttachments.shouldUseComputeMipSpd(
+                        org.lwjgl.vulkan.VK13.VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU, false),
+                "dGPU colour targets keep Compute SPD enabled");
+        assertTrue(PackAttachments.shouldUseComputeMipSpd(-1, false),
+                "unknown device types default to Compute SPD enabled");
+    }
+
+    @Test
+    void gbufferHandShadowStagesRespectPerStageMipmapDirectives(@TempDir Path tempDir)
+            throws IOException {
+        Path shaders = writeMinimalPack(tempDir);
+        String mipCompositeFsh = """
+                #version 120
+                /*
+                const bool colortex0MipmapEnabled = true;
+                */
+                uniform sampler2D colortex0;
+                varying vec2 texcoord;
+                void main() {
+                    gl_FragData[0] = texture2D(colortex0, texcoord);
+                }
+                """;
+        Files.writeString(shaders.resolve("shadow.vsh"), MINIMAL_VSH, StandardCharsets.UTF_8);
+        Files.writeString(shaders.resolve("shadow.fsh"), MINIMAL_FSH, StandardCharsets.UTF_8);
+        Files.writeString(shaders.resolve("gbuffers_water.vsh"), MINIMAL_VSH, StandardCharsets.UTF_8);
+        Files.writeString(shaders.resolve("gbuffers_water.fsh"), MINIMAL_FSH, StandardCharsets.UTF_8);
+        Files.writeString(shaders.resolve("gbuffers_hand.vsh"), MINIMAL_VSH, StandardCharsets.UTF_8);
+        Files.writeString(shaders.resolve("gbuffers_hand.fsh"), MINIMAL_FSH, StandardCharsets.UTF_8);
+        Files.writeString(shaders.resolve("composite.vsh"), FINAL_VSH, StandardCharsets.UTF_8);
+        Files.writeString(shaders.resolve("composite.fsh"), mipCompositeFsh, StandardCharsets.UTF_8);
+
+        FacetPackCompiler compiler = new FacetPackCompiler();
+        try (CompiledShaderPack compiled = compiler.compile(
+                shaders, Map.of(), PackCompilerCapabilities.DEFAULT_VULKAN_13)) {
+            PackExecutionPlan plan = compiled.executionPlan();
+            var map = PackFrameExecutor.buildMipmappedInputsMap(plan);
+            for (PackExecutionPlan.OrderedPass pass : plan.passes()) {
+                if (pass instanceof PackExecutionPlan.OrderedPass.ShadowPass
+                        || pass instanceof PackExecutionPlan.OrderedPass.GBufferPass
+                        || pass instanceof PackExecutionPlan.OrderedPass.HandPass) {
+                    assertTrue(pass.mipmappedInputs().isEmpty(),
+                            pass.name() + " must carry empty mipmappedInputs when undeclared");
+                    assertFalse(PackFrameExecutor.isMipRequestedForStage(
+                                    pass.mipmappedInputs(), "colortex0"),
+                            pass.name() + " must not request colortex0 mipmaps");
+                    assertTrue(PackFrameExecutor.isMipRequestedForStage(
+                                    pass.mipmappedInputs(), "shadowtex0"),
+                            pass.name() + " must still honour pack-wide shadow mip directives");
+                }
+            }
+            assertFalse(PackFrameExecutor.isMipRequested(map, "terrain:MAIN_SOLID", "colortex0"),
+                    "terrain:MAIN_SOLID must be registered and skip colortex0 mip generation");
+            assertFalse(PackFrameExecutor.isMipRequested(map, "terrain:MAIN_TRANSLUCENT", "colortex0"),
+                    "terrain:MAIN_TRANSLUCENT must be registered and skip colortex0 mip generation");
+            assertFalse(PackFrameExecutor.isMipRequested(map, "terrain:SHADOW_SOLID", "colortex0"),
+                    "terrain:SHADOW_SOLID must be registered and skip colortex0 mip generation");
+            assertTrue(PackFrameExecutor.isMipRequested(map, "pass:composite", "colortex0"),
+                    "composite declaring colortex0MipmapEnabled must still request colortex0 mipmaps");
+        }
+
+        // Positive control: a translucent gbuffer program that explicitly declares colortex0MipmapEnabled
+        Path explicitDir = tempDir.resolve("explicit-water-mip");
+        Path explicitShaders = writeMinimalPack(explicitDir);
+        Files.writeString(explicitShaders.resolve("gbuffers_water.vsh"), FINAL_VSH, StandardCharsets.UTF_8);
+        Files.writeString(explicitShaders.resolve("gbuffers_water.fsh"), mipCompositeFsh, StandardCharsets.UTF_8);
+        try (CompiledShaderPack compiled = compiler.compile(
+                explicitShaders, Map.of(), PackCompilerCapabilities.DEFAULT_VULKAN_13)) {
+            var translucent = compiled.executionPlan().passes().stream()
+                    .filter(p -> p instanceof PackExecutionPlan.OrderedPass.GBufferPass g && g.translucent())
+                    .findFirst().orElseThrow();
+            assertTrue(translucent.mipmappedInputs().contains("colortex0"),
+                    "translucent gbuffer pass declaring colortex0MipmapEnabled must carry colortex0");
+            assertTrue(PackFrameExecutor.isMipRequestedForStage(
+                            translucent.mipmappedInputs(), "colortex0"),
+                    "stage helper must return true when colortex0 is declared by the stage");
+        }
+    }
 }
