@@ -128,8 +128,8 @@ class BugHunt7FixContractTest {
     void vanishRequeuesLoadedNeighbours() throws IOException {
         String driver = read(DRIVER);
         int vanish = driver.indexOf("// Sections that vanished");
-        int appear = driver.indexOf("// Sections that appeared", vanish);
-        String branch = driver.substring(vanish, appear);
+        int purge = driver.indexOf("int purgedGhosts = purgeVanishedGhosts();", vanish);
+        String branch = driver.substring(vanish, purge);
         assertTrue(branch.contains("loadedChunkColumns.contains("),
                 "the fan-out only fires when the vanished section's column stayed loaded");
         assertTrue(branch.contains("requeueFaceNeighbours(x, y, z)"),
@@ -149,9 +149,11 @@ class BugHunt7FixContractTest {
     @Test
     void appearBranchHasNoNeighbourFanOut() throws IOException {
         String driver = read(DRIVER);
-        int appear = driver.indexOf("// Sections that appeared");
-        int nextMethod = driver.indexOf("private void promoteAwaitingLight", appear);
-        String branch = driver.substring(appear, nextMethod);
+        // The appearance seat moved into the chunk pass (single-pass diff):
+        // a newly present section queues itself there, still with no fan-out.
+        int appear = driver.indexOf("if (present.add(k)) {");
+        int passEnd = driver.indexOf("FacetBackend backend = FacetBackends.current();", appear);
+        String branch = driver.substring(appear, passEnd);
         assertFalse(branch.contains("markDirty(nk)"),
                 "appearances deliberately get no neighbour fan-out (the asymmetry is the scope)");
         assertFalse(branch.contains("for (int dx"),
