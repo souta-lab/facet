@@ -858,9 +858,23 @@ public final class TerrainSectionStore {
 
     /** Writes every resident descriptor, in key order, into {@code out} at {@code offset}; returns the count. */
     public synchronized int writeDescriptors(MemorySegment out, long offset) {
+        return writeDescriptors(out, offset, null);
+    }
+
+    /**
+     * Writes every resident descriptor in key order into {@code out} at {@code offset}, and when
+     * {@code outSectionKeys} is non-null also populates each slot's occlusion section key in the
+     * same pass (avoiding a separate readback pass over the staging buffer).
+     */
+    public synchronized int writeDescriptors(MemorySegment out, long offset, long[] outSectionKeys) {
         long cursor = offset;
         for (int i = 0; i < sortedCount; i++) {
-            sortedDescs[i].writeTo(out, cursor);
+            SectionDesc desc = sortedDescs[i];
+            desc.writeTo(out, cursor);
+            if (outSectionKeys != null) {
+                outSectionKeys[i] = OcclusionCullManager.sectionKey(
+                        desc.sectionX(), desc.sectionY(), desc.sectionZ());
+            }
             cursor += SectionDesc.BYTE_SIZE;
         }
         return sortedCount;
@@ -914,6 +928,42 @@ public final class TerrainSectionStore {
                                    boolean[] translucentCoplanar,
                                    int[][] axisFaceCounts,
                                    int[] sectionCoords) {
+    }
+
+    private int[] translucentSlotsCache;
+    private long translucentSlotsCacheGeneration = -1L;
+
+    /**
+     * Slot indices of residents with translucent geometry, for the current
+     * generation, built lazily on first demand and cached until the next
+     * residency change. The only consumer is the translucent-only candidate
+     * iteration in the draw stage, which engages only when GPU indirect
+     * culling is active — so paths that never draw translucent-only
+     * (integrated GPUs, where culling is off) never pay the build that
+     * PR #576 originally charged to every snapshot rebuild.
+     */
+    public synchronized int[] translucentSlots() {
+        if (translucentSlotsCache == null
+                || translucentSlotsCacheGeneration != generation) {
+            int count = 0;
+            for (int i = 0; i < sortedCount; i++) {
+                LayerRange tr = sortedResidents[i].layers[LAYER_TRANSLUCENT];
+                if (tr != null && tr.axisQuadCount() + tr.generalQuadCount() > 0) {
+                    count++;
+                }
+            }
+            int[] slots = new int[count];
+            int ti = 0;
+            for (int i = 0; i < sortedCount && ti < count; i++) {
+                LayerRange tr = sortedResidents[i].layers[LAYER_TRANSLUCENT];
+                if (tr != null && tr.axisQuadCount() + tr.generalQuadCount() > 0) {
+                    slots[ti++] = i;
+                }
+            }
+            translucentSlotsCache = slots;
+            translucentSlotsCacheGeneration = generation;
+        }
+        return translucentSlotsCache;
     }
 
     // Reusable scratch arrays for synchronized bucketAxisQuadsByFace (avoid per-upload GC churn).
