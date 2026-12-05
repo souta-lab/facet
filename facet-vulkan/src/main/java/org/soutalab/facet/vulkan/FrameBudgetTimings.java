@@ -300,6 +300,9 @@ public final class FrameBudgetTimings {
             {"clouds", "weather"},
             {"gui", "hand"},
             {"screen"},
+            {"wpChunks"},
+            {"wpCamera"},
+            {"wpRenderLast"},
     };
 
     /** Bracket indices of {@link #OTHER_BUCKETS}' members, resolved lazily from the shared name table. */
@@ -337,6 +340,22 @@ public final class FrameBudgetTimings {
             worldPassIndex = FramePassTimings.indexOfName("worldPass");
         }
         return worldPassIndex;
+    }
+
+    // Disjoint children of setupTerrain. stToRaw and the slab/store spans are already inside stUpload.
+    private static final String[] SETUP_CHILDREN = {
+            "stEvents", "stUpdate", "stUpload", "stPrepare", "stAsync", "stLightFingerprint", "stBuildIssue", "stLod"};
+    private static int[] setupChildIndex;
+
+    private static int[] setupChildIndex() {
+        if (setupChildIndex == null) {
+            int[] resolved = new int[SETUP_CHILDREN.length];
+            for (int i = 0; i < SETUP_CHILDREN.length; i++) {
+                resolved[i] = FramePassTimings.indexOfName(SETUP_CHILDREN[i]);
+            }
+            setupChildIndex = resolved;
+        }
+        return setupChildIndex;
     }
 
     /** Indices of {@link #WORLD_PASS_MEMBERS}, resolved with {@link #otherBucketIndex()}. */
@@ -542,7 +561,8 @@ public final class FrameBudgetTimings {
 
     /**
      * {@return the decomposition of one {@code other} mean}, in this order: outside, terrain, setup, entities,
-     * particles, sky, cloudsWeather, guiHand, flushNet, worldRest, passResidual, unexplained.
+     * particles, sky, cloudsWeather, guiHand, flushNet, worldRest, passResidual, unexplained,
+     * wpChunks, wpCamera, wpRenderLast.
      * <p>
      * Pure arithmetic over the two instruments' window means, kept static and separate from the printing for
      * the same reason {@link #split} is: the unit test asserts the production arithmetic, not a copy of it.
@@ -603,7 +623,19 @@ public final class FrameBudgetTimings {
             explained += bucket;
         }
         return new long[] {outsideMean, buckets[0], buckets[1], buckets[2], buckets[3], buckets[4], buckets[5],
-                buckets[6], flushNet, worldRest, passResidualMean, otherMean - explained};
+                buckets[6], flushNet, worldRest, passResidualMean, otherMean - explained,
+                buckets[8], buckets[9], buckets[10]};
+    }
+
+    /** Report the setup time outside its disjoint children, using the same pass timing window. */
+    static long setupResidual(long setupMean, long[] bracketMeans, int[] setupChildren) {
+        long residual = setupMean;
+        for (int child : setupChildren) {
+            if (child >= 0 && child + 1 < bracketMeans.length) {
+                residual -= bracketMeans[child + 1];
+            }
+        }
+        return Math.max(0L, residual);
     }
 
     /** {@return the mean of a ring's window in nanoseconds}, read through the ring's own write cursor. */
@@ -657,11 +689,15 @@ public final class FrameBudgetTimings {
                 + " sky=" + ms(split[5])
                 + " cloudsWeather=" + ms(split[6])
                 + " guiHand=" + ms(split[7])
+                + " wpChunks=" + ms(split[12])
+                + " wpCamera=" + ms(split[13])
+                + " wpRenderLast=" + ms(split[14])
                 + " flushNet=" + ms(split[8])
                 + " worldRest=" + ms(split[9])
                 + " passResidual=" + ms(split[10])
                 + " unexplained=" + ms(split[11]) + "]"
                 + " memoMs[batch=" + ms(ringMean(batchRing, written))
+                + " setupResidual=" + ms(setupResidual(split[2], means, setupChildIndex()))
                 + " record=" + ms(recordMean)
                 + " flush=" + ms(flush >= 0 ? means[flush + 1] : 0L)
                 + " lightmap=" + ms(lightmap >= 0 ? means[lightmap + 1] : 0L)

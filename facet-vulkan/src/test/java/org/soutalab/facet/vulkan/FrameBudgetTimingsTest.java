@@ -134,9 +134,14 @@ class FrameBudgetTimingsTest {
     private static final int SKY = 15;
     private static final int WORLD_PASS = 20;
     private static final int FLUSH = 21;
+    private static final int WP_CHUNKS = 22;
+    private static final int WP_CAMERA = 23;
+    private static final int WP_RENDER_LAST = 24;
     private static final int[][] BUCKETS = {
-            {TERRAIN}, {SETUP}, {ENTITIES}, {PARTICLES, PARTICLES_LIT}, {SKY}, {16, 17}, {18, 19}};
-    private static final int[] WORLD_MEMBERS = {TERRAIN, SETUP, ENTITIES, PARTICLES, PARTICLES_LIT, SKY, FLUSH};
+            {TERRAIN}, {SETUP}, {ENTITIES}, {PARTICLES, PARTICLES_LIT}, {SKY}, {16, 17}, {18, 19}, {25},
+            {WP_CHUNKS}, {WP_CAMERA}, {WP_RENDER_LAST}};
+    private static final int[] WORLD_MEMBERS = {TERRAIN, SETUP, ENTITIES, PARTICLES, PARTICLES_LIT, SKY, FLUSH,
+            WP_CHUNKS, WP_CAMERA, WP_RENDER_LAST};
 
     /** A means row in {@link FramePassTimings}' window layout: index 0 is the frame, bracket i sits at i + 1. */
     private static long[] meansWith(int bracket, long nanos) {
@@ -162,10 +167,27 @@ class FrameBudgetTimingsTest {
         long[] means = meansWith(WORLD_PASS, 4_000_000L);
         means[TERRAIN + 1] = 1_500_000L;
         means[ENTITIES + 1] = 1_000_000L;
+        means[WP_CHUNKS + 1] = 200_000L;
+        means[WP_CAMERA + 1] = 300_000L;
+        means[WP_RENDER_LAST + 1] = 400_000L;
         long[] split = FrameBudgetTimings.otherSplit(5_800_000L, 0L, means, 0L,
                 BUCKETS, WORLD_PASS, WORLD_MEMBERS, FLUSH, 0L);
-        assertEquals(1_500_000L, split[9],
+        assertEquals(200_000L, split[12]);
+        assertEquals(300_000L, split[13]);
+        assertEquals(400_000L, split[14]);
+        assertEquals(1_800_000L, split[11], "the named world-pass seams are accounted once");
+        assertEquals(600_000L, split[9],
                 "worldRest keeps only what worldPass holds beyond the bucketed brackets");
+    }
+
+    @Test
+    void setupResidualSubtractsItsChildrenWithinTheSameWindow() {
+        long[] means = meansWith(26, 400_000L);
+        means[27 + 1] = 300_000L; // stLod
+        means[28 + 1] = 200_000L; // stToRaw, already included in stUpload
+        int[] children = {26, 27};
+        assertEquals(300_000L, FrameBudgetTimings.setupResidual(1_000_000L, means, children));
+        assertEquals(0L, FrameBudgetTimings.setupResidual(600_000L, means, children));
     }
 
     @Test

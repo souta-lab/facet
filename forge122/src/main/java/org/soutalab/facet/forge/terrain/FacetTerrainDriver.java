@@ -1023,7 +1023,12 @@ public final class FacetTerrainDriver {
             }
             int nearRd = Minecraft.getMinecraft().gameSettings != null
                     ? Minecraft.getMinecraft().gameSettings.renderDistanceChunks : 12;
-            lodDriver.updateFrame(world, cameraX, cameraY, cameraZ, nearRd, FacetBackends.current());
+            org.soutalab.facet.vulkan.FramePassTimings.begin("stLod");
+            try {
+                lodDriver.updateFrame(world, cameraX, cameraY, cameraZ, nearRd, FacetBackends.current());
+            } finally {
+                org.soutalab.facet.vulkan.FramePassTimings.end("stLod");
+            }
         } else if (lodDriver != null) {
             FacetBackend b = FacetBackends.current();
             if (b != null) {
