@@ -673,7 +673,14 @@ final class PackAttachments implements AutoCloseable {
      * keep CCS_E enabled and fall back to {@code vkCmdBlitImage} for mip chains.
      */
     static boolean shouldUseComputeSpdMip(int deviceType) {
-        return deviceType != org.lwjgl.vulkan.VK10.VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
+        if (deviceType == org.lwjgl.vulkan.VK10.VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) {
+            return false;
+        }
+        // packpath-attack-1205 A/B probe: -Dfacet.debug.probes=facet.debug.packSpdMip=false
+        // forces the blit mip path on discrete GPUs too, so one jar prices the
+        // STORAGE-bit compression tax of Compute SPD on RADV (DCC) in an A/B leg.
+        // The default keeps the historical behaviour (and the PackMipSpdTest pin).
+        return org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.debug.packSpdMip", true);
     }
 
     /** The full mip chain length of an extent: floor(log2(max(w, h))) + 1. */
