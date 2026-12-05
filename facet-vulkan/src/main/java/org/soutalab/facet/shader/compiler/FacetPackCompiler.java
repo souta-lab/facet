@@ -15,6 +15,7 @@ import org.soutalab.facet.core.shader.AttachmentFormatKey;
 import org.soutalab.facet.core.shader.BlendStateSpec;
 import org.soutalab.facet.core.shader.DepthCompareOp;
 import org.soutalab.facet.core.shader.PackExecutionPlan;
+import org.soutalab.facet.core.shader.PackPlanOptimizer;
 import org.soutalab.facet.core.shader.PackSkyWeatherDirectives;
 import org.soutalab.facet.core.shader.PackExecutionPlan.BarrierSpec;
 import org.soutalab.facet.core.shader.PackExecutionPlan.PackUniformLayout;
@@ -589,6 +590,14 @@ public final class FacetPackCompiler {
         }
         pruneUnreferencedSnapshots(renderTargets, passes, namedBindings);
         refineColorPingPong(renderTargets, passes);
+        // The load-time RenderGraph optimizer (q-facet-v040-0195, stage 1): lifetime
+        // analysis over the assembled pass list, dead-target pruning outside the
+        // executor's fixed target vocabulary, and elimination of barriers that order
+        // no declared target hazard. Appearance-invariant by construction; the counts
+        // ride the compile log below.
+        PackPlanOptimizer.Result optimizedPlan = PackPlanOptimizer.optimize(renderTargets, passes);
+        renderTargets = optimizedPlan.renderTargets();
+        passes = optimizedPlan.passes();
         PackExecutionPlan executionPlan = new PackExecutionPlan(
                 renderTargets, uniformPacker.layout(), passes, buildCustomImages(pack),
                 new PackSkyWeatherDirectives(
@@ -607,6 +616,13 @@ public final class FacetPackCompiler {
                 terrainPrograms.size(),
                 nonTerrainSpecs.size(),
                 passes.size());
+        if (!optimizedPlan.prunedTargetNames().isEmpty()
+                || !optimizedPlan.eliminatedBarrierPassNames().isEmpty()) {
+            ShaderLogger.LOGGER.info(
+                    "[Facet] FACET_PACK_PLAN_OPTIMIZER prunedTargets={} eliminatedBarriers={}",
+                    optimizedPlan.prunedTargetNames(),
+                    optimizedPlan.eliminatedBarrierPassNames());
+        }
         // The pack's unsupplied harvested members, once per compile (R-218):
         // members no builtin, custom or declared initializer supplies read
         // the zero writer's defined zeros, and the compile says which ones
