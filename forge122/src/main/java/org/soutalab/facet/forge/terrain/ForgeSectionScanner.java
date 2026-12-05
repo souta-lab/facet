@@ -190,12 +190,17 @@ public final class ForgeSectionScanner {
         int baseZ = sectionZ * 16 - 1;
         for (int y = 0; y < WorldSectionSnapshot.SIZE; y++) {
             int wy = baseY + y;
+            boolean yOutOfWorld = realWorld == null || wy < 0 || wy > 255;
+            int sy = yOutOfWorld ? 0 : (wy >> 4) - sectionY + 1;
+            int ly = wy & 15;
             for (int z = 0; z < WorldSectionSnapshot.SIZE; z++) {
                 int wz = baseZ + z;
+                int cz = yOutOfWorld ? 0 : (wz >> 4) - sectionZ + 1;
+                int lz = wz & 15;
                 for (int x = 0; x < WorldSectionSnapshot.SIZE; x++) {
                     int wx = baseX + x;
                     int index = WorldSectionSnapshot.index(x, y, z);
-                    if (realWorld == null || wy < 0 || wy > 255) {
+                    if (yOutOfWorld) {
                         // Off the world (or no world handle): air, with the light the
                         // world's own out-of-range rule answers (sky full, block none).
                         snapshot.setCell(index, 0, 0, 15, WorldSectionSnapshot.NO_TINT);
@@ -203,13 +208,9 @@ public final class ForgeSectionScanner {
                         continue;
                     }
                     int cx = (wx >> 4) - sectionX + 1;
-                    int cz = (wz >> 4) - sectionZ + 1;
-                    int sy = (wy >> 4) - sectionY + 1;
                     net.minecraft.world.chunk.storage.ExtendedBlockStorage storage =
                             storages[cx][cz][sy];
                     int lx = wx & 15;
-                    int ly = wy & 15;
-                    int lz = wz & 15;
                     if (storage == null) {
                         // No storage: air. Light follows Chunk.getLightFor's null-storage
                         // rule - sky is full where the column can see the sky, else dark.
@@ -262,6 +263,11 @@ public final class ForgeSectionScanner {
                     int blockLight = blockData == null ? 0 : lightNibble(blockData, lx, ly, lz);
                     byte[] skyData = skyLightData[cx][cz][sy];
                     int skyLight = skyData == null ? 0 : lightNibble(skyData, lx, ly, lz);
+                    if (id == 0) {
+                        snapshot.setCell(index, 0, blockLight, skyLight, WorldSectionSnapshot.NO_TINT);
+                        snapshot.setNeighborBrightness(index, false);
+                        continue;
+                    }
                     if (table.isDynamicModel(id) && WorldSectionSnapshot.isInner(x, y, z)) {
                         // R-143: a dynamic model's quads depend on the extended
                         // state, which exists only here, against the live world -

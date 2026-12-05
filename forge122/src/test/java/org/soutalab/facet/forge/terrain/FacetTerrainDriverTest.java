@@ -985,6 +985,31 @@ class FacetTerrainDriverTest {
     }
 
     @Test
+    void markAreaExpandedFullColumnArrivalForAnUnseenColumnAddsNothing() {
+        // RenderGlobal.markBlockRangeForRenderUpdate expands (cx<<4, 0, cz<<4, cx<<4+15, 256, cz<<4+15)
+        // by +-1 block before calling markBlocksForUpdate; live chunk arrivals reach
+        // scheduleRebuildForBlockArea as (-1, -1, -1, 16, 257, 16) for column (0, 0).
+        FacetTerrainDriver driver = driverWithPresentShell();
+        driver.scheduleRebuildForBlockArea(-1, -1, -1, 16, 257, 16, false);
+        assertEquals(0, longSet(driver, "dirty").size(),
+                "RenderGlobal +-1-expanded chunk arrival for an unseen column must be suppressed");
+    }
+
+    @Test
+    void markAreaExpandedFullColumnResendForAKnownColumnExpandsToNeighbours() {
+        FacetTerrainDriver driver = driverWithPresentShell();
+        longSet(driver, "loadedChunkColumns")
+                .add(net.minecraft.util.math.ChunkPos.asLong(0, 0));
+        driver.scheduleRebuildForBlockArea(-1, -1, -1, 16, 257, 16, false);
+        LongOpenHashSet dirty = longSet(driver, "dirty");
+        assertTrue(dirty.contains(key(-1, 0, 0)), "the low neighbour column joins");
+        assertTrue(dirty.contains(key(1, 0, 0)), "the high neighbour column joins");
+        assertTrue(dirty.contains(key(0, 1, 0)), "the column's own sections join");
+        assertEquals(18, dirty.size(),
+                "the 3x3 columns over the shell's two section heights");
+    }
+
+    @Test
     void markAreaFullColumnResendForAKnownColumnExpandsToNeighbours() {
         // W1-1: a full-column call for a column the diff already knows (a
         // re-send, not an arrival) keeps the expansion exactly as before.

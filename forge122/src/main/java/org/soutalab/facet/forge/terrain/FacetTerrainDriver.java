@@ -819,26 +819,38 @@ public final class FacetTerrainDriver {
         int y0 = minY >> 4, y1 = maxY >> 4;
         int z0 = minZ >> 4, z1 = maxZ >> 4;
         // The vanilla chunk-arrival notification (NetHandlerPlayClient.handleChunkData)
-        // reports one whole new column as a full-height block area. For a column the
-        // loaded-set diff has never registered, the expansion below would re-queue
-        // the eight already-resident neighbour columns wholesale - measured at ~4.6x
-        // the true build supply in sustained flight (warmrise seat 1a: markAreaAdded
-        // was 75% of all dirty supply). The column's own sections are queued by
-        // diffLoadedSections when it registers them, and the border light side is
-        // R2-12's seat, so a brand-new column needs no fan-out here - the same
-        // contract the diff's appearance path already states. A full-column call
-        // for a column the diff already knows (a re-send) keeps the expansion, as
-        // does every partial area (block edits, light updates).
-        boolean fullSingleColumn = x0 == x1 && z0 == z1
+        // and chunk-unload notification (WorldClient.doPreChunk) both call
+        // world.markBlockRangeForRenderUpdate(cx << 4, 0, cz << 4, (cx << 4) + 15, 256, (cz << 4) + 15).
+        // RenderGlobal.markBlockRangeForRenderUpdate expands that box by +-1 block BEFORE
+        // calling markBlocksForUpdate (RenderGlobal.java:2122), so live arrivals/unloads
+        // reach this method as ((cx << 4) - 1, -1, (cz << 4) - 1) .. ((cx << 4) + 16, 257, (cz << 4) + 16),
+        // where x1 - x0 == 2, z1 - z0 == 2, (minX & 15) == 15, (maxX & 15) == 0,
+        // (minZ & 15) == 15, (maxZ & 15) == 0, and the column is (x0 + 1, z0 + 1).
+        // Direct callers/tests may also pass the unexpanded single-column box.
+        // Without matching the +-1-expanded shape, W1-1 suppression never matched live
+        // arrivals (markAreaSuppressed=0, re-queueing all 8 resident neighbour columns
+        // on every chunk arrival/unload — ~4x the real flight build supply).
+        boolean unexpandedFullColumn = x0 == x1 && z0 == z1
                 && minY <= 0 && maxY >= 255
                 && (minX & 15) == 0 && (maxX & 15) == 15
                 && (minZ & 15) == 0 && (maxZ & 15) == 15;
-        if (fullSingleColumn && !loadedChunkColumns.contains(
-                net.minecraft.util.math.ChunkPos.asLong(x0, z0))) {
-            if (stats) {
-                setupStats.noteMarkAreaSuppressed();
+        boolean expandedFullColumn = (x1 - x0) == 2 && (z1 - z0) == 2
+                && minY <= 0 && maxY >= 256
+                && (minX & 15) == 15 && (maxX & 15) == 0
+                && (minZ & 15) == 15 && (maxZ & 15) == 0;
+        if (unexpandedFullColumn || expandedFullColumn) {
+            int colX = expandedFullColumn ? x0 + 1 : x0;
+            int colZ = expandedFullColumn ? z0 + 1 : z0;
+            boolean unknownColumn = !loadedChunkColumns.contains(
+                    net.minecraft.util.math.ChunkPos.asLong(colX, colZ));
+            boolean unloadedColumn = !unknownColumn && world != null
+                    && world.getChunkProvider().getLoadedChunk(colX, colZ) == null;
+            if (unknownColumn || unloadedColumn) {
+                if (stats) {
+                    setupStats.noteMarkAreaSuppressed();
+                }
+                return;
             }
-            return;
         }
         if ((minX & 15) == 0) x0--;
         if ((maxX & 15) == 15) x1++;
@@ -1604,10 +1616,13 @@ public final class FacetTerrainDriver {
      * the neighbourhood its fill gathered for the snapshot the build consumes.
      */
     private int lightFingerprint(int sx, int sy, int sz) {
-        if (!(world instanceof net.minecraft.world.World w)) {
+        if (world == null) {
             return 0;
         }
-        net.minecraft.world.chunk.Chunk chunk = w.getChunk(sx, sz);
+        ChunkProviderClient provider = world.getChunkProvider();
+        net.minecraft.world.chunk.Chunk chunk = provider != null
+                ? provider.getLoadedChunk(sx, sz)
+                : world.getChunk(sx, sz);
         if (chunk == null) {
             return 0;
         }
@@ -1628,7 +1643,7 @@ public final class FacetTerrainDriver {
                 if (dx == 0 && dz == 0) {
                     continue;
                 }
-                hash = hash * 31 + neighborLightHash(w, sx + dx, sz + dz, sy, dx, dz);
+                hash = hash * 31 + neighborLightHash(provider, world, sx + dx, sz + dz, sy, dx, dz);
             }
         }
         return hash;
@@ -1644,9 +1659,11 @@ public final class FacetTerrainDriver {
      * chunk height map, so the strip's height values are mixed in once, in
      * place of the absent arrays.
      */
-    private int neighborLightHash(net.minecraft.world.World w, int cx, int cz, int sy,
-                                  int dx, int dz) {
-        net.minecraft.world.chunk.Chunk chunk = w.getChunk(cx, cz);
+    private int neighborLightHash(ChunkProviderClient provider, net.minecraft.world.World w,
+                                  int cx, int cz, int sy, int dx, int dz) {
+        net.minecraft.world.chunk.Chunk chunk = provider != null
+                ? provider.getLoadedChunk(cx, cz)
+                : w.getChunk(cx, cz);
         if (chunk == null) {
             return 11;
         }
@@ -1722,6 +1739,40 @@ public final class FacetTerrainDriver {
         if (packed.length < packedLength) {
             packed = new byte[packedLength];
             STRIP_SCRATCH.set(packed);
+        }
+        if (x0 == 0 && x1 == 15 && z0 == z1) {
+            // Z-edge plane: each y-row's 16 x-nibbles are 8 contiguous bytes in NibbleArray layout.
+            int zOff = z0 << 3;
+            for (int y = 0; y < 16; y++) {
+                System.arraycopy(data, (y << 7) | zOff, packed, y << 3, 8);
+            }
+            return fingerprintWords(packed, 128);
+        }
+        if (x0 == x1 && z0 == 0 && z1 == 15) {
+            // X-edge plane: constant x column, pack consecutive (z, z+1) nibbles directly.
+            int xByte = x0 >>> 1;
+            int shift = (x0 & 1) << 2;
+            for (int y = 0; y < 16; y++) {
+                int yBase = (y << 7) | xByte;
+                int outBase = y << 3;
+                for (int z = 0; z < 16; z += 2) {
+                    int n0 = (data[yBase | (z << 3)] >>> shift) & 15;
+                    int n1 = (data[yBase | ((z + 1) << 3)] >>> shift) & 15;
+                    packed[outBase | (z >>> 1)] = (byte) (n0 | (n1 << 4));
+                }
+            }
+            return fingerprintWords(packed, 128);
+        }
+        if (x0 == x1 && z0 == z1) {
+            // Diagonal corner column: 16 y-nibbles -> 8 bytes directly.
+            int xzByte = (z0 << 3) | (x0 >>> 1);
+            int shift = (x0 & 1) << 2;
+            for (int y = 0; y < 16; y += 2) {
+                int n0 = (data[(y << 7) | xzByte] >>> shift) & 15;
+                int n1 = (data[((y + 1) << 7) | xzByte] >>> shift) & 15;
+                packed[y >>> 1] = (byte) (n0 | (n1 << 4));
+            }
+            return fingerprintWords(packed, 8);
         }
         java.util.Arrays.fill(packed, 0, packedLength, (byte) 0);
         int i = 0;
@@ -1821,6 +1872,10 @@ public final class FacetTerrainDriver {
         return z ^ (z >>> 31);
     }
 
+    /** Wall budget per client tick for the rotating light-fingerprint consistency sweep (200 us). */
+    private static final long LIGHT_SWEEP_BUDGET_NANOS = 200_000L;
+    private static final int LIGHT_SWEEP_MAX_BATCH = 32;
+
     private void sweepLightFingerprints() {
         if (resident.isEmpty() || world == null) {
             return;
@@ -1833,9 +1888,12 @@ public final class FacetTerrainDriver {
             sweepKeysDirty = false;
         }
         int n = sweepKeys.length;
-        int batch = Math.min(n, 96);
+        int batch = Math.min(n, LIGHT_SWEEP_MAX_BATCH);
         int addedBySweep = 0;
+        long budgetStart = System.nanoTime();
+        int advanced = 0;
         for (int i = 0; i < batch; i++) {
+            advanced = i + 1;
             long k = sweepKeys[(lightSweepCursor + i) % n];
             if (pending.containsKey(k) || dirty.contains(k)) {
                 continue;
@@ -1851,11 +1909,14 @@ public final class FacetTerrainDriver {
                     addedBySweep++;
                 }
             }
+            if ((System.nanoTime() - budgetStart) >= LIGHT_SWEEP_BUDGET_NANOS) {
+                break;
+            }
         }
         if (statsActive && addedBySweep > 0) {
             setupStats.noteDirtyAddedBySweep(addedBySweep);
         }
-        lightSweepCursor = (lightSweepCursor + batch) % n;
+        lightSweepCursor = (lightSweepCursor + advanced) % n;
     }
 
     private void scheduleBuilds(double cameraX, double cameraY, double cameraZ) {
