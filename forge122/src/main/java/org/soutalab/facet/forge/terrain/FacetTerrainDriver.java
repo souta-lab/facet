@@ -1331,30 +1331,34 @@ public final class FacetTerrainDriver {
      */
     int purgeVanishedGhosts() {
         int purged = 0;
-        LongIterator dirtyIt = dirty.iterator();
-        while (dirtyIt.hasNext()) {
-            long k = dirtyIt.nextLong();
-            if (!present.contains(k)) {
-                dirtyIt.remove();
-                dirtySinceFrame.remove(k);
-                starvedUntil.remove(k);
-                purged++;
+        if (!dirty.isEmpty()) {
+            LongIterator dirtyIt = dirty.iterator();
+            while (dirtyIt.hasNext()) {
+                long k = dirtyIt.nextLong();
+                if (!present.contains(k)) {
+                    dirtyIt.remove();
+                    dirtySinceFrame.remove(k);
+                    starvedUntil.remove(k);
+                    purged++;
+                }
             }
         }
-        ObjectIterator<Long2ObjectMap.Entry<CompletableFuture<MeshBuffers>>> pendingIt =
-                pending.long2ObjectEntrySet().iterator();
-        while (pendingIt.hasNext()) {
-            Long2ObjectMap.Entry<CompletableFuture<MeshBuffers>> entry = pendingIt.next();
-            // A fastutil entry is a live view of its table slot: read the key
-            // and the value before the remove invalidates them.
-            long k = entry.getLongKey();
-            CompletableFuture<MeshBuffers> stale = entry.getValue();
-            if (!present.contains(k)) {
-                pendingIt.remove();
-                pendingSinceMillis.remove(k);
-                pendingBuildGenerations.remove(k);
-                discardPendingBuild(stale);
-                purged++;
+        if (!pending.isEmpty()) {
+            ObjectIterator<Long2ObjectMap.Entry<CompletableFuture<MeshBuffers>>> pendingIt =
+                    pending.long2ObjectEntrySet().iterator();
+            while (pendingIt.hasNext()) {
+                Long2ObjectMap.Entry<CompletableFuture<MeshBuffers>> entry = pendingIt.next();
+                // A fastutil entry is a live view of its table slot: read the key
+                // and the value before the remove invalidates them.
+                long k = entry.getLongKey();
+                CompletableFuture<MeshBuffers> stale = entry.getValue();
+                if (!present.contains(k)) {
+                    pendingIt.remove();
+                    pendingSinceMillis.remove(k);
+                    pendingBuildGenerations.remove(k);
+                    discardPendingBuild(stale);
+                    purged++;
+                }
             }
         }
         return purged;
@@ -1367,9 +1371,24 @@ public final class FacetTerrainDriver {
         ChunkProviderClient provider = world.getChunkProvider();
         int lodIngestedThisTick = 0;
         boolean lodActive = lodDriver != null && org.soutalab.facet.forge.lod.FacetLodDriver.isConfiguredEnabled();
+        // Rebuild the tile-entity index in the same chunk pass, or skip it altogether
+        // when the index is already built as empty and the world carries no tile entities.
+        boolean rebuildTeIndex = !(tileEntityIndexBuilt && tileEntityPopulation == 0
+                && world.loadedTileEntityList.isEmpty());
+        int matchedResident = 0;
+        int addedByDiff = 0;
         if (provider instanceof ChunkProviderClientAccessor accessor) {
+            if (rebuildTeIndex) {
+                resetTileEntityIndex(true);
+            }
             for (Chunk chunk : accessor.celeritas$getLoadedChunks().values()) {
-                if (chunk == null || chunk.isEmpty()) {
+                if (chunk == null) {
+                    continue;
+                }
+                if (rebuildTeIndex) {
+                    indexChunkTileEntities(chunk);
+                }
+                if (chunk.isEmpty()) {
                     continue;
                 }
                 long colKey = net.minecraft.util.math.ChunkPos.asLong(chunk.x, chunk.z);
@@ -1385,51 +1404,63 @@ public final class FacetTerrainDriver {
                 for (int y = 0; y < storages.length; y++) {
                     ExtendedBlockStorage storage = storages[y];
                     if (storage != null && !storage.isEmpty()) {
-                        present.add(key(chunk.x, y, chunk.z));
+                        long k = key(chunk.x, y, chunk.z);
+                        if (present.add(k)) {
+                            if (resident.contains(k)) {
+                                matchedResident++;
+                            } else if (!pending.containsKey(k) && markDirty(k)) {
+                                addedByDiff++;
+                            }
+                        }
                     }
                 }
             }
+        } else if (rebuildTeIndex) {
+            resetTileEntityIndex(false);
         }
-        rebuildTileEntityIndex(provider);
         FacetBackend backend = FacetBackends.current();
-        // Sections that vanished: unload from the store.
+        // Sections that vanished: unload from the store. Every distinct present key that
+        // matched resident was counted above, so matchedResident == resident.size() proves
+        // zero resident sections vanished and skips the full resident walk.
         int requeuedByVanish = 0;
-        LongIterator residentIt = resident.iterator();
-        while (residentIt.hasNext()) {
-            long k = residentIt.nextLong();
-            if (!present.contains(k)) {
-                if (backend != null) {
-                    backend.facet$lane1RemoveSection(keyX(k), keyY(k), keyZ(k));
-                }
-                residentIt.remove();
-                animatedTextures.removeSection(k);
-                sweepKeysDirty = true;
-                lightFingerprints.remove(k);
-                unmarkDirty(k);
-                CompletableFuture<MeshBuffers> stale = pending.remove(k);
-                if (stale != null) {
-                    pendingSinceMillis.remove(k);
-                    pendingBuildGenerations.remove(k);
-                    discardPendingBuild(stale);
-                }
-                // The scanner reads a 3x3x3 neighbourhood, so the vanished section
-                // was part of its neighbours' meshes: faces a neighbour culled
-                // against it stay culled - a hollow shell at the seam - unless the
-                // neighbour rebuilds (BH7-3). The fan-out is deliberately narrow
-                // (warmrise W1-2): a vanish whose chunk column itself unloaded gets
-                // none - the neighbours sit at the view's outer edge, unload within
-                // a second themselves, and re-queueing them was a quarter of all
-                // dirty supply in sustained flight. A section that emptied inside
-                // its still-loaded column (a block edit hollowed it out) re-queues
-                // only the six face neighbours, the ones the neighbour occlusion
-                // culling actually reads; the twenty diagonal neighbours share no
-                // face with it. Appearances deliberately get no fan-out: the light
-                // side of an appearance is R2-12's seat, and the block side costs
-                // overdraw only.
-                int x = keyX(k), y = keyY(k), z = keyZ(k);
-                if (loadedChunkColumns.contains(
-                        net.minecraft.util.math.ChunkPos.asLong(x, z))) {
-                    requeuedByVanish += requeueFaceNeighbours(x, y, z);
+        if (matchedResident < resident.size()) {
+            LongIterator residentIt = resident.iterator();
+            while (residentIt.hasNext()) {
+                long k = residentIt.nextLong();
+                if (!present.contains(k)) {
+                    if (backend != null) {
+                        backend.facet$lane1RemoveSection(keyX(k), keyY(k), keyZ(k));
+                    }
+                    residentIt.remove();
+                    animatedTextures.removeSection(k);
+                    sweepKeysDirty = true;
+                    lightFingerprints.remove(k);
+                    unmarkDirty(k);
+                    CompletableFuture<MeshBuffers> stale = pending.remove(k);
+                    if (stale != null) {
+                        pendingSinceMillis.remove(k);
+                        pendingBuildGenerations.remove(k);
+                        discardPendingBuild(stale);
+                    }
+                    // The scanner reads a 3x3x3 neighbourhood, so the vanished section
+                    // was part of its neighbours' meshes: faces a neighbour culled
+                    // against it stay culled - a hollow shell at the seam - unless the
+                    // neighbour rebuilds (BH7-3). The fan-out is deliberately narrow
+                    // (warmrise W1-2): a vanish whose chunk column itself unloaded gets
+                    // none - the neighbours sit at the view's outer edge, unload within
+                    // a second themselves, and re-queueing them was a quarter of all
+                    // dirty supply in sustained flight. A section that emptied inside
+                    // its still-loaded column (a block edit hollowed it out) re-queues
+                    // only the six face neighbours, the ones the neighbour occlusion
+                    // culling actually reads; the twenty diagonal neighbours share no
+                    // face with it. Appearances deliberately get no fan-out: the light
+                    // side of an appearance is R2-12's seat, and the block side costs
+                    // overdraw only.
+                    int x = keyX(k), y = keyY(k), z = keyZ(k);
+                    if (loadedChunkColumns.contains(
+                            net.minecraft.util.math.ChunkPos.asLong(x, z))) {
+                        requeuedByVanish += requeueFaceNeighbours(x, y, z);
+                    }
                 }
             }
         }
@@ -1438,15 +1469,6 @@ public final class FacetTerrainDriver {
         // view edge and unloaded before its build ever issued would stay in the
         // queue forever (warmrise W1-3).
         int purgedGhosts = purgeVanishedGhosts();
-        // Sections that appeared: build.
-        int addedByDiff = 0;
-        LongIterator presentIt = present.iterator();
-        while (presentIt.hasNext()) {
-            long k = presentIt.nextLong();
-            if (!resident.contains(k) && !pending.containsKey(k) && markDirty(k)) {
-                addedByDiff++;
-            }
-        }
         if (statsActive) {
             if (addedByDiff > 0) {
                 setupStats.noteDirtyAddedByDiff(addedByDiff);
@@ -1503,53 +1525,71 @@ public final class FacetTerrainDriver {
      * - null, or a mod box that throws when read - cannot be proven contained and goes
      * to the unsectioned list, which the frame tests individually as before.
      */
-    private void rebuildTileEntityIndex(ChunkProviderClient provider) {
-        tileEntitiesBySection.clear();
-        tileEntitySectionBoxes.clear();
-        unsectionedTileEntities.clear();
+    private void resetTileEntityIndex(boolean built) {
+        if (!tileEntitiesBySection.isEmpty()) {
+            tileEntitiesBySection.clear();
+        }
+        if (!tileEntitySectionBoxes.isEmpty()) {
+            tileEntitySectionBoxes.clear();
+        }
+        if (!unsectionedTileEntities.isEmpty()) {
+            unsectionedTileEntities.clear();
+        }
         tileEntityPopulation = 0;
-        tileEntityIndexBuilt = false;
-        if (!(provider instanceof ChunkProviderClientAccessor accessor)) {
+        tileEntityIndexBuilt = built;
+    }
+
+    private void indexChunkTileEntities(Chunk chunk) {
+        java.util.Map<net.minecraft.util.math.BlockPos, TileEntity> teMap = chunk.getTileEntityMap();
+        if (teMap.isEmpty()) {
             return;
         }
-        tileEntityIndexBuilt = true;
+        for (TileEntity te : teMap.values()) {
+            tileEntityPopulation++;
+            if (TileEntityRendererDispatcher.instance.getRenderer(te) == null) {
+                continue;
+            }
+            net.minecraft.util.math.BlockPos pos = te.getPos();
+            boolean sectioned = false;
+            if (pos != null) {
+                int sx = pos.getX() >> 4;
+                int sy = pos.getY() >> 4;
+                int sz = pos.getZ() >> 4;
+                net.minecraft.util.math.AxisAlignedBB box = null;
+                try {
+                    box = te.getRenderBoundingBox();
+                } catch (RuntimeException ignored) {
+                    // A box that throws when read cannot be proven contained.
+                }
+                if (renderBoxContainedInSection(box, sx, sy, sz)) {
+                    long k = key(sx, sy, sz);
+                    tileEntitiesBySection
+                            .computeIfAbsent(k, absent -> new ArrayList<>())
+                            .add(te);
+                    tileEntitySectionBoxes.computeIfAbsent(k, absent ->
+                            new net.minecraft.util.math.AxisAlignedBB(
+                                    sx * 16.0, sy * 16.0, sz * 16.0,
+                                    sx * 16.0 + 16.0, sy * 16.0 + 16.0, sz * 16.0 + 16.0));
+                    sectioned = true;
+                }
+            }
+            if (!sectioned) {
+                unsectionedTileEntities.add(te);
+            }
+        }
+    }
+
+    private void rebuildTileEntityIndex(ChunkProviderClient provider) {
+        if (!(provider instanceof ChunkProviderClientAccessor accessor)) {
+            resetTileEntityIndex(false);
+            return;
+        }
+        resetTileEntityIndex(true);
         for (Chunk chunk : accessor.celeritas$getLoadedChunks().values()) {
             if (chunk == null) {
                 continue;
             }
-            for (TileEntity te : chunk.getTileEntityMap().values()) {
-                tileEntityPopulation++;
-                if (TileEntityRendererDispatcher.instance.getRenderer(te) == null) {
-                    continue;
-                }
-                net.minecraft.util.math.BlockPos pos = te.getPos();
-                boolean sectioned = false;
-                if (pos != null) {
-                    int sx = pos.getX() >> 4;
-                    int sy = pos.getY() >> 4;
-                    int sz = pos.getZ() >> 4;
-                    net.minecraft.util.math.AxisAlignedBB box = null;
-                    try {
-                        box = te.getRenderBoundingBox();
-                    } catch (RuntimeException ignored) {
-                        // A box that throws when read cannot be proven contained.
-                    }
-                    if (renderBoxContainedInSection(box, sx, sy, sz)) {
-                        long k = key(sx, sy, sz);
-                        tileEntitiesBySection
-                                .computeIfAbsent(k, absent -> new ArrayList<>())
-                                .add(te);
-                        tileEntitySectionBoxes.computeIfAbsent(k, absent ->
-                                new net.minecraft.util.math.AxisAlignedBB(
-                                        sx * 16.0, sy * 16.0, sz * 16.0,
-                                        sx * 16.0 + 16.0, sy * 16.0 + 16.0, sz * 16.0 + 16.0));
-                        sectioned = true;
-                    }
-                }
-                if (!sectioned) {
-                    unsectionedTileEntities.add(te);
-                }
-            }
+            indexChunkTileEntities(chunk);
         }
     }
 
