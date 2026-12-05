@@ -43,6 +43,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
+import java.util.function.LongSupplier;
 import java.util.function.Predicate;
 
 /**
@@ -91,11 +92,14 @@ public final class FacetTerrainDriver {
      * {@link #MAX_PENDING_BUILDS}: the drain can only ever see the pending map's
      * contents, so the old value of 160 could never bind and a cold-load backlog
      * of up to 96 finished builds landed in a single frame's upload work
-     * (D-3 / q-facet-v040-0163). 24 drains a full backlog over four frames while
-     * staying well above steady flight demand (~4/frame); unprocessed builds
-     * simply stay pending for the next frame.
+     * (D-3 / q-facet-v040-0163). The wall budget can stop the drain before this
+     * count limit. Unprocessed builds and their stamps stay pending for the next frame.
      */
     private static final int MAX_UPLOADS_PER_FRAME = 24;
+
+    /** Wall budget checked between uploads, after at least one accepted upload. */
+    private static final long UPLOAD_BUDGET_NANOS =
+            org.soutalab.facet.core.FacetDebugFlags.probeLong("facet.lane1.uploadBudgetUs", 400L) * 1_000L;
 
     /** The live driver, for the F3 panel and the validation fixture's renderer evidence reads. */
     private static volatile FacetTerrainDriver instance;
@@ -2242,10 +2246,15 @@ public final class FacetTerrainDriver {
     }
 
     private void drainFinishedBuilds() {
+        drainFinishedBuilds(System::nanoTime, UPLOAD_BUDGET_NANOS);
+    }
+
+    void drainFinishedBuilds(LongSupplier nanoTime, long budgetNanos) {
         FacetBackend backend = FacetBackends.current();
         if (backend == null) {
             return;
         }
+        long budgetStart = nanoTime.getAsLong();
         int uploads = 0;
         ObjectIterator<Long2ObjectMap.Entry<CompletableFuture<MeshBuffers>>> it =
                 pending.long2ObjectEntrySet().iterator();
@@ -2335,6 +2344,9 @@ public final class FacetTerrainDriver {
                 }
             } finally {
                 scheduler.releaseBuffers(buffers);
+            }
+            if (uploads >= 1 && nanoTime.getAsLong() - budgetStart >= budgetNanos) {
+                break;
             }
         }
         frameUploads = uploads;

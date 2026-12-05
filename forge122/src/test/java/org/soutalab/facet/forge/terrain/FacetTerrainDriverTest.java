@@ -13,6 +13,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -141,7 +142,7 @@ class FacetTerrainDriverTest {
     }
 
     /** A backend that only exists so the drain runs; every seat is a default. */
-    private static final class DrainBackend implements org.soutalab.facet.vulkan.FacetBackend {
+    private static class DrainBackend implements org.soutalab.facet.vulkan.FacetBackend {
         @Override
         public String getName() {
             return "drain-test";
@@ -205,6 +206,53 @@ class FacetTerrainDriverTest {
         } finally {
             org.soutalab.facet.vulkan.FacetBackends.install(previous);
             scheduler.close();
+        }
+    }
+
+    @Test
+    void drainLeavesCompletedBuildAndItsStampsPendingWhenBudgetExpires() {
+        FacetTerrainDriver driver = new FacetTerrainDriver();
+        org.soutalab.facet.vulkan.FacetBackend previous =
+                org.soutalab.facet.vulkan.FacetBackends.current();
+        org.soutalab.facet.vulkan.FacetBackends.install(new DrainBackend() {
+            @Override
+            public boolean facet$lane1HasSection(int x, int y, int z) {
+                return true;
+            }
+        });
+        try (TerrainBuildScheduler scheduler = new TerrainBuildScheduler(2)) {
+            setFieldValue(driver, "scheduler", scheduler);
+            setFieldValue(driver, "faceDataGeneration", Integer.valueOf(2));
+            @SuppressWarnings("unchecked")
+            Long2ObjectMap<CompletableFuture<MeshBuffers>> pending =
+                    (Long2ObjectMap<CompletableFuture<MeshBuffers>>) field(driver, "pending");
+            LongOpenHashSet present = (LongOpenHashSet) field(driver, "present");
+            Long2LongOpenHashMap stamps = (Long2LongOpenHashMap) field(driver, "pendingSinceMillis");
+            it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap generations =
+                    (it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap) field(driver, "pendingBuildGenerations");
+            for (long k : new long[] {key(0, 0, 0), key(1, 0, 1)}) {
+                present.add(k);
+                pending.put(k, CompletableFuture.completedFuture(new MeshBuffers()));
+                stamps.put(k, 42L);
+                generations.put(k, 2);
+            }
+            AtomicLong clock = new AtomicLong();
+            driver.drainFinishedBuilds(() -> clock.getAndAdd(400_000L), 400_000L);
+
+            assertEquals(1, field(driver, "frameUploads"));
+            assertEquals(1, pending.size());
+            long remaining = pending.keySet().iterator().nextLong();
+            assertTrue(pending.get(remaining).isDone());
+            assertEquals(42L, stamps.get(remaining));
+            assertEquals(2, generations.get(remaining));
+            assertEquals(pending.keySet(), stamps.keySet());
+            assertEquals(pending.keySet(), generations.keySet());
+
+            driver.drainFinishedBuilds(() -> clock.getAndAdd(400_000L), 400_000L);
+            assertEquals(1, field(driver, "frameUploads"));
+            assertTrue(pending.isEmpty() && stamps.isEmpty() && generations.isEmpty());
+        } finally {
+            org.soutalab.facet.vulkan.FacetBackends.install(previous);
         }
     }
 
