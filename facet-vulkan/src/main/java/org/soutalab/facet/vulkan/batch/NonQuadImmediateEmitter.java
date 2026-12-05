@@ -78,7 +78,11 @@ public final class NonQuadImmediateEmitter {
     }
 
     private final StagingRing ring;
-    /** Scratch the index expansion is composed in before it is copied into the ring, grown on demand. */
+    /**
+     * Scratch the index expansion is composed in before it is copied into the ring,
+     * grown on demand. Only the fallback path uses it: a ring that exposes its mapped
+     * address takes the expansion directly (see {@link StagingRing#mappedAddress}).
+     */
     private ByteBuffer indexScratch;
 
     public NonQuadImmediateEmitter(StagingRing ring) {
@@ -180,12 +184,22 @@ public final class NonQuadImmediateEmitter {
         if (indexOffset < 0L) {
             return null;
         }
-        ByteBuffer scratch = indexScratchFor(indices);
-        TopologyIndexEmitter.writeIndices(drawMode, vertexCount, 0, MemoryUtil.memAddress(scratch), alpha);
-        ByteBuffer view = scratch.duplicate();
-        view.position(0);
-        view.limit(indices * 4);
-        this.ring.write(indexOffset, view);
+        long indexAddress = this.ring.mappedAddress(indexOffset);
+        if (indexAddress != 0L) {
+            // The thin direct-write form (q-facet-v040-0196): the expansion is generated
+            // straight into the ring's mapped memory at the reservation - no scratch
+            // composition and no second copy of the index bytes.
+            TopologyIndexEmitter.writeIndices(drawMode, vertexCount, 0, indexAddress, alpha);
+        } else {
+            // The ring cannot expose an address: compose in the scratch and copy over,
+            // the pre-direct-write form, kept for such rings.
+            ByteBuffer scratch = indexScratchFor(indices);
+            TopologyIndexEmitter.writeIndices(drawMode, vertexCount, 0, MemoryUtil.memAddress(scratch), alpha);
+            ByteBuffer view = scratch.duplicate();
+            view.position(0);
+            view.limit(indices * 4);
+            this.ring.write(indexOffset, view);
+        }
         return new Emission(vertexOffset, indexOffset, indices, vertexCount);
     }
 

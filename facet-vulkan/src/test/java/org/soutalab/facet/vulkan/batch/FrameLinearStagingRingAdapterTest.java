@@ -271,6 +271,20 @@ class FrameLinearStagingRingAdapterTest {
     }
 
     @Test
+    void mappedAddressTranslatesTheCurrentSlotAndRejectsOutOfRange() {
+        FakeRing ring = new FakeRing(2, 64);
+        FrameLinearStagingRingAdapter adapter = new FrameLinearStagingRingAdapter(ring);
+        long offset = adapter.allocate(16, 1);
+        // The address is the fake ring's own mapped address for the adapter's slot:
+        // the direct-write form names exactly the bytes write() would copy to.
+        assertEquals(ring.mappedAddress(0, offset), adapter.mappedAddress(offset));
+        adapter.selectSlot(1);
+        assertEquals(ring.mappedAddress(1, offset), adapter.mappedAddress(offset));
+        assertEquals(0L, adapter.mappedAddress(-1));
+        assertEquals(0L, adapter.mappedAddress(65));
+    }
+
+    @Test
     void selectSlotOfTheCurrentSlotIsANoOp() {
         FakeRing ring = new FakeRing(2, 64);
         FrameLinearStagingRingAdapter adapter = new FrameLinearStagingRingAdapter(ring);

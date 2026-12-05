@@ -68,6 +68,15 @@ public final class DirectStagingRing implements StagingRing {
     }
 
     @Override
+    public long mappedAddress(long offset) {
+        if (offset < 0L || offset > this.slotCapacity) {
+            return 0L;
+        }
+        return org.lwjgl.system.MemoryUtil.memAddress(this.buffer)
+                + this.currentSlot * this.slotCapacity + offset;
+    }
+
+    @Override
     public void advanceFrame() {
         this.currentSlot = (this.currentSlot + 1) % this.slotCount;
         // Local convenience of the headless implementation only: with no completion gate in a

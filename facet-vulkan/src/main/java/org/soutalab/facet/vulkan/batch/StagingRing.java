@@ -43,6 +43,25 @@ public interface StagingRing {
     void write(long offset, ByteBuffer source);
 
     /**
+     * {@return the host address of the current slot's mapped memory at the slot-relative
+     * {@code offset}}, for a writer that <em>generates</em> its bytes (an index expansion,
+     * say) and can write them straight into the ring instead of composing them in a
+     * scratch buffer and copying the scratch over - the thin direct-write form of the
+     * staging seam (q-facet-v040-0196). Returns 0 when this ring cannot expose a raw
+     * address; the caller then falls back to composing elsewhere and {@link #write}.
+     *
+     * <p>The address is valid for the region a preceding {@link #allocate} reserved at
+     * {@code offset}; writing outside that reservation, or past the slot's capacity, is
+     * a caller error exactly as an out-of-range {@link #write} is. The address belongs
+     * to the slot that is current at call time: selecting another slot afterwards does
+     * not move bytes already written, and a caller must not retain the address across a
+     * slot change.
+     */
+    default long mappedAddress(long offset) {
+        return 0L;
+    }
+
+    /**
      * Selects the next frame slot for subsequent reservations. Selection only: making a slot
      * writable from its start again (recycling it) is the ring owner's discipline, ordered by
      * the frame-completion gate, and never happens inside this method - the production adapter
