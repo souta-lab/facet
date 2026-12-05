@@ -51,24 +51,10 @@ public final class TerrainCullStage {
      * evaluating the origin-relative planes.
      */
     public static boolean sectionVisible(FrustumPlanes frustum, CameraPose pose, SectionDesc desc) {
-        double minX = desc.sectionX() * 16.0 - pose.x();
-        double minY = desc.sectionY() * 16.0 - pose.y();
-        double minZ = desc.sectionZ() * 16.0 - pose.z();
-        double maxX = minX + 16.0;
-        double maxY = minY + 16.0;
-        double maxZ = minZ + 16.0;
-        for (int plane = 0; plane < FrustumPlanes.PLANE_COUNT; plane++) {
-            float a = frustum.coefficient(plane, 0);
-            float b = frustum.coefficient(plane, 1);
-            float c = frustum.coefficient(plane, 2);
-            double px = a >= 0.0f ? maxX : minX;
-            double py = b >= 0.0f ? maxY : minY;
-            double pz = c >= 0.0f ? maxZ : minZ;
-            if (frustum.signedDistance(plane, px, py, pz) < 0.0f) {
-                return false;
-            }
-        }
-        return true;
+        return frustum.intersectsSectionAabb(
+                desc.sectionX() * 16.0 - pose.x(),
+                desc.sectionY() * 16.0 - pose.y(),
+                desc.sectionZ() * 16.0 - pose.z());
     }
 
     /**

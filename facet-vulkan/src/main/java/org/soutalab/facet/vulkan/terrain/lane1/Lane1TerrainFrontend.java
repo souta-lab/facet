@@ -218,8 +218,8 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
     private final MemorySegment descStaging;
     private final MemorySegment rangesStaging;
     private final MemorySegment faceCountsStaging;
-    private final VulkanHostBuffer[] frameDescs = new VulkanHostBuffer[FRAME_SLOTS];
-    private final VulkanHostBuffer[] frameRanges = new VulkanHostBuffer[FRAME_SLOTS];
+    private final GpuOrHostBuffer[] frameDescs = new GpuOrHostBuffer[FRAME_SLOTS];
+    private final GpuOrHostBuffer[] frameRanges = new GpuOrHostBuffer[FRAME_SLOTS];
     private final long[] uploadedDescVersions = new long[FRAME_SLOTS];
     private long descVersion;
     private int descCount;
@@ -451,9 +451,11 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
         this.textureRectBuffer = new GpuOrHostBuffer(context, TEXTURE_RECT_BYTES,
                 VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, deviceLocalTables);
         for (int slot = 0; slot < FRAME_SLOTS; slot++) {
-            frameDescs[slot] = new VulkanHostBuffer(context, DESC_BYTES, VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+            frameDescs[slot] = new GpuOrHostBuffer(context, DESC_BYTES,
+                    VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, deviceLocalTables);
             if (rangesStaging != null) {
-                frameRanges[slot] = new VulkanHostBuffer(context, RANGES_BYTES, VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+                frameRanges[slot] = new GpuOrHostBuffer(context, RANGES_BYTES,
+                        VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, deviceLocalTables);
             }
             this.indirectBuffers[slot] = new VulkanHostBuffer(context, INDIRECT_BYTES,
                     VK10.VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT);
@@ -1290,14 +1292,18 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
         // the scheduler has waited for that slot, including when another frame changes the store.
         long descBytes = descCount
                 * org.soutalab.facet.core.geometry.SectionDesc.BYTE_SIZE;
-        mapped(frameDescs[slot], descBytes).copyFrom(descStaging.asSlice(0L, descBytes));
-        if (rangesStaging != null) {
-            long rangeBytes = descCount * 48L;
-            mapped(frameRanges[slot], rangeBytes).copyFrom(rangesStaging.asSlice(0L, rangeBytes));
+        if (descBytes > 0L) {
+            frameDescs[slot].write(0L, descStaging.address(), descBytes);
         }
-        if (axisSpace instanceof DeviceLocalSlabSpace) {
-            // Ensure batched vkCmdCopyBuffer uploads into DEVICE_LOCAL terrain slabs land
-            // before this frame's cull/draw reads the newly published SectionDesc entries.
+        if (rangesStaging != null && frameRanges[slot] != null) {
+            long rangeBytes = descCount * 48L;
+            if (rangeBytes > 0L) {
+                frameRanges[slot].write(0L, rangesStaging.address(), rangeBytes);
+            }
+        }
+        if (axisSpace instanceof DeviceLocalSlabSpace || !frameDescs[slot].isHostMapped()) {
+            // Ensure batched vkCmdCopyBuffer uploads into DEVICE_LOCAL terrain slabs and
+            // descriptor/range snapshots land before this frame's cull/draw reads them.
             context.flushUploads();
         }
         uploadedDescVersions[slot] = descVersion;

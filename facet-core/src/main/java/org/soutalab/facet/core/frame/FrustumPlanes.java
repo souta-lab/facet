@@ -68,6 +68,30 @@ public final class FrustumPlanes {
                 + coefficients[base + 2] * z + coefficients[base + 3]);
     }
 
+    /**
+     * Conservative AABB/frustum intersection test for a 16x16x16 section whose camera-relative
+     * minimum corner is {@code (minX, minY, minZ)}. Evaluates all six planes directly against
+     * {@link #coefficients} without per-plane bounds checks or redundant array reads.
+     */
+    public boolean intersectsSectionAabb(double minX, double minY, double minZ) {
+        float[] c = this.coefficients;
+        double maxX = minX + 16.0;
+        double maxY = minY + 16.0;
+        double maxZ = minZ + 16.0;
+        for (int base = 0; base < FLOAT_COUNT; base += 4) {
+            float a = c[base];
+            float b = c[base + 1];
+            float z = c[base + 2];
+            if ((float) (a * (a >= 0.0f ? maxX : minX)
+                    + b * (b >= 0.0f ? maxY : minY)
+                    + z * (z >= 0.0f ? maxZ : minZ)
+                    + c[base + 3]) < 0.0f) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     /** The flat coefficient array (a copy; the frustum stays immutable). */
     public float[] coefficients() {
         return coefficients.clone();

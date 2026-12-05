@@ -936,7 +936,8 @@ public final class TerrainSectionStore {
                                    float[][] translucentCentroids,
                                    boolean[] translucentCoplanar,
                                    int[][] axisFaceCounts,
-                                   int[] translucentSlots) {
+                                   int[] translucentSlots,
+                                   int[] sectionCoords) {
     }
 
     // Reusable scratch arrays for synchronized bucketAxisQuadsByFace (avoid per-upload GC churn).
@@ -1075,9 +1076,11 @@ public final class TerrainSectionStore {
             boolean[] coplanar = new boolean[sortedCount];
             int[][] faceCounts = new int[sortedCount][];
             int translucentCount = 0;
+            int[] sectionCoords = new int[sortedCount * 3];
             for (int i = 0; i < sortedCount; i++) {
                 Resident resident = sortedResidents[i];
-                descs[i] = resident.desc;
+                SectionDesc desc = resident.desc;
+                descs[i] = desc;
                 layers[i] = resident.layers;
                 centroids[i] = resident.translucentCentroids;
                 coplanar[i] = resident.translucentCoplanar;
@@ -1086,6 +1089,10 @@ public final class TerrainSectionStore {
                 if (tr != null && tr.axisQuadCount() + tr.generalQuadCount() > 0) {
                     translucentCount++;
                 }
+                int cBase = i * 3;
+                sectionCoords[cBase] = desc.sectionX();
+                sectionCoords[cBase + 1] = desc.sectionY();
+                sectionCoords[cBase + 2] = desc.sectionZ();
             }
             int[] translucentSlots = new int[translucentCount];
             int ti = 0;
@@ -1096,7 +1103,7 @@ public final class TerrainSectionStore {
                 }
             }
             cachedSnapshot = new ResidentSnapshot(generation, translucentGeneration,
-                    descs, layers, centroids, coplanar, faceCounts, translucentSlots);
+                    descs, layers, centroids, coplanar, faceCounts, translucentSlots, sectionCoords);
         }
         return cachedSnapshot;
     }
