@@ -132,11 +132,11 @@ class ShadowCullGpuParamsContractTest {
     }
 
     @Test
-    void computeUsesThePackedMaskOnlyForSolidAxisRuns() {
+    void computeUsesThePackedMaskForBothAxisLayers() {
         String shader = Lane1Shaders.SHADOW_CULL_COMPUTE;
         assertTrue(shader.contains("binding = 5) readonly buffer FaceCounts"));
-        assertTrue(shader.contains("if (axisCount > 0u) emitSolidAxisRuns(slot, axisBase)"));
-        assertTrue(shader.contains("faceCounts[slot * 12u + face]"));
+        assertTrue(shader.contains("emitAxisRuns(layer * 2u, slot, axisBase, layer * 6u);"));
+        assertTrue(shader.contains("faceCounts[slot * 12u + faceBase + face]"));
         assertTrue(shader.contains("(pc.faceKeepMask & (1u << face)) != 0u"));
     }
 

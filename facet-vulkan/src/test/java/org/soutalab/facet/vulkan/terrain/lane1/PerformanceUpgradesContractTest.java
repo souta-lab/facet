@@ -56,7 +56,7 @@ class PerformanceUpgradesContractTest {
     }
 
     @Test
-    void sixFaceBucketCullsBackFacingSolidAndKeepsCutout() {
+    void sixFaceBucketCullsBackFacingSolidAndCutout() {
         TerrainSectionStore store = new TerrainSectionStore(
                 new HostSlabSpace(1 << 16), new HostSlabSpace(1 << 16), new HostSlabSpace(1 << 16));
         TerrainWorld world = new TerrainWorld(store);
@@ -92,7 +92,13 @@ class PerformanceUpgradesContractTest {
         assertEquals(1, emittedQuads[0], "SOLID pass must cull back-facing +X quad and keep -X quad");
 
         stage.recordTerrainPass(stream, TerrainPassKind.MAIN_CUTOUT, prog, targets);
-        assertEquals(2, emittedQuads[0], "CUTOUT pass is double-sided and must never be face-culled");
+        // q-facet-v040-0193: CUTOUT axis is face-culled exactly like SOLID. The
+        // old pin ("CUTOUT is double-sided") contradicted the program records:
+        // the built-in axis programs declare faceCullEnabled for every kind and
+        // the pack compiler sets faceCull on every non-shadow terrain kind, so
+        // the rasterizer already discards these back faces; emission-side
+        // bucketing only skips the vertex work.
+        assertEquals(1, emittedQuads[0], "CUTOUT pass must cull back-facing +X quad and keep -X quad");
     }
 
     @Test

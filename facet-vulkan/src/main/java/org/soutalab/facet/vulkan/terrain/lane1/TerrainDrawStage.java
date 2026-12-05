@@ -565,11 +565,17 @@ public final class TerrainDrawStage implements PackTerrainDriver {
         int generalCount = 0;
         long quads = 0L;
         int emissionCount = translucent ? sort.count : cacheCount;
-        // Only SOLID (layer 0) uses backface culling; CUTOUT (grass/vines) is double-sided.
-        boolean shadowSolid = kind == TerrainPassKind.SHADOW_SOLID;
-        boolean faceCullActive = layer == TerrainSectionStore.LAYER_SOLID
-                && pose != null && (shadowSolid || faceBucketCulling);
-        int shadowFaceKeepMask = shadowSolid && pose != null ? ShadowCullGpuParams.faceKeepMask(pose) : 0;
+        // The axis streams of SOLID and CUTOUT render with back-face culling in
+        // every program that draws them (the built-in axis records declare it for
+        // all kinds, and the pack compiler applies the same terrain rule), so the
+        // per-section face buckets facing away from the view can be dropped at
+        // emission: the rasterizer would discard those triangles anyway. The
+        // general stream is never bucketed - its quads carry no face direction.
+        boolean faceCullActive = (layer == TerrainSectionStore.LAYER_SOLID
+                || layer == TerrainSectionStore.LAYER_CUTOUT)
+                && pose != null && (kind.isShadow() || faceBucketCulling);
+        int shadowFaceKeepMask = kind.isShadow() && pose != null
+                ? ShadowCullGpuParams.faceKeepMask(pose) : 0;
         for (int e = 0; e < emissionCount; e++) {
             int i = translucent ? sort.order[e] : e;
             SectionDesc desc = cacheDescs[i];
@@ -606,7 +612,7 @@ public final class TerrainDrawStage implements PackTerrainDriver {
                 if (fc != null) {
                     int fcBase = layer * 6;
                     int visMask = shadowFaceKeepMask;
-                    if (!shadowSolid) {
+                    if (!kind.isShadow()) {
                         double sx0 = desc.sectionX() * 16.0;
                         double sy0 = desc.sectionY() * 16.0;
                         double sz0 = desc.sectionZ() * 16.0;

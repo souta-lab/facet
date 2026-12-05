@@ -173,15 +173,18 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
      * level no producer wrote, so an atlas bound before its depth is known is still safe.
      */
     static final int ATLAS_SAMPLER_INITIAL_MAX_LOD = 0;
-    private static final int MAX_SOLID_AXIS_RUNS = 3;
-    // A-9 (q-facet-v040-0153): the main cull's SOLID axis region now holds up to
-    // MAX_SOLID_AXIS_RUNS runs per section like the shadow cull's, so the main
-    // command block grows by the same (RUNS - 1) strides and the later regions
-    // shift by that much in both the shader's emitCommand and drawPass.
+    private static final int MAX_AXIS_RUNS_PER_SECTION = 3;
+    // A-9 (q-facet-v040-0153) + q-facet-v040-0193: both culls split both axis
+    // streams (SOLID since A-9, CUTOUT since q-0193) into up to
+    // MAX_AXIS_RUNS_PER_SECTION runs per section, so each axis region holds
+    // that many sections' worth of commands. Region bases in MAX_SECTIONS
+    // strides: 0 (SOLID axis), 3 (SOLID general), 4 (CUTOUT axis), 7 (CUTOUT
+    // general); the block is 2 * RUNS + 2 strides in both culls, laid out
+    // identically by the shaders' emitCommand, drawPass and the census capture.
     private static final long CULL_COMMAND_BYTES =
-            (6L + MAX_SOLID_AXIS_RUNS - 1L) * MAX_SECTIONS * COMMAND_STRIDE;
+            (2L * MAX_AXIS_RUNS_PER_SECTION + 2L) * MAX_SECTIONS * COMMAND_STRIDE;
     private static final long SHADOW_CULL_COMMAND_BYTES =
-            (5L + MAX_SOLID_AXIS_RUNS) * MAX_SECTIONS * COMMAND_STRIDE;
+            (2L * MAX_AXIS_RUNS_PER_SECTION + 2L) * MAX_SECTIONS * COMMAND_STRIDE;
     private static final long COUNTER_BYTES = 8L * Integer.BYTES;
     private static final long HIZ_PARAMS_BYTES = 112L;
     private static final long SECTION_BITS_BYTES = (MAX_SECTIONS / 32L) * Integer.BYTES;
@@ -1304,13 +1307,13 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
      * buffer. The caller has acquired the scheduler slot for recording.
      */
     public synchronized void recordCullDispatch(VkCommandBuffer commandBuffer, int frameSlot) {
-        // A-9: the run split can emit up to MAX_SOLID_AXIS_RUNS commands per
-        // section into region 0; if the device's indirect-count limit cannot
-        // draw them all, the tail runs would silently not draw, so the GPU
-        // path disarms and the CPU emission (which has no such limit) takes
-        // the pass - the same guard the shadow dispatch already lives by.
+        // A-9: the run split can emit up to MAX_AXIS_RUNS_PER_SECTION commands
+        // per section into each axis region; if the device's indirect-count
+        // limit cannot draw them all, the tail runs would silently not draw,
+        // so the GPU path disarms and the CPU emission (which has no such
+        // limit) takes the pass - the same guard the shadow dispatch lives by.
         if (!canCull() || frustum == null || descStore != store || descCount == 0
-                || descCount * MAX_SOLID_AXIS_RUNS > maxSolidAxisIndirectCount()) {
+                || descCount * MAX_AXIS_RUNS_PER_SECTION > maxAxisIndirectCount()) {
             drawStage.disarmIndirect();
             return;
         }
@@ -1616,7 +1619,7 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
         long shadowFrameId = world.shadowFrameId();
         if (!canCull() || shadowFrustum == null || shadowPose == null
                 || descStore != store || descCount == 0
-                || descCount * MAX_SOLID_AXIS_RUNS > maxSolidAxisIndirectCount()) {
+                || descCount * MAX_AXIS_RUNS_PER_SECTION > maxAxisIndirectCount()) {
             drawStage.disarmShadowIndirect();
             return;
         }
@@ -1712,16 +1715,21 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
         }
         MemorySegment counters = mapped(cullCounters[slot], COUNTER_BYTES);
         MemorySegment commands = mapped(cullCommands[slot], CULL_COMMAND_BYTES);
-        // The A-9 layout: region 0 (SOLID axis) holds up to MAX_SOLID_AXIS_RUNS
-        // runs per section and the later regions shift by the extra strides,
-        // exactly as the shader's emitCommand and drawPass lay them out.
+        // The A-9/q-0193 layout: the axis regions (0 = SOLID, 2 = CUTOUT) hold
+        // up to MAX_AXIS_RUNS_PER_SECTION runs per section; region bases in
+        // MAX_SECTIONS strides are 0, 3, 4, 7, exactly as the shader's
+        // emitCommand and drawPass lay them out.
         for (int region = 0; region < 4; region++) {
             int count = counters.get(ValueLayout.JAVA_INT, (long) region * Integer.BYTES);
-            int countLimit = region == 0 ? MAX_SOLID_AXIS_RUNS * MAX_SECTIONS : MAX_SECTIONS;
+            int countLimit = region % 2 == 0
+                    ? MAX_AXIS_RUNS_PER_SECTION * MAX_SECTIONS : MAX_SECTIONS;
             if (count < 0 || count > countLimit) {
                 continue;
             }
-            long regionBase = (long) (region == 0 ? 0 : region + MAX_SOLID_AXIS_RUNS - 1)
+            long regionBase = (long) (region == 0 ? 0
+                    : region == 1 ? MAX_AXIS_RUNS_PER_SECTION
+                    : region == 2 ? MAX_AXIS_RUNS_PER_SECTION + 1
+                    : 2 * MAX_AXIS_RUNS_PER_SECTION + 1)
                     * MAX_SECTIONS * COMMAND_STRIDE;
             for (int i = 0; i < count; i++) {
                 long base = regionBase + (long) i * COMMAND_STRIDE;
@@ -1780,17 +1788,20 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
                 stream.bindTerrainProgram(streamProgram);
             }
             int region = layer * 2 + streamIndex;
-            int regionBase = region;
+            int regionBase;
             int maxDraws = MAX_SECTIONS;
-            // Both culls split the SOLID axis stream into up to
-            // MAX_SOLID_AXIS_RUNS runs per section (the shadow cull since its
-            // unification, the main cull since A-9), so region 0 holds that
-            // many sections' worth of commands and the later regions shift
-            // by the extra strides, in the shader layout and here alike.
-            if (region == 0) {
-                maxDraws = maxSolidAxisIndirectCount();
+            // Both culls split both axis streams into up to
+            // MAX_AXIS_RUNS_PER_SECTION runs per section (SOLID since A-9,
+            // CUTOUT since q-facet-v040-0193), so the axis regions hold that
+            // many sections' worth of commands. Region bases in MAX_SECTIONS
+            // strides: 0, 3, 4, 7, in the shader layout and here alike.
+            if (region % 2 == 0) {
+                maxDraws = maxAxisIndirectCount();
+                regionBase = region == 0 ? 0 : MAX_AXIS_RUNS_PER_SECTION + 1;
             } else {
-                regionBase += MAX_SOLID_AXIS_RUNS - 1;
+                regionBase = region == 1
+                        ? MAX_AXIS_RUNS_PER_SECTION
+                        : 2 * MAX_AXIS_RUNS_PER_SECTION + 1;
             }
             (streamIndex == 0 ? axisIndices : generalIndices).bind(cmd);
             VK12.vkCmdDrawIndexedIndirectCount(cmd, cmds.buffer(),
@@ -1800,8 +1811,8 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
         }
     }
 
-    private int maxSolidAxisIndirectCount() {
-        return (int) Math.min(MAX_SOLID_AXIS_RUNS * MAX_SECTIONS,
+    private int maxAxisIndirectCount() {
+        return (int) Math.min(MAX_AXIS_RUNS_PER_SECTION * MAX_SECTIONS,
                 Integer.toUnsignedLong(context.maxDrawIndirectCount()));
     }
 

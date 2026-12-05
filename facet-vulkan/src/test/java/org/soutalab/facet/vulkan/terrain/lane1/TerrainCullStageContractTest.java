@@ -54,15 +54,15 @@ class TerrainCullStageContractTest {
         assertTrue(shader.contains("layer < 2u"));
         assertTrue(Lane1Shaders.SHADOW_CULL_COMPUTE.contains("layer < 2u"));
         assertTrue(shader.contains("slot * 12u + layer * 4u"));
-        // A-9 (q-facet-v040-0153): the SOLID axis layer no longer goes out as one
-        // whole-range command; it emits per-face runs through emitSolidAxisRuns
-        // under the camera-side keep mask, fed by the FaceCounts buffer. The other
-        // axis layer keeps the single whole-range command.
+        // A-9 (q-facet-v040-0153) + q-facet-v040-0193: neither axis layer goes
+        // out as one whole-range command any more; both emit per-face runs
+        // through emitAxisRuns under the camera-side keep mask, fed by the
+        // FaceCounts buffer (faceBase = layer * 6 selects the layer's counts).
         assertTrue(shader.contains("binding = 7) readonly buffer FaceCounts"));
-        assertTrue(shader.contains("uint quads = faceCounts[slot * 12u + face];"));
+        assertTrue(shader.contains("uint quads = faceCounts[slot * 12u + faceBase + face];"));
         assertTrue(shader.contains(
-                "if (axisCount > 0u) emitSolidAxisRuns(slot, axisBase, faceKeepMask(mn));"));
-        assertTrue(shader.contains("emitCommand(layer * 2u, axisCount, axisBase, slot);"));
+                "emitAxisRuns(layer * 2u, slot, axisBase, faceKeepMask(mn), layer * 6u);"));
+        assertFalse(shader.contains("emitCommand(layer * 2u, axisCount, axisBase, slot);"));
         assertTrue(shader.contains("emitCommand(layer * 2u + 1u, ranges[range + 3u],"));
         assertTrue(shader.contains("uint(d.generalOffset / 84u) + ranges[range + 2u], slot);"));
     }
@@ -75,13 +75,14 @@ class TerrainCullStageContractTest {
         assertEquals(8, VkDrawIndexedIndirectCommand.FIRSTINDEX);
         assertEquals(12, VkDrawIndexedIndirectCommand.VERTEXOFFSET);
         assertEquals(16, VkDrawIndexedIndirectCommand.FIRSTINSTANCE);
-        // Both culls' SOLID axis regions carry up to three runs per section (the
-        // shadow cull's always did; the main cull's since A-9, q-facet-v040-0153),
-        // so both command bases go through the regionBase offset instead of the
+        // Both culls' axis regions carry up to three runs per section (SOLID
+        // since A-9, q-facet-v040-0153; CUTOUT since q-facet-v040-0193), so the
+        // region bases are the shared 0, 3, 4, 7 stride layout instead of the
         // plain region slot.
         for (String cullShader : List.of(Lane1Shaders.CULL_COMPUTE, Lane1Shaders.SHADOW_CULL_COMPUTE)) {
-            assertTrue(cullShader.contains(
-                    "uint regionBase = region == 0u ? 0u : (region + 2u) * pc.regionStride;"));
+            assertTrue(cullShader.contains("region == 1u ? 3u * pc.regionStride"));
+            assertTrue(cullShader.contains("region == 2u ? 4u * pc.regionStride"));
+            assertTrue(cullShader.contains(": 7u * pc.regionStride;"));
             assertTrue(cullShader.contains("(regionBase + index) * 5u"));
         }
         for (String shader : List.of(Lane1Shaders.CULL_COMPUTE, Lane1Shaders.SHADOW_CULL_COMPUTE)) {

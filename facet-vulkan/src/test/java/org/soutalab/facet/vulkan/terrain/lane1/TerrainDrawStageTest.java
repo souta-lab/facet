@@ -133,7 +133,7 @@ class TerrainDrawStageTest {
     }
 
     @Test
-    void cpuShadowSplitsSolidAxisByLightDirectionAndKeepsCutoutWhole() {
+    void cpuShadowSplitsSolidAndCutoutAxisByLightDirection() {
         TerrainSectionStore store = new TerrainSectionStore(new HostSlabSpace(1 << 20),
                 new HostSlabSpace(1 << 20), new HostSlabSpace(1 << 16));
         List<PackedAxisQuad> faces = new ArrayList<>();
@@ -153,8 +153,10 @@ class TerrainDrawStageTest {
         stage.recordTerrainDrawsInScope(new FakeStream(), TerrainPassKind.SHADOW_SOLID, program());
         assertArrayEquals(new int[]{6, 0, 0, 0, 6, 2, 0, 0, 6, 5, 0, 0}, drawn.copy);
 
+        // q-facet-v040-0193: the shadow cutout layer splits by the same light
+        // mask as solid (its runs start at the cutout range's firstQuad, 6).
         stage.recordTerrainDrawsInScope(new FakeStream(), TerrainPassKind.SHADOW_CUTOUT, program());
-        assertArrayEquals(new int[]{36, 6, 0, 0}, drawn.copy);
+        assertArrayEquals(new int[]{6, 6, 0, 0, 6, 8, 0, 0, 6, 11, 0, 0}, drawn.copy);
 
         stage.prepareMainView(new CameraPose(8, 8, 8, 45, 30), allInside(), 1L);
         stage.recordTerrainDrawsInScope(new FakeStream(), TerrainPassKind.MAIN_SOLID, program());
