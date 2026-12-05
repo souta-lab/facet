@@ -723,21 +723,21 @@ public final class VulkanDynamicMesh {
         long requiredVertices = this.vertexBytes + addedVertices;
         long requiredIndices = this.indexBytes + (long) indices * 4;
         boolean borrowed = this.frameRegion != null;
-        long vertexTarget = vertexWriteAddress(this.vertexBytes, addedVertices);
+        long vertexTarget = vertexWriteAddress(this.vertexBytes, addedVertices, stride);
         long indexTarget = indexWriteAddress(this.indexBytes, (long) indices * 4);
         if (borrowed && this.frameRegion == null) {
             // Reserving the indices promoted this mesh to buffers it owns (the arena could not hold the group), and the
             // vertex address taken a moment ago was inside the slot that promotion abandoned: it is re-taken here, in
             // the buffers the mesh owns now.
-            vertexTarget = vertexWriteAddress(this.vertexBytes, addedVertices);
+            vertexTarget = vertexWriteAddress(this.vertexBytes, addedVertices, stride);
         }
         if (vertexTarget == 0L || indexTarget == 0L) {
             return false;
         }
-        if (modelView == null) {
-            MemoryUtil.memCopy(sourceAddress, vertexTarget, addedVertices);
-        } else {
+        if (modelView != null) {
             facet$copyTransformedVertices(sourceAddress, vertexTarget, stride, count, modelView);
+        } else if (sourceAddress != vertexTarget) {
+            MemoryUtil.memCopy(sourceAddress, vertexTarget, addedVertices);
         }
         TopologyIndexEmitter.writeIndices(glMode, count, baseVertex, indexTarget, alpha);
         this.layout = Layout.positionOnly(stride);
@@ -757,14 +757,14 @@ public final class VulkanDynamicMesh {
             return facet$appendStreamed(sourceAddress, stride, count, GL11.GL_QUADS, modelView, -1);
         }
         long addedVertices = (long) stride * count;
-        long vertexTarget = vertexWriteAddress(this.vertexBytes, addedVertices);
+        long vertexTarget = vertexWriteAddress(this.vertexBytes, addedVertices, stride);
         if (vertexTarget == 0L) {
             return false;
         }
-        if (modelView == null) {
-            MemoryUtil.memCopy(sourceAddress, vertexTarget, addedVertices);
-        } else {
+        if (modelView != null) {
             facet$copyTransformedVertices(sourceAddress, vertexTarget, stride, count, modelView);
+        } else if (sourceAddress != vertexTarget) {
+            MemoryUtil.memCopy(sourceAddress, vertexTarget, addedVertices);
         }
         this.sharedQuadIndexing = true;
         this.layout = Layout.positionOnly(stride);
@@ -918,7 +918,7 @@ public final class VulkanDynamicMesh {
      */
     private int sliceAlignmentStride = -1;
 
-    /** The slice-start alignment for {@link #sliceAlignmentStride}; see {@link #facet$sliceAlignment()}. */
+    /** The slice-start alignment for {@link #sliceAlignmentStride}; see {@link #facet$sliceAlignment(int)}. */
     private long sliceAlignment = 16L;
 
     /**
@@ -933,9 +933,7 @@ public final class VulkanDynamicMesh {
      * remainders, ~20-30 ns, on each of the ~220 offers a frame. The answer depends only on the stride, which changes
      * when the mesh is re-begun for another layout and at no other time, so it is computed once per stride here.
      */
-    private long facet$sliceAlignment() {
-        Layout current = this.layout;
-        int stride = current == null ? 0 : current.stride;
+    private long facet$sliceAlignment(int stride) {
         if (stride == this.sliceAlignmentStride) {
             return this.sliceAlignment;
         }
@@ -948,7 +946,7 @@ public final class VulkanDynamicMesh {
     /**
      * {@return {@code lcm(16, stride)}, or 16 when the stride says nothing}.
      * <p>
-     * The pure half of {@link #facet$sliceAlignment()}, package-private and static so the rule is pinned without a
+     * The pure half of {@link #facet$sliceAlignment(int)}, package-private and static so the rule is pinned without a
      * device: the cases that matter are the strides the immediate layouts actually use (12, 20, 24, 28, 32, 36) and
      * the degenerate ones (0, negative, 16 itself).
      */
@@ -975,11 +973,15 @@ public final class VulkanDynamicMesh {
      * it just pays for its own allocation like every group used to.
      */
     private long vertexWriteAddress(long byteOffset, long length) {
+        return vertexWriteAddress(byteOffset, length, this.layout == null ? 0 : this.layout.stride);
+    }
+
+    private long vertexWriteAddress(long byteOffset, long length, int stride) {
         if (this.frameRegion != null) {
             // The slice start is what the draw call binds at, so it is aligned to the layout's own stride as well as to
             // the 4-byte attribute rule: a start that is a whole number of vertices lets the cheap draw form carry the
             // offset in the command instead of re-binding the buffer per group.
-            long address = this.frameRegion.vertexAddressAt(byteOffset, length, facet$sliceAlignment());
+            long address = this.frameRegion.vertexAddressAt(byteOffset, length, facet$sliceAlignment(stride));
             if (address != 0L) {
                 return address;
             }

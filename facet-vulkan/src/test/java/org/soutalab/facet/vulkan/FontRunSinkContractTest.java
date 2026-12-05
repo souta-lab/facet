@@ -256,7 +256,7 @@ class FontRunSinkContractTest {
     void captureFailureFallsBackWithoutTouchingTheRefusalCensus() throws IOException {
         String capture = captureRegion(backendSource());
         assertTrue(capture.contains(
-                        "boolean captured = this.batchBatcher.captureQuads(0, pipelineKey, stateKey, 0, textureSlot,"),
+                        "boolean captured = facet$captureBatchQuads(pipelineKey, stateKey, textureSlot, textureInRecord,"),
                 "the group is offered to the batcher at the drain");
         // The records fallback reselection (audit 11, SOL-4 finding 1) retries a refused
         // record once behind a segment flush, so the first refusal branch in the capture

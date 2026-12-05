@@ -165,6 +165,59 @@ public final class VulkanFrameArena {
         return new VulkanDynamicMesh(this, new RingRegion(ring, ringSlot));
     }
 
+    /** Holds the font producer's reservation until the run is submitted or copied for retry. */
+    static final class FontSlice implements FontBatch.MappedRun {
+        private final org.soutalab.facet.vulkan.hal.FrameLinearRing ring;
+        private final int slot;
+        private final long offset;
+        private final int capacity;
+        private boolean closed;
+
+        private FontSlice(org.soutalab.facet.vulkan.hal.FrameLinearRing ring, int slot, long offset, int capacity) {
+            this.ring = ring;
+            this.slot = slot;
+            this.offset = offset;
+            this.capacity = capacity;
+            ring.hold(slot);
+        }
+
+        static FontSlice allocate(org.soutalab.facet.vulkan.hal.FrameLinearRing ring, int slot, int capacity,
+                int stride) {
+            long offset = ring.alloc(slot, capacity, VulkanDynamicMesh.facet$sliceAlignmentFor(stride));
+            return offset < 0L ? null : new FontSlice(ring, slot, offset, capacity);
+        }
+
+        @Override
+        public long address() {
+            return this.ring.mappedAddress(this.slot, this.offset);
+        }
+
+        @Override
+        public int capacity() {
+            return this.capacity;
+        }
+
+        @Override
+        public void close() {
+            if (!this.closed) {
+                this.closed = true;
+                this.ring.release(this.slot);
+            }
+        }
+    }
+
+    /** The mesh takes its own hold when the prefilled vertex stream is accepted. */
+    VulkanDynamicMesh openFontMesh(FontSlice slice, int frameSlot) {
+        if (slice.closed || slice.slot != frameSlot) {
+            return null;
+        }
+        RingRegion region = new RingRegion(slice.ring, slice.slot);
+        region.vertexSlice = slice.offset;
+        region.vertexSliceBytes = slice.capacity;
+        this.ringRegionsOpened++;
+        return new VulkanDynamicMesh(this, region);
+    }
+
     /** The frame's own slot, or a free one, or null when both are still held by earlier submissions. */
     private Slot slotForThisFrame() {
         Slot active = this.activeSlot;

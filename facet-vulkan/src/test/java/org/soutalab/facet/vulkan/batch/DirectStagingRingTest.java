@@ -21,6 +21,24 @@ class DirectStagingRingTest {
     }
 
     @Test
+    void mappedAddressNamesTheCurrentSlotsRegion() {
+        DirectStagingRing ring = new DirectStagingRing(2, 64);
+        long offset = ring.allocate(16, 1);
+        long address = ring.mappedAddress(offset);
+        // Bytes written through the raw address are the bytes the buffer reads back at
+        // the slot-relative offset: the address form and the copy form agree.
+        org.lwjgl.system.MemoryUtil.memPutInt(address, 0x11223344);
+        assertEquals(0x11223344,
+                ring.buffer().order(java.nio.ByteOrder.LITTLE_ENDIAN).getInt((int) offset));
+        ring.advanceFrame();
+        long slotOne = ring.mappedAddress(ring.allocate(16, 1));
+        assertEquals(address + 64, slotOne);
+        // Out-of-slot offsets expose no address.
+        assertEquals(0L, ring.mappedAddress(-1));
+        assertEquals(0L, ring.mappedAddress(65));
+    }
+
+    @Test
     void alignmentIsHonoured() {
         DirectStagingRing ring = new DirectStagingRing(1, 128);
         assertEquals(0, ring.allocate(3, 1));

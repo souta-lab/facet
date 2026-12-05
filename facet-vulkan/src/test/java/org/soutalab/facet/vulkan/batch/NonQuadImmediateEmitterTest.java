@@ -207,6 +207,99 @@ class NonQuadImmediateEmitterTest {
         }
     }
 
+    /** A ring that delegates everything but hides its address, forcing the scratch path. */
+    private static final class AddresslessRing implements StagingRing {
+        private final DirectStagingRing delegate;
+
+        AddresslessRing(DirectStagingRing delegate) {
+            this.delegate = delegate;
+        }
+
+        @Override
+        public int slotCount() {
+            return this.delegate.slotCount();
+        }
+
+        @Override
+        public long slotCapacity() {
+            return this.delegate.slotCapacity();
+        }
+
+        @Override
+        public int currentSlot() {
+            return this.delegate.currentSlot();
+        }
+
+        @Override
+        public long allocate(int size, int alignment) {
+            return this.delegate.allocate(size, alignment);
+        }
+
+        @Override
+        public void write(long offset, ByteBuffer source) {
+            this.delegate.write(offset, source);
+        }
+
+        @Override
+        public void advanceFrame() {
+            this.delegate.advanceFrame();
+        }
+
+        @Override
+        public void selectSlot(int slot) {
+            this.delegate.selectSlot(slot);
+        }
+    }
+
+    @Test
+    void directRingWritesAndTheScratchFallbackStageIdenticalBytes() {
+        // The production-shaped ring (DirectStagingRing exposes its mapped address, so
+        // the emitter generates the expansion straight into the ring) and a ring that
+        // hides its address (the emitter composes in scratch and copies) must stage
+        // byte-identical regions: the direct write is a placement change, not a
+        // sequence change (q-facet-v040-0196).
+        DirectStagingRing directBacking = new DirectStagingRing(1, 1 << 16);
+        NonQuadImmediateEmitter direct = new NonQuadImmediateEmitter(directBacking);
+        NonQuadImmediateEmitter.Emission directEmission =
+                direct.stage(vertices(6), 6, STRIDE, GL11.GL_QUAD_STRIP);
+
+        DirectStagingRing fallbackBacking = new DirectStagingRing(1, 1 << 16);
+        NonQuadImmediateEmitter fallback =
+                new NonQuadImmediateEmitter(new AddresslessRing(fallbackBacking));
+        NonQuadImmediateEmitter.Emission fallbackEmission =
+                fallback.stage(vertices(6), 6, STRIDE, GL11.GL_QUAD_STRIP);
+
+        assertEquals(directEmission.vertexOffset, fallbackEmission.vertexOffset);
+        assertEquals(directEmission.indexOffset, fallbackEmission.indexOffset);
+        assertEquals(directEmission.indexCount, fallbackEmission.indexCount);
+        long staged = directBacking.usedInCurrentSlot();
+        assertEquals(staged, fallbackBacking.usedInCurrentSlot());
+        for (int i = 0; i < staged; i++) {
+            assertEquals(directBacking.buffer().get(i), fallbackBacking.buffer().get(i),
+                    "byte " + i);
+        }
+    }
+
+    @Test
+    void residentStripReusesVertAndIndexReservations() {
+        ByteBuffer verts = vertices(5);
+        DirectStagingRing ring = new DirectStagingRing(1, 5 * STRIDE + 9 * 4);
+        NonQuadImmediateEmitter emitter = new NonQuadImmediateEmitter(ring);
+        long vertexOffset = ring.allocate(5 * STRIDE, STRIDE);
+        ring.write(vertexOffset, verts);
+        NonQuadImmediateEmitter.Emission withIndices =
+                emitter.stageResident(verts, 5, STRIDE, GL11.GL_TRIANGLE_STRIP, -1, vertexOffset);
+        assertEquals(vertexOffset, withIndices.vertexOffset);
+        assertEquals(5 * STRIDE, withIndices.indexOffset);
+        assertEquals(9, withIndices.indexCount);
+        NonQuadImmediateEmitter.Emission resident = emitter.residentMesh(GL11.GL_TRIANGLE_STRIP,
+                vertexOffset, 5, withIndices.indexOffset, withIndices.indexCount);
+        assertEquals(withIndices.vertexOffset, resident.vertexOffset);
+        assertEquals(withIndices.indexOffset, resident.indexOffset);
+        assertEquals(withIndices.indexCount, resident.indexCount);
+        assertEquals(5 * STRIDE + 9 * 4, ring.usedInCurrentSlot());
+    }
+
     @Test
     void emissionsFollowEachOtherInTheRing() {
         DirectStagingRing ring = new DirectStagingRing(1, 1 << 16);

@@ -116,6 +116,16 @@ public final class FrameLinearStagingRingAdapter implements StagingRing {
     }
 
     @Override
+    public long mappedAddress(long offset) {
+        // The HAL ring is persistently mapped, so the direct-write form is a pure
+        // translation of the same address write() copies to.
+        if (offset < 0L || offset > this.ring.slotCapacity(this.currentSlot)) {
+            return 0L;
+        }
+        return this.ring.mappedAddress(this.currentSlot, offset);
+    }
+
+    @Override
     public void advanceFrame() {
         // Selection only (see the class comment): the completion gate owns recycling, so the
         // ring is deliberately not reset here.

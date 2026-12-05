@@ -188,6 +188,24 @@ public final class FontBatch {
         boolean submit(Run run);
     }
 
+    interface MappedRun extends AutoCloseable {
+        long address();
+
+        int capacity();
+
+        @Override
+        void close();
+    }
+
+    @FunctionalInterface
+    interface RunAllocator {
+        MappedRun allocate(int capacity, int stride);
+    }
+
+    void setRunAllocator(RunAllocator allocator) {
+        this.runAllocator = allocator;
+    }
+
     /**
      * One completed run: the vertices and the state they were appended under. {@link #address} points into the
      * batch's pending buffer and is only valid for the duration of the {@link RunSink#submit} call - the batch copies
@@ -199,6 +217,7 @@ public final class FontBatch {
         public final int formatId;
         public final long address;
         public final int vertexCount;
+        final MappedRun mappedRun;
         public final int drawMode;
         public final int texture;
         public final boolean alphaTest;
@@ -211,12 +230,13 @@ public final class FontBatch {
 
         Run(Object format, int stride, int formatId, long address, int vertexCount, int drawMode, int texture,
                 boolean alphaTest, float alphaRef, float[] projection, float[] modelView, long targetIdentity,
-                String how) {
+                String how, MappedRun mappedRun) {
             this.format = format;
             this.stride = stride;
             this.formatId = formatId;
             this.address = address;
             this.vertexCount = vertexCount;
+            this.mappedRun = mappedRun;
             this.drawMode = drawMode;
             this.texture = texture;
             this.alphaTest = alphaTest;
@@ -338,6 +358,8 @@ public final class FontBatch {
 
     /** The run's vertices, owned by this batch and grown as needed; the font's own buffer is copied into it. */
     private ByteBuffer pendingVertices;
+    private RunAllocator runAllocator;
+    private MappedRun pendingMappedRun;
     private int pendingBytesUsed;
     private int pendingVertexCount;
     private Object pendingFormat;
@@ -586,7 +608,7 @@ public final class FontBatch {
                             || drawMode == org.lwjgl.opengl.GL11.GL_TRIANGLE_FAN);
             int separatorBytes = needsSeparator ? 2 * vertexStride : 0;
             facet$ensurePendingFontCapacity(this.pendingBytesUsed + separatorBytes + bytes);
-            long base = this.pendingVerticesAddress;
+            long base = pendingAddress();
             if (needsSeparator) {
                 long previousVertex = base + this.pendingBytesUsed - vertexStride;
                 org.lwjgl.system.MemoryUtil.memCopy(previousVertex, base + this.pendingBytesUsed, vertexStride);
@@ -649,7 +671,6 @@ public final class FontBatch {
     private float lastColorB = Float.NaN;
     private float lastColorA = Float.NaN;
     private long lastColorBits;
-    private long pendingVerticesAddress;
 
     /** The current colour as four quantised bytes packed into one long: the run's colour witness. */
     private long facet$fontColourBits(FontRunState view) {
@@ -789,21 +810,49 @@ public final class FontBatch {
         return out.append(']').toString();
     }
 
+    private long pendingAddress() {
+        if (this.pendingMappedRun != null) {
+            return this.pendingMappedRun.address();
+        }
+        return this.pendingVertices == null ? 0L
+                : org.lwjgl.system.MemoryUtil.memAddress(this.pendingVertices, 0);
+    }
+
     private void facet$ensurePendingFontCapacity(int bytes) {
-        ByteBuffer buffer = this.pendingVertices;
-        if (buffer != null && buffer.capacity() >= bytes) {
+        MappedRun mapped = this.pendingMappedRun;
+        if (mapped != null && mapped.capacity() >= bytes) {
             return;
         }
-        int capacity = Math.max(4096, Integer.highestOneBit(Math.max(1, bytes)) * 2);
-        ByteBuffer grown = org.lwjgl.system.MemoryUtil.memAlloc(capacity);
-        long grownAddress = org.lwjgl.system.MemoryUtil.memAddress(grown, 0);
-        if (buffer != null) {
-            org.lwjgl.system.MemoryUtil.memCopy(this.pendingVerticesAddress,
-                    grownAddress, this.pendingBytesUsed);
-            org.lwjgl.system.MemoryUtil.memFree(buffer);
+        ByteBuffer buffer = this.pendingVertices;
+        int capacity = Math.max(1024, Integer.highestOneBit(Math.max(1, bytes - 1)) * 2);
+        if (this.runAllocator != null && (mapped != null || this.pendingBytesUsed == 0)) {
+            MappedRun replacement = this.runAllocator.allocate(capacity, this.pendingStride);
+            if (replacement != null) {
+                if (mapped != null) {
+                    org.lwjgl.system.MemoryUtil.memCopy(mapped.address(), replacement.address(), this.pendingBytesUsed);
+                    mapped.close();
+                }
+                this.pendingMappedRun = replacement;
+                return;
+            }
         }
-        this.pendingVertices = grown;
-        this.pendingVerticesAddress = grownAddress;
+        if (buffer == null || buffer.capacity() < bytes) {
+            ByteBuffer grown = org.lwjgl.system.MemoryUtil.memAlloc(capacity);
+            if (mapped == null && this.pendingBytesUsed != 0) {
+                org.lwjgl.system.MemoryUtil.memCopy(pendingAddress(),
+                        org.lwjgl.system.MemoryUtil.memAddress(grown, 0), this.pendingBytesUsed);
+            }
+            if (buffer != null) {
+                org.lwjgl.system.MemoryUtil.memFree(buffer);
+            }
+            this.pendingVertices = grown;
+        }
+        if (mapped != null) {
+            org.lwjgl.system.MemoryUtil.memCopy(mapped.address(),
+                    org.lwjgl.system.MemoryUtil.memAddress(this.pendingVertices, 0), this.pendingBytesUsed);
+            this.pendingMappedRun = null;
+            mapped.close();
+        }
     }
 
     /**
@@ -915,25 +964,32 @@ public final class FontBatch {
         // whatever bytes it then held, after which this call offered it again and counted it twice. Built and
         // closed first, the nested flush finds no pending run and only re-offers what is still retained.
         Run run = new Run(this.pendingFormat, this.pendingStride, this.pendingFormatId,
-                this.pendingVerticesAddress, this.pendingVertexCount,
+                pendingAddress(), this.pendingVertexCount,
                 this.pendingDrawMode, this.pendingTexture, this.pendingKey.alphaTestEnabled(), this.pendingAlphaRef,
-                matrixSnapshot(true), matrixSnapshot(false), this.pendingTargetIdentity, how);
+                matrixSnapshot(true), matrixSnapshot(false), this.pendingTargetIdentity, how, this.pendingMappedRun);
+        this.pendingMappedRun = null;
         this.pendingActive = false;
         this.pendingBytesUsed = 0;
         this.pendingVertexCount = 0;
         // The retained runs are older than the open one, so they are offered first: glyphs that were written before
         // this run must not be drawn after it. A run that is refused in this call is retained and left for the next
         // flush rather than offered again immediately - offering it twice in one flush asks the same question twice.
-        offerRetained(view, target);
-        // The run's bytes stay valid until the pending buffer is reused, so a refusal can still copy them.
-        // But an older run for the same target may still be waiting: offerRetained stops at the first
-        // refusal, so a retained run that was just refused again is still queued, and offering this run
-        // past it - if the sink takes it - draws the newer glyphs before the older ones, breaking the
-        // order this class promises (audit-vulkan-core I1). Queue behind it instead; a target whose
-        // submissions are being refused retains this run too, at the bounded copy cost retention
-        // already pays.
-        if (retainedFor(run.targetIdentity) || !offer(run, target)) {
-            retain(run);
+        try {
+            offerRetained(view, target);
+            // Keep the mapped reservation alive through the offer and any retention copy.
+            // But an older run for the same target may still be waiting: offerRetained stops at the first
+            // refusal, so a retained run that was just refused again is still queued, and offering this run
+            // past it - if the sink takes it - draws the newer glyphs before the older ones, breaking the
+            // order this class promises (audit-vulkan-core I1). Queue behind it instead; a target whose
+            // submissions are being refused retains this run too, at the bounded copy cost retention
+            // already pays.
+            if (retainedFor(run.targetIdentity) || !offer(run, target)) {
+                retain(run);
+            }
+        } finally {
+            if (run.mappedRun != null) {
+                run.mappedRun.close();
+            }
         }
     }
 
@@ -1051,7 +1107,7 @@ public final class FontBatch {
             Run offer = new Run(run.format, run.stride, run.formatId,
                     org.lwjgl.system.MemoryUtil.memAddress(run.vertices, 0), run.vertexCount, run.drawMode,
                     run.texture, run.alphaTest, run.alphaRef, run.projection, run.modelView, run.targetIdentity,
-                    "retained");
+                    "retained", null);
             if (!offer(offer, target)) {
                 this.retained.addFirst(run);
                 return;
@@ -1205,8 +1261,15 @@ public final class FontBatch {
         return this.retained.size();
     }
 
-    /** Frees the pending buffer. Not called today - the backend never freed it - but the buffer is this class's. */
+    /** Releases pending and retained font storage. */
     public void close() {
+        if (this.pendingMappedRun != null) {
+            this.pendingMappedRun.close();
+            this.pendingMappedRun = null;
+        }
+        this.pendingActive = false;
+        this.pendingBytesUsed = 0;
+        this.pendingVertexCount = 0;
         for (RetainedRun run : this.retained) {
             org.lwjgl.system.MemoryUtil.memFree(run.vertices);
         }

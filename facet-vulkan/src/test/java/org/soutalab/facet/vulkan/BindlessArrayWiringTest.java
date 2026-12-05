@@ -121,10 +121,13 @@ class BindlessArrayWiringTest {
                 "the array twin is resolved from the prepared twin");
         assertTrue(body.contains("this.drawRecords.record(push, arrayIndex, lightmapArrayIndex)"),
                 "the record write carries the resolved indices (-1 on the per-texture form)");
-        // The needle carries the stage-3 distance argument the call gained: the flag and
-        // the distance must reach the batcher in both attempts alike.
-        assertTrue(occurrences(body, "textureInRecord, recordIndex, ordered, distanceKey, vertices") == 2,
-                "the flag reaches the batcher in the attempt and the mid-flush retry alike");
+        assertTrue(occurrences(body, "facet$captureBatchQuads(pipelineKey, stateKey, textureSlot, textureInRecord,") == 2
+                        && occurrences(body, "recordIndex, ordered, distanceKey, mesh, residentOffset, vertices") == 2,
+                "each capture attempt forwards the flag, record and distance");
+        String dispatch = backend.substring(backend.indexOf("boolean facet$captureBatchQuads("), capture);
+        assertTrue(dispatch.contains("textureInRecord, recordIndex, ordered, distanceKey, residentOffset")
+                        && dispatch.contains("textureInRecord, recordIndex, ordered, distanceKey, vertices"),
+                "the resident and copying routes both forward the flag, record and distance to the batcher");
         assertTrue(body.contains("if (!colour && !textureInRecord) {"),
                 "an array capture registers no per-texture binding");
     }

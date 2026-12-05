@@ -126,11 +126,7 @@ public final class ImmediateBatcher {
                                 int textureSlot, boolean textureInRecord, int instanceDataIndex,
                                 boolean ordered, int distanceKey,
                                 ByteBuffer vertexData, int quadCount, int bytesPerVertex) {
-        if (this.ring == null) {
-            throw new IllegalStateException("beginFrame was not called");
-        }
-        if (quadCount < 0 || quadCount > SharedQuadIndex.MAX_QUADS - this.nextQuad) {
-            this.droppedCaptures++;
+        if (!canCapture(quadCount)) {
             return false;
         }
         int vertexBytes = quadCount * SharedQuadIndex.VERTICES_PER_QUAD * bytesPerVertex;
@@ -145,6 +141,46 @@ public final class ImmediateBatcher {
             return false;
         }
         this.ring.write(offset, vertexData);
+        appendQuads(passId, pipelineKey, stateKey, layer, textureSlot, textureInRecord,
+                instanceDataIndex, ordered, distanceKey, offset, quadCount, bytesPerVertex);
+        return true;
+    }
+
+    /**
+     * Captures vertices already written into the current slot. The caller owns the slice and
+     * keeps it alive through execution. The plan binds the slot's buffer at byte offset zero.
+     */
+    public boolean captureResidentQuads(int passId, int pipelineKey, int stateKey, int layer,
+                                        int textureSlot, boolean textureInRecord, int instanceDataIndex,
+                                        boolean ordered, int distanceKey,
+                                        long offset, int quadCount, int bytesPerVertex) {
+        if (!canCapture(quadCount)) {
+            return false;
+        }
+        if (bytesPerVertex <= 0 || offset < 0 || offset % bytesPerVertex != 0
+                || (long) quadCount * SharedQuadIndex.VERTICES_PER_QUAD * bytesPerVertex
+                        > this.ring.slotCapacity() - offset) {
+            throw new IllegalArgumentException("invalid resident quad range at " + offset);
+        }
+        appendQuads(passId, pipelineKey, stateKey, layer, textureSlot, textureInRecord,
+                instanceDataIndex, ordered, distanceKey, offset, quadCount, bytesPerVertex);
+        return true;
+    }
+
+    private boolean canCapture(int quadCount) {
+        if (this.ring == null) {
+            throw new IllegalStateException("beginFrame was not called");
+        }
+        if (quadCount < 0 || quadCount > SharedQuadIndex.MAX_QUADS - this.nextQuad) {
+            this.droppedCaptures++;
+            return false;
+        }
+        return true;
+    }
+
+    private void appendQuads(int passId, int pipelineKey, int stateKey, int layer,
+                             int textureSlot, boolean textureInRecord, int instanceDataIndex,
+                             boolean ordered, int distanceKey, long offset, int quadCount, int bytesPerVertex) {
         int firstQuad = this.nextQuad;
         this.nextQuad += quadCount;
         int itemIndex = this.store.size();
@@ -156,7 +192,6 @@ public final class ImmediateBatcher {
                 (ordered ? DrawItemStore.FLAG_ORDERED : 0)
                         | (textureInRecord ? DrawItemStore.FLAG_TEXTURE_IN_RECORD : 0),
                 distanceKey);
-        return true;
     }
 
     /** Captures dropped because the ring or the shared index space was full, over all frames. */

@@ -28,6 +28,25 @@ class ImmediateBatcherTest {
     }
 
     @Test
+    void residentGroupsKeepTheirOffsetsInAFullSlot() {
+        DirectStagingRing ring = new DirectStagingRing(1, 256);
+        long first = ring.allocate(64, BYTES_PER_VERTEX);
+        ring.allocate(128, BYTES_PER_VERTEX);
+        long second = ring.allocate(64, BYTES_PER_VERTEX);
+        ImmediateBatcher batcher = batcherOn(ring);
+        assertTrue(batcher.captureResidentQuads(0, 10, 0, 0, 0, false, 7, true,
+                DrawSortKey.NO_DISTANCE, first, 1, BYTES_PER_VERTEX));
+        assertTrue(batcher.captureResidentQuads(0, 10, 0, 0, 0, false, 7, true,
+                DrawSortKey.NO_DISTANCE, second, 1, BYTES_PER_VERTEX));
+        BatchPlan plan = batcher.endFrame();
+        assertEquals(2, plan.entryCount(), "the gap cannot be fused into a draw");
+        assertEquals(0, plan.vertexOffset(0));
+        assertEquals(6, plan.firstIndex(1));
+        assertEquals(second / BYTES_PER_VERTEX - 4, plan.vertexOffset(1));
+        assertEquals(256, ring.usedInCurrentSlot());
+    }
+
+    @Test
     void opaqueItemsSortByPipelineWithinAPass() {
         ImmediateBatcher batcher = batcherOn(new DirectStagingRing(1, 1 << 16));
         assertTrue(batcher.captureQuads(1, 30, 0, 0, 0, false, vertices(1), 1, BYTES_PER_VERTEX));

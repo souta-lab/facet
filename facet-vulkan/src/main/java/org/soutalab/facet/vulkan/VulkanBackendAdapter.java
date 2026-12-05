@@ -1397,6 +1397,7 @@ public final class VulkanBackendAdapter implements VulkanRenderer, PackStageStat
      * is the one exception: that instance stays alive as the window backend, so its registration must stay.
      */
     void facet$detachRegistration() {
+        this.funnel.fontBatch.close();
         org.soutalab.facet.vulkan.hud.HudCacheRuntime.unregisterCompositeSeat(this.funnel);
         if (org.soutalab.facet.vulkan.FacetBackends.current() == this) {
             org.soutalab.facet.vulkan.FacetBackends.install(null);

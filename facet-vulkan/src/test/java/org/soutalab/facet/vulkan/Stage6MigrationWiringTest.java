@@ -164,7 +164,7 @@ class Stage6MigrationWiringTest {
     void captureRetriesAfterAMidFlush() throws IOException {
         String backend = read(BACKEND);
         assertEquals(2, occurrences(backend,
-                        "this.batchBatcher.captureQuads(0, pipelineKey, stateKey, 0, textureSlot,"),
+                        "facet$captureBatchQuads(pipelineKey, stateKey, textureSlot, textureInRecord,"),
                 "the capture call appears twice in the wiring: the attempt and the mid-flush retry");
         int capture = backend.indexOf("boolean facet$tryCaptureBatchGroup(");
         // The window covers the capture method's body; widened from 9000 - first for the
@@ -175,12 +175,12 @@ class Stage6MigrationWiringTest {
         // lit/textureless texture-variant adoption ahead of the attempt - with the
         // needles below unchanged in what they prove.
         String body = backend.substring(capture, Math.min(backend.length(), capture + 20000));
-        int attempt = body.indexOf("boolean captured = this.batchBatcher.captureQuads(");
+        int attempt = body.indexOf("boolean captured = facet$captureBatchQuads(");
         int flush = body.indexOf("facet$flushBatchSegment();", attempt);
-        int retry = body.indexOf("captured = this.batchBatcher.captureQuads(", flush);
+        int retry = body.indexOf("captured = facet$captureBatchQuads(", flush);
         assertTrue(attempt >= 0 && flush > attempt && retry > flush,
                 "the retry follows the segment flush inside the capture");
-        assertTrue(body.contains("recordIndex, ordered, distanceKey, vertices"),
+        assertTrue(body.contains("recordIndex, ordered, distanceKey, mesh, residentOffset, vertices"),
                 "both attempts hand the batcher the same record index");
     }
 

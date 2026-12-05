@@ -78,7 +78,11 @@ public final class NonQuadImmediateEmitter {
     }
 
     private final StagingRing ring;
-    /** Scratch the index expansion is composed in before it is copied into the ring, grown on demand. */
+    /**
+     * Scratch the index expansion is composed in before it is copied into the ring,
+     * grown on demand. Only the fallback path uses it: a ring that exposes its mapped
+     * address takes the expansion directly (see {@link StagingRing#mappedAddress}).
+     */
     private ByteBuffer indexScratch;
 
     public NonQuadImmediateEmitter(StagingRing ring) {
@@ -142,6 +146,34 @@ public final class NonQuadImmediateEmitter {
      */
     public Emission stage(ByteBuffer vertexData, int vertexCount, int bytesPerVertex, int drawMode,
             int alphaOffset) {
+        return stage(vertexData, vertexCount, bytesPerVertex, drawMode, alphaOffset, -1L);
+    }
+
+    /**
+     * Uses the group's existing vertex slice in the current slot, generating only the emitter's
+     * index stream. The caller keeps the vertex slice alive until the draw finishes.
+     */
+    public Emission stageResident(ByteBuffer vertexData, int vertexCount, int bytesPerVertex, int drawMode,
+            int alphaOffset, long vertexOffset) {
+        if (vertexOffset < 0 || vertexOffset + (long) vertexCount * bytesPerVertex > this.ring.slotCapacity()) {
+            throw new IllegalArgumentException("invalid resident vertex range at " + vertexOffset);
+        }
+        return stage(vertexData, vertexCount, bytesPerVertex, drawMode, alphaOffset, vertexOffset);
+    }
+
+    /**
+     * References a single append's complete mesh. Its index expansion is already in the slot
+     * and relative to the first vertex. List modes still use the emitter's non-indexed draw.
+     */
+    public Emission residentMesh(int drawMode, long vertexOffset, int vertexCount, long indexOffset, int indexCount) {
+        if (isNonIndexedMode(drawMode)) {
+            return new Emission(vertexOffset, -1L, 0, vertexCount);
+        }
+        return new Emission(vertexOffset, indexOffset, indexCount, vertexCount);
+    }
+
+    private Emission stage(ByteBuffer vertexData, int vertexCount, int bytesPerVertex, int drawMode,
+            int alphaOffset, long vertexOffset) {
         if (drawMode == GL11.GL_QUADS) {
             throw new IllegalArgumentException("quads are the batcher's population, not the emitter's");
         }
@@ -168,11 +200,13 @@ public final class NonQuadImmediateEmitter {
         if (alpha != null && indices == 0 && !isNonIndexedMode(drawMode)) {
             return null;
         }
-        long vertexOffset = this.ring.allocate(vertexBytes, bytesPerVertex);
         if (vertexOffset < 0L) {
-            return null;
+            vertexOffset = this.ring.allocate(vertexBytes, bytesPerVertex);
+            if (vertexOffset < 0L) {
+                return null;
+            }
+            this.ring.write(vertexOffset, vertexData);
         }
-        this.ring.write(vertexOffset, vertexData);
         if (indices == 0) {
             return new Emission(vertexOffset, -1L, 0, vertexCount);
         }
@@ -180,12 +214,22 @@ public final class NonQuadImmediateEmitter {
         if (indexOffset < 0L) {
             return null;
         }
-        ByteBuffer scratch = indexScratchFor(indices);
-        TopologyIndexEmitter.writeIndices(drawMode, vertexCount, 0, MemoryUtil.memAddress(scratch), alpha);
-        ByteBuffer view = scratch.duplicate();
-        view.position(0);
-        view.limit(indices * 4);
-        this.ring.write(indexOffset, view);
+        long indexAddress = this.ring.mappedAddress(indexOffset);
+        if (indexAddress != 0L) {
+            // The thin direct-write form (q-facet-v040-0196): the expansion is generated
+            // straight into the ring's mapped memory at the reservation - no scratch
+            // composition and no second copy of the index bytes.
+            TopologyIndexEmitter.writeIndices(drawMode, vertexCount, 0, indexAddress, alpha);
+        } else {
+            // The ring cannot expose an address: compose in the scratch and copy over,
+            // the pre-direct-write form, kept for such rings.
+            ByteBuffer scratch = indexScratchFor(indices);
+            TopologyIndexEmitter.writeIndices(drawMode, vertexCount, 0, MemoryUtil.memAddress(scratch), alpha);
+            ByteBuffer view = scratch.duplicate();
+            view.position(0);
+            view.limit(indices * 4);
+            this.ring.write(indexOffset, view);
+        }
         return new Emission(vertexOffset, indexOffset, indices, vertexCount);
     }
 

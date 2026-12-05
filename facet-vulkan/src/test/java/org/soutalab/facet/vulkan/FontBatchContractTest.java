@@ -113,6 +113,55 @@ class FontBatchContractTest {
     }
 
     @Test
+    void mappedRunKeepsStripBytesThroughRefusalAndReleasesItsSlice() {
+        FontBatch batch = new FontBatch();
+        batch.facet$setFontRunState(new State());
+        java.nio.ByteBuffer source = MemoryUtil.memAlloc(VERTICES * STRIDE);
+        java.nio.ByteBuffer mapped = MemoryUtil.memAlloc(1024);
+        List<Boolean> closed = new ArrayList<>();
+        List<byte[]> offers = new ArrayList<>();
+        batch.setRunAllocator((capacity, stride) -> new FontBatch.MappedRun() {
+            @Override public long address() { return MemoryUtil.memAddress(mapped); }
+            @Override public int capacity() { return mapped.capacity(); }
+            @Override public void close() { closed.add(true); }
+        });
+        batch.facet$setFontRunSink(run -> {
+            byte[] offered = new byte[run.vertexCount * STRIDE];
+            MemoryUtil.memByteBuffer(run.address, offered.length).get(offered);
+            offers.add(offered);
+            if (offers.size() == 1) {
+                assertEquals(MemoryUtil.memAddress(mapped), run.address);
+                assertTrue(closed.isEmpty());
+                return false;
+            }
+            assertEquals(List.of(true), closed);
+            return true;
+        });
+        try {
+            long address = filledAddress(source);
+            assertTrue(append(batch, address));
+            assertTrue(append(batch, address));
+            batch.facet$flushPendingFontBatch("boundary");
+            assertEquals(List.of(true), closed);
+            MemoryUtil.memSet(MemoryUtil.memAddress(mapped), 0, mapped.capacity());
+            batch.facet$flushPendingFontBatch("boundary");
+
+            assertEquals(2, offers.size());
+            byte[] expected = new byte[10 * STRIDE];
+            source.get(0, expected, 0, 4 * STRIDE);
+            source.get(3 * STRIDE, expected, 4 * STRIDE, STRIDE);
+            source.get(0, expected, 5 * STRIDE, STRIDE);
+            source.get(0, expected, 6 * STRIDE, 4 * STRIDE);
+            org.junit.jupiter.api.Assertions.assertArrayEquals(expected, offers.get(0));
+            org.junit.jupiter.api.Assertions.assertArrayEquals(expected, offers.get(1));
+        } finally {
+            batch.close();
+            MemoryUtil.memFree(mapped);
+            MemoryUtil.memFree(source);
+        }
+    }
+
+    @Test
     void theSummaryFieldNamesAndOrderArePinned() {
         String summary = new FontBatch().facet$fontBatchSummary();
         String[] tokens = summary.split(" ");
