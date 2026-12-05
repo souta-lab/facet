@@ -238,4 +238,15 @@ class LightGridBuilderTest {
                     "the plan's 2 KiB UBO and 16 KiB mask sizes");
         }
     }
+
+    @Test
+    void emptyResultMatchesEmptyBuildOriginAndCount() {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment ubo = arena.allocate(LightGridBuilder.UBO_BYTES);
+            MemorySegment masks = arena.allocate(LightGridBuilder.CLUSTER_MASK_BYTES);
+            LightGridBuilder.Result built = LightGridBuilder.build(List.of(), -17.3, 64.5, 102.9, ubo, masks);
+            LightGridBuilder.Result fast = LightGridBuilder.emptyResult(-17.3, 64.5, 102.9);
+            assertEquals(built, fast);
+        }
+    }
 }
