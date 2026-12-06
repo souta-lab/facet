@@ -25,62 +25,16 @@ import java.util.Objects;
 public interface PackSpirvCompiler {
 
     record CompiledProgram(SpirvModuleBundle spirv, DescriptorBindingPlan bindings,
-                           java.util.List<NamedDescriptorBinding> namedBindings,
-                           @Nullable int[] depthPrepassFragmentWords) {
+                           java.util.List<NamedDescriptorBinding> namedBindings) {
         public CompiledProgram {
             Objects.requireNonNull(spirv, "spirv");
             Objects.requireNonNull(bindings, "bindings");
             namedBindings = namedBindings == null ? java.util.List.of() : java.util.List.copyOf(namedBindings);
-            depthPrepassFragmentWords = depthPrepassFragmentWords == null ? null : depthPrepassFragmentWords.clone();
-        }
-
-        public CompiledProgram(SpirvModuleBundle spirv, DescriptorBindingPlan bindings,
-                               java.util.List<NamedDescriptorBinding> namedBindings) {
-            this(spirv, bindings, namedBindings, null);
         }
 
         public CompiledProgram(SpirvModuleBundle spirv, DescriptorBindingPlan bindings) {
-            this(spirv, bindings, java.util.List.of(), null);
+            this(spirv, bindings, java.util.List.of());
         }
-
-        @Override
-        public @Nullable int[] depthPrepassFragmentWords() {
-            return depthPrepassFragmentWords == null ? null : depthPrepassFragmentWords.clone();
-        }
-    }
-
-    /**
-     * Converts fragment stage {@code layout(location = N) out ...} declarations in lowered
-     * Vulkan GLSL 450 source into plain local globals so {@code shaderc -O} dead-code-eliminates
-     * all colour/lighting/MRT computations while preserving every {@code discard} condition,
-     * every vertex-interface {@code in} location, and every {@code set/binding} descriptor index.
-     */
-    java.util.regex.Pattern FRAG_LAYOUT_OUT_PATTERN = java.util.regex.Pattern.compile(
-            "layout\\s*\\([^)]*\\blocation\\s*=\\s*\\d+[^)]*\\)\\s*out\\s+");
-
-    static @Nullable String stripFragOutputsForDepthPrepass(String loweredFragment) {
-        if (loweredFragment == null || loweredFragment.isEmpty()) {
-            return null;
-        }
-        java.util.regex.Matcher m = FRAG_LAYOUT_OUT_PATTERN.matcher(loweredFragment);
-        if (!m.find()) {
-            return null;
-        }
-        return m.replaceAll("");
-    }
-
-    /**
-     * As {@link #compileGraphics(String, String, String, String, PackUniformLayout)}, also
-     * compiling a dead-code-eliminated depth-prepass fragment module for opaque terrain
-     * passes ({@code MAIN_SOLID} / {@code MAIN_CUTOUT}) that carry {@code discard}.
-     */
-    default CompiledProgram compileGraphicsOpaqueTerrain(
-            String programName,
-            String vertexGlsl,
-            String fragmentGlsl,
-            @Nullable String geometryGlsl,
-            @Nullable PackUniformLayout uniformLayout) {
-        return compileGraphics(programName, vertexGlsl, fragmentGlsl, geometryGlsl, uniformLayout);
     }
 
     CompiledProgram compileGraphics(
@@ -356,20 +310,7 @@ public interface PackSpirvCompiler {
             ModGlslTranslator.Result lowered = uniformLayout != null
                     ? ModGlslTranslator.translatePack(vertexGlsl, fragmentGlsl, geometryGlsl, uniformLayout)
                     : ModGlslTranslator.translatePack(vertexGlsl, fragmentGlsl, geometryGlsl);
-            return compileLowered(programName, lowered, geometryGlsl, false, false);
-        }
-
-        @Override
-        public CompiledProgram compileGraphicsOpaqueTerrain(
-                String programName,
-                String vertexGlsl,
-                String fragmentGlsl,
-                @Nullable String geometryGlsl,
-                @Nullable PackUniformLayout uniformLayout) {
-            ModGlslTranslator.Result lowered = uniformLayout != null
-                    ? ModGlslTranslator.translatePack(vertexGlsl, fragmentGlsl, geometryGlsl, uniformLayout)
-                    : ModGlslTranslator.translatePack(vertexGlsl, fragmentGlsl, geometryGlsl);
-            return compileLowered(programName, lowered, geometryGlsl, false, true);
+            return compileLowered(programName, lowered, geometryGlsl, false);
         }
 
         @Override
@@ -385,7 +326,7 @@ public interface PackSpirvCompiler {
             // array beside the samplers, the images and the uniform block.
             ModGlslTranslator.Result lowered = ModGlslTranslator.translatePackWindow(
                     vertexGlsl, fragmentGlsl, geometryGlsl, uniformLayout);
-            return compileLowered(programName, lowered, geometryGlsl, true, false);
+            return compileLowered(programName, lowered, geometryGlsl, true);
         }
 
         @Override
@@ -401,13 +342,12 @@ public interface PackSpirvCompiler {
             // layout, so it applies with or without one).
             ModGlslTranslator.Result lowered = ModGlslTranslator.translatePackFinalPass(
                     vertexGlsl, fragmentGlsl, geometryGlsl, uniformLayout);
-            return compileLowered(programName, lowered, geometryGlsl, false, false);
+            return compileLowered(programName, lowered, geometryGlsl, false);
         }
 
         private CompiledProgram compileLowered(
                 String programName, ModGlslTranslator.Result lowered,
-                @Nullable String geometryGlsl, boolean windowSupply,
-                boolean compileDepthPrepass) {
+                @Nullable String geometryGlsl, boolean windowSupply) {
             if (!lowered.ok()) {
                 throw new IllegalStateException(
                         "Failed to lower shader program '" + programName + "' to Vulkan GLSL 450: " + lowered.failure());
@@ -426,28 +366,12 @@ public interface PackSpirvCompiler {
             int[] geomWords = lowered.geometry() == null ? null
                     : bytesToWords(ModShaderCompiler.compileGeometry(lowered.geometry()));
 
-            int[] depthPrepassFragWords = null;
-            if (compileDepthPrepass && geomWords == null) {
-                String stripped = stripFragOutputsForDepthPrepass(lowered.fragment());
-                if (stripped != null) {
-                    try {
-                        byte[] prepassBytes = ModShaderCompiler.compile(stripped, false);
-                        if (prepassBytes != null && prepassBytes.length >= 20) {
-                            depthPrepassFragWords = bytesToWords(prepassBytes);
-                        }
-                    } catch (RuntimeException ignored) {
-                        // Defensive fallback: if any pack shader fails DCE prepass compilation,
-                        // skip the alpha-discard depth prepass for that program.
-                    }
-                }
-            }
-
             SpirvModuleBundle bundle = geomWords == null
                     ? SpirvModuleBundle.of(vertWords, fragWords)
                     : new SpirvModuleBundle(vertWords, fragWords, geomWords);
             DescriptorBindingPlan plan = buildDescriptorPlan(lowered, geometryGlsl != null,
                     windowSupply);
-            return new CompiledProgram(bundle, plan, namedBindings(lowered), depthPrepassFragWords);
+            return new CompiledProgram(bundle, plan, namedBindings(lowered));
         }
 
         @Override

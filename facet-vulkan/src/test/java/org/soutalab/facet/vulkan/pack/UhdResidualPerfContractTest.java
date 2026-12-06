@@ -53,71 +53,15 @@ class UhdResidualPerfContractTest {
     }
 
     @Test
-    void depthPrepassEnabledOnBothIntegratedAndDiscreteGpusWithSafeOpaqueProgram() {
+    void depthPrepassEnabledOnlyOnIntegratedGpuWithSafeSolidProgram() {
         int[] cleanVert = minimalSpirv();
         int[] cleanFrag = minimalSpirv();
         TerrainStageProgram safe = solidProgram(cleanVert, cleanFrag, null, BlendStateSpec.opaque(1), true);
 
         assertTrue(PackFrameExecutor.shouldUseMainSolidDepthPrepass(
                 VK10.VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU, safe));
-        assertTrue(PackFrameExecutor.shouldUseMainSolidDepthPrepass(
+        assertFalse(PackFrameExecutor.shouldUseMainSolidDepthPrepass(
                 VK10.VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU, safe));
-        assertTrue(PackFrameExecutor.shouldUseOpaqueTerrainDepthPrepass(safe));
-    }
-
-    @Test
-    void depthPrepassAllowsDiscardProgramWhenSmallerDcePrepassFragmentExists() {
-        int[] cleanVert = minimalSpirv();
-        // Full fragment with OpKill (opcode 252) and enough padding words to be > 2x prepass.
-        int[] fullDiscardFrag = minimalSpirv(
-                (1 << 16) | 252,
-                (1 << 16) | 0, (1 << 16) | 0, (1 << 16) | 0,
-                (1 << 16) | 0, (1 << 16) | 0, (1 << 16) | 0,
-                (1 << 16) | 0, (1 << 16) | 0, (1 << 16) | 0);
-        int[] smallPrepassFrag = minimalSpirv((1 << 16) | 252);
-
-        AttachmentFormatKey fmt = AttachmentFormatKey.of(new int[]{37}, 126, 0);
-        TerrainStageProgram cutoutWithPrepass = new TerrainStageProgram(
-                TerrainPassKind.MAIN_CUTOUT,
-                SpirvModuleBundle.of(cleanVert, fullDiscardFrag),
-                fmt, BlendStateSpec.opaque(1), 0.1f, true, true,
-                DescriptorBindingPlan.empty(), false, null,
-                DepthCompareOp.LESS_OR_EQUAL, smallPrepassFrag);
-        TerrainStageProgram cutoutWithoutPrepass = new TerrainStageProgram(
-                TerrainPassKind.MAIN_CUTOUT,
-                SpirvModuleBundle.of(cleanVert, fullDiscardFrag),
-                fmt, BlendStateSpec.opaque(1), 0.1f, true, true,
-                DescriptorBindingPlan.empty(), false, null,
-                DepthCompareOp.LESS_OR_EQUAL, null);
-        TerrainStageProgram translucent = new TerrainStageProgram(
-                TerrainPassKind.MAIN_TRANSLUCENT,
-                SpirvModuleBundle.of(cleanVert, fullDiscardFrag),
-                fmt, BlendStateSpec.opaque(1), 0.0001f, true, true,
-                DescriptorBindingPlan.empty(), false, null,
-                DepthCompareOp.LESS_OR_EQUAL, smallPrepassFrag);
-
-        assertTrue(PackFrameExecutor.shouldUseOpaqueTerrainDepthPrepass(cutoutWithPrepass));
-        assertFalse(PackFrameExecutor.shouldUseOpaqueTerrainDepthPrepass(cutoutWithoutPrepass));
-        assertFalse(PackFrameExecutor.shouldUseOpaqueTerrainDepthPrepass(translucent));
-    }
-
-    @Test
-    void stripFragOutputsForDepthPrepassStripsLayoutOutOnly() {
-        String glsl = """
-                #version 450
-                layout(location = 0) in vec2 texCoord;
-                layout(location = 0) out vec4 iris_FragData0;
-                layout (location = 1) out vec4 iris_FragData1;
-                void helper(out vec3 normal) { normal = vec3(0.0); }
-                void main() { iris_FragData0 = vec4(1.0); }
-                """;
-        String stripped = org.soutalab.facet.shader.compiler.PackSpirvCompiler
-                .stripFragOutputsForDepthPrepass(glsl);
-        assertNotNull(stripped);
-        assertTrue(stripped.contains("vec4 iris_FragData0;"));
-        assertTrue(stripped.contains("vec4 iris_FragData1;"));
-        assertFalse(stripped.contains("out vec4 iris_FragData0;"));
-        assertTrue(stripped.contains("void helper(out vec3 normal)"));
     }
 
     @Test

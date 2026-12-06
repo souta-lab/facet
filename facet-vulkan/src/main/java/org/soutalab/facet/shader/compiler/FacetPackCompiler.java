@@ -453,22 +453,13 @@ public final class FacetPackCompiler {
             int[] remap = slotRemap(terrainDrawTargets.get(kind), union, src.getName());
             String fragment = remapFragOutputs(patched.fragment(), remap, union.size(), src.getName());
 
-            boolean isOpaqueMainTerrain = kind == TerrainPassKind.MAIN_SOLID
-                    || kind == TerrainPassKind.MAIN_CUTOUT;
             PackSpirvCompiler.CompiledProgram compiled = trimToLimits(src.getName(),
-                    isOpaqueMainTerrain
-                            ? spirvCompiler.compileGraphicsOpaqueTerrain(src.getName(), patched.vertex(),
-                                    fragment, patched.geometry(), uniformPacker.layout())
-                            : spirvCompiler.compileGraphics(src.getName(), patched.vertex(), fragment,
-                                    patched.geometry(), uniformPacker.layout()),
+                    spirvCompiler.compileGraphics(src.getName(), patched.vertex(), fragment,
+                            patched.geometry(), uniformPacker.layout()),
                     caps);
             PackSpirvCompiler.CompiledProgram compiledGeneral = trimToLimits(src.getName(),
-                    isOpaqueMainTerrain
-                            ? spirvCompiler.compileGraphicsOpaqueTerrain(src.getName(),
-                                    patch.general().vertex(), fragment, patched.geometry(),
-                                    uniformPacker.layout())
-                            : spirvCompiler.compileGraphics(src.getName(), patch.general().vertex(),
-                                    fragment, patched.geometry(), uniformPacker.layout()),
+                    spirvCompiler.compileGraphics(src.getName(), patch.general().vertex(), fragment,
+                            patched.geometry(), uniformPacker.layout()),
                     caps);
             namedBindings.put("terrain:" + kind.name(),
                     withFetchNames(compiled.namedBindings(), false));
@@ -498,8 +489,7 @@ public final class FacetPackCompiler {
                     withFetchBindings(src.getName(), compiledGeneral.bindings(), true),
                     true,
                     null,
-                    DepthCompareOp.LESS_OR_EQUAL,
-                    compiledGeneral.depthPrepassFragmentWords());
+                    DepthCompareOp.LESS_OR_EQUAL);
             terrainPrograms.put(kind, new TerrainStageProgram(
                     kind,
                     compiled.spirv(),
@@ -511,8 +501,7 @@ public final class FacetPackCompiler {
                     withFetchBindings(src.getName(), compiled.bindings(), false),
                     false,
                     generalProgram,
-                    DepthCompareOp.LESS_OR_EQUAL,
-                    compiled.depthPrepassFragmentWords()));
+                    DepthCompareOp.LESS_OR_EQUAL));
         }
 
         TerrainVertexRequirements combinedReqs = new TerrainVertexRequirements(
@@ -2790,8 +2779,7 @@ public final class FacetPackCompiler {
         if (trimmed == dropped) {
             return dropped == bundle ? compiled
                     : new PackSpirvCompiler.CompiledProgram(
-                            dropped, compiled.bindings(), compiled.namedBindings(),
-                            compiled.depthPrepassFragmentWords());
+                            dropped, compiled.bindings(), compiled.namedBindings());
         }
         SpirvClipCullTrim.ModuleShape vertexBefore = SpirvClipCullTrim.analyze(bundle.vertexWords());
         SpirvClipCullTrim.ModuleShape vertexAfter = SpirvClipCullTrim.analyze(trimmed.vertexWords());
@@ -2804,8 +2792,7 @@ public final class FacetPackCompiler {
                 caps.maxClipDistances(), caps.maxCullDistances(),
                 caps.maxCombinedClipAndCullDistances());
         return new PackSpirvCompiler.CompiledProgram(
-                trimmed, compiled.bindings(), compiled.namedBindings(),
-                compiled.depthPrepassFragmentWords());
+                trimmed, compiled.bindings(), compiled.namedBindings());
     }
 
     /**

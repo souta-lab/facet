@@ -25,8 +25,7 @@ public record TerrainStageProgram(
         DescriptorBindingPlan bindings,
         boolean generalStream,
         TerrainStageProgram generalStreamVariant,
-        DepthCompareOp depthCompareOp,
-        int[] depthPrepassFragmentWords) {
+        DepthCompareOp depthCompareOp) {
 
     public TerrainStageProgram {
         Objects.requireNonNull(passKind, "passKind");
@@ -35,14 +34,6 @@ public record TerrainStageProgram(
         Objects.requireNonNull(blendSpec, "blendSpec");
         Objects.requireNonNull(bindings, "bindings");
         Objects.requireNonNull(depthCompareOp, "depthCompareOp");
-        if (depthPrepassFragmentWords != null) {
-            if (depthPrepassFragmentWords.length == 0
-                    || depthPrepassFragmentWords[0] != SpirvModuleBundle.SPIRV_MAGIC) {
-                throw new IllegalArgumentException(
-                        "depthPrepassFragmentWords is not a SPIR-V module (bad magic or empty)");
-            }
-            depthPrepassFragmentWords = depthPrepassFragmentWords.clone();
-        }
         if (blendSpec.attachments().size() != targetFormats.colorAttachmentCount()) {
             throw new IllegalArgumentException("blend spec covers " + blendSpec.attachments().size()
                     + " attachments but the target formats declare "
@@ -58,27 +49,6 @@ public record TerrainStageProgram(
                         "the general-stream variant must be the general-stream program of the same kind");
             }
         }
-    }
-
-    public TerrainStageProgram(
-            TerrainPassKind passKind,
-            SpirvModuleBundle spirv,
-            AttachmentFormatKey targetFormats,
-            BlendStateSpec blendSpec,
-            float alphaDiscardThreshold,
-            boolean depthWrite,
-            boolean faceCullEnabled,
-            DescriptorBindingPlan bindings,
-            boolean generalStream,
-            TerrainStageProgram generalStreamVariant,
-            DepthCompareOp depthCompareOp) {
-        this(passKind, spirv, targetFormats, blendSpec, alphaDiscardThreshold, depthWrite,
-                faceCullEnabled, bindings, generalStream, generalStreamVariant, depthCompareOp, null);
-    }
-
-    @Override
-    public int[] depthPrepassFragmentWords() {
-        return depthPrepassFragmentWords == null ? null : depthPrepassFragmentWords.clone();
     }
 
     /** The pre-Method-A shape: one program serving both quad streams, no variant link. */

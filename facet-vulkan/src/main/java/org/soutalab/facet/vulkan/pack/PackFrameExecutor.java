@@ -199,16 +199,12 @@ public final class PackFrameExecutor implements AutoCloseable {
     private java.util.Set<String> handActiveColors;
 
     /**
-     * In-scope depth-only prepass mode for opaque pack terrain ({@code MAIN_SOLID} and
-     * {@code MAIN_CUTOUT}). Eliminates solid and cutout overdraw (notably Late-Z foliage /
-     * grass / unsorted GPU-cull sections) before running heavy pack {@code gbuffers_terrain}
-     * fragment shaders, with zero render-pass split. Programs without {@code discard} use a
-     * NULL fragment shader; programs with {@code discard} use their DCE-stripped
-     * {@code depthPrepassFragmentWords} with {@code colorWriteMask = 0}.
+     * In-scope depth-only prepass mode for {@code MAIN_SOLID} on integrated GPUs.
+     * Eliminates intra-section and cross-section solid terrain overdraw before running
+     * heavy pack {@code gbuffers_terrain} fragment shaders, with zero render-pass split.
      */
     private enum TerrainBindMode { NORMAL, DEPTH_PREPASS, EQUAL_COLOR }
     private boolean mainSolidDepthPrepass;
-    private boolean mainCutoutDepthPrepass;
     private TerrainBindMode terrainBindMode = TerrainBindMode.NORMAL;
     /** The program whose descriptors are being resolved right now (the sampler LOD seat). */
     private String resolvingProgramKey;
@@ -584,45 +580,36 @@ public final class PackFrameExecutor implements AutoCloseable {
         this.opaqueGbufferActiveColors = gbufferActive.opaque();
         this.translucentGbufferActiveColors = gbufferActive.translucent();
         this.handActiveColors = gbufferActive.hand();
-        this.mainSolidDepthPrepass = shouldUseOpaqueTerrainDepthPrepass(
+        this.mainSolidDepthPrepass = shouldUseMainSolidDepthPrepass(
+                context.deviceType(),
                 pack.terrainPrograms().programFor(TerrainPassKind.MAIN_SOLID).orElse(null));
-        this.mainCutoutDepthPrepass = shouldUseOpaqueTerrainDepthPrepass(
-                pack.terrainPrograms().programFor(TerrainPassKind.MAIN_CUTOUT).orElse(null));
     }
 
     /**
-     * Whether an opaque pack terrain pass ({@code MAIN_SOLID} or {@code MAIN_CUTOUT}) should
-     * run an in-scope depth-only prepass ({@code colorWriteMask = 0}, {@code depthWrite = true},
-     * {@code LESS_OR_EQUAL}) followed by the colour pass ({@code depthWrite = false},
-     * {@code EQUAL}).
+     * Whether {@code MAIN_SOLID} should run an in-scope depth-only prepass (NULL fragment
+     * shader, {@code colorWriteMask = 0}, {@code depthWrite = true}, {@code LESS_OR_EQUAL})
+     * followed by the colour pass ({@code depthWrite = false}, {@code EQUAL}).
      * <p>
-     * Enabled across all Vulkan devices whenever both axis and general variants are provably
-     * depth-prepass-safe: no geometry shader, no {@code gl_FragDepth} replacement, no blending,
-     * no vertex- or fragment-stage writable storage, and (when the fragment shader contains
-     * {@code discard}) a DCE-stripped {@code depthPrepassFragmentWords} module that is strictly
-     * smaller than half the full fragment module.
+     * Enabled on integrated GPUs (where GPU Hi-Z occlusion culling defaults OFF and EU /
+     * DDR4 UMA bandwidth is tightly constrained) only when both axis and general variants
+     * are provably depth-prepass-safe: no geometry shader, no fragment discard, no
+     * {@code gl_FragDepth} replacement, no blending, and no vertex-stage writable storage.
      */
-    static boolean shouldUseOpaqueTerrainDepthPrepass(TerrainStageProgram program) {
-        if (program == null
-                || (program.passKind() != TerrainPassKind.MAIN_SOLID
-                        && program.passKind() != TerrainPassKind.MAIN_CUTOUT)
-                || !program.depthWrite()
-                || program.targetFormats() == null
-                || !program.targetFormats().hasDepth()) {
-            return false;
-        }
-        if (!isTerrainVariantDepthPrepassSafe(program)) {
-            return false;
-        }
-        TerrainStageProgram general = program.generalStreamVariant();
-        return general == null || isTerrainVariantDepthPrepassSafe(general);
-    }
-
-    /** Backwards-compatible delegate for existing callers/tests. */
     static boolean shouldUseMainSolidDepthPrepass(int deviceType, TerrainStageProgram solidProgram) {
-        return solidProgram != null
-                && solidProgram.passKind() == TerrainPassKind.MAIN_SOLID
-                && shouldUseOpaqueTerrainDepthPrepass(solidProgram);
+        if (deviceType != org.lwjgl.vulkan.VK10.VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) {
+            return false;
+        }
+        if (solidProgram == null || solidProgram.passKind() != TerrainPassKind.MAIN_SOLID
+                || !solidProgram.depthWrite()
+                || solidProgram.targetFormats() == null
+                || !solidProgram.targetFormats().hasDepth()) {
+            return false;
+        }
+        if (!isTerrainVariantDepthPrepassSafe(solidProgram)) {
+            return false;
+        }
+        TerrainStageProgram general = solidProgram.generalStreamVariant();
+        return general == null || isTerrainVariantDepthPrepassSafe(general);
     }
 
     private static boolean isTerrainVariantDepthPrepassSafe(TerrainStageProgram program) {
@@ -631,31 +618,12 @@ public final class PackFrameExecutor implements AutoCloseable {
                 || spirv.geometryWords() != null) {
             return false;
         }
-        if (fragmentWritesDepth(spirv.fragmentWords())
+        if (fragmentHasDiscard(spirv.fragmentWords())
+                || fragmentWritesDepth(spirv.fragmentWords())
                 || hasAnyBlendEnabled(program.blendSpec())) {
             return false;
         }
-        if (SpirvReflection.declaresWritableStorage(spirv.vertexWords())
-                || SpirvReflection.declaresWritableStorage(spirv.fragmentWords())) {
-            return false;
-        }
-        if (fragmentHasDiscard(spirv.fragmentWords())) {
-            int[] prepassFrag = program.depthPrepassFragmentWords();
-            return prepassFrag != null && prepassFrag.length * 2 < spirv.fragmentWords().length;
-        }
-        return true;
-    }
-
-    private static BlendStateSpec noWriteBlendSpec(int colorAttachmentCount) {
-        if (colorAttachmentCount <= 0) {
-            return null;
-        }
-        List<org.soutalab.facet.core.shader.AttachmentBlendSpec> list =
-                new ArrayList<>(colorAttachmentCount);
-        for (int i = 0; i < colorAttachmentCount; i++) {
-            list.add(org.soutalab.facet.core.shader.AttachmentBlendSpec.noWrite());
-        }
-        return new BlendStateSpec(list);
+        return !SpirvReflection.declaresWritableStorage(spirv.vertexWords());
     }
 
     private static boolean hasAnyBlendEnabled(BlendStateSpec spec) {
@@ -1729,41 +1697,19 @@ public final class PackFrameExecutor implements AutoCloseable {
                 // not exist.
                 env.lane2().drawMainSky(cmd, stageTarget("gbuffers", clear, slot));
             }
-            if (!translucent && (mainSolidDepthPrepass || mainCutoutDepthPrepass)) {
-                // Unified in-scope depth prepass: resolve the winning frontmost depth across
-                // both MAIN_SOLID and MAIN_CUTOUT first, then shade surviving fragments with
-                // EQUAL depth test (depthWrite = false). Eliminates SOLID-behind-CUTOUT and
-                // CUTOUT-behind-CUTOUT overdraw with zero render-pass splits.
-                try {
-                    terrainBindMode = TerrainBindMode.DEPTH_PREPASS;
-                    for (TerrainPassKind kind : pass.terrainKinds()) {
-                        boolean prepassKind = (kind == TerrainPassKind.MAIN_SOLID && mainSolidDepthPrepass)
-                                || (kind == TerrainPassKind.MAIN_CUTOUT && mainCutoutDepthPrepass);
-                        if (!prepassKind) {
-                            continue;
-                        }
-                        var program = pack.terrainPrograms().programFor(kind);
-                        if (program.isPresent()) {
+            for (TerrainPassKind kind : pass.terrainKinds()) {
+                var program = pack.terrainPrograms().programFor(kind);
+                if (program.isPresent()) {
+                    if (!translucent && kind == TerrainPassKind.MAIN_SOLID && mainSolidDepthPrepass) {
+                        terrainBindMode = TerrainBindMode.DEPTH_PREPASS;
+                        try {
                             terrainDriver.recordTerrainDrawsInScope(stream, kind, program.get());
+                            terrainBindMode = TerrainBindMode.EQUAL_COLOR;
+                            terrainDriver.recordTerrainDrawsInScope(stream, kind, program.get());
+                        } finally {
+                            terrainBindMode = TerrainBindMode.NORMAL;
                         }
-                    }
-                    for (TerrainPassKind kind : pass.terrainKinds()) {
-                        var program = pack.terrainPrograms().programFor(kind);
-                        if (program.isEmpty()) {
-                            continue;
-                        }
-                        boolean prepassKind = (kind == TerrainPassKind.MAIN_SOLID && mainSolidDepthPrepass)
-                                || (kind == TerrainPassKind.MAIN_CUTOUT && mainCutoutDepthPrepass);
-                        terrainBindMode = prepassKind ? TerrainBindMode.EQUAL_COLOR : TerrainBindMode.NORMAL;
-                        terrainDriver.recordTerrainDrawsInScope(stream, kind, program.get());
-                    }
-                } finally {
-                    terrainBindMode = TerrainBindMode.NORMAL;
-                }
-            } else {
-                for (TerrainPassKind kind : pass.terrainKinds()) {
-                    var program = pack.terrainPrograms().programFor(kind);
-                    if (program.isPresent()) {
+                    } else {
                         terrainDriver.recordTerrainDrawsInScope(stream, kind, program.get());
                     }
                 }
@@ -2025,17 +1971,8 @@ public final class PackFrameExecutor implements AutoCloseable {
         org.soutalab.facet.core.shader.DepthCompareOp effectiveDepthOp = depthPrepass
                 ? org.soutalab.facet.core.shader.DepthCompareOp.LESS_OR_EQUAL
                 : (equalColor ? org.soutalab.facet.core.shader.DepthCompareOp.EQUAL : program.depthCompareOp());
-        int[] effectiveFragmentWords;
-        BlendStateSpec effectiveBlendSpec;
-        if (depthPrepass) {
-            effectiveFragmentWords = fragmentHasDiscard(program.spirv().fragmentWords())
-                    ? program.depthPrepassFragmentWords()
-                    : null;
-            effectiveBlendSpec = noWriteBlendSpec(program.targetFormats().colorAttachmentCount());
-        } else {
-            effectiveFragmentWords = program.spirv().fragmentWords();
-            effectiveBlendSpec = program.blendSpec();
-        }
+        int[] effectiveFragmentWords = depthPrepass ? null : program.spirv().fragmentWords();
+        BlendStateSpec effectiveBlendSpec = depthPrepass ? null : program.blendSpec();
 
         int depthFormat = program.targetFormats().hasDepth()
                 ? program.targetFormats().depthFormat() : 0;
