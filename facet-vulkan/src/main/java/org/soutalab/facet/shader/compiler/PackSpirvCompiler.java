@@ -434,6 +434,7 @@ public interface PackSpirvCompiler {
             }
             int[] vertWords = bytesToWords(vertBytes);
             int[] fragWords = SpirvPhiWebSplitPass.rewrite(bytesToWords(fragBytes));
+            fragWords = applyStateFold(programName, fragWords, lowered.fragment());
             int[] geomWords = lowered.geometry() == null ? null
                     : bytesToWords(ModShaderCompiler.compileGeometry(lowered.geometry()));
 
@@ -459,6 +460,72 @@ public interface PackSpirvCompiler {
             DescriptorBindingPlan plan = buildDescriptorPlan(lowered, geometryGlsl != null,
                     windowSupply);
             return new CompiledProgram(bundle, plan, namedBindings(lowered), depthPrepassFragWords);
+        }
+
+        /**
+         * Pack uniform block members the clear-state profile pins to zero
+         * (SPEC-CONST-SCOPE-2026-12-06 seat 1): the low-frequency frame state
+         * that is zero in the overwhelming majority of frames - no rain, not
+         * submerged, no night vision, no blindness, no darkness effect.
+         * Folding is value-exact only while the live frame state equals the
+         * profile, so the hook stays probe-gated
+         * ({@code facet.pack.stateSpec}) until the executor selects module
+         * variants per state bucket; with the probe off the compiled module
+         * is word-identical to the pre-pass output.
+         */
+        private static final Set<String> STATE_FOLD_FIELDS = Set.of(
+                "rainStrength", "wetness", "thunderStrength", "isEyeInWater",
+                "nightVision", "blindness", "darknessFactor", "darknessLightFactor");
+
+        private static final java.util.regex.Pattern PACK_BLOCK_PATTERN = java.util.regex.Pattern.compile(
+                "binding\\s*=\\s*(\\d+)\\s*,\\s*std140\\)\\s*uniform\\s+FacetModUniforms\\s*\\{([^}]*)\\}");
+
+        /**
+         * Applies {@link SpirvStateFoldPass} to a fragment module when the
+         * probe enables it and the lowered source's pack uniform block
+         * ({@code FacetModUniforms}, emitted by the translator in layout
+         * order) carries any folded field. The block's member indices are
+         * read from the lowered source itself, so the fold follows whatever
+         * layout the translator produced for this program.
+         */
+        private static int[] applyStateFold(String programName, int[] fragWords, String loweredFragment) {
+            if (!org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.pack.stateSpec")) {
+                return fragWords;
+            }
+            if (loweredFragment == null) {
+                return fragWords;
+            }
+            java.util.regex.Matcher block = PACK_BLOCK_PATTERN.matcher(loweredFragment);
+            if (!block.find()) {
+                return fragWords;
+            }
+            int binding = Integer.parseInt(block.group(1));
+            Set<Integer> members = new java.util.HashSet<>();
+            String[] declarations = block.group(2).split(";");
+            int index = -1;
+            for (String rawDeclaration : declarations) {
+                String declaration = rawDeclaration.trim();
+                if (declaration.isEmpty()) {
+                    continue;
+                }
+                index++;
+                String name = declaration.replaceAll("\\[[^]]*\\]\\s*$", "");
+                int lastSpace = name.lastIndexOf(' ');
+                name = (lastSpace >= 0 ? name.substring(lastSpace + 1) : name).trim();
+                if (STATE_FOLD_FIELDS.contains(name)) {
+                    members.add(index);
+                }
+            }
+            if (members.isEmpty()) {
+                return fragWords;
+            }
+            SpirvStateFoldPass.Result result = SpirvStateFoldPass.fold(fragWords, binding, members);
+            System.out.println("[Facet] FACET_STATE_SPEC program=" + programName
+                    + " binding=" + binding
+                    + " members=" + members.size()
+                    + " stateLoads=" + result.stateLoads()
+                    + " foldedLoads=" + result.foldedLoads());
+            return result.words();
         }
 
         @Override
