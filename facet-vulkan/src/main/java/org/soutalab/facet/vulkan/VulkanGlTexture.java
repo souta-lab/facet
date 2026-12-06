@@ -3602,7 +3602,12 @@ public final class VulkanGlTexture {
                     // The same number the patch census reports as the sampler's reach (SAMPLER_MAX_LOD): the clamp and
                     // the claim about which levels must not be stale move together or neither is a statement about
                     // this sampler.
-                    .maxLod((float) this.samplerMaxLod)
+                    // q-0450 diagnostic switch: -Dfacet.vulkan.handMaxLod0=true forces every sampler's
+                    // maxLod to 0, the lowering counterpart forceSamplerReach never had. If the held
+                    // item's smoothness is an effective-LOD artefact, a run under this switch presents
+                    // a sharp hand; if it stays smooth, the seat is an intermediate blit instead.
+                    .maxLod(org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.vulkan.handMaxLod0")
+                            ? 0.0f : (float) this.samplerMaxLod)
                     .borderColor(VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK)
                     .unnormalizedCoordinates(false);
             LongBuffer handle = stack.mallocLong(1);

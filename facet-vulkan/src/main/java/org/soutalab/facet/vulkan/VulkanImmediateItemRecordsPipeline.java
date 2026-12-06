@@ -92,6 +92,35 @@ public final class VulkanImmediateItemRecordsPipeline {
         }
     }
 
+    private static int itemBindLogs;
+
+    /**
+     * q-0450: one bounded FACET_ITEM_BIND line per descriptor lookup served inside the hand section:
+     * the set actually handed to the presented hand draw, with the sampler handle and texture key it
+     * was prepared under, so the handle↔construction (NEAREST/LINEAR) correspondence that FACET_ITEM_DESC
+     * could only imply becomes direct evidence. Probe-gated like FACET_ITEM_DESC.
+     */
+    private void facet$noteItemBind(VulkanGlTexture texture, long set) {
+        if (set == 0L || texture == null
+                || !org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.vulkan.textureDiagnostics")) {
+            return;
+        }
+        if (!org.soutalab.facet.vulkan.FramePassTimings.handSectionActive()) {
+            return;
+        }
+        if (!VulkanDiagnostics.withinLimit(itemBindLogs++, 128)) {
+            return;
+        }
+        System.out.println("[Facet] FACET_ITEM_BIND set=" + Long.toHexString(set)
+                + " obj=" + Integer.toHexString(System.identityHashCode(texture))
+                + " size=" + texture.width() + "x" + texture.height()
+                + " view=" + Long.toHexString(texture.view())
+                + " sampler=" + Long.toHexString(texture.sampler())
+                + " maxLod=" + texture.samplerMaxLod()
+                + " key=" + Long.toHexString(texture.key())
+                + " lit=" + this.lit);
+    }
+
     /** Texture keys whose real image has already been dumped this run (q-0448, once per key). */
     private static final java.util.Set<Long> REAL_IMAGE_DUMPED_KEYS =
             java.util.concurrent.ConcurrentHashMap.newKeySet();
@@ -431,6 +460,7 @@ public final class VulkanImmediateItemRecordsPipeline {
         }
         if (texture.key() == this.lastDescriptorKey && this.lastDescriptorSet != 0L) {
             this.descriptorSlotHits++;
+            facet$noteItemBind(texture, this.lastDescriptorSet);
             return this.lastDescriptorSet;
         }
         // Long2LongOpenHashMap answers 0 for an absent key and no real set is 0, so one lookup replaces the
@@ -439,6 +469,7 @@ public final class VulkanImmediateItemRecordsPipeline {
         if (cached != 0L) {
             this.lastDescriptorKey = texture.key();
             this.lastDescriptorSet = cached;
+            facet$noteItemBind(texture, cached);
             return cached;
         }
         facet$evictEldestDescriptorSets();
@@ -469,6 +500,7 @@ public final class VulkanImmediateItemRecordsPipeline {
             this.lastDescriptorKey = texture.key();
             this.lastDescriptorSet = set;
             VulkanImmediateTextureRecordsPipeline.DESCRIPTOR_KEYS_CACHED.incrementAndGet();
+            facet$noteItemBind(texture, set);
             return set;
         } catch (RuntimeException | LinkageError error) {
             if (this.context.facet$isDeviceLost()) {
@@ -516,12 +548,14 @@ public final class VulkanImmediateItemRecordsPipeline {
         }
         long descriptorKey = (texture.key() * 31L) + lightmap.key();
         if (descriptorKey == this.lastLitDescriptorKey && this.lastLitDescriptorSet != 0L) {
+            facet$noteItemBind(texture, this.lastLitDescriptorSet);
             return this.lastLitDescriptorSet;
         }
         long cachedSet = this.setsByTextureView.get(descriptorKey);
         if (cachedSet != 0L) {
             this.lastLitDescriptorKey = descriptorKey;
             this.lastLitDescriptorSet = cachedSet;
+            facet$noteItemBind(texture, cachedSet);
             return cachedSet;
         }
         facet$evictEldestDescriptorSets();
@@ -562,6 +596,7 @@ public final class VulkanImmediateItemRecordsPipeline {
             this.lastLitDescriptorKey = descriptorKey;
             this.lastLitDescriptorSet = set;
             VulkanImmediateTextureRecordsPipeline.DESCRIPTOR_KEYS_CACHED.incrementAndGet();
+            facet$noteItemBind(texture, set);
             return set;
         } catch (RuntimeException | LinkageError error) {
             if (this.context.facet$isDeviceLost()) {

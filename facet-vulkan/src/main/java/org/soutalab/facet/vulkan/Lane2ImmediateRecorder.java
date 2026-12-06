@@ -4402,6 +4402,36 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
      * immediate path accepts (POSITION_COLOR and POSITION_TEX_COLOR both end in the packed colour). Returns
      * {@code none} when the mesh has no readable address, so a missing value is never read as a zero colour.
      */
+    private int handUvItemLogs;
+
+    /**
+     * q-0450: per-draw UV rectangle of an immediate ITEM batch offered inside the hand section, read
+     * straight off the offered vertices (ITEM layout: texture coordinates at offset 16). The
+     * ModelReplay FACET_HAND_UV only sees model-section meshes; the held item's flat draws travel
+     * this seat, so their sampled texel range is named here, to be matched against the presented
+     * frame's footprint and the FACET_ITEM_BIND lines of the same hand section. Bounded; probe-gated.
+     */
+    private void facet$noteHandUvItem(long vertexAddress, int vertexStride, int vertexCount, int drawMode) {
+        if (vertexAddress == 0L || vertexCount <= 0 || vertexStride < 24
+                || !org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.vulkan.textureDiagnostics")) {
+            return;
+        }
+        if (this.handUvItemLogs >= 128) {
+            return;
+        }
+        float uMin = Float.MAX_VALUE, uMax = -Float.MAX_VALUE, vMin = Float.MAX_VALUE, vMax = -Float.MAX_VALUE;
+        for (int i = 0; i < vertexCount; i++) {
+            long at = vertexAddress + (long) i * vertexStride + 16L;
+            float u = org.lwjgl.system.MemoryUtil.memGetFloat(at);
+            float v = org.lwjgl.system.MemoryUtil.memGetFloat(at + 4L);
+            uMin = Math.min(uMin, u); uMax = Math.max(uMax, u);
+            vMin = Math.min(vMin, v); vMax = Math.max(vMax, v);
+        }
+        this.handUvItemLogs++;
+        System.out.println("[Facet] FACET_HAND_UV_ITEM verts=" + vertexCount + " drawMode=" + drawMode
+                + " u=[" + uMin + "," + uMax + "] v=[" + vMin + "," + vMax + "]");
+    }
+
     String facet$firstVertexColour(ImmediateGroup group, VulkanDynamicMesh mesh) {
         long address = mesh.vertexAddress();
         int stride = mesh.layout() != null ? mesh.layout().stride : VulkanImmediateColourRecordsPipeline.VERTEX_BYTES;
@@ -10192,6 +10222,10 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
             // nothing to order against. The helper keeps the flush for the switch that does hand it to GL.
             facet$flushBeforeRefusal();
             return false;
+        }
+        if (formatId == VulkanImmediateFormats.ITEM
+                && org.soutalab.facet.vulkan.FramePassTimings.handSectionActive()) {
+            facet$noteHandUvItem(vertexAddress, vertexStride, vertexCount, drawMode);
         }
         if (formatId == 5 && this.lightCoordLogged < 4 && vertexAddress != 0 && vertexCount > 0) {
             // The raw light coordinates of a particle batch, a few times. The shader's conversion is right and the layout is
