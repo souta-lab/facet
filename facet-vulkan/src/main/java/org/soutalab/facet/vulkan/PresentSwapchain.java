@@ -1316,11 +1316,11 @@ final class PresentSwapchain {
             funnel.facet$notePublishRegistryRefusal(glTextureName, image, width, height, false);
             return;
         }
-        if (frameImage) {
-            // Stage 3 of the 09600 hunt (q-facet-v040-0421): the frame-write trace matches descriptor
-            // writes against this view, so the publish that births the frame texture registers it.
-            VulkanDescriptorWrites.noteFrameImageIdentity(image, view);
-        }
+        // Stage 5 of the 09600 hunt (q-facet-v040-0428): the frame-write trace no longer registers
+        // identity here. Stage 4 proved this seat blind - LEG667 published only the chain-pair name,
+        // never the main frame image - so registration moved to where the target's identity is
+        // decided: GllessFrameTarget.create (owned image) and the borrow confirmation (swapchain
+        // images). A write issued before any publish is matched there; nothing here can be.
         funnel.publishedTextures.putPublished(glTextureName, published);
         this.publishedFrameImages.put(glTextureName, image);
         funnel.publishedTextures.noteCreated();

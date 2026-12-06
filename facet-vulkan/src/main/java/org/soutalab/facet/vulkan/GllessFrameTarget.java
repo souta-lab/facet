@@ -356,6 +356,11 @@ public final class GllessFrameTarget implements FrameImageTarget {
             target.colorImage = color.image;
             target.colorAllocation = color.allocation;
             target.colorView = color.view;
+            // Stage 5 of the VUID-09600 hunt (q-facet-v040-0428): the frame-write trace registers the
+            // frame image's identity here, where the owned image is born - not on the publish path,
+            // which stage 4 proved never sees the main frame image (LEG667). A descriptor write
+            // issued in the frame-0 initialisation phase, before any publish, is matched from here.
+            VulkanDescriptorWrites.noteFrameImageIdentity(color.image, color.view);
             AllocatedImage depth = target.allocateImage(false, width, height, TargetFormatClass.RGBA8_UNORM,
                     false);
             target.depthImage = depth.image;
@@ -759,6 +764,11 @@ public final class GllessFrameTarget implements FrameImageTarget {
         VulkanSwapchain.assignAcquireOwner(this.presentAcquireOwnerImage, slot, borrowed.index());
         this.ownedColorImageLayout = this.colorImageLayout;
         this.presentBorrow = borrowed;
+        // Stage 5 of the VUID-09600 hunt (q-facet-v040-0428): a confirmed borrow is the other seat
+        // where a frame image's identity is decided. Register every borrowed swapchain image as
+        // its borrow confirms it, so a generation alternating between its images keeps both
+        // registered for the frame-write trace.
+        VulkanDescriptorWrites.noteFrameImageIdentity(borrowed.image(), borrowed.view());
         this.colorImageLayout = borrowed.initialLayout();
         this.presentAcquireSemaphoreUsed = acquireSemaphore;
         this.presentAcquireWaitPending = true;
@@ -4993,6 +5003,9 @@ public final class GllessFrameTarget implements FrameImageTarget {
         }
         this.sharedDepths.clear();
         if (this.colorView != VK_NULL_HANDLE) {
+            // The owned view dies here; forget its frame-write trace identity before the handle
+            // can be reused by an unrelated image (stage 5, q-facet-v040-0428).
+            VulkanDescriptorWrites.forgetFrameImageIdentity(this.colorView);
             vkDestroyImageView(device, this.colorView, null);
             this.colorView = VK_NULL_HANDLE;
         }

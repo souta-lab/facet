@@ -15,7 +15,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * The frame-write trace wiring contract (q-facet-v040-0421, stage 3 of the
  * VUID-vkCmdDraw-None-09600 hunt): every {@code vkUpdateDescriptorSets} call site in the
  * vulkan module passes its writes through {@link VulkanDescriptorWrites#noteFrameImage}
- * first, and the present path registers the frame image's view at publish time.
+ * first, and the frame target registers the frame images' views where their identity is
+ * decided: at creation for the owned image and at borrow confirmation for swapchain images
+ * (stage 5, q-facet-v040-0428 - stage 4 proved the publish-time seat blind in LEG667).
  * <p>
  * The bounded descWriteCensus sample erased the writer twice (LEG661, LEG665): the
  * violation survived while no censused write touched the frame image. This trace is the
@@ -52,13 +54,46 @@ class FrameWriteTraceWiringContractTest {
     }
 
     @Test
-    void thePresentPathRegistersTheFrameImageAtPublish() throws IOException {
+    void theFrameTargetRegistersTheOwnedImageAtCreation() throws IOException {
+        String source = Files.readString(findRepoFile(
+                "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/GllessFrameTarget.java"));
+        int create = source.indexOf("public static GllessFrameTarget create(");
+        assertTrue(create >= 0, "the frame target creation is present");
+        int register = source.indexOf(
+                "VulkanDescriptorWrites.noteFrameImageIdentity(color.image, color.view)", create);
+        assertTrue(register > create,
+                "creating the frame target registers its owned colour image/view for the trace");
+    }
+
+    @Test
+    void theFrameTargetRegistersEachBorrowedImageAtBorrowConfirmation() throws IOException {
+        String source = Files.readString(findRepoFile(
+                "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/GllessFrameTarget.java"));
+        int borrow = source.indexOf("public boolean borrowNextPresentImage(");
+        assertTrue(borrow >= 0, "the borrow entry point is present");
+        int register = source.indexOf(
+                "VulkanDescriptorWrites.noteFrameImageIdentity(borrowed.image(), borrowed.view())", borrow);
+        assertTrue(register > borrow,
+                "a confirmed borrow registers the borrowed swapchain image/view for the trace");
+    }
+
+    @Test
+    void thePublishPathNoLongerRegistersFrameIdentity() throws IOException {
         String source = Files.readString(findRepoFile(
                 "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/PresentSwapchain.java"));
-        int publish = source.indexOf("void facet$publishFrameTexture(int glTextureName");
-        assertTrue(publish >= 0, "the frame texture publish is present");
-        int register = source.indexOf("VulkanDescriptorWrites.noteFrameImageIdentity(image, view)", publish);
-        assertTrue(register > publish, "publishing the frame texture registers its image/view for the trace");
+        assertTrue(!source.contains("noteFrameImageIdentity"),
+                "stage 5 moved registration off the publish path (stage 4 proved it blind in LEG667)");
+    }
+
+    @Test
+    void theRegistryKeepsEveryRegisteredFrameImage() throws IOException {
+        String source = Files.readString(findRepoFile(
+                "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanDescriptorWrites.java"));
+        assertTrue(source.contains("FRAME_IMAGES.put(view, image)"),
+                "registration accumulates identities keyed by view, so a swapchain generation's"
+                        + " alternating images stay registered together");
+        assertTrue(source.contains("FRAME_IMAGES.get(info.imageView())"),
+                "the trace matches a write's view against the accumulated identities");
     }
 
     @Test

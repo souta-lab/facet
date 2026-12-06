@@ -25,23 +25,42 @@ public final class VulkanDescriptorWrites {
      * bounded sample and the writer this hunts hides behind the bound (q-facet-v040-0421).
      */
     private static final boolean FRAME_TRACE = org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.vulkan.frameWriteTrace");
-    /** The published frame colour image and its view, registered by the present path at publish time. */
-    private static volatile long frameImage;
-    private static volatile long frameView;
+    /**
+     * The frame colour images and their views, keyed by view: every image that can be the
+     * frame's colour target - the owned image and each borrowed swapchain image - registered
+     * where the target's identity is decided (stage 5, q-facet-v040-0428). A set, not a single
+     * slot: a swapchain generation alternates between its images, and a single-slot registry
+     * would forget the previous image the moment the next borrow registered.
+     */
+    private static final java.util.Map<Long, Long> FRAME_IMAGES =
+            new java.util.concurrent.ConcurrentHashMap<Long, Long>();
     /** How many frame-image writes were printed; reported on the line, never used as a cap. */
     private static int framePrinted;
 
     /**
-     * Registers the frame colour image and view the present path just published, so descriptor
-     * writes can be matched against the frame image itself. A {@code VkWriteDescriptorSet} names
-     * only the view, so the view is the match key and the image rides along for the printed line.
+     * Registers one frame colour image and view, so descriptor writes can be matched against
+     * the frame images themselves. A {@code VkWriteDescriptorSet} names only the view, so the
+     * view is the match key and the image rides along for the printed line.
+     * <p>
+     * Stage 5 moved the registration seats off the publish path: stage 4 proved the publish
+     * seat blind (LEG667 published only the chain-pair name, so the main frame image was never
+     * registered and a zero-line trace proved nothing). The seats are now where the identity
+     * is decided - {@code GllessFrameTarget.create} for the owned image and the borrow
+     * confirmation in {@code GllessFrameTarget.borrowNextPresentImage} for swapchain images -
+     * so a write issued before any publish, in the frame-0 initialisation phase, is matched.
      */
     public static void noteFrameImageIdentity(long image, long view) {
         if (image == 0L || view == 0L) {
             return;
         }
-        frameImage = image;
-        frameView = view;
+        FRAME_IMAGES.put(view, image);
+    }
+
+    /** Forgets a registered frame image view whose image is being destroyed. */
+    public static void forgetFrameImageIdentity(long view) {
+        if (view != 0L) {
+            FRAME_IMAGES.remove(view);
+        }
     }
 
     /**
@@ -56,7 +75,7 @@ public final class VulkanDescriptorWrites {
      * on the line. Off unless {@code facet.vulkan.frameWriteTrace} is set in the probes list.
      */
     public static void noteFrameImage(VkWriteDescriptorSet.Buffer writes, String owner) {
-        if (!FRAME_TRACE || writes == null || frameView == 0L) {
+        if (!FRAME_TRACE || writes == null || FRAME_IMAGES.isEmpty()) {
             return;
         }
         for (int i = 0; i < writes.remaining(); i++) {
@@ -67,7 +86,8 @@ public final class VulkanDescriptorWrites {
             }
             for (int j = 0; j < images.remaining(); j++) {
                 VkDescriptorImageInfo info = images.get(j);
-                if (info.imageView() != frameView) {
+                Long frameImage = FRAME_IMAGES.get(info.imageView());
+                if (frameImage == null) {
                     continue;
                 }
                 framePrinted++;
@@ -78,7 +98,7 @@ public final class VulkanDescriptorWrites {
                         + " arrayElement=" + write.dstArrayElement()
                         + " count=" + write.descriptorCount()
                         + " layout=" + nameOf(info.imageLayout())
-                        + " image=" + Long.toHexString(frameImage)
+                        + " image=" + Long.toHexString(frameImage.longValue())
                         + " view=" + Long.toHexString(info.imageView()));
             }
         }
