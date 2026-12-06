@@ -763,6 +763,7 @@ public final class FacetTerrainDriver {
         // while faceData (and its rebuild seat above) survives: re-arm the table
         // push here too (DS-AUDIT F-3).
         pushedTextureCellCount = -1;
+        org.soutalab.facet.forge.terrain.StaticBeBaker.STORE.clear();
         org.soutalab.facet.impl.render.entity.EntityBearingChunks.clear(this.world);
         this.world = world;
     }

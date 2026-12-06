@@ -132,6 +132,12 @@ public final class BakedGeometryStore implements StaticBlockEntityBake.GeometryS
                 && z >= minZ && z < minZ + 16;
     }
 
+    /** Drops all entries (called on world unload so baked BE records do not leak across worlds). */
+    public void clear() {
+        entries.clear();
+        absentRequests.clear();
+    }
+
     /** How many entries the store currently holds (census and tests). */
     public int size() {
         return entries.size();

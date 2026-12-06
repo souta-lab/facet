@@ -357,8 +357,69 @@ public final class VulkanTextureRegistry {
      * whose announcements had already been used once. The cost of keeping them is one image per mirrored texture, and the
      * count of those has been measured at eight to eleven all along.
      */
+    /**
+     * Pending announced {@link java.awt.image.BufferedImage}s keyed by GL texture name, bounded by
+     * {@link #MAX_ANNOUNCED_IMAGE_BYTES} (LRU eviction on overflow) and released immediately once
+     * uploaded into the texture's Vulkan mirror. Previously every announced image stayed pinned in
+     * JVM heap for the entire session (hundreds of MB to >1 GB in a 250-mod pack).
+     */
+    static final long MAX_ANNOUNCED_IMAGE_BYTES = 64L * 1024L * 1024L;
     private final it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<java.awt.image.BufferedImage> announcedImages =
             new it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<java.awt.image.BufferedImage>();
+    private final it.unimi.dsi.fastutil.ints.IntLinkedOpenHashSet announcedImageOrder =
+            new it.unimi.dsi.fastutil.ints.IntLinkedOpenHashSet();
+    private long announcedImageBytes;
+    private long evictedAnnouncedImages;
+
+    private static long approxImageBytes(java.awt.image.BufferedImage image) {
+        return image == null ? 0L : Math.max(4L, (long) image.getWidth() * (long) image.getHeight() * 4L);
+    }
+
+    private void putAnnouncedImage(int glTextureId, java.awt.image.BufferedImage image) {
+        java.awt.image.BufferedImage prev = this.announcedImages.put(glTextureId, image);
+        if (prev != null) {
+            this.announcedImageBytes -= approxImageBytes(prev);
+        }
+        this.announcedImageBytes += approxImageBytes(image);
+        this.announcedImageOrder.addAndMoveToLast(glTextureId);
+        while (this.announcedImageBytes > MAX_ANNOUNCED_IMAGE_BYTES && this.announcedImageOrder.size() > 1) {
+            int oldestId = this.announcedImageOrder.firstInt();
+            if (oldestId == glTextureId) {
+                break;
+            }
+            this.announcedImageOrder.removeFirstInt();
+            java.awt.image.BufferedImage evicted = this.announcedImages.remove(oldestId);
+            if (evicted != null) {
+                this.announcedImageBytes -= approxImageBytes(evicted);
+                this.evictedAnnouncedImages++;
+            }
+        }
+        if (this.announcedImageBytes < 0L) {
+            this.announcedImageBytes = 0L;
+        }
+    }
+
+    private java.awt.image.BufferedImage removeAnnouncedImage(int glTextureId) {
+        java.awt.image.BufferedImage removed = this.announcedImages.remove(glTextureId);
+        if (removed != null) {
+            this.announcedImageOrder.remove(glTextureId);
+            this.announcedImageBytes -= approxImageBytes(removed);
+            if (this.announcedImageBytes < 0L) {
+                this.announcedImageBytes = 0L;
+            }
+        }
+        return removed;
+    }
+
+    /** {@return current approximate heap bytes held by pending announced BufferedImages}. */
+    public long announcedImageBytes() {
+        return this.announcedImageBytes;
+    }
+
+    /** {@return number of pending announced BufferedImages evicted under the LRU byte cap}. */
+    public long evictedAnnouncedImages() {
+        return this.evictedAnnouncedImages;
+    }
     private final it.unimi.dsi.fastutil.ints.IntOpenHashSet staleIds =
             new it.unimi.dsi.fastutil.ints.IntOpenHashSet();
     private int inPlaceRefreshes;
@@ -1283,7 +1344,7 @@ public final class VulkanTextureRegistry {
 
     /** FBO rendering invalidates the old CPU announcement; future sampling must read the returned game texture. */
     public void invalidateRenderedTexture(int id) {
-        this.announcedImages.remove(id);
+        removeAnnouncedImage(id);
         this.staleIds.add(id);
     }
 
@@ -1321,7 +1382,7 @@ public final class VulkanTextureRegistry {
             this.prunedBlankAnnouncements++;
             return;
         }
-        this.announcedImages.put(glTextureId, image);
+        putAnnouncedImage(glTextureId, image);
         this.announcementsById.put(glTextureId, this.announcementsById.get(glTextureId) + 1);
         // A generation, not the image identity: Minecraft updates a DynamicTexture in place, so the same BufferedImage
         // object arrives with different pixels. The generation changes on every announcement and is consumed when the
@@ -2154,6 +2215,7 @@ public final class VulkanTextureRegistry {
                 // Same contract as the int[][] producer: the pixels are in the image the descriptors sample, so the invalidation
                 // that follows does not need to read the texture back.
                 recordApplication(glTextureId, true);
+                removeAnnouncedImage(glTextureId);
                 this.filledFromAnnouncement++;
                 return true;
             } catch (RuntimeException | LinkageError error) {
@@ -2579,7 +2641,7 @@ public final class VulkanTextureRegistry {
             this.retainedAnnouncements++;
         } else {
             clearGeneration(glTextureId);
-            if (this.announcedImages.remove(glTextureId) != null) {
+            if (removeAnnouncedImage(glTextureId) != null) {
                 // A pending announcement dropped with the mirror. Counted per name because the GUI defect turns on it:
                 // an announcement that has not been turned into a mirror yet is pixels the game handed over and this
                 // method threw away - and the texture is then left to the captured upload, or to nothing.
@@ -2831,6 +2893,9 @@ public final class VulkanTextureRegistry {
                     if (current != 0) {
                         setConsumedGeneration(glTextureId, current);
                     }
+                    // Release the AWT BufferedImage immediately now that its pixels live on the GPU mirror;
+                    // keeping it pinned in announcedImages held hundreds of MB of heap across 250 mods.
+                    removeAnnouncedImage(glTextureId);
                     return converted;
                 }
                 // The announcement could not become an image - an unreadable size, a buffer that would not fit, a
