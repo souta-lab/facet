@@ -433,7 +433,7 @@ public interface PackSpirvCompiler {
                 fragBytes = ModShaderCompiler.compile(lowered.fragment(), false);
             }
             int[] vertWords = bytesToWords(vertBytes);
-            int[] fragWords = SpirvPhiWebSplitPass.rewrite(bytesToWords(fragBytes));
+            int[] fragWords = SpirvRelaxedPrecisionPass.rewrite(SpirvPhiWebSplitPass.rewrite(bytesToWords(fragBytes)));
             int[] geomWords = lowered.geometry() == null ? null
                     : bytesToWords(ModShaderCompiler.compileGeometry(lowered.geometry()));
 

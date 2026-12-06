@@ -4932,6 +4932,8 @@ public final class VulkanContext {
      * had, so the feature is an acceleration of the existing bookkeeping where it exists, never a new gate.
      */
     private boolean timelineSemaphoreSupported;
+    /** Whether {@code VkPhysicalDeviceVulkan12Features.shaderFloat16} was reported and enabled at creation. */
+    private boolean shaderFloat16Supported;
     /**
      * The frame timeline (Stage 2): the one timeline semaphore every batched submission signals, or null when
      * the device did not report {@code timelineSemaphore}. Created with the device, deleted before it.
@@ -5971,12 +5973,14 @@ public final class VulkanContext {
                 // timeline is not required - a device that does not report it keeps the fence synchronisation
                 // it has today (see timelineSemaphoreSupported's contract) - so its absence refuses nothing.
                 this.timelineSemaphoreSupported = supported12.timelineSemaphore();
+                this.shaderFloat16Supported = supported12.shaderFloat16();
                 if (this.drawIndirectCountSupported || this.timelineSemaphoreSupported
-                        || this.textureArraySupported) {
+                        || this.shaderFloat16Supported || this.textureArraySupported) {
                     indirectCountFeatures = org.lwjgl.vulkan.VkPhysicalDeviceVulkan12Features.calloc(stack)
                             .sType$Default()
                             .drawIndirectCount(this.drawIndirectCountSupported)
                             .timelineSemaphore(this.timelineSemaphoreSupported)
+                            .shaderFloat16(this.shaderFloat16Supported)
                             // Promoted descriptor-indexing fields (R-44, VUID-02830): on a 1.2+
                             // device these live on this struct, never on a second standalone
                             // indexing struct in the same chain. Each is set to exactly the
