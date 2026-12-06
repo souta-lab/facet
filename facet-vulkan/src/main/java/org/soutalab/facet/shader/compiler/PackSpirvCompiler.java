@@ -423,6 +423,35 @@ public interface PackSpirvCompiler {
             byte[] fragBytes = ModShaderCompiler.compile(lowered.fragment(), false);
             int[] vertWords = bytesToWords(vertBytes);
             int[] fragWords = bytesToWords(fragBytes);
+            if (!org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.pack.noFp16")) {
+                // FP16 for the fragment module's colour/lighting arithmetic.
+                // Two forms, one kill switch (facet.pack.noFp16 restores the
+                // exact pre-pass module for A/B legs):
+                //  - facet.pack.fp16TypeLevel on, and the device was created
+                //    with shaderFloat16 enabled (Fp16DeviceCap): the
+                //    type-level rewrite (SpirvFp16Convert, q-facet-v040-0388),
+                //    which forces FP16 register/ALU width by construction.
+                //  - otherwise: the RelaxedPrecision decoration pass
+                //    (SpirvRelaxedPrecision), which FIX599-2026-12-06 proved
+                //    reaches the drivers but does not move frame time; kept
+                //    as the fallback form and the A/B baseline.
+                // Depth-derived data flow stays protected inside both passes.
+                java.util.List<NamedDescriptorBinding> named = namedBindings(lowered);
+                java.util.Set<Integer> depthBindings = new java.util.HashSet<>();
+                for (NamedDescriptorBinding binding : named) {
+                    if (binding.kind() == DescriptorBindingPlan.Kind.COMBINED_IMAGE_SAMPLER
+                            && (binding.name().startsWith("depthtex")
+                            || binding.name().startsWith("shadowtex"))) {
+                        depthBindings.add(binding.binding());
+                    }
+                }
+                if (org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.pack.fp16TypeLevel")
+                        && org.soutalab.facet.shader.features.Fp16DeviceCap.shaderFloat16Enabled()) {
+                    fragWords = SpirvFp16Convert.convertFragment(fragWords, depthBindings).words();
+                } else {
+                    fragWords = SpirvRelaxedPrecision.relaxFragment(fragWords, depthBindings).words();
+                }
+            }
             int[] geomWords = lowered.geometry() == null ? null
                     : bytesToWords(ModShaderCompiler.compileGeometry(lowered.geometry()));
 
