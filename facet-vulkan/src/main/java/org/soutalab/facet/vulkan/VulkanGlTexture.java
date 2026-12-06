@@ -3619,7 +3619,8 @@ public final class VulkanGlTexture {
             if (SAMPLER_DIAGNOSTICS) {
                 // What was actually handed to the driver, rather than what a configuration is called. The clamp's value is
                 // the variable every mip measurement has disagreed about, and this is the only place that knows it.
-                System.out.println("[Facet] FACET_SAMPLER size=" + this.width + "x" + this.height
+                System.out.println("[Facet] FACET_SAMPLER sampler=" + Long.toHexString(createdSampler)
+                        + " size=" + this.width + "x" + this.height
                         + " levels=" + this.mipLevels
                         + " minFilter=" + create.minFilter() + " magFilter=" + create.magFilter()
                         + " mipmapMode=" + create.mipmapMode()
