@@ -503,8 +503,48 @@ final class ModelReplay {
                         textureView, textureSampler, b.facet$currentEntityId(), constants,
                         b.facet$currentEntityIsPlayer(), b.facet$currentRenderedItemId())) >= 0L;
     }
+    private static int handUvLogs;
+
+    /**
+     * q-0448: per-draw UV rectangle of a hand-section model mesh, read straight off the mesh's mapped
+     * vertices (ITEM layout: UV at the layout's uv offset), so the real-image readback tiles can be
+     * matched against the exact texel range the hand draw samples. Bounded; probe-gated.
+     */
+    private static void facet$noteHandUv(VulkanDynamicMesh mesh, int texture) {
+        if (mesh == null || mesh.isEmpty()
+                || !org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.vulkan.textureDiagnostics")) {
+            return;
+        }
+        if (handUvLogs >= 64) {
+            return;
+        }
+        VulkanDynamicMesh.Layout layout = mesh.layout();
+        if (layout == null || layout.uv < 0 || layout.stride <= 0) {
+            return;
+        }
+        long base = mesh.vertexAddress();
+        if (base == 0L) {
+            return;
+        }
+        float uMin = Float.MAX_VALUE, uMax = -Float.MAX_VALUE, vMin = Float.MAX_VALUE, vMax = -Float.MAX_VALUE;
+        int n = mesh.vertexCount();
+        for (int i = 0; i < n; i++) {
+            long at = base + (long) i * layout.stride + layout.uv;
+            float u = org.lwjgl.system.MemoryUtil.memGetFloat(at);
+            float v = org.lwjgl.system.MemoryUtil.memGetFloat(at + 4L);
+            uMin = Math.min(uMin, u); uMax = Math.max(uMax, u);
+            vMin = Math.min(vMin, v); vMax = Math.max(vMax, v);
+        }
+        handUvLogs++;
+        System.out.println("[Facet] FACET_HAND_UV texture=" + texture + " verts=" + n
+                + " u=[" + uMin + "," + uMax + "] v=[" + vMin + "," + vMax + "]");
+    }
+
     boolean facet$enqueueModelMesh(VulkanDynamicMesh mesh, int texture, int[] state, long key,
             float[] projection, float[] rawProjection, float[] modelView, int quads, float[] combineColor, float[] lightCoord) {
+        if (org.soutalab.facet.vulkan.FramePassTimings.handSectionActive()) {
+            facet$noteHandUv(mesh, texture);
+        }
         // The Lane 2 capture seat for the model bypass (Sol ruling): the mesh and
         // instance entries register into the capture here, before either fixed-path
         // route below takes them, so a model draw inside the capture zone reaches
