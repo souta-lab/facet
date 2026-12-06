@@ -67,6 +67,13 @@ public final class FacetLodDriver implements AutoCloseable {
     private int currentDimension = Integer.MIN_VALUE;
     private int lastNearRenderDistance = 12;
 
+    // Singleplayer .mca supply route: region directory of the current world, resolved on
+    // the frame thread whenever the client world instance changes (null in multiplayer,
+    // where no region files exist on this machine). Read by mesh worker threads through
+    // getOrLoadChunk, hence volatile.
+    private volatile Path mcaRegionDir;
+    private World mcaRegionWorld;
+
     public FacetLodDriver(Path cacheDir) {
         int cores = Runtime.getRuntime().availableProcessors();
         this.budget = LodBudgetLimits.forDevice(true, configuredDistanceChunks, cores);
@@ -187,6 +194,10 @@ public final class FacetLodDriver implements AutoCloseable {
         if (dim != currentDimension) {
             onWorldUnload(backend);
             currentDimension = dim;
+        }
+        if (world != mcaRegionWorld) {
+            mcaRegionWorld = world;
+            mcaRegionDir = resolveMcaRegionDir(dim);
         }
 
         // Underground complete-occlusion gate (§3.1): skyLight == 0 and covered above -> skip Lane 4
@@ -583,12 +594,56 @@ public final class FacetLodDriver implements AutoCloseable {
         }
         // RAM miss: fall back to the .flod headers so tiles persisted by an earlier run
         // schedule immediately instead of waiting for a live chunk load (seat #3b).
-        if (diskStore != null) {
-            return diskStore.hasAnyChunkInRegionRange(dim,
-                    baseCx, baseCz,
-                    baseCx + chunksPerTile - 1, baseCz + chunksPerTile - 1);
+        if (diskStore != null && diskStore.hasAnyChunkInRegionRange(dim,
+                baseCx, baseCz,
+                baseCx + chunksPerTile - 1, baseCz + chunksPerTile - 1)) {
+            return true;
+        }
+        // .flod miss: in singleplayer the integrated server's region files are the last
+        // supply route — without it, no tile beyond renderDistanceChunks can ever be
+        // scheduled on a fresh world (the LOD ingest seat). The probe is a cached
+        // location-table lookup, cheap enough for this per-frame ring scan.
+        Path regionDir = mcaRegionDir;
+        if (regionDir != null) {
+            for (int dz = 0; dz < chunksPerTile; dz++) {
+                for (int dx = 0; dx < chunksPerTile; dx++) {
+                    if (LodMcaDecoder.hasChunk(regionDir, baseCx + dx, baseCz + dz)) {
+                        return true;
+                    }
+                }
+            }
         }
         return false;
+    }
+
+    /**
+     * Resolves the Anvil region directory of the integrated server's world for
+     * {@code dim} ({@code <save>/region} for the overworld, {@code <save>/DIM<dim>/region}
+     * otherwise — the layout {@code AnvilSaveHandler.getChunkLoader} itself uses).
+     *
+     * @return the directory, or {@code null} when not in singleplayer or not yet available
+     */
+    private static Path resolveMcaRegionDir(int dim) {
+        try {
+            net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getMinecraft();
+            if (mc == null || mc.getIntegratedServer() == null) {
+                return null;
+            }
+            net.minecraft.world.WorldServer worldServer =
+                    net.minecraftforge.common.DimensionManager.getWorld(dim);
+            if (worldServer == null) {
+                return null;
+            }
+            java.io.File worldDir = worldServer.getSaveHandler().getWorldDirectory();
+            if (worldDir == null) {
+                return null;
+            }
+            Path base = worldDir.toPath();
+            Path region = (dim == 0 ? base : base.resolve("DIM" + dim)).resolve("region");
+            return java.nio.file.Files.isDirectory(region) ? region : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 
     private ColumnarSpan.ColumnGrid getOrLoadChunk(int dim, int cx, int cz) {
@@ -607,6 +662,27 @@ public final class FacetLodDriver implements AutoCloseable {
                     return loaded;
                 }
             } catch (IOException ignored) {
+            }
+        }
+        // Last supply route (singleplayer only): decode the chunk from the integrated
+        // server's .mca region file. Runs on mesh worker threads, so the file I/O and
+        // NBT decode stay off the frame thread. A successful decode is persisted to
+        // .flod through the same async I/O path onChunkLoaded uses, so the decode is
+        // paid once per chunk, not once per tile build.
+        Path regionDir = mcaRegionDir;
+        if (regionDir != null) {
+            ColumnarSpan.ColumnGrid decoded = LodMcaDecoder.decodeChunkL1(regionDir, cx, cz, palette);
+            if (decoded != null) {
+                putChunkCache(key, decoded);
+                if (diskStore != null) {
+                    scheduler.submitIo(() -> {
+                        try {
+                            diskStore.writeChunk(dim, cx, cz, decoded, palette);
+                        } catch (IOException ignored) {
+                        }
+                    });
+                }
+                return decoded;
             }
         }
         return null;
@@ -641,6 +717,9 @@ public final class FacetLodDriver implements AutoCloseable {
 
     public void onWorldUnload(FacetBackend backend) {
         scheduler.cancelAll();
+        mcaRegionDir = null;
+        mcaRegionWorld = null;
+        LodMcaDecoder.clearCache();
         dirtyL1Debounce.clear();
         dirtyHigherDebounce.clear();
         incompleteTiles.clear();
