@@ -601,6 +601,9 @@ final class InstanceDataStore {
                     .descriptorType(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
                     .descriptorCount(1)
                     .pImageInfo(imageInfo);
+            // Census wiring (q-facet-v040-0418): the lightmap layout arrives as a caller argument,
+            // so this write declares whatever the caller believed; the census names it in-leg.
+            VulkanDescriptorWrites.note(write, "InstanceDataStore");
             vkUpdateDescriptorSets(this.context.device(), write, null);
         }
     }

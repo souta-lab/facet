@@ -155,6 +155,10 @@ final class VulkanOpaqueCopy {
                     .descriptorType(VK_DESCRIPTOR_TYPE_STORAGE_IMAGE).pImageInfo(image);
             write.get(1).sType$Default().dstSet(next.set).dstBinding(1).descriptorCount(1)
                     .descriptorType(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER).pImageInfo(source);
+            // Census wiring (q-facet-v040-0418): this seat declares GENERAL for its source image
+            // outright, so a copy served from an image resting in another layout is exactly the
+            // declaration half of a 09600 - on the dispatch bind point rather than the draw one.
+            VulkanDescriptorWrites.note(write, "VulkanOpaqueCopy", sourceImage);
             vkUpdateDescriptorSets(device, write, null);
         } catch (RuntimeException | LinkageError error) {
             if (!this.context.facet$isDeviceLost()) destroyScratch(next);

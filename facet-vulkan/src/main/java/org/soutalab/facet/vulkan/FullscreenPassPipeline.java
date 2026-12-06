@@ -176,6 +176,15 @@ final class FullscreenPassPipeline {
             writes.get(samplerCount).sType$Default().dstSet(set).dstBinding(2).descriptorCount(1)
                     .descriptorType(VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER).pBufferInfo(info);
         }
+        if (samplerCount > 0) {
+            // The one graphics descriptor writer the descWriteCensus did not reach (q-facet-v040-0418):
+            // every fullscreen pass - the vanilla post chain, the native pass executor and the HUD
+            // cache composite - writes its sampled-image descriptors here, with the layout the caller
+            // chose, and one caller (VanillaPostExecutor) chooses GENERAL outright. Wiring the census
+            // in here means a GENERAL declaration from this seat names itself in the same leg that
+            // reports VUID-vkCmdDraw-None-09600, instead of surviving as the unwired remainder.
+            VulkanDescriptorWrites.note(writes, "FullscreenPassPipeline");
+        }
         vkUpdateDescriptorSets(device, writes, null);
         return set;
     }
