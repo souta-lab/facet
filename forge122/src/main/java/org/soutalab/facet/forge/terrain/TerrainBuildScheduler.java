@@ -37,6 +37,12 @@ public final class TerrainBuildScheduler implements AutoCloseable {
             new java.util.concurrent.ConcurrentLinkedQueue<>();
     private final java.util.concurrent.ConcurrentLinkedQueue<WorldSectionSnapshot> snapshotPool =
             new java.util.concurrent.ConcurrentLinkedQueue<>();
+    private final AtomicInteger pooledBuffers = new AtomicInteger();
+    private final AtomicInteger pooledSnapshots = new AtomicInteger();
+    private final int maxPooledBuffers;
+    private final int maxPooledSnapshots;
+    private final java.util.concurrent.ConcurrentLinkedQueue<RawSectionNeighborhood> rawPool =
+            new java.util.concurrent.ConcurrentLinkedQueue<>();
     private final ThreadLocal<byte[][]> lightRuleScratch = ThreadLocal.withInitial(() ->
             new byte[][]{new byte[WorldSectionSnapshot.VOLUME], new byte[WorldSectionSnapshot.VOLUME]});
     private final int meshThreads;
@@ -50,6 +56,8 @@ public final class TerrainBuildScheduler implements AutoCloseable {
             throw new IllegalArgumentException("the mesher pool keeps at least 1 thread: " + meshThreads);
         }
         this.meshThreads = meshThreads;
+        this.maxPooledBuffers = Math.max(4, meshThreads * 2);
+        this.maxPooledSnapshots = Math.max(8, meshThreads * 4);
 
         this.meshPool = Executors.newFixedThreadPool(meshThreads, platformFactory("facet-terrain-mesh"));
         this.ioPool = Executors.newThreadPerTaskExecutor(virtualFactory("facet-terrain-io"));
@@ -81,13 +89,30 @@ public final class TerrainBuildScheduler implements AutoCloseable {
      */
     public WorldSectionSnapshot acquireSnapshot() {
         WorldSectionSnapshot snapshot = snapshotPool.poll();
-        return snapshot != null ? snapshot : new WorldSectionSnapshot();
+        if (snapshot != null) {
+            pooledSnapshots.decrementAndGet();
+            return snapshot;
+        }
+        return new WorldSectionSnapshot();
     }
 
-    /** Returns a snapshot to the pool. Its arrays are fully overwritten by the next fill. */
+    /** Returns a snapshot to the pool, bounded by {@link #maxPooledSnapshots} so bursts cannot pin unbounded heap. */
     public void releaseSnapshot(WorldSectionSnapshot snapshot) {
-        if (snapshot != null) {
+        if (snapshot != null && pooledSnapshots.incrementAndGet() <= maxPooledSnapshots) {
             snapshotPool.offer(snapshot);
+        } else if (snapshot != null) {
+            pooledSnapshots.decrementAndGet();
+        }
+    }
+
+    RawSectionNeighborhood acquireRawNeighborhood() {
+        RawSectionNeighborhood raw = rawPool.poll();
+        return raw != null ? raw : new RawSectionNeighborhood();
+    }
+
+    void releaseRawNeighborhood(RawSectionNeighborhood raw) {
+        if (raw != null) {
+            rawPool.offer(raw);
         }
     }
 
@@ -106,6 +131,11 @@ public final class TerrainBuildScheduler implements AutoCloseable {
      */
     public CompletableFuture<MeshBuffers> build(WorldSectionSnapshot snapshot, BlockFaceData data,
                                                 MesherOptions options) {
+        return build(snapshot, data, options, null);
+    }
+
+    public CompletableFuture<MeshBuffers> build(WorldSectionSnapshot snapshot, BlockFaceData data,
+                                                MesherOptions options, Runnable preMesh) {
         CompletableFuture<MeshBuffers> future = new CompletableFuture<>();
         meshPool.execute(() -> {
             if (future.isCancelled()) {
@@ -113,10 +143,15 @@ public final class TerrainBuildScheduler implements AutoCloseable {
                 return;
             }
             MeshBuffers out = bufferPool.poll();
-            if (out == null) {
+            if (out != null) {
+                pooledBuffers.decrementAndGet();
+            } else {
                 out = new MeshBuffers();
             }
             try {
+                if (preMesh != null) {
+                    preMesh.run();
+                }
                 byte[][] scratch = lightRuleScratch.get();
                 snapshot.applyRenderLightRule(scratch[0], scratch[1]);
                 meshers.get().mesh(snapshot, data, options, out);
@@ -144,11 +179,15 @@ public final class TerrainBuildScheduler implements AutoCloseable {
         return future;
     }
 
-    /** Returns buffers to the pool after the consumer has copied the geometry out. */
+    /** Returns buffers to the pool after the consumer has copied the geometry out, bounded by {@link #maxPooledBuffers}. */
     public void releaseBuffers(MeshBuffers buffers) {
         if (buffers != null) {
             buffers.clearTranslucentMeta();
-            bufferPool.offer(buffers);
+            if (pooledBuffers.incrementAndGet() <= maxPooledBuffers) {
+                bufferPool.offer(buffers);
+            } else {
+                pooledBuffers.decrementAndGet();
+            }
         }
     }
 

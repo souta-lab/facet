@@ -2,6 +2,7 @@ package org.soutalab.facet.core.shader;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 
@@ -246,6 +247,51 @@ public record PackExecutionPlan(
             this(name, samplerName, format, width, height, depth, clear,
                     relativeWidth, relativeHeight,
                     depth > 1 ? Dimensionality.THREE : Dimensionality.TWO);
+        }
+    }
+
+    /**
+     * Upsample filter used to reconstruct a full-resolution target from a half-resolution
+     * fullscreen pass output (RenderGraph-selected low-frequency passes).
+     */
+    public enum UpsampleMode {
+        /** Hardware bilinear upsample (non-depth-aligned auxiliary targets such as bloom tile atlases). */
+        BILINEAR,
+        /** 2x2 depth-guided bilateral upsample using full-res {@code depthtex0} (SSAO, volumetric light, fog). */
+        DEPTH_BILATERAL,
+        /**
+         * 3x3 depth-weighted local-linear color-guided upsample using full-res {@code depthtex0}
+         * and pre-pass {@code colortex0} (preserves native full-res texture detail for volumetric
+         * shadow-raymarching passes that read and write {@code colortex0}).
+         */
+        DEPTH_COLOR_GUIDED
+    }
+
+    /**
+     * RenderGraph-derived half-resolution execution plan for a single fullscreen pass.
+     *
+     * @param scale           execution resolution scale (currently {@code 0.5f})
+     * @param outputUpsamples upsample filter per output target name
+     * @param fragCoordScaled true when the pass's fragment shader reads {@code gl_FragCoord} and
+     *                        was compiled with the {@code facet_fragCoordScaleBias} push constant
+     * @param tier            1 = pure auxiliary low-frequency pass; 2 = volumetric shadow-raymarching pass
+     * @param reason          human-readable RenderGraph classification reason for diagnostics
+     */
+    public record HalfResPassPlan(
+            float scale,
+            Map<String, UpsampleMode> outputUpsamples,
+            boolean fragCoordScaled,
+            int tier,
+            String reason) {
+
+        public static final float DEFAULT_SCALE = 0.5f;
+
+        public HalfResPassPlan {
+            if (!(scale > 0.0f && scale < 1.0f)) {
+                throw new IllegalArgumentException("half-res scale must be in (0, 1): " + scale);
+            }
+            outputUpsamples = Map.copyOf(Objects.requireNonNull(outputUpsamples, "outputUpsamples"));
+            reason = Objects.requireNonNull(reason, "reason");
         }
     }
 
@@ -821,7 +867,7 @@ public record PackExecutionPlan(
                             List<String> outputTargets, BarrierSpec barrier,
                             List<String> flipTargets, PassViewport viewport,
                             BlendStateSpec blendSpec, List<String> mipmappedInputs,
-                            List<String> deadOutputs)
+                            HalfResPassPlan halfResPlan, List<String> deadOutputs)
                 implements OrderedPass {
             public DeferredPass {
                 name = requireName(name);
@@ -839,7 +885,7 @@ public record PackExecutionPlan(
                                 List<String> flipTargets, PassViewport viewport,
                                 BlendStateSpec blendSpec, List<String> mipmappedInputs) {
                 this(name, spirv, inputTargets, outputTargets, barrier, flipTargets,
-                        viewport, blendSpec, mipmappedInputs, List.of());
+                        viewport, blendSpec, mipmappedInputs, null, List.of());
             }
 
             public DeferredPass(String name, SpirvModuleBundle spirv, List<String> inputTargets,
@@ -847,14 +893,14 @@ public record PackExecutionPlan(
                                 List<String> flipTargets, PassViewport viewport,
                                 BlendStateSpec blendSpec) {
                 this(name, spirv, inputTargets, outputTargets, barrier, flipTargets,
-                        viewport, blendSpec, List.of());
+                        viewport, blendSpec, List.of(), null, List.of());
             }
 
             public DeferredPass(String name, SpirvModuleBundle spirv, List<String> inputTargets,
                                 List<String> outputTargets, BarrierSpec barrier,
                                 List<String> flipTargets, PassViewport viewport) {
                 this(name, spirv, inputTargets, outputTargets, barrier, flipTargets,
-                        viewport, null, List.of());
+                        viewport, null, List.of(), null, List.of());
             }
 
             public DeferredPass(String name, SpirvModuleBundle spirv, List<String> inputTargets,
@@ -880,7 +926,7 @@ public record PackExecutionPlan(
                              List<String> outputTargets, BarrierSpec barrier,
                              List<String> flipTargets, PassViewport viewport,
                              BlendStateSpec blendSpec, List<String> mipmappedInputs,
-                             List<String> deadOutputs)
+                             HalfResPassPlan halfResPlan, List<String> deadOutputs)
                 implements OrderedPass {
             public CompositePass {
                 name = requireName(name);
@@ -898,7 +944,7 @@ public record PackExecutionPlan(
                                  List<String> flipTargets, PassViewport viewport,
                                  BlendStateSpec blendSpec, List<String> mipmappedInputs) {
                 this(name, spirv, inputTargets, outputTargets, barrier, flipTargets,
-                        viewport, blendSpec, mipmappedInputs, List.of());
+                        viewport, blendSpec, mipmappedInputs, null, List.of());
             }
 
             public CompositePass(String name, SpirvModuleBundle spirv, List<String> inputTargets,
@@ -906,14 +952,14 @@ public record PackExecutionPlan(
                                  List<String> flipTargets, PassViewport viewport,
                                  BlendStateSpec blendSpec) {
                 this(name, spirv, inputTargets, outputTargets, barrier, flipTargets,
-                        viewport, blendSpec, List.of());
+                        viewport, blendSpec, List.of(), null, List.of());
             }
 
             public CompositePass(String name, SpirvModuleBundle spirv, List<String> inputTargets,
                                  List<String> outputTargets, BarrierSpec barrier,
                                  List<String> flipTargets, PassViewport viewport) {
                 this(name, spirv, inputTargets, outputTargets, barrier, flipTargets,
-                        viewport, null, List.of());
+                        viewport, null, List.of(), null, List.of());
             }
 
             public CompositePass(String name, SpirvModuleBundle spirv, List<String> inputTargets,

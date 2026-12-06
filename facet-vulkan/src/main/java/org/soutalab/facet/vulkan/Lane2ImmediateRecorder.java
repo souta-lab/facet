@@ -23006,6 +23006,12 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
             scissorY = intersectY0;
             scissorWidth = Math.max(0, intersectX1 - intersectX0);
             scissorHeight = Math.max(0, intersectY1 - intersectY0);
+            if (scissorWidth == 0 || scissorHeight == 0) {
+                // A clip disjoint on either axis is a zero-extent scissor as a whole:
+                // nothing rasterizes, and no half-open extent is issued downstream.
+                scissorWidth = 0;
+                scissorHeight = 0;
+            }
         }
         out[0] = x0;
         out[1] = y;

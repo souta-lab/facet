@@ -26,3 +26,17 @@
   （2026-12-06）。`DeviceLostRobustnessTest` の settle 規則と
   `Bh09LateScissorRemovalContractTest` のカウンタは元から実行テストであり、
   残りは配線順序の構造ピンとして上記例外に分類する。
+- 実績（第2段、2026-12-06）: `Bh09LateScissorRemovalContractTest` の draw
+  適用席は、席が委譲する純粋関数 `Lane2ImmediateRecorder.facet$viewportScissorRect`
+  を直接実行する形へ移行（scissor 無効で開いたグループは無クリップで届く等）。
+  席から関数へグループ自身のキャプチャを渡す配線だけが構造ピンとして残る
+  （席は実フレームのコマンドバッファへ vkCmd を発行するためデバイス必須）。
+  `BugHunt7FixContractTest` は BH7-3 の fan-out ヘルパ
+  `FacetTerrainDriver.requeueFaceNeighbours` と census 行を素のドライバで
+  実実行化し、BH7-2 の例外ガードの grep ピンは行動テストが既に担うため削除。
+  fill 席と vanish/appear 分岐は実 World 必須のため構造例外（理由はテスト側に
+  明記）。`BugHunt6FixContractTest` は rollback ヘルパ `closePartlyBuilt` を
+  実実行化し、残りは VkDevice 上の生成呼び出しの失敗そのものが対象のため
+  構造例外。`DeviceLostRobustnessTest` の no-backend 席は forge122 の
+  `FacetNativeDrawNoBackendTest` が実実行済みで、stall／live-refusal 分岐は
+  実 `VulkanBackendAdapter`（デバイス必須）を要するため構造例外のまま。

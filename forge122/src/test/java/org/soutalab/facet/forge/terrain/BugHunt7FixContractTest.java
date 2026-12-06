@@ -10,6 +10,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -18,19 +19,17 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * Contracts for the bug-hunt round 7 fixes. BH7-2 is pinned by behaviour (a failed
  * build's buffers must come back to the pool - observable as instance identity on the
- * next build). BH7-1 and BH7-3 live inside world-bound driver methods, so - like the
- * other forge wiring pins - they are pinned by source shape: the fill call sits inside
- * a {@code catch (Throwable)} whose failure path re-dirties the section and skips the
- * rest of the issue, {@code fillFailures} rides the census line, and the diff's vanish
- * branch fans out to the 26 neighbours while the appear branch deliberately does not.
+ * next build). BH7-3's fan-out helper and the census line run on a bare driver
+ * instance, so they are executed here too. What stays source-pinned, as structural
+ * exceptions under docs/test-contracts.md, is only the wiring inside the two
+ * world-bound driver methods (the fill seat in {@code scheduleBuilds} and the
+ * vanish/appear branches of {@code diffLoadedSections}): both need a live
+ * {@code World} and chunk provider, which no test here can stand up.
  */
 class BugHunt7FixContractTest {
 
     private static final String DRIVER =
             "forge122/src/main/java/org/soutalab/facet/forge/terrain/FacetTerrainDriver.java";
-    private static final String SCHEDULER =
-            "forge122/src/main/java/org/soutalab/facet/forge/terrain/TerrainBuildScheduler.java";
-
     private static String read(String repoRelative) throws IOException {
         return Files.readString(findRepoFile(repoRelative));
     }
@@ -74,20 +73,18 @@ class BugHunt7FixContractTest {
         }
     }
 
-    @Test
-    void buildReturnsBuffersFromAnExceptionGuard() throws IOException {
-        String scheduler = read(SCHEDULER);
-        int build = scheduler.indexOf("public CompletableFuture<MeshBuffers> build(");
-        int guard = scheduler.indexOf("catch (RuntimeException | Error failure)", build);
-        int release = scheduler.indexOf("releaseBuffers(out);", guard);
-        assertTrue(build >= 0 && guard > build && release > guard,
-                "build's supplier guards the checkout and returns the buffers on failure");
-    }
+    // The scheduler's exception guard itself is not source-pinned: its only
+    // observable contract is that a failed build's buffers come back, which
+    // failedBuildReturnsItsBuffersToThePool above already executes end to end.
 
     // ---------------------------------------------------------------------------------------------
     // BH7-1: a throwing fill is isolated per section and the section is re-dirtied
     // ---------------------------------------------------------------------------------------------
 
+    // Structural exception (docs/test-contracts.md): the fill seat sits inside
+    // scheduleBuilds, which reads a live World through ForgeSectionScanner - no
+    // device-free or world-free path reaches it, so the catch's shape is pinned
+    // here while its recovery funnel (markDirty) is exercised by the BH7-3 tests.
     @Test
     void fillFailureIsCaughtPerSectionAndRequeues() throws IOException {
         String driver = read(DRIVER);
@@ -108,11 +105,13 @@ class BugHunt7FixContractTest {
     }
 
     @Test
-    void fillFailuresRideTheCensusLine() throws IOException {
-        String driver = read(DRIVER);
-        int census = driver.indexOf("String censusLine()");
-        String body = driver.substring(census, Math.min(driver.length(), census + 1600));
-        assertTrue(body.contains("\" fillFailures=\" + fillFailures"),
+    void fillFailuresRideTheCensusLine() throws Exception {
+        FacetTerrainDriver driver = new FacetTerrainDriver();
+        java.lang.reflect.Field fillFailures =
+                FacetTerrainDriver.class.getDeclaredField("fillFailures");
+        fillFailures.setAccessible(true);
+        fillFailures.setLong(driver, 7L);
+        assertTrue(driver.censusLine().contains(" fillFailures=7"),
                 "the census line reads the fill-failure count");
     }
 
@@ -124,8 +123,12 @@ class BugHunt7FixContractTest {
     // section, so the occlusion culling never reads them against it)
     // ---------------------------------------------------------------------------------------------
 
+    // Structural exception (docs/test-contracts.md): the vanish branch itself sits
+    // inside diffLoadedSections, which walks a live world's loaded chunks. The
+    // fan-out it delegates to runs on a bare driver, so that part is executed
+    // below; this pin only certifies the branch's gate and its delegation.
     @Test
-    void vanishRequeuesLoadedNeighbours() throws IOException {
+    void vanishBranchGatesOnTheLoadedColumnAndDelegates() throws IOException {
         String driver = read(DRIVER);
         int vanish = driver.indexOf("// Sections that vanished");
         int purge = driver.indexOf("int purgedGhosts = purgeVanishedGhosts();", vanish);
@@ -134,18 +137,78 @@ class BugHunt7FixContractTest {
                 "the fan-out only fires when the vanished section's column stayed loaded");
         assertTrue(branch.contains("requeueFaceNeighbours(x, y, z)"),
                 "the vanish branch re-queues through the face-neighbour helper");
-        int helper = driver.indexOf("int requeueFaceNeighbours(int x, int y, int z)");
-        String body = driver.substring(helper, Math.min(driver.length(), helper + 900));
-        assertTrue(body.contains("FACE_NEIGHBOUR_OFFSETS"),
-                "the helper scans the six face neighbours, not the 26-neighbour cube");
-        assertTrue(body.contains("present.contains(nk)"),
-                "only still-loaded neighbours are re-queued");
-        assertTrue(body.contains("resident.contains(nk) || pending.containsKey(nk)"),
-                "resident and in-flight neighbours are both re-queued");
-        assertTrue(body.contains("markDirty(nk)"),
-                "the re-queue goes through markDirty");
     }
 
+    @Test
+    void vanishFanOutRequeuesOnlyLoadedFaceNeighbours() throws Exception {
+        FacetTerrainDriver driver = new FacetTerrainDriver();
+        it.unimi.dsi.fastutil.longs.LongOpenHashSet present = longSet(driver, "present");
+        it.unimi.dsi.fastutil.longs.LongOpenHashSet resident = longSet(driver, "resident");
+        it.unimi.dsi.fastutil.longs.LongOpenHashSet dirty = longSet(driver, "dirty");
+        @SuppressWarnings("unchecked")
+        it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<CompletableFuture<MeshBuffers>> pending =
+                (it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<CompletableFuture<MeshBuffers>>)
+                        field(driver, "pending");
+        long eastResident = key(6, 5, 5);
+        present.add(eastResident);
+        resident.add(eastResident);
+        long westPending = key(4, 5, 5);
+        present.add(westPending);
+        pending.put(westPending, new CompletableFuture<>());
+        long northPresentOnly = key(5, 5, 6);
+        present.add(northPresentOnly);
+        long diagonalResident = key(6, 6, 5);
+        present.add(diagonalResident);
+        resident.add(diagonalResident);
+
+        assertEquals(2, driver.requeueFaceNeighbours(5, 5, 5),
+                "the resident and the in-flight face neighbours are re-queued, nothing else");
+        assertTrue(dirty.contains(eastResident), "the resident neighbour is re-dirtied");
+        assertTrue(dirty.contains(westPending), "the in-flight neighbour is re-dirtied");
+        assertFalse(dirty.contains(northPresentOnly),
+                "a neighbour that is neither resident nor in flight is not re-queued");
+        assertFalse(dirty.contains(diagonalResident),
+                "diagonal neighbours share no face with the vanished section: no fan-out to them");
+        assertEquals(0, driver.requeueFaceNeighbours(5, 5, 5),
+                "a second fan-out re-queues nothing: the marks are already dirty");
+    }
+
+    @Test
+    void vanishFanOutStaysInsideTheSectionColumn() throws Exception {
+        FacetTerrainDriver driver = new FacetTerrainDriver();
+        it.unimi.dsi.fastutil.longs.LongOpenHashSet present = longSet(driver, "present");
+        it.unimi.dsi.fastutil.longs.LongOpenHashSet resident = longSet(driver, "resident");
+        long below = key(5, -1, 5);
+        present.add(below);
+        resident.add(below);
+        long above = key(5, 1, 5);
+        present.add(above);
+        resident.add(above);
+        assertEquals(1, driver.requeueFaceNeighbours(5, 0, 5),
+                "the neighbour below the bottom section does not exist; only the one above re-queues");
+    }
+
+    private static Object field(FacetTerrainDriver driver, String name) throws Exception {
+        java.lang.reflect.Field field = FacetTerrainDriver.class.getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(driver);
+    }
+
+    private static it.unimi.dsi.fastutil.longs.LongOpenHashSet longSet(
+            FacetTerrainDriver driver, String name) throws Exception {
+        return (it.unimi.dsi.fastutil.longs.LongOpenHashSet) field(driver, name);
+    }
+
+    private static long key(int x, int y, int z) throws Exception {
+        java.lang.reflect.Method key =
+                FacetTerrainDriver.class.getDeclaredMethod("key", int.class, int.class, int.class);
+        key.setAccessible(true);
+        return (Long) key.invoke(null, x, y, z);
+    }
+
+    // Structural exception (docs/test-contracts.md): the appear seat is a branch of
+    // the same world-bound diff as the vanish branch; the contract is an absence
+    // (no fan-out), which only the branch's shape can state.
     @Test
     void appearBranchHasNoNeighbourFanOut() throws IOException {
         String driver = read(DRIVER);

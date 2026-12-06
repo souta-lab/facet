@@ -39,8 +39,18 @@ import org.soutalab.facet.core.DebugProps;
  * rule there drops only the copies a mirror has already taken in full and nothing has patched since.
  */
 public final class FacetFrameRelease {
-    /** Master switch for both releases; the census runs either way. Default off (361-B condition 3). */
-    public static final boolean RELEASE = DebugProps.bool("facet.releaseTextureCpuData");
+    /**
+     * Explicit override from {@code -Dfacet.releaseTextureCpuData}:
+     * {@code "true"} always releases, {@code "false"} never releases, and unset ({@code ""})
+     * automatically releases once retained static sprite CPU frames exceed
+     * {@link #AUTO_RELEASE_THRESHOLD_BYTES} (preventing 500 MiB - 1 GiB heap retention in
+     * 250-mod packs while leaving small vanilla atlases untouched).
+     */
+    private static final String RELEASE_PROP =
+            org.soutalab.facet.core.FacetDebugFlags.probeString("facet.releaseTextureCpuData", "");
+    public static final boolean RELEASE = "true".equalsIgnoreCase(RELEASE_PROP);
+    private static final boolean RELEASE_EXPLICIT_OFF = "false".equalsIgnoreCase(RELEASE_PROP);
+    static final long AUTO_RELEASE_THRESHOLD_BYTES = 64L * 1024L * 1024L;
 
     /** Icon-name substrings that are never released, from {@code -Dfacet.releaseTextureCpuData.exclude}. */
     private static final String[] EXCLUDED = parseExcluded();
@@ -147,14 +157,16 @@ public final class FacetFrameRelease {
             }
         }
         long captureBytes = org.soutalab.facet.vulkan.VulkanTextureRegistry.captureStore().textureCaptureBytes();
+        boolean shouldRelease = RELEASE
+                || (!RELEASE_EXPLICIT_OFF && staticBytes >= AUTO_RELEASE_THRESHOLD_BYTES);
         System.out.println("[Facet] FACET_FRAME_CENSUS pass=" + passes
                 + " sprites=" + sprites
                 + " animated=" + animated + " animatedBytes=" + animatedBytes
                 + " static=" + staticSprites + " staticBytes=" + staticBytes
                 + " singleFrameStatic=" + singleFrameSprites + " singleFrameBytes=" + singleFrameBytes
                 + " captureBytes=" + captureBytes
-                + " releaseEnabled=" + RELEASE);
-        if (!RELEASE) {
+                + " releaseEnabled=" + shouldRelease);
+        if (!shouldRelease) {
             return;
         }
         long releasedSprites = 0L;

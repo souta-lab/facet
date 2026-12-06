@@ -65,9 +65,63 @@ public final class VulkanImmediateItemRecordsPipeline {
 
     /** Bounded census of the layout a descriptor is actually written with, for VUID-vkCmdDraw-None-09600. */
     private static int descLayoutLogs;
+    private static int itemDescLogs;
+
+    /**
+     * One bounded FACET_ITEM_DESC line per newly created descriptor set, under the textureDiagnostics probe:
+     * the log-side proof of which view/sampler handle a presented frame actually descriptorised, to be matched
+     * against the FACET_SAMPLER lines of the same run (LEG444 design).
+     */
+    private static void facet$noteItemDesc(VulkanGlTexture texture) {
+        if (!org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.vulkan.textureDiagnostics")) {
+            return;
+        }
+        if (!VulkanDiagnostics.withinLimit(itemDescLogs++, 128)) {
+            return;
+        }
+        System.out.println("[Facet] FACET_ITEM_DESC obj=" + Integer.toHexString(System.identityHashCode(texture))
+                + " size=" + texture.width() + "x" + texture.height()
+                + " view=" + Long.toHexString(texture.view())
+                + " sampler=" + Long.toHexString(texture.sampler())
+                + " maxLod=" + texture.samplerMaxLod()
+                + " key=" + Long.toHexString(texture.key()));
+        // q-0448: the descriptor's own texture object is the one place the real image can be read back;
+        // once per texture key, dump its device image level 0 (realimg- tiles) beside this line.
+        if (REAL_IMAGE_DUMPED_KEYS.add(texture.key())) {
+            texture.facet$dumpRealImageLevel0();
+        }
+    }
+
+    /** Texture keys whose real image has already been dumped this run (q-0448, once per key). */
+    private static final java.util.Set<Long> REAL_IMAGE_DUMPED_KEYS =
+            java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /**
+     * Read-only bind census for defect-1 discrimination 12 (q-facet-v040-0462): under the
+     * textureDiagnostics probe, each newly written ITEM descriptor set names the texture key, view and
+     * sampler handle it was written with, so a leg can match the handle against the FACET_SAMPLER
+     * creation line (which now also prints its handle) and read the bound sampler's creation-time
+     * filters directly instead of inferring them. Bounded like the other censuses here.
+     */
+    private static final boolean ITEM_BIND_DIAGNOSTICS =
+            org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.vulkan.textureDiagnostics");
+    private static int itemBindLogs;
+
+    static void facet$noteItemBind(VulkanGlTexture texture, boolean lit) {
+        if (!ITEM_BIND_DIAGNOSTICS || texture == null || itemBindLogs >= 64) {
+            return;
+        }
+        itemBindLogs++;
+        System.out.println("[Facet] FACET_ITEM_BIND lit=" + lit
+                + " size=" + texture.width() + "x" + texture.height()
+                + " view=" + Long.toHexString(texture.view())
+                + " sampler=" + Long.toHexString(texture.sampler())
+                + " maxLod=" + texture.samplerMaxLod()
+                + " key=" + texture.key());
+    }
 
     /** Prints the layout of the descriptor write about to be issued, bounded, so the offending write names itself. */
-    static void facet$noteDescWrite(org.lwjgl.vulkan.VkWriteDescriptorSet.Buffer write) {
+    static void facet$noteDescWrite(org.lwjgl.vulkan.VkWriteDescriptorSet.Buffer write, long image) {
         if (descLayoutLogs >= 24 || write == null || write.remaining() == 0) {
             return;
         }
@@ -78,7 +132,8 @@ public final class VulkanImmediateItemRecordsPipeline {
                 : layout == org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL ? "SHADER_READ_ONLY"
                 : layout == org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL ? "TRANSFER_DST"
                 : Integer.toString(layout);
-        System.out.println("[Facet] FACET_DESC_WRITE layout=" + name + " images="
+        System.out.println("[Facet] FACET_DESC_WRITE layout=" + name + " image=0x" + Long.toHexString(image)
+                + " view=" + (images == null ? "0" : Long.toHexString(images.get(0).imageView())) + " images="
                 + (images == null ? 0 : images.remaining()));
     }
 
@@ -429,9 +484,11 @@ public final class VulkanImmediateItemRecordsPipeline {
                     .descriptorType(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
                     .descriptorCount(1)
                     .pImageInfo(image);
-            facet$noteDescWrite(write);
-            VulkanDescriptorWrites.note(write, "VulkanImmediateItemRecordsPipeline");
+            facet$noteDescWrite(write, texture.image());
+            VulkanDescriptorWrites.note(write, "VulkanImmediateItemRecordsPipeline", texture.image());
             vkUpdateDescriptorSets(this.context.device(), write, null);
+            facet$noteItemDesc(texture);
+            facet$noteItemBind(texture, false);
             this.setsByTextureView.put(texture.key(), set);
             this.poolByDescriptorSet.put(set, this.lastAllocationPool);
             facet$noteCachedKey(texture.key());
@@ -521,9 +578,11 @@ public final class VulkanImmediateItemRecordsPipeline {
                     .descriptorType(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
                     .descriptorCount(1)
                     .pImageInfo(lightImage);
-            facet$noteDescWrite(write);
-            VulkanDescriptorWrites.note(write, "VulkanImmediateItemRecordsPipeline");
+            facet$noteDescWrite(write, texture.image());
+            VulkanDescriptorWrites.note(write, "VulkanImmediateItemRecordsPipeline", texture.image());
             vkUpdateDescriptorSets(this.context.device(), write, null);
+            facet$noteItemDesc(texture);
+            facet$noteItemBind(texture, true);
             this.setsByTextureView.put(descriptorKey, set);
             this.poolByDescriptorSet.put(set, this.lastAllocationPool);
             facet$noteCachedKey(descriptorKey);

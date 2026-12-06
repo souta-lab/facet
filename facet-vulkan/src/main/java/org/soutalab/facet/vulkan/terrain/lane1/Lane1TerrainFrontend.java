@@ -1141,6 +1141,17 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
      */
     private void sinkDraw(VulkanCommandStream stream, TerrainPassKind kind,
                           int[] packed, int offset, int commandCount) {
+        // ShadowVertexCensus sink seat (S-2): every command in the packed range
+        // is issued by the loop below, through the indirect staging or the
+        // direct fallback alike, so the range's indexCount sum is the vertex
+        // invocation count this call submits for the kind's pass.
+        if (commandCount > 0) {
+            long vertexSum = 0L;
+            for (int i = offset; i < offset + commandCount; i++) {
+                vertexSum += packed[i * 4];
+            }
+            ShadowVertexCensus.noteSinkDraw(kind.isShadow(), commandCount, vertexSum);
+        }
         ShellStream shell = stream instanceof ShellStream s ? s : null;
         VkCommandBuffer cmd = commandBufferFor(stream);
         int slot = Math.floorMod(stream.frameSlot(), FRAME_SLOTS);
@@ -2380,6 +2391,7 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
                     (long) regionBase * MAX_SECTIONS * COMMAND_STRIDE, ctrs.buffer(),
                     (long) region * Integer.BYTES, maxDraws, COMMAND_STRIDE);
             Lane1SinkTrace.noteCountDraw(this.frameId, layer);
+            ShadowVertexCensus.noteGpuCullDraw(kind.isShadow());
         }
     }
 

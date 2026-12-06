@@ -35,6 +35,120 @@ public final class TextureCaptureStore {
     private final it.unimi.dsi.fastutil.longs.Long2ObjectMap<TexCapture> texCaptures =
             new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<>();
     /**
+     * LRU access order and incremental byte total for {@link #texCaptures}, bounded by
+     * {@link #MAX_TOTAL_CAPTURE_BYTES}. Previously {@code MAX_CAPTURE_BYTES} (64 MiB) was enforced
+     * only per texture level, allowing thousands of mod textures to accumulate unbounded off-heap
+     * memory. On overflow, oldest settled non-FBO captures are evicted first, then oldest non-FBO
+     * captures, keeping total off-heap capture memory structurally bounded.
+     */
+    static final long MAX_TOTAL_CAPTURE_BYTES = 128L * 1024L * 1024L;
+    private final it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet captureLru =
+            new it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet();
+    private long residentCaptureBytes;
+    private long evictedCaptures;
+    private long evictedCaptureBytes;
+
+    private void putCapture(long key, TexCapture capture) {
+        TexCapture prev = this.texCaptures.put(key, capture);
+        if (prev != null) {
+            this.residentCaptureBytes -= prev.data.capacity();
+        }
+        this.residentCaptureBytes += capture.data.capacity();
+        this.captureLru.addAndMoveToLast(key);
+        if (this.residentCaptureBytes > MAX_TOTAL_CAPTURE_BYTES) {
+            evictCapturesToBudget(key);
+        }
+        if (this.residentCaptureBytes < 0L) {
+            this.residentCaptureBytes = 0L;
+        }
+    }
+
+    private TexCapture removeCapture(long key) {
+        TexCapture removed = this.texCaptures.remove(key);
+        if (removed != null) {
+            this.captureLru.remove(key);
+            this.residentCaptureBytes -= removed.data.capacity();
+            if (this.residentCaptureBytes < 0L) {
+                this.residentCaptureBytes = 0L;
+            }
+        }
+        return removed;
+    }
+
+    private void evictCapturesToBudget(long protectKey) {
+        // Pass 1: evict oldest settled non-FBO captures first (already uploaded to a mirror).
+        synchronized (this.suppliedSerials) {
+            it.unimi.dsi.fastutil.longs.LongListIterator it = this.captureLru.iterator();
+            while (this.residentCaptureBytes > MAX_TOTAL_CAPTURE_BYTES && it.hasNext()) {
+                long candidateKey = it.nextLong();
+                if (candidateKey == protectKey) {
+                    continue;
+                }
+                TexCapture capture = this.texCaptures.get(candidateKey);
+                if (capture == null) {
+                    it.remove();
+                    continue;
+                }
+                if (!capture.gamePixels || capture.patched) {
+                    continue;
+                }
+                if (!this.suppliedSerials.containsKey(candidateKey)
+                        || this.suppliedSerials.get(candidateKey) != capture.serial) {
+                    continue;
+                }
+                int textureName = (int) (candidateKey >> 16);
+                if (FramebufferAttachmentTable.current().framebufferForColorTexture(textureName) != 0) {
+                    continue;
+                }
+                it.remove();
+                this.texCaptures.remove(candidateKey);
+                this.suppliedSerials.remove(candidateKey);
+                long cap = capture.data.capacity();
+                this.residentCaptureBytes -= cap;
+                this.evictedCaptures++;
+                this.evictedCaptureBytes += cap;
+            }
+        }
+        // Pass 2: if still over budget, evict oldest non-FBO captures regardless of settled status.
+        if (this.residentCaptureBytes > MAX_TOTAL_CAPTURE_BYTES) {
+            synchronized (this.suppliedSerials) {
+                it.unimi.dsi.fastutil.longs.LongListIterator it = this.captureLru.iterator();
+                while (this.residentCaptureBytes > MAX_TOTAL_CAPTURE_BYTES && it.hasNext()) {
+                    long candidateKey = it.nextLong();
+                    if (candidateKey == protectKey) {
+                        continue;
+                    }
+                    TexCapture capture = this.texCaptures.get(candidateKey);
+                    if (capture == null) {
+                        it.remove();
+                        continue;
+                    }
+                    int textureName = (int) (candidateKey >> 16);
+                    if (FramebufferAttachmentTable.current().framebufferForColorTexture(textureName) != 0) {
+                        continue;
+                    }
+                    it.remove();
+                    this.texCaptures.remove(candidateKey);
+                    this.suppliedSerials.remove(candidateKey);
+                    long cap = capture.data.capacity();
+                    this.residentCaptureBytes -= cap;
+                    this.evictedCaptures++;
+                    this.evictedCaptureBytes += cap;
+                }
+            }
+        }
+    }
+
+    /** {@return number of captured texture levels evicted under the total capture byte cap}. */
+    public long evictedCaptures() {
+        return this.evictedCaptures;
+    }
+
+    /** {@return total off-heap bytes reclaimed by capture eviction}. */
+    public long evictedCaptureBytes() {
+        return this.evictedCaptureBytes;
+    }
+    /**
      * The write serial each level's capture carried when {@link #textureUploadRgba8} last handed it to a
      * reader, keyed like {@link #texCaptures}. A level whose entry still equals its capture's serial at
      * release time is one a mirror has already taken in full and nothing has rewritten since - the pair of
@@ -118,6 +232,10 @@ public final class TextureCaptureStore {
      */
     public void clear() {
         this.texCaptures.clear();
+        this.captureLru.clear();
+        this.residentCaptureBytes = 0L;
+        this.evictedCaptures = 0L;
+        this.evictedCaptureBytes = 0L;
         this.texLevels.clear();
         this.targetFormatRequests.clear();
         this.suppliedSerials.clear();
@@ -305,7 +423,7 @@ public final class TextureCaptureStore {
         }
         for (int level = 0; level <= maxLevel; level++) {
             long key = texLevelKey(name, level);
-            this.texCaptures.remove(key);
+            removeCapture(key);
             synchronized (this.suppliedSerials) {
                 this.suppliedSerials.remove(key);
             }
@@ -563,7 +681,7 @@ public final class TextureCaptureStore {
             return;
         }
         // Publishing a new record instead of rewriting the old one, so a reader polling the level sees one whole image.
-        this.texCaptures.put(stub.putTexLevelKey(targetName, level),
+        putCapture(stub.putTexLevelKey(targetName, level),
                 new TexCapture(width, extentHeight, rgba, true, this.texUploadSerial.incrementAndGet()));
         this.fullCaptures.incrementAndGet();
     }
@@ -627,7 +745,7 @@ public final class TextureCaptureStore {
         // allocateDirect promises storage, not zeroed storage: HotSpot can hand back recycled memory for a small
         // buffer, and a garbage surface is exactly the silently wrong atlas this path exists to prevent.
         MemoryUtil.memSet(memAddress(zeros), 0, bytes);
-        this.texCaptures.put(stub.putTexLevelKey(name, level),
+        putCapture(stub.putTexLevelKey(name, level),
                 new TexCapture(width, height, zeros, false, this.texUploadSerial.incrementAndGet()));
         this.undefinedExtents.incrementAndGet();
     }
@@ -824,7 +942,7 @@ public final class TextureCaptureStore {
                 MemoryUtil.memSet(memAddress(surface), 0, pixels2 * 4L);
                 existing = new TexCapture(extent[0], extent[1], surface, false,
                         this.texUploadSerial.incrementAndGet());
-                this.texCaptures.put(stub.putTexLevelKey(name, level), existing);
+                putCapture(stub.putTexLevelKey(name, level), existing);
                 this.undefinedExtents.incrementAndGet();
                 this.patchBranchSurface++;
             }
@@ -837,7 +955,7 @@ public final class TextureCaptureStore {
             TexCapture lone = new TexCapture(width, height, patch, true,
                     this.texUploadSerial.incrementAndGet(), x, y);
             lone.patched = true;
-            this.texCaptures.put(stub.putTexLevelKey(name, level), lone);
+            putCapture(stub.putTexLevelKey(name, level), lone);
             this.subCaptures.incrementAndGet();
             this.patchBranchLone++;
             return;
@@ -1484,7 +1602,7 @@ public final class TextureCaptureStore {
                 if (FramebufferAttachmentTable.current().framebufferForColorTexture(textureName) != 0) {
                     continue;
                 }
-                this.texCaptures.remove(key);
+                removeCapture(key);
                 this.suppliedSerials.remove(key);
                 levels++;
                 bytes += capture.data.capacity();

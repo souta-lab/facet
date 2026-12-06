@@ -100,6 +100,9 @@ public final class PackLane2Windows implements PackFrameEnvironment.Lane2Windows
     private final float[] scratchFrameView = new float[16];
     private final float[] scratchFrameInverse = new float[16];
     private final float[] scratchInvertWorkspace = new float[16];
+    private final float[] scratchWorldMatrix = new float[16];
+    private final float[] scratchInvViewMatrix = new float[16];
+    private int lastActiveShadowCasterCount;
     /** The bound frame's composed shadow rebase (see {@link #shadowRebase}). */
     private final float[] shadowRebaseMatrix = new float[16];
     private int shadowRebaseState = SHADOW_REBASE_PENDING;
@@ -513,6 +516,117 @@ public final class PackLane2Windows implements PackFrameEnvironment.Lane2Windows
             ledger.consumeSkippedShadow(shadowTranslucentBucket.get(i).id(),
                     Lane2CaptureLedger.SkipReason.SHADOW_CACHE_REUSED);
         }
+    }
+
+    /** Number of active shadow-casting Lane 2 inputs found by the most recent fingerprint pass. */
+    int activeShadowCasterCount() {
+        return lastActiveShadowCasterCount;
+    }
+
+    /**
+     * Computes a deterministic, zero-allocation world-space fingerprint over all active
+     * shadow-casting Lane 2 inputs (entities, models, block entities, TESRs, player, water)
+     * that pass this frame's shadow content directives and entity shadow distance gate.
+     *
+     * <p>Rebases each caster's captured camera-relative {@code modelView} by
+     * {@code gbufferModelViewInverse} and adds {@code (camX, camY, camZ)} so camera motion
+     * does not spuriously dirty stationary block entities or static casters, while any mob
+     * movement, spawn/despawn, limb animation, or chest/piston vertex update changes the hash
+     * immediately.
+     */
+    long computeShadowCasterFingerprint(org.joml.Matrix4f gbufferModelViewInverse,
+                                        double camX, double camY, double camZ) {
+        boolean hasInvView = gbufferModelViewInverse != null;
+        if (hasInvView) {
+            gbufferModelViewInverse.get(scratchInvViewMatrix);
+        }
+        long hash = 0x9E3779B97F4A7C15L;
+        int activeCount = 0;
+        for (Lane2CaptureLedger.Input input : session.ledger().inputs()) {
+            if (!input.shadowOnly() && !input.castsShadow()) {
+                continue;
+            }
+            boolean disabled = switch (input.kind()) {
+                case ENTITY, MODEL -> !shadowRenderEntities
+                        || (isPlayerCaster(input) && !shadowRenderPlayer);
+                case BLOCK_ENTITY, TESR -> !shadowRenderBlockEntities;
+                default -> false;
+            };
+            if (disabled || shadowDistanceCulled(input)) {
+                continue;
+            }
+            activeCount++;
+            hash = mixHash(hash, input.kind().ordinal());
+            hash = mixHash(hash, input.translucent() ? 1L : 0L);
+            hash = mixHash(hash, input.vertexCount());
+            hash = mixHash(hash, input.drawMode());
+            Lane2CaptureSession.Payload payload = session.payload(input.id());
+            if (payload != null) {
+                hash = mixHash(hash, payload.entityId());
+                hash = mixHash(hash, payload.player() ? 1L : 0L);
+                hash = hashCasterTransform(hash, payload.modelView(),
+                        hasInvView ? scratchInvViewMatrix : null,
+                        scratchWorldMatrix, camX, camY, camZ);
+                hash = hashVertexBytes(hash, payload.vertices());
+            }
+        }
+        hash = mixHash(hash, activeCount);
+        lastActiveShadowCasterCount = activeCount;
+        return hash;
+    }
+
+    static long hashCasterTransform(long hash, float[] modelView, float[] invView,
+                                    float[] scratchWorld,
+                                    double camX, double camY, double camZ) {
+        if (modelView == null || modelView.length < 16) {
+            return mixHash(hash, 0L);
+        }
+        float[] mat = modelView;
+        if (invView != null) {
+            PackMatrixMath.multiply(invView, modelView, scratchWorld);
+            mat = scratchWorld;
+        }
+        // Quantize upper 3x3 rotation/scale to 1/256 and world translation to 1/64 block.
+        for (int col = 0; col < 3; col++) {
+            int base = col * 4;
+            hash = mixHash(hash, Math.round(mat[base] * 256.0f));
+            hash = mixHash(hash, Math.round(mat[base + 1] * 256.0f));
+            hash = mixHash(hash, Math.round(mat[base + 2] * 256.0f));
+        }
+        double wx = invView != null ? mat[12] + camX : mat[12];
+        double wy = invView != null ? mat[13] + camY : mat[13];
+        double wz = invView != null ? mat[14] + camZ : mat[14];
+        hash = mixHash(hash, Math.round(wx * 64.0d));
+        hash = mixHash(hash, Math.round(wy * 64.0d));
+        hash = mixHash(hash, Math.round(wz * 64.0d));
+        return hash;
+    }
+
+    static long hashVertexBytes(long hash, byte[] vertices) {
+        if (vertices == null) {
+            return mixHash(hash, -1L);
+        }
+        int len = vertices.length;
+        hash = mixHash(hash, len);
+        if (len == 0) {
+            return hash;
+        }
+        int stride = Math.max(4, (len / 64) & ~3);
+        for (int i = 0; i + 3 < len; i += stride) {
+            int word = (vertices[i] & 0xFF)
+                    | ((vertices[i + 1] & 0xFF) << 8)
+                    | ((vertices[i + 2] & 0xFF) << 16)
+                    | ((vertices[i + 3] & 0xFF) << 24);
+            hash = mixHash(hash, word);
+        }
+        // Always include the tail byte so end-of-buffer edits are never missed.
+        hash = mixHash(hash, vertices[len - 1] & 0xFF);
+        return hash;
+    }
+
+    private static long mixHash(long h, long v) {
+        h ^= v + 0x9E3779B97F4A7C15L + (h << 6) + (h >>> 2);
+        return h;
     }
 
     /**

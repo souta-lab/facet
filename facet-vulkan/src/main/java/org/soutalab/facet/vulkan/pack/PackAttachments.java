@@ -205,6 +205,14 @@ final class PackAttachments implements AutoCloseable {
     private final TransientAttachmentSlab slab;
     private final PackMipSpd mipSpd;
     private final Map<String, Target> targets = new LinkedHashMap<>();
+    /**
+     * Static-terrain shadow snapshot backing targets (keyed by original shadow output target name
+     * such as {@code shadowtex0} / {@code shadowcolor0}). Populated only for shadow-cache-compatible
+     * plans so dynamic-entity overlay updates can restore static terrain depth/color via
+     * {@code vkCmdCopyImage} without re-rendering opaque terrain.
+     */
+    private final Map<String, Target> shadowTerrainSnapshots = new LinkedHashMap<>();
+    private boolean terrainShadowSnapshotValid;
     private final Target[] distinctTargets;
     private final PingPongState pingPongState = new PingPongState();
     private final Set<String> storageTargets;
@@ -250,6 +258,36 @@ final class PackAttachments implements AutoCloseable {
         Target depthtex1 = targets.get("depthtex1");
         if (!distinctDepthtex2 && depthtex1 != null && targets.containsKey("depthtex2")) {
             targets.put("depthtex2", depthtex1);
+        }
+        // S-4 layered partial update: allocate static-terrain snapshot backing targets for
+        // ShadowPass output targets (shadowtex0 + shadowcolor*) when the plan is reuse-compatible.
+        if (ShadowMapReuseController.isPlanCompatible(plan)) {
+            for (PackExecutionPlan.OrderedPass pass : plan.passes()) {
+                if (pass instanceof PackExecutionPlan.OrderedPass.ShadowPass shadowPass) {
+                    for (String outputName : shadowPass.outputTargets()) {
+                        Target live = targets.get(outputName);
+                        if (live != null && !shadowTerrainSnapshots.containsKey(outputName)) {
+                            PackExecutionPlan.RenderTargetSpec snapSpec =
+                                    new PackExecutionPlan.RenderTargetSpec(
+                                            "__terrain_snap_" + outputName,
+                                            live.spec.kind(),
+                                            live.spec.format(),
+                                            live.spec.sizeScale(),
+                                            false,
+                                            live.spec.clearColor(),
+                                            false,
+                                            false,
+                                            live.spec.sizeScaleY(),
+                                            live.spec.fixedWidth(),
+                                            live.spec.fixedHeight(),
+                                            false,
+                                            live.spec.nearestFilter(),
+                                            live.spec.hardwareFiltering());
+                            shadowTerrainSnapshots.put(outputName, new Target(snapSpec, -1));
+                        }
+                    }
+                }
+            }
         }
         this.distinctTargets = new LinkedHashSet<>(targets.values()).toArray(new Target[0]);
     }
@@ -737,6 +775,17 @@ final class PackAttachments implements AutoCloseable {
                 createImage(target, image);
             }
         }
+        for (Target snap : shadowTerrainSnapshots.values()) {
+            snap.width = shadowExtent;
+            snap.height = shadowExtent;
+            snap.mipLevels = 1;
+            for (TargetImage image : snap.images) {
+                image.clearArmed = false;
+                image.mipDirty = false;
+                createImage(snap, image);
+            }
+        }
+        terrainShadowSnapshotValid = false;
         // The slab's backing is replaced only while nothing is live, so the whole set's
         // footprint is claimed and released once up front: that single claim regrows the
         // slab to fit every image this resize will bind in one segment, and the per-image
@@ -744,6 +793,11 @@ final class PackAttachments implements AutoCloseable {
         long footprint = 0L;
         for (Target target : distinctTargets()) {
             for (TargetImage image : target.images) {
+                footprint += image.requirementSize + image.requirementAlignment;
+            }
+        }
+        for (Target snap : shadowTerrainSnapshots.values()) {
+            for (TargetImage image : snap.images) {
                 footprint += image.requirementSize + image.requirementAlignment;
             }
         }
@@ -763,6 +817,11 @@ final class PackAttachments implements AutoCloseable {
                 for (TargetImage image : target.images) {
                     bindImage(target, image);
                 }
+            }
+        }
+        for (Target snap : shadowTerrainSnapshots.values()) {
+            for (TargetImage image : snap.images) {
+                bindImage(snap, image);
             }
         }
         aliasable.sort(java.util.Comparator.comparingInt(
@@ -1533,6 +1592,122 @@ final class PackAttachments implements AutoCloseable {
         return target == null ? 0 : target.spec.format();
     }
 
+    /** Whether a valid static-terrain shadow snapshot is ready for partial entity updates. */
+    boolean hasTerrainShadowSnapshot() {
+        return terrainShadowSnapshotValid && !shadowTerrainSnapshots.isEmpty();
+    }
+
+    /** Invalidates the static-terrain shadow snapshot (e.g., on pack switch). */
+    void invalidateTerrainShadowSnapshot() {
+        terrainShadowSnapshotValid = false;
+    }
+
+    /**
+     * Captures the just-rendered static terrain shadow targets ({@code shadowtex0} and any
+     * {@code shadowcolor*} outputs of {@code ShadowPass}) into their dedicated snapshot images
+     * under a single batched {@code vkCmdPipelineBarrier2}. Leaves live targets transitioned
+     * back to attachment layout (when {@code returnToAttachment} is true) ready for dynamic
+     * caster drawing.
+     */
+    boolean snapshotStaticTerrainShadow(VkCommandBuffer cmd, List<String> shadowOutputTargets,
+                                        boolean returnToAttachment) {
+        if (shadowTerrainSnapshots.isEmpty() || shadowOutputTargets.isEmpty()) {
+            return false;
+        }
+        List<String> names = new ArrayList<>(shadowOutputTargets.size());
+        for (String name : shadowOutputTargets) {
+            Target src = targets.get(name);
+            Target dst = shadowTerrainSnapshots.get(name);
+            if (src != null && dst != null && src.read().image != 0L && dst.write().image != 0L) {
+                transition(cmd, src, src.read(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+                transition(cmd, dst, dst.write(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+                names.add(name);
+            }
+        }
+        if (names.isEmpty()) {
+            return false;
+        }
+        flushBarriers(cmd);
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            org.lwjgl.vulkan.VkImageCopy.Buffer regions = org.lwjgl.vulkan.VkImageCopy.calloc(1, stack);
+            for (String name : names) {
+                Target src = targets.get(name);
+                Target dst = shadowTerrainSnapshots.get(name);
+                int aspect = isDepth(src.spec) ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
+                regions.get(0).srcSubresource()
+                        .aspectMask(aspect).mipLevel(0).baseArrayLayer(0).layerCount(1);
+                regions.get(0).dstSubresource()
+                        .aspectMask(aspect).mipLevel(0).baseArrayLayer(0).layerCount(1);
+                regions.get(0).extent()
+                        .width(Math.min(src.width, dst.width))
+                        .height(Math.min(src.height, dst.height))
+                        .depth(1);
+                vkCmdCopyImage(cmd, src.read().image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                        dst.write().image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, regions);
+                // Transition snapshot to TRANSFER_SRC_OPTIMAL so subsequent restores or
+                // consecutive full-render snapshots always get a proper TRANSFER sync barrier.
+                transition(cmd, dst, dst.write(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+                if (returnToAttachment) {
+                    transition(cmd, src, src.write(),
+                            isDepth(src.spec) ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL
+                                    : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+                }
+            }
+        }
+        terrainShadowSnapshotValid = true;
+        return true;
+    }
+
+    /**
+     * Restores the static-terrain shadow snapshot back into the live shadow output targets
+     * under a single batched {@code vkCmdPipelineBarrier2}, then transitions the live targets
+     * to attachment layout with {@code clearArmed = false} so the dynamic overlay pass loads
+     * the static terrain shadow map directly.
+     */
+    boolean restoreStaticTerrainShadow(VkCommandBuffer cmd, List<String> shadowOutputTargets) {
+        if (!terrainShadowSnapshotValid || shadowTerrainSnapshots.isEmpty() || shadowOutputTargets.isEmpty()) {
+            return false;
+        }
+        List<String> names = new ArrayList<>(shadowOutputTargets.size());
+        for (String name : shadowOutputTargets) {
+            Target src = shadowTerrainSnapshots.get(name);
+            Target dst = targets.get(name);
+            if (src != null && dst != null && src.read().image != 0L && dst.write().image != 0L) {
+                transition(cmd, src, src.read(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+                transition(cmd, dst, dst.write(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+                names.add(name);
+            }
+        }
+        if (names.isEmpty()) {
+            return false;
+        }
+        flushBarriers(cmd);
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            org.lwjgl.vulkan.VkImageCopy.Buffer regions = org.lwjgl.vulkan.VkImageCopy.calloc(1, stack);
+            for (String name : names) {
+                Target src = shadowTerrainSnapshots.get(name);
+                Target dst = targets.get(name);
+                int aspect = isDepth(dst.spec) ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
+                regions.get(0).srcSubresource()
+                        .aspectMask(aspect).mipLevel(0).baseArrayLayer(0).layerCount(1);
+                regions.get(0).dstSubresource()
+                        .aspectMask(aspect).mipLevel(0).baseArrayLayer(0).layerCount(1);
+                regions.get(0).extent()
+                        .width(Math.min(src.width, dst.width))
+                        .height(Math.min(src.height, dst.height))
+                        .depth(1);
+                vkCmdCopyImage(cmd, src.read().image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                        dst.write().image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, regions);
+                dst.write().clearArmed = false;
+                dst.write().mipDirty = true;
+                transition(cmd, dst, dst.write(),
+                        isDepth(dst.spec) ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL
+                                : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+            }
+        }
+        return true;
+    }
+
     /** Copies one target's read image into another target's write image (the depthtex copies). */
     void copyReadToWrite(VkCommandBuffer cmd, String sourceName, String destName) {
         copyReadToWrites(cmd, sourceName, List.of(destName));
@@ -1733,6 +1908,146 @@ final class PackAttachments implements AutoCloseable {
         return new int[]{x0, y0, x1 - x0, y1 - y0};
     }
 
+    /**
+     * One pooled half-resolution scratch attachment used by RenderGraph-selected half-res
+     * fullscreen passes before {@link PackBilateralUpsampler} reconstructs the full-res target.
+     * Deliberately created without {@code VK_IMAGE_USAGE_STORAGE_BIT} to keep CCS_E / DCC intact.
+     */
+    static final class HalfResScratch {
+        final int format;
+        final int width;
+        final int height;
+        long image;
+        long view;
+        TransientAttachmentSlab.Allocation allocation;
+        int layout = VK_IMAGE_LAYOUT_UNDEFINED;
+
+        HalfResScratch(int format, int width, int height) {
+            this.format = format;
+            this.width = width;
+            this.height = height;
+        }
+    }
+
+    private final Map<Long, HalfResScratch> halfResPool = new LinkedHashMap<>();
+
+    /**
+     * Returns (creating lazily at half the current view extent) a scratch colour image with
+     * {@code format} for output index {@code slotIndex} of a half-res fullscreen pass.
+     */
+    HalfResScratch acquireHalfResScratch(int format, int slotIndex) {
+        int halfW = Math.max(1, viewWidth / 2);
+        int halfH = Math.max(1, viewHeight / 2);
+        long key = (((long) format) << 8) | (slotIndex & 0xFFL);
+        HalfResScratch existing = halfResPool.get(key);
+        if (existing != null && existing.width == halfW && existing.height == halfH && existing.image != 0L) {
+            return existing;
+        }
+        HalfResScratch scratch = new HalfResScratch(format, halfW, halfH);
+        org.lwjgl.vulkan.VkDevice device = context.device();
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            VkImageCreateInfo imageInfo = VkImageCreateInfo.calloc(stack)
+                    .sType(org.lwjgl.vulkan.VK13.VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO)
+                    .imageType(VK_IMAGE_TYPE_2D)
+                    .format(format)
+                    .mipLevels(1)
+                    .arrayLayers(1)
+                    .samples(VK_SAMPLE_COUNT_1_BIT)
+                    .tiling(VK_IMAGE_TILING_OPTIMAL)
+                    .usage(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT)
+                    .sharingMode(VK_SHARING_MODE_EXCLUSIVE)
+                    .initialLayout(VK_IMAGE_LAYOUT_UNDEFINED);
+            imageInfo.extent().width(halfW).height(halfH).depth(1);
+            LongBuffer handle = stack.mallocLong(1);
+            int res = vkCreateImage(device, imageInfo, null, handle);
+            if (res != VK_SUCCESS) {
+                throw new IllegalStateException("vkCreateImage(halfResScratch) failed: " + res);
+            }
+            scratch.image = handle.get(0);
+
+            VkMemoryRequirements req = VkMemoryRequirements.calloc(stack);
+            vkGetImageMemoryRequirements(device, scratch.image, req);
+            scratch.allocation = slab.acquire(req.size(), req.alignment());
+            res = vkBindImageMemory(device, scratch.image,
+                    scratch.allocation.memory(), scratch.allocation.offset());
+            if (res != VK_SUCCESS) {
+                throw new IllegalStateException("vkBindImageMemory(halfResScratch) failed: " + res);
+            }
+
+            VkImageViewCreateInfo viewInfo = VkImageViewCreateInfo.calloc(stack)
+                    .sType(org.lwjgl.vulkan.VK13.VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO)
+                    .image(scratch.image)
+                    .viewType(VK_IMAGE_VIEW_TYPE_2D)
+                    .format(format);
+            viewInfo.subresourceRange()
+                    .aspectMask(VK_IMAGE_ASPECT_COLOR_BIT)
+                    .baseMipLevel(0).levelCount(1).baseArrayLayer(0).layerCount(1);
+            res = vkCreateImageView(device, viewInfo, null, handle);
+            if (res != VK_SUCCESS) {
+                throw new IllegalStateException("vkCreateImageView(halfResScratch) failed: " + res);
+            }
+            scratch.view = handle.get(0);
+        }
+        halfResPool.put(key, scratch);
+        return scratch;
+    }
+
+    /** Queues a sync2 transition of a half-res scratch image into {@code COLOR_ATTACHMENT_OPTIMAL}. */
+    void transitionHalfResToAttachment(HalfResScratch scratch) {
+        int oldLayout = scratch.layout;
+        long srcStage = (oldLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
+                ? org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT
+                : (oldLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
+                        ? org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT
+                        : org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT);
+        int srcAccess = (oldLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
+                ? VK_ACCESS_SHADER_READ_BIT
+                : (oldLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
+                        ? VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
+                        : 0);
+        appendFolded(pendingBarriers, new PendingBarrier(
+                scratch.image, VK_IMAGE_ASPECT_COLOR_BIT, 0, 1,
+                oldLayout, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                srcStage, srcAccess,
+                org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT));
+        scratch.layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    }
+
+    /** Queues a sync2 transition of a half-res scratch image into {@code SHADER_READ_ONLY_OPTIMAL}. */
+    void transitionHalfResToSampled(HalfResScratch scratch) {
+        int oldLayout = scratch.layout;
+        long srcStage = (oldLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
+                ? org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT
+                : org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT;
+        int srcAccess = (oldLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
+                ? VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
+                : 0;
+        appendFolded(pendingBarriers, new PendingBarrier(
+                scratch.image, VK_IMAGE_ASPECT_COLOR_BIT, 0, 1,
+                oldLayout, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                srcStage, srcAccess,
+                org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+                VK_ACCESS_SHADER_READ_BIT));
+        scratch.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    }
+
+    /** Builds an {@link ActiveRenderTargets} scope targeting the given half-res scratch images. */
+    ActiveRenderTargets halfResActiveTargets(List<HalfResScratch> scratches) {
+        List<ActiveRenderTargets.RenderTargetView> colors = new ArrayList<>(scratches.size());
+        int w = Math.max(1, viewWidth / 2);
+        int h = Math.max(1, viewHeight / 2);
+        for (HalfResScratch s : scratches) {
+            colors.add(new ActiveRenderTargets.RenderTargetView(
+                    s.view, s.format,
+                    ActiveRenderTargets.LoadOp.DONT_CARE,
+                    ActiveRenderTargets.StoreOp.STORE));
+            w = s.width;
+            h = s.height;
+        }
+        return new ActiveRenderTargets(colors, null, w, h);
+    }
+
     private void destroyImages() {
         // Accumulated transitions name the images about to be destroyed:
         // they must never reach a command buffer. Dropping them is safe -
@@ -1745,42 +2060,66 @@ final class PackAttachments implements AutoCloseable {
         pendingMemoryDstAccess = 0L;
         org.lwjgl.vulkan.VkDevice device = context.device();
         for (Target target : distinctTargets()) {
-            for (TargetImage image : target.images) {
-                if (image.spdMipViews != null) {
-                    for (int level = 1; level < image.spdMipViews.length; level++) {
-                        if (image.spdMipViews[level] != 0L) {
-                            vkDestroyImageView(device, image.spdMipViews[level], null);
-                        }
-                    }
-                    image.spdMipViews = null;
-                }
-                image.spdPassSets = null;
-                if (image.sampledView != 0L && image.sampledView != image.view) {
-                    vkDestroyImageView(device, image.sampledView, null);
-                }
-                image.sampledView = 0L;
-                if (image.view != 0L) {
-                    vkDestroyImageView(device, image.view, null);
-                    image.view = 0L;
-                }
-                if (image.image != 0L) {
-                    vkDestroyImage(device, image.image, null);
-                    image.image = 0L;
-                }
-                if (image.allocation != null) {
-                    slab.release(image.allocation);
-                    image.allocation = null;
-                }
-                image.layout = VK_IMAGE_LAYOUT_UNDEFINED;
-                image.visibleReadStages = 0L;
-                image.readStagesUsed = 0L;
-                image.attachmentWritePending = false;
-            }
-            target.readIndex = 0;
+            destroyTargetImages(device, target);
         }
+        for (HalfResScratch scratch : halfResPool.values()) {
+            if (scratch.view != 0L) {
+                vkDestroyImageView(device, scratch.view, null);
+                scratch.view = 0L;
+            }
+            if (scratch.image != 0L) {
+                vkDestroyImage(device, scratch.image, null);
+                scratch.image = 0L;
+            }
+            if (scratch.allocation != null) {
+                slab.release(scratch.allocation);
+                scratch.allocation = null;
+            }
+            scratch.layout = VK_IMAGE_LAYOUT_UNDEFINED;
+        }
+        halfResPool.clear();
+        for (Target snap : shadowTerrainSnapshots.values()) {
+            destroyTargetImages(device, snap);
+        }
+        terrainShadowSnapshotValid = false;
         pingPongState.reset();
         context.noteImageViewRetired();
         mipSpd.resetDescriptorSets();
+    }
+
+    private void destroyTargetImages(org.lwjgl.vulkan.VkDevice device, Target target) {
+        for (TargetImage image : target.images) {
+            if (image.spdMipViews != null) {
+                for (int level = 1; level < image.spdMipViews.length; level++) {
+                    if (image.spdMipViews[level] != 0L) {
+                        vkDestroyImageView(device, image.spdMipViews[level], null);
+                    }
+                }
+                image.spdMipViews = null;
+            }
+            image.spdPassSets = null;
+            if (image.sampledView != 0L && image.sampledView != image.view) {
+                vkDestroyImageView(device, image.sampledView, null);
+            }
+            image.sampledView = 0L;
+            if (image.view != 0L) {
+                vkDestroyImageView(device, image.view, null);
+                image.view = 0L;
+            }
+            if (image.image != 0L) {
+                vkDestroyImage(device, image.image, null);
+                image.image = 0L;
+            }
+            if (image.allocation != null) {
+                slab.release(image.allocation);
+                image.allocation = null;
+            }
+            image.layout = VK_IMAGE_LAYOUT_UNDEFINED;
+            image.visibleReadStages = 0L;
+            image.readStagesUsed = 0L;
+            image.attachmentWritePending = false;
+        }
+        target.readIndex = 0;
     }
 
     @Override

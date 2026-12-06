@@ -445,7 +445,20 @@ public final class ModGlslTranslator {
     public static Result translatePackFinalPass(String vertexSource, String fragmentSource,
                                                 @Nullable String geometrySource,
                                                 @Nullable PackUniformLayout packLayout) {
-        return translate(vertexSource, fragmentSource, geometrySource, false, false, packLayout, true, true, false);
+        return translate(vertexSource, fragmentSource, geometrySource, false, false, packLayout, true, true, false, false);
+    }
+
+    /**
+     * The pack entry for a RenderGraph-selected half-resolution fullscreen pass: injects the
+     * branchless 8-byte {@code facet_fragCoordScaleBias} push constant at offset 0 whenever the
+     * fragment stage reads {@code gl_FragCoord}, mapping half-res pixel centers to full-res texel
+     * coordinates when executing at half resolution ({@code (2.0, 0.5)}) and remaining an identity
+     * ({@code (1.0, 0.0)}) when executing at full resolution.
+     */
+    public static Result translatePackHalfResPass(String vertexSource, String fragmentSource,
+                                                  @Nullable String geometrySource,
+                                                  @Nullable PackUniformLayout packLayout) {
+        return translate(vertexSource, fragmentSource, geometrySource, false, false, packLayout, true, false, false, true);
     }
 
     /**
@@ -751,9 +764,18 @@ public final class ModGlslTranslator {
                                     @Nullable String geometrySource, boolean direct,
                                     boolean extractShared, PackUniformLayout packLayout, boolean packRoute,
                                     boolean injectFragCoordYFlip, boolean windowSupply) {
+        return translate(vertexSource, fragmentSource, geometrySource, direct, extractShared,
+                packLayout, packRoute, injectFragCoordYFlip, windowSupply, false);
+    }
+
+    private static Result translate(String vertexSource, String fragmentSource,
+                                    @Nullable String geometrySource, boolean direct,
+                                    boolean extractShared, PackUniformLayout packLayout, boolean packRoute,
+                                    boolean injectFragCoordYFlip, boolean windowSupply,
+                                    boolean injectHalfResFragCoord) {
         try {
             return translateOrThrow(vertexSource, fragmentSource, geometrySource, direct, extractShared,
-                    packLayout, packRoute, injectFragCoordYFlip, windowSupply);
+                    packLayout, packRoute, injectFragCoordYFlip, windowSupply, injectHalfResFragCoord);
         } catch (IllegalArgumentException outside) {
             return new Result(null, null, List.of(), List.of(), 0, List.of(), List.of(), List.of(), 0, false,
                     Map.of(), outside.getMessage(), null, List.of(), List.of(), List.of(), null);
@@ -800,7 +822,8 @@ public final class ModGlslTranslator {
     private static Result translateOrThrow(String vertexSource, String fragmentSource,
                                            @Nullable String geometrySource, boolean direct,
                                            boolean extractShared, PackUniformLayout packLayout, boolean packRoute,
-                                           boolean injectFragCoordYFlip, boolean windowSupply) {
+                                           boolean injectFragCoordYFlip, boolean windowSupply,
+                                           boolean injectHalfResFragCoord) {
         if (vertexSource == null) {
             vertexSource = FIXED_FUNCTION_VERTEX;
         }
@@ -1174,12 +1197,14 @@ public final class ModGlslTranslator {
         // program linked before selection takes the buffer route above 128 bytes: always valid, because the
         // buffer route does not depend on the push limit at all.
         boolean uniformsViaBuffer = direct || blockSize > ModPushConstantLimit.limit();
-        if (injectFragCoordYFlip && !uniformsViaBuffer && !members.isEmpty()
-                && facet$fragCoordFlipReferenced(fragment)) {
-            // The flip rides its own 8-byte push constant block (facet$injectFragCoordFlip), and GLSL
+        if ((injectFragCoordYFlip || injectHalfResFragCoord) && !uniformsViaBuffer && !members.isEmpty()
+                && (injectFragCoordYFlip
+                        ? facet$fragCoordFlipReferenced(fragment)
+                        : FRAG_COORD_TOKEN.matcher(fragment).find())) {
+            // The flip/half-res scale rides its own 8-byte push constant block, and GLSL
             // allows ONE push constant block per stage: a program whose uniform block itself travels
             // as push constants cannot take a second one. Such a program takes the buffer route for
-            // its uniform block instead - the binding plan already carries that shape - so the flip
+            // its uniform block instead - the binding plan already carries that shape - so the push
             // block is the stage's only push block. (The direct route never reaches this: it is
             // always on the buffer route.)
             uniformsViaBuffer = true;
@@ -1681,6 +1706,8 @@ public final class ModGlslTranslator {
                 .append("}\n");
         if (injectFragCoordYFlip) {
             fragment = facet$injectFragCoordFlip(fs, fragment);
+        } else if (injectHalfResFragCoord) {
+            fragment = facet$injectHalfResFragCoord(fs, fragment);
         }
         fs.append(fragment).append("\nvoid main() {\n    facet_user_main();\n}\n");
         return new Result(vs.toString(), fs.toString(), Collections.unmodifiableList(attributes),
@@ -1897,6 +1924,17 @@ public final class ModGlslTranslator {
             fragment = POINT_COORD_TOKEN.matcher(fragment).replaceAll("facet_pointCoord()");
         }
         return fragment;
+    }
+
+    private static String facet$injectHalfResFragCoord(StringBuilder fs, String fragment) {
+        if (!FRAG_COORD_TOKEN.matcher(fragment).find()) {
+            return fragment;
+        }
+        fs.append("layout(push_constant) uniform FacetHalfResFragCoord { vec2 facet_fragCoordScaleBias; };\n");
+        fs.append("vec4 facet_fragCoord() { return vec4("
+                + "gl_FragCoord.xy * facet_fragCoordScaleBias.x + facet_fragCoordScaleBias.y, "
+                + "gl_FragCoord.z, gl_FragCoord.w); }\n");
+        return FRAG_COORD_TOKEN.matcher(fragment).replaceAll("facet_fragCoord()");
     }
 
     /** The four overloads of one derivative wrapper family: the value scales by facet_fragCoordY.x. */

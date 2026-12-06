@@ -3,11 +3,20 @@ package org.soutalab.facet.forge.terrain;
 import net.minecraft.block.Block;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.client.Minecraft;
+import net.minecraft.init.Blocks;
+import net.minecraft.util.BitArray;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.IBlockAccess;
+import net.minecraft.world.chunk.BlockStateContainer;
 import net.minecraft.world.chunk.Chunk;
+import net.minecraft.world.chunk.IBlockStatePalette;
 
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
 import java.util.Arrays;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Fills a {@link WorldSectionSnapshot} from the live world: block states as table ids, block
@@ -38,22 +47,102 @@ public final class ForgeSectionScanner {
     // the cell loop pays two clock reads per actual resolution (a P1-1 cache miss) and
     // no bracket calls at all. The driver drains both totals when it prints its
     // setup-statistics window.
-    private static long tintNanosTotal;
-    private static long tintCellsTotal;
+    private static final AtomicLong tintNanosTotal = new AtomicLong();
+    private static final AtomicLong tintCellsTotal = new AtomicLong();
 
     /** {@return the tint-resolution nanoseconds accumulated since the last drain}, resetting the total. */
     static long drainTintNanos() {
-        long value = tintNanosTotal;
-        tintNanosTotal = 0L;
-        return value;
+        return tintNanosTotal.getAndSet(0L);
     }
 
     /** {@return the tinted cells resolved since the last drain}, resetting the total. */
     static long drainTintCells() {
-        long value = tintCellsTotal;
-        tintCellsTotal = 0L;
-        return value;
+        return tintCellsTotal.getAndSet(0L);
     }
+
+    // One-time type-based lookup of BlockStateContainer's storage, palette, and bits fields
+    // (works identically under MCP dev names and SRG obfuscated runtimes without hardcoded strings).
+    private static final MethodHandle BSC_STORAGE;
+    private static final MethodHandle BSC_PALETTE;
+    private static final MethodHandle BSC_BITS;
+    static final boolean RAW_CAPTURE_AVAILABLE;
+
+    static {
+        MethodHandle hStorage = null;
+        MethodHandle hPalette = null;
+        MethodHandle hBits = null;
+        try {
+            MethodHandles.Lookup lookup = MethodHandles.lookup();
+            for (Field f : BlockStateContainer.class.getDeclaredFields()) {
+                if (Modifier.isStatic(f.getModifiers())) {
+                    continue;
+                }
+                Class<?> t = f.getType();
+                if (t == BitArray.class && hStorage == null) {
+                    f.setAccessible(true);
+                    hStorage = lookup.unreflectGetter(f);
+                } else if (t == IBlockStatePalette.class && hPalette == null) {
+                    f.setAccessible(true);
+                    hPalette = lookup.unreflectGetter(f);
+                } else if (t == int.class && hBits == null) {
+                    f.setAccessible(true);
+                    hBits = lookup.unreflectGetter(f);
+                }
+            }
+        } catch (Throwable ignored) {
+            hStorage = null;
+            hPalette = null;
+            hBits = null;
+        }
+        BSC_STORAGE = hStorage;
+        BSC_PALETTE = hPalette;
+        BSC_BITS = hBits;
+        RAW_CAPTURE_AVAILABLE = hStorage != null && hPalette != null && hBits != null;
+    }
+
+    /** Per-worker scratch for {@link #unpackRaw}: column tint cache + reusable MutableBlockPos. */
+    private static final class WorkerUnpackScratch {
+        static final int SLOTS = 1024;
+        final long[] keys = new long[SLOTS];
+        final int[] indices = new int[SLOTS];
+        final int[] values = new int[SLOTS];
+        final BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        final TintStats tintStats = new TintStats();
+
+        void resetTintCache() {
+            Arrays.fill(keys, TINT_CACHE_EMPTY);
+            tintStats.tintNanos = 0L;
+            tintStats.tintCells = 0L;
+        }
+
+        int resolveColumnCached(long columnIndex, int stateId, int tintIndex,
+                                IBlockAccess access, IBlockState state) {
+            long key = (columnIndex << 32) | (stateId & 0xFFFFFFFFL);
+            int slot = (int) ((key ^ (key >>> 33) ^ (tintIndex * 0x9E3779B9)) & (SLOTS - 1));
+            int probes = 0;
+            while ((keys[slot] != key || indices[slot] != tintIndex)
+                    && keys[slot] != TINT_CACHE_EMPTY
+                    && ++probes < 8) {
+                slot = (slot + 1) & (SLOTS - 1);
+            }
+            if (keys[slot] == key && indices[slot] == tintIndex) {
+                return values[slot];
+            }
+            long start = System.nanoTime();
+            int tint = resolveTint(access, pos, state, tintIndex);
+            tintStats.tintNanos += System.nanoTime() - start;
+            tintStats.tintCells++;
+            if (keys[slot] == TINT_CACHE_EMPTY) {
+                keys[slot] = key;
+                indices[slot] = tintIndex;
+                values[slot] = tint;
+            }
+            return tint;
+        }
+    }
+
+    private static final ThreadLocal<WorkerUnpackScratch> WORKER_SCRATCH =
+            ThreadLocal.withInitial(WorkerUnpackScratch::new);
 
     // D11-b P1-4: the fill's working set, reused across fills instead of allocated per
     // section. Fills run on the render thread only (the driver's setup pass), so the
@@ -117,6 +206,304 @@ public final class ForgeSectionScanner {
     private static IBlockState lastState;
     private static int lastStateId;
     private static boolean lastStateDynamic;
+
+    /**
+     * Render-thread fast capture of a section's 3&times;3&times;3 raw chunk arrays into a pooled
+     * {@link RawSectionNeighborhood}, shifting the 5,832-cell unpacking, {@code getActualState},
+     * and standard biome-column tint resolution to the mesh worker pool ({@link #unpackRaw}).
+     * <p>
+     * Falls back cleanly (returns {@code false}) whenever any state in the neighbourhood's
+     * palettes needs live-world access that cannot run on a cloned snapshot: modded dynamic
+     * models (R-143), TileEntity-bearing {@code getActualState} blocks, non-column-cacheable
+     * custom tint handlers (R-112), global registry palettes (&gt;256 states in one section),
+     * CTM biome capture, Fluidlogged API, or quickbench corpus capture.
+     */
+    static boolean captureRaw(RawSectionNeighborhood raw, WorldSectionSnapshot snapshot,
+                              IBlockAccess world, ForgeBlockFaceData table,
+                              FluidloggedProbe fluids,
+                              int sectionX, int sectionY, int sectionZ) {
+        if (!RAW_CAPTURE_AVAILABLE || !(world instanceof net.minecraft.world.World realWorld)) {
+            return false;
+        }
+        if (QuickBenchCapture.isEnabled()) {
+            return false;
+        }
+        TerrainCtm ctm = table.terrainCtm();
+        if (ctm != null && ctm.usesBiomes) {
+            return false;
+        }
+        if (fluids != null && fluids.present()) {
+            return false;
+        }
+        table.refreshColumnTintCacheable();
+        raw.sectionX = sectionX;
+        raw.sectionY = sectionY;
+        raw.sectionZ = sectionZ;
+        raw.worldType = realWorld.getWorldType();
+
+        Chunk[][] chunks = CHUNKS;
+        for (int cx = 0; cx < 3; cx++) {
+            for (int cz = 0; cz < 3; cz++) {
+                Chunk chunk = realWorld.getChunk(sectionX + cx - 1, sectionZ + cz - 1);
+                chunks[cx][cz] = chunk;
+                boolean present = chunk != null;
+                raw.chunkPresent[cx][cz] = present;
+                if (!present) {
+                    for (int sy = 0; sy < 3; sy++) {
+                        raw.storagePresent[cx][cz][sy] = false;
+                        raw.storageNonEmpty[cx][cz][sy] = false;
+                        raw.skyLight[cx][cz][sy] = null;
+                        raw.blockLight[cx][cz][sy] = null;
+                    }
+                    continue;
+                }
+                int[] hm = chunk.getHeightMap();
+                if (hm != null && hm.length >= 256) {
+                    System.arraycopy(hm, 0, raw.heightMaps[cx][cz], 0, 256);
+                } else {
+                    Arrays.fill(raw.heightMaps[cx][cz], 0);
+                }
+                byte[] biomes = chunk.getBiomeArray();
+                if (biomes != null && biomes.length >= 256) {
+                    System.arraycopy(biomes, 0, raw.biomeArrays[cx][cz], 0, 256);
+                } else {
+                    Arrays.fill(raw.biomeArrays[cx][cz], (byte) -1);
+                }
+
+                net.minecraft.world.chunk.storage.ExtendedBlockStorage[] sections =
+                        chunk.getBlockStorageArray();
+                for (int sy = 0; sy < 3; sy++) {
+                    int sectionIndex = sectionY + sy - 1;
+                    net.minecraft.world.chunk.storage.ExtendedBlockStorage storage =
+                            (sectionIndex >= 0 && sectionIndex < sections.length)
+                                    ? sections[sectionIndex] : null;
+                    if (storage == null) {
+                        raw.storagePresent[cx][cz][sy] = false;
+                        raw.storageNonEmpty[cx][cz][sy] = false;
+                        raw.skyLight[cx][cz][sy] = null;
+                        raw.blockLight[cx][cz][sy] = null;
+                        continue;
+                    }
+                    raw.storagePresent[cx][cz][sy] = true;
+                    net.minecraft.world.chunk.NibbleArray sky = storage.getSkyLight();
+                    byte[] skySrc = sky == null ? null : sky.getData();
+                    if (skySrc != null && skySrc.length >= 2048) {
+                        byte[] dst = raw.skyLightPool[cx][cz][sy];
+                        System.arraycopy(skySrc, 0, dst, 0, 2048);
+                        raw.skyLight[cx][cz][sy] = dst;
+                    } else {
+                        raw.skyLight[cx][cz][sy] = null;
+                    }
+                    net.minecraft.world.chunk.NibbleArray blk = storage.getBlockLight();
+                    byte[] blkSrc = blk == null ? null : blk.getData();
+                    if (blkSrc != null && blkSrc.length >= 2048) {
+                        byte[] dst = raw.blockLightPool[cx][cz][sy];
+                        System.arraycopy(blkSrc, 0, dst, 0, 2048);
+                        raw.blockLight[cx][cz][sy] = dst;
+                    } else {
+                        raw.blockLight[cx][cz][sy] = null;
+                    }
+
+                    if (storage.isEmpty()) {
+                        raw.storageNonEmpty[cx][cz][sy] = false;
+                        continue;
+                    }
+                    BlockStateContainer data = storage.getData();
+                    BitArray bitArray;
+                    IBlockStatePalette palette;
+                    int bits;
+                    try {
+                        bitArray = (BitArray) BSC_STORAGE.invoke(data);
+                        palette = (IBlockStatePalette) BSC_PALETTE.invoke(data);
+                        bits = (int) BSC_BITS.invoke(data);
+                    } catch (Throwable ignored) {
+                        return false;
+                    }
+                    if (bitArray == null || palette == null || bits < 1 || bits > 8) {
+                        return false;
+                    }
+                    int paletteCap = 1 << bits;
+                    IBlockState[] pStates = raw.paletteStates[cx][cz][sy];
+                    int[] pIds = raw.paletteDenseIds[cx][cz][sy];
+                    boolean[] pDyn = raw.paletteDynamic[cx][cz][sy];
+                    for (int p = 0; p < paletteCap; p++) {
+                        IBlockState s = palette.getBlockState(p);
+                        if (s == null) {
+                            pStates[p] = null;
+                            pIds[p] = 0;
+                            pDyn[p] = false;
+                            continue;
+                        }
+                        int id = table.idOfState(s);
+                        if (id < 0) {
+                            id = fallbackStateId(table, s);
+                        }
+                        if (table.isDynamicModel(id)) {
+                            return false;
+                        }
+                        boolean dyn = table.stateResolvesActualState(id);
+                        if (dyn && s.getBlock().hasTileEntity(s)) {
+                            return false;
+                        }
+                        if (!table.isLiquid(id)) {
+                            int[] tintIndices = table.stateTintIndices(id);
+                            if (tintIndices != null && !table.stateUsesColumnTintCache(id)) {
+                                return false;
+                            }
+                        }
+                        pStates[p] = s;
+                        pIds[p] = id;
+                        pDyn[p] = dyn;
+                    }
+                    if (pStates[0] == null) {
+                        pStates[0] = Blocks.AIR.getDefaultState();
+                    }
+                    raw.paletteLengths[cx][cz][sy] = paletteCap;
+                    raw.bitsPerEntry[cx][cz][sy] = bits;
+                    long[] srcLongs = bitArray.getBackingLongArray();
+                    long[] dstLongs = raw.ensureBacking(cx, cz, sy, srcLongs.length);
+                    System.arraycopy(srcLongs, 0, dstLongs, 0, srcLongs.length);
+                    raw.storageNonEmpty[cx][cz][sy] = true;
+                }
+            }
+        }
+
+        // Prepare snapshot header and capture static block entities on the render thread
+        // (chunks[1][1].getTileEntityMap() is render-thread owned; unpackRaw preserves these).
+        snapshot.fill(sectionX, sectionY, sectionZ);
+        if (chunks[1][1] != null && !chunks[1][1].getTileEntityMap().isEmpty()) {
+            StaticBeBaker.STORE.clearSection(sectionX, sectionY, sectionZ);
+            for (net.minecraft.tileentity.TileEntity tileEntity
+                    : chunks[1][1].getTileEntityMap().values()) {
+                BlockPos tePos = tileEntity.getPos();
+                if (tePos == null
+                        || (tePos.getX() >> 4) != sectionX
+                        || (tePos.getY() >> 4) != sectionY
+                        || (tePos.getZ() >> 4) != sectionZ) {
+                    continue;
+                }
+                int index = WorldSectionSnapshot.index(
+                        (tePos.getX() & 15) + 1, (tePos.getY() & 15) + 1, (tePos.getZ() & 15) + 1);
+                table.captureStaticBlockEntity(snapshot, index, tileEntity, world, tePos);
+            }
+        } else if (chunks[1][1] != null) {
+            StaticBeBaker.STORE.clearSection(sectionX, sectionY, sectionZ);
+        }
+
+        lastFillFingerprint = fingerprintFromGathered(raw.chunkPresent[1][1], raw.chunkPresent,
+                raw.storagePresent, raw.skyLight, raw.blockLight,
+                raw::heightAt);
+        return true;
+    }
+
+    /**
+     * Worker-thread counterpart to {@link #captureRaw}: unpacks the cloned 3&times;3&times;3
+     * raw neighbourhood into {@code snapshot}'s 5,832 flat cells using direct bit extraction,
+     * pre-mapped palette dense ids, cloned light nibbles, and {@link RawSectionNeighborhood.ClonedBlockAccess}
+     * for {@code getActualState} and biome-column tint resolution.
+     */
+    static void unpackRaw(RawSectionNeighborhood raw, WorldSectionSnapshot snapshot,
+                          ForgeBlockFaceData table) {
+        WorkerUnpackScratch scratch = WORKER_SCRATCH.get();
+        scratch.resetTintCache();
+        BlockPos.MutableBlockPos pos = scratch.pos;
+        IBlockAccess access = raw.blockAccess;
+        int sectionX = raw.sectionX;
+        int sectionY = raw.sectionY;
+        int sectionZ = raw.sectionZ;
+        int baseX = sectionX * 16 - 1;
+        int baseY = sectionY * 16 - 1;
+        int baseZ = sectionZ * 16 - 1;
+
+        for (int y = 0; y < WorldSectionSnapshot.SIZE; y++) {
+            int wy = baseY + y;
+            boolean yOutOfWorld = wy < 0 || wy > 255;
+            int sy = yOutOfWorld ? 0 : (wy >> 4) - sectionY + 1;
+            int ly = wy & 15;
+            int lyShift = ly << 8;
+            for (int z = 0; z < WorldSectionSnapshot.SIZE; z++) {
+                int wz = baseZ + z;
+                int cz = yOutOfWorld ? 0 : (wz >> 4) - sectionZ + 1;
+                int lz = wz & 15;
+                int lzShift = lyShift | (lz << 4);
+                for (int x = 0; x < WorldSectionSnapshot.SIZE; x++) {
+                    int wx = baseX + x;
+                    int index = WorldSectionSnapshot.index(x, y, z);
+                    if (yOutOfWorld) {
+                        snapshot.setCell(index, 0, 0, 15, WorldSectionSnapshot.NO_TINT);
+                        snapshot.setNeighborBrightness(index, false);
+                        continue;
+                    }
+                    int cx = (wx >> 4) - sectionX + 1;
+                    int lx = wx & 15;
+                    if (!raw.storagePresent[cx][cz][sy]) {
+                        int sky = raw.chunkPresent[cx][cz] && wy >= raw.heightAt(cx, cz, lx, lz) ? 15 : 0;
+                        snapshot.setCell(index, 0, 0, sky, WorldSectionSnapshot.NO_TINT);
+                        snapshot.setNeighborBrightness(index, false);
+                        continue;
+                    }
+                    byte[] blockData = raw.blockLight[cx][cz][sy];
+                    int blockLight = blockData == null ? 0 : lightNibble(blockData, lx, ly, lz);
+                    byte[] skyData = raw.skyLight[cx][cz][sy];
+                    int skyLight = skyData == null ? 0 : lightNibble(skyData, lx, ly, lz);
+                    if (!raw.storageNonEmpty[cx][cz][sy]) {
+                        snapshot.setCell(index, 0, blockLight, skyLight, WorldSectionSnapshot.NO_TINT);
+                        snapshot.setNeighborBrightness(index, false);
+                        continue;
+                    }
+                    int bits = raw.bitsPerEntry[cx][cz][sy];
+                    int pIdx = RawSectionNeighborhood.getBitAt(
+                            raw.backingLongs[cx][cz][sy], bits, (1L << bits) - 1L, lzShift | lx);
+                    int id = raw.paletteDenseIds[cx][cz][sy][pIdx];
+                    if (id == 0 && !raw.paletteDynamic[cx][cz][sy][pIdx]) {
+                        snapshot.setCell(index, 0, blockLight, skyLight, WorldSectionSnapshot.NO_TINT);
+                        snapshot.setNeighborBrightness(index, false);
+                        continue;
+                    }
+                    IBlockState state = raw.paletteStates[cx][cz][sy][pIdx];
+                    if (raw.paletteDynamic[cx][cz][sy][pIdx] && state != null) {
+                        pos.setPos(wx, wy, wz);
+                        IBlockState actual = resolveActualState(state, access, pos);
+                        if (actual != state) {
+                            int actualId = table.idOfState(actual);
+                            if (actualId >= 0) {
+                                state = actual;
+                                id = actualId;
+                            }
+                        }
+                    }
+                    if (id == 0) {
+                        snapshot.setCell(index, 0, blockLight, skyLight, WorldSectionSnapshot.NO_TINT);
+                        snapshot.setNeighborBrightness(index, false);
+                        continue;
+                    }
+                    int tint = WorldSectionSnapshot.NO_TINT;
+                    if (table.isLiquid(id)) {
+                        pos.setPos(wx, wy, wz);
+                        tint = resolveTint(access, pos, state, 0);
+                    } else {
+                        int[] tintIndices = table.stateTintIndices(id);
+                        if (tintIndices != null && state != null) {
+                            pos.setPos(wx, wy, wz);
+                            long column = ((long) (wx & 0xFFFF) << 16) | (wz & 0xFFFFL);
+                            for (int tintIndex : tintIndices) {
+                                int resolved = scratch.resolveColumnCached(column, id, tintIndex, access, state);
+                                if (tintIndex == 0) {
+                                    tint = resolved;
+                                } else if (resolved != WorldSectionSnapshot.NO_TINT) {
+                                    snapshot.setExtraTint(index, tintIndex, resolved);
+                                }
+                            }
+                        }
+                    }
+                    snapshot.setCell(index, id, blockLight, skyLight, tint);
+                    snapshot.setNeighborBrightness(index, table.stateUseNeighborBrightness(id));
+                }
+            }
+        }
+        tintNanosTotal.addAndGet(scratch.tintStats.tintNanos);
+        tintCellsTotal.addAndGet(scratch.tintStats.tintCells);
+    }
 
     public static void fill(WorldSectionSnapshot snapshot, IBlockAccess world,
                             ForgeBlockFaceData table, FluidloggedProbe fluids,
@@ -399,8 +786,8 @@ public final class ForgeSectionScanner {
                 table.captureStaticBlockEntity(snapshot, index, tileEntity, world, tePos);
             }
         }
-        tintNanosTotal += tintStats.tintNanos;
-        tintCellsTotal += tintStats.tintCells;
+        tintNanosTotal.addAndGet(tintStats.tintNanos);
+        tintCellsTotal.addAndGet(tintStats.tintCells);
         for (int cx = 0; cx < 3; cx++) {
             for (int cz = 0; cz < 3; cz++) {
                 CHUNK_PRESENT[cx][cz] = chunks[cx][cz] != null;

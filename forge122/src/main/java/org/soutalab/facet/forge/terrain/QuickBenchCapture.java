@@ -49,6 +49,10 @@ public final class QuickBenchCapture {
     private QuickBenchCapture() {
     }
 
+    static boolean isEnabled() {
+        return ENABLED;
+    }
+
     /** Thread-safe entry from the driver's fill path. Copies the snapshot's arrays. */
     public static synchronized void offer(WorldSectionSnapshot snapshot, BlockFaceData faceData) {
         if (!ENABLED || written || SNAPS.size() >= MAX) {

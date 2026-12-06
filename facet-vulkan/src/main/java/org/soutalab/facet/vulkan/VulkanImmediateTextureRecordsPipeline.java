@@ -55,7 +55,7 @@ public final class VulkanImmediateTextureRecordsPipeline {
     private static int descLayoutLogs;
 
     /** Prints the layout of the descriptor write about to be issued, bounded, so the offending write names itself. */
-    static void facet$noteDescWrite(org.lwjgl.vulkan.VkWriteDescriptorSet.Buffer write) {
+    static void facet$noteDescWrite(org.lwjgl.vulkan.VkWriteDescriptorSet.Buffer write, long image) {
         if (descLayoutLogs >= 24 || write == null || write.remaining() == 0) {
             return;
         }
@@ -66,7 +66,8 @@ public final class VulkanImmediateTextureRecordsPipeline {
                 : layout == org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL ? "SHADER_READ_ONLY"
                 : layout == org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL ? "TRANSFER_DST"
                 : Integer.toString(layout);
-        System.out.println("[Facet] FACET_DESC_WRITE layout=" + name + " images="
+        System.out.println("[Facet] FACET_DESC_WRITE layout=" + name + " image=0x" + Long.toHexString(image)
+                + " view=" + (images == null ? "0" : Long.toHexString(images.get(0).imageView())) + " images="
                 + (images == null ? 0 : images.remaining()));
     }
 
@@ -983,7 +984,7 @@ public final class VulkanImmediateTextureRecordsPipeline {
                     .descriptorType(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
                     .descriptorCount(1)
                     .pImageInfo(image);
-            facet$noteDescWrite(write);
+            facet$noteDescWrite(write, texture.image());
             vkUpdateDescriptorSets(this.context.device(), write, null);
             this.setsByTextureView.put(key, set);
             this.descriptorSetTextureKeys.put(set, key);
@@ -1096,7 +1097,7 @@ public final class VulkanImmediateTextureRecordsPipeline {
                     .descriptorType(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
                     .descriptorCount(1)
                     .pImageInfo(lightmapImage);
-            facet$noteDescWrite(writes);
+            facet$noteDescWrite(writes, texture.image());
             vkUpdateDescriptorSets(this.context.device(), writes, null);
             this.setsByTextureView.put(key, set);
             this.descriptorSetTextureKeys.put(set, key);

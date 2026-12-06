@@ -530,7 +530,8 @@ public final class FacetPackCompiler {
                     true,
                     null,
                     DepthCompareOp.LESS_OR_EQUAL,
-                    compiledGeneral.depthPrepassFragmentWords());
+                    compiledGeneral.depthPrepassFragmentWords(),
+                    compiledGeneral.depthPrepassVertexWords());
             terrainPrograms.put(kind, new TerrainStageProgram(
                     kind,
                     compiled.spirv(),
@@ -543,7 +544,8 @@ public final class FacetPackCompiler {
                     false,
                     generalProgram,
                     DepthCompareOp.LESS_OR_EQUAL,
-                    compiled.depthPrepassFragmentWords()));
+                    compiled.depthPrepassFragmentWords(),
+                    compiled.depthPrepassVertexWords()));
         }
 
         TerrainVertexRequirements combinedReqs = new TerrainVertexRequirements(
@@ -630,6 +632,8 @@ public final class FacetPackCompiler {
                     caps, namedBindings, computeModules, computeIndirectPointers,
                     terrainDrawTargets, nonTerrainDrawTargets, renderTargetNames, uniformPacker.layout(),
                     enablement, translucentCatalogNames);
+            applyHalfResCompositePlans(renderTargets, passes, namedBindings,
+                    uniformPacker.layout(), caps);
         } finally {
             this.activeFullscreenPatches = null;
             this.activeComputePatches = null;
@@ -2802,13 +2806,108 @@ public final class FacetPackCompiler {
         Optional<PatchedSources> patchedOpt = activeFullscreenPatches != null
                 ? Optional.ofNullable(activeFullscreenPatches.get(src))
                 : patchFullscreenSource(src, directives, caps, stage, enablement);
-        return patchedOpt.map(patched -> applyExplicitLodZero(trimToLimits(src.getName(),
-                finalPass
-                        ? spirvCompiler.compileGraphicsFinalPass(src.getName(), patched.vertex(),
-                                patched.fragment(), patched.geometry(), uniformLayout)
-                        : spirvCompiler.compileGraphics(src.getName(), patched.vertex(), patched.fragment(),
+        return patchedOpt.map(patched -> {
+            PackSpirvCompiler.CompiledProgram compiled = applyExplicitLodZero(trimToLimits(src.getName(),
+                    finalPass
+                            ? spirvCompiler.compileGraphicsFinalPass(src.getName(), patched.vertex(),
+                                    patched.fragment(), patched.geometry(), uniformLayout)
+                            : spirvCompiler.compileGraphics(src.getName(), patched.vertex(), patched.fragment(),
+                                    patched.geometry(), uniformLayout),
+                    caps));
+            if (stage == TextureStage.DEFERRED || stage == TextureStage.COMPOSITE_AND_FINAL) {
+                SpirvModuleBundle optimized = SpirvRadvFp16Pass.applyToFullscreenPass(
+                        compiled.spirv(), compiled.namedBindings(), caps);
+                if (optimized != compiled.spirv()) {
+                    return new PackSpirvCompiler.CompiledProgram(
+                            optimized, compiled.bindings(), compiled.namedBindings(),
+                            compiled.depthPrepassFragmentWords());
+                }
+            }
+            return compiled;
+        });
+    }
+
+    /**
+     * Runs {@link HalfResCompositePlanner} over the compiled RenderGraph and attaches
+     * {@link PackExecutionPlan.HalfResPassPlan} to eligible low-frequency fullscreen passes.
+     * Passes whose fragment shader reads {@code gl_FragCoord} are recompiled with the
+     * {@code facet_fragCoordScaleBias} push constant so half-res execution maps cleanly to
+     * full-res texel coordinates while full-res execution remains bit-identical.
+     */
+    private void applyHalfResCompositePlans(
+            List<RenderTargetSpec> renderTargets,
+            List<OrderedPass> passes,
+            Map<String, List<NamedDescriptorBinding>> namedBindings,
+            PackUniformLayout uniformLayout,
+            PackCompilerCapabilities caps) {
+        Set<String> storageTargetNames = new LinkedHashSet<>();
+        for (List<NamedDescriptorBinding> list : namedBindings.values()) {
+            for (NamedDescriptorBinding b : list) {
+                if (b.kind() == org.soutalab.facet.core.shader.DescriptorBindingPlan.Kind.STORAGE_IMAGE
+                        && b.name() != null) {
+                    storageTargetNames.add(org.soutalab.facet.core.shader.PackImageNames.canonical(b.name()));
+                }
+            }
+        }
+        Map<String, PackExecutionPlan.HalfResPassPlan> plans = HalfResCompositePlanner.analyze(
+                renderTargets, passes, namedBindings, storageTargetNames);
+        if (plans.isEmpty()) {
+            return;
+        }
+        Map<String, PatchedSources> patchedByName = new LinkedHashMap<>();
+        if (activeFullscreenPatches != null) {
+            for (Map.Entry<ProgramSource, PatchedSources> entry : activeFullscreenPatches.entrySet()) {
+                patchedByName.put(entry.getKey().getName(), entry.getValue());
+            }
+        }
+        StringBuilder logSummary = new StringBuilder();
+        for (int i = 0; i < passes.size(); i++) {
+            OrderedPass pass = passes.get(i);
+            PackExecutionPlan.HalfResPassPlan basePlan = plans.get(pass.name());
+            if (basePlan == null) {
+                continue;
+            }
+            PatchedSources patched = patchedByName.get(pass.name());
+            boolean usesFragCoord = patched != null
+                    && patched.fragment() != null
+                    && patched.fragment().contains("gl_FragCoord");
+            SpirvModuleBundle spirv = pass.program().orElse(null);
+            boolean fragCoordScaled = false;
+            if (usesFragCoord && spirv != null) {
+                PackSpirvCompiler.CompiledProgram recompiled = trimToLimits(pass.name(),
+                        spirvCompiler.compileGraphicsHalfResPass(
+                                pass.name(), patched.vertex(), patched.fragment(),
                                 patched.geometry(), uniformLayout),
-                caps)));
+                        caps);
+                spirv = recompiled.spirv();
+                namedBindings.put(pass.name(), recompiled.namedBindings());
+                fragCoordScaled = true;
+            }
+            PackExecutionPlan.HalfResPassPlan finalPlan = new PackExecutionPlan.HalfResPassPlan(
+                    basePlan.scale(), basePlan.outputUpsamples(), fragCoordScaled,
+                    basePlan.tier(), basePlan.reason());
+            if (pass instanceof OrderedPass.DeferredPass d) {
+                passes.set(i, new OrderedPass.DeferredPass(
+                        d.name(), spirv, d.inputTargets(), d.outputTargets(), d.barrier(),
+                        d.flipTargets(), d.viewport(), d.blendSpec(), d.mipmappedInputs(),
+                        finalPlan, d.deadOutputs()));
+            } else if (pass instanceof OrderedPass.CompositePass c) {
+                passes.set(i, new OrderedPass.CompositePass(
+                        c.name(), spirv, c.inputTargets(), c.outputTargets(), c.barrier(),
+                        c.flipTargets(), c.viewport(), c.blendSpec(), c.mipmappedInputs(),
+                        finalPlan, c.deadOutputs()));
+            }
+            if (logSummary.length() > 0) {
+                logSummary.append(", ");
+            }
+            logSummary.append(pass.name()).append("[t").append(finalPlan.tier())
+                    .append('/').append(finalPlan.reason())
+                    .append(",fc=").append(fragCoordScaled)
+                    .append(",out=").append(finalPlan.outputUpsamples()).append(']');
+        }
+        if (logSummary.length() > 0) {
+            ShaderLogger.LOGGER.info("FACET_HALFRES_PLAN {}", logSummary);
+        }
     }
 
     /** The plan name of the synthesized present final: the pack final's own name. */
@@ -2912,7 +3011,7 @@ public final class FacetPackCompiler {
                 bundle.vertexWords(), rewrittenFrag, bundle.geometryWords());
         return new PackSpirvCompiler.CompiledProgram(
                 rewrittenBundle, compiled.bindings(), compiled.namedBindings(),
-                compiled.depthPrepassFragmentWords());
+                compiled.depthPrepassFragmentWords(), compiled.depthPrepassVertexWords());
     }
 
     /**
@@ -2952,11 +3051,24 @@ public final class FacetPackCompiler {
         SpirvModuleBundle trimmed = SpirvClipCullTrim.trim(dropped,
                 caps.maxClipDistances(), caps.maxCullDistances(),
                 caps.maxCombinedClipAndCullDistances());
+        int[] origPrepassVert = compiled.depthPrepassVertexWords();
+        int[] trimmedPrepassVert = origPrepassVert;
+        if (origPrepassVert != null) {
+            SpirvModuleBundle pvBundle = SpirvModuleBundle.of(origPrepassVert, bundle.fragmentWords());
+            SpirvModuleBundle pvDropped = SpirvClipCullTrim.dropDeclarationsForDisabledFeatures(pvBundle,
+                    caps.clipDistanceSupported(), caps.cullDistanceSupported());
+            SpirvModuleBundle pvTrimmed = SpirvClipCullTrim.trim(pvDropped,
+                    caps.maxClipDistances(), caps.maxCullDistances(),
+                    caps.maxCombinedClipAndCullDistances());
+            if (pvTrimmed != pvBundle) {
+                trimmedPrepassVert = pvTrimmed.vertexWords();
+            }
+        }
         if (trimmed == dropped) {
-            return dropped == bundle ? compiled
+            return (dropped == bundle && trimmedPrepassVert == origPrepassVert) ? compiled
                     : new PackSpirvCompiler.CompiledProgram(
                             dropped, compiled.bindings(), compiled.namedBindings(),
-                            compiled.depthPrepassFragmentWords());
+                            compiled.depthPrepassFragmentWords(), trimmedPrepassVert);
         }
         SpirvClipCullTrim.ModuleShape vertexBefore = SpirvClipCullTrim.analyze(bundle.vertexWords());
         SpirvClipCullTrim.ModuleShape vertexAfter = SpirvClipCullTrim.analyze(trimmed.vertexWords());
@@ -2970,7 +3082,7 @@ public final class FacetPackCompiler {
                 caps.maxCombinedClipAndCullDistances());
         return new PackSpirvCompiler.CompiledProgram(
                 trimmed, compiled.bindings(), compiled.namedBindings(),
-                compiled.depthPrepassFragmentWords());
+                compiled.depthPrepassFragmentWords(), trimmedPrepassVert);
     }
 
     /**
