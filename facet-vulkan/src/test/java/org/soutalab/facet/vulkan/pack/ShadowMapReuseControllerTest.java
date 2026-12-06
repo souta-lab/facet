@@ -13,11 +13,14 @@ import org.soutalab.facet.core.frame.BlockEntitySink;
 import org.soutalab.facet.core.frame.CameraPose;
 import org.soutalab.facet.core.frame.FrustumPlanes;
 import org.soutalab.facet.core.frame.VulkanCommandStream;
+import org.soutalab.facet.core.shader.Lane2CaptureLedger;
 import org.soutalab.facet.core.shader.PackExecutionPlan;
 import org.soutalab.facet.core.shader.PackTerrainDriver;
+import org.soutalab.facet.core.shader.PackVertexRepack;
 import org.soutalab.facet.core.shader.TerrainPassKind;
 import org.soutalab.facet.core.shader.TerrainStageProgram;
 import org.soutalab.facet.shader.uniforms.ShaderFrameState;
+import org.soutalab.facet.vulkan.pack.ShadowMapReuseController.Action;
 import org.soutalab.facet.vulkan.pack.ShadowMapReuseController.Decision;
 import org.soutalab.facet.vulkan.pack.ShadowMapReuseController.InvalidationReason;
 
@@ -25,6 +28,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -123,19 +127,21 @@ final class ShadowMapReuseControllerTest {
         StubTerrainDriver driver = new StubTerrainDriver();
         ShadowMapReuseController c = primedController(state, driver);
 
-        // Frame 1: slight sun advance (0.04 deg) and camera nudge (0.20 blocks) -> HIT
+        // Frames 1..15: slight sun advance (0.04 deg) and camera nudge (0.20 blocks) -> HIT
         state.worldTime += 2L;
         state.celestialAngle += (float) (0.04 / 360.0);
         state.cameraPosition.add(0.20, 0.0, 0.0);
-        Decision f1 = c.evaluate(state, "BSL_v10.1.8.zip", "overworld", 1L, driver, true);
-        assertTrue(f1.reuse());
-        assertEquals(InvalidationReason.NONE, f1.reason());
+        for (int f = 1; f < ShadowMapReuseController.MAX_REUSE_FRAMES_STATIC; f++) {
+            Decision hit = c.evaluate(state, "BSL_v10.1.8.zip", "overworld", 1L, driver, true);
+            assertTrue(hit.reuse(), "expected reuse on static frame " + f);
+            assertEquals(InvalidationReason.NONE, hit.reason());
+        }
 
-        // Frame 2: reaches maxReuseFrames = 2 -> forced redraw
-        Decision f2 = c.evaluate(state, "BSL_v10.1.8.zip", "overworld", 1L, driver, true);
-        assertFalse(f2.reuse());
-        assertEquals(InvalidationReason.REUSE_CAP_REACHED, f2.reason());
-        assertEquals(1L, c.reuseHits());
+        // Frame MAX_REUSE_FRAMES_STATIC (16): reaches cap -> forced redraw
+        Decision cap = c.evaluate(state, "BSL_v10.1.8.zip", "overworld", 1L, driver, true);
+        assertFalse(cap.reuse());
+        assertEquals(InvalidationReason.REUSE_CAP_REACHED, cap.reason());
+        assertEquals(ShadowMapReuseController.MAX_REUSE_FRAMES_STATIC - 1L, c.reuseHits());
         assertEquals(2L, c.reuseMisses());
     }
 
@@ -191,17 +197,29 @@ final class ShadowMapReuseControllerTest {
         assertFalse(dWalk.reuse());
         assertEquals(InvalidationReason.CAMERA_MOVED, dWalk.reason());
 
-        // Fly: 0.33 blocks (20 blocks/s @ 60fps) -> HIT on frame 1, REUSE_CAP_REACHED on frame 2
+        // Fly: 0.33 blocks/frame (20 blocks/s @ 60fps) -> HIT on frames 1..3 (<= 1.5 blocks),
+        // REUSE_CAP_REACHED on frame 4 (MAX_REUSE_FRAMES_FLY = 4)
         ShaderFrameState fly = baseState();
         fly.isFlying = true;
         ShadowMapReuseController cFly = primedController(fly, driver);
+        for (int f = 1; f < ShadowMapReuseController.MAX_REUSE_FRAMES_FLY; f++) {
+            fly.cameraPosition.add(0.33, 0.0, 0.0);
+            Decision hit = cFly.evaluate(fly, "BSL_v10.1.8.zip", "overworld", 1L, driver, true);
+            assertTrue(hit.reuse(), "expected fly reuse on frame " + f);
+        }
         fly.cameraPosition.add(0.33, 0.0, 0.0);
-        Decision f1 = cFly.evaluate(fly, "BSL_v10.1.8.zip", "overworld", 1L, driver, true);
-        assertTrue(f1.reuse());
-        fly.cameraPosition.add(0.33, 0.0, 0.0);
-        Decision f2 = cFly.evaluate(fly, "BSL_v10.1.8.zip", "overworld", 1L, driver, true);
-        assertFalse(f2.reuse());
-        assertEquals(InvalidationReason.REUSE_CAP_REACHED, f2.reason());
+        Decision fCap = cFly.evaluate(fly, "BSL_v10.1.8.zip", "overworld", 1L, driver, true);
+        assertFalse(fCap.reuse());
+        assertEquals(InvalidationReason.REUSE_CAP_REACHED, fCap.reason());
+
+        // Fly physical move budget (> 1.5 blocks within cap) -> CAMERA_MOVED
+        cFly.recordShadowRendered(fly, "BSL_v10.1.8.zip", "overworld", 1L, driver.generation);
+        fly.cameraPosition.add(1.0, 0.0, 0.0);
+        assertTrue(cFly.evaluate(fly, "BSL_v10.1.8.zip", "overworld", 1L, driver, true).reuse());
+        fly.cameraPosition.add(0.6, 0.0, 0.0); // cumulative 1.6 > 1.5
+        Decision budget = cFly.evaluate(fly, "BSL_v10.1.8.zip", "overworld", 1L, driver, true);
+        assertFalse(budget.reuse());
+        assertEquals(InvalidationReason.CAMERA_MOVED, budget.reason());
 
         // Fly teleport (> 4.0 blocks) -> immediate CAMERA_MOVED
         cFly.recordShadowRendered(fly, "BSL_v10.1.8.zip", "overworld", 1L, driver.generation);
@@ -620,6 +638,117 @@ final class ShadowMapReuseControllerTest {
         sTp.cameraPosition.add(20.0, 0.0, 0.0);
         assertEquals(InvalidationReason.CAMERA_MOVED,
                 cTp.evaluate(sTp, "BSL_v10.1.8.zip", "overworld", 1L, driver, true, 4).reason());
+    }
+
+    @Test
+    void cameraRotationInvalidatesToProtectSweptMainPlanesCulling() {
+        StubTerrainDriver driver = new StubTerrainDriver();
+        ShaderFrameState state = baseState();
+        state.gbufferModelView.identity();
+        ShadowMapReuseController c = primedController(state, driver);
+
+        // Small rotation (1 deg <= 2 deg static limit) -> HIT
+        state.gbufferModelView.identity().rotateY((float) Math.toRadians(1.0));
+        assertTrue(c.evaluate(state, "BSL_v10.1.8.zip", "overworld", 1L, driver, true).reuse());
+
+        // Larger rotation (5 deg > 2 deg static limit) -> CAMERA_ROTATED
+        state.gbufferModelView.identity().rotateY((float) Math.toRadians(5.0));
+        Decision rot = c.evaluate(state, "BSL_v10.1.8.zip", "overworld", 1L, driver, true);
+        assertFalse(rot.reuse());
+        assertEquals(InvalidationReason.CAMERA_ROTATED, rot.reason());
+    }
+
+    @Test
+    void dynamicEntityChangeTriggersPartialOverlayWhenSnapshotAvailableAndFullRenderOtherwise() {
+        StubTerrainDriver driver = new StubTerrainDriver();
+        ShaderFrameState state = baseState();
+        ShadowMapReuseController c = new ShadowMapReuseController(true);
+        c.evaluate(state, "BSL_v10.1.8.zip", "overworld", 1L, driver, 100L, false, true, 1);
+        c.recordShadowRendered(state, "BSL_v10.1.8.zip", "overworld", 1L, driver.generation, 100L);
+
+        // Entity moves while terrain snapshot is NOT available -> FULL_RENDER with ENTITY_CHANGE
+        Decision fullMiss = c.evaluate(state, "BSL_v10.1.8.zip", "overworld", 1L, driver,
+                200L, false, true, 1);
+        assertEquals(Action.FULL_RENDER, fullMiss.action());
+        assertEquals(InvalidationReason.ENTITY_CHANGE, fullMiss.reason());
+
+        // Re-prime with fingerprint 200L, then entity moves to 300L WITH terrain snapshot -> PARTIAL
+        c.recordShadowRendered(state, "BSL_v10.1.8.zip", "overworld", 1L, driver.generation, 200L);
+        Decision partial = c.evaluate(state, "BSL_v10.1.8.zip", "overworld", 1L, driver,
+                300L, true, true, 1);
+        assertEquals(Action.DYNAMIC_OVERLAY_UPDATE, partial.action());
+        assertTrue(partial.isPartialEntityUpdate());
+        assertTrue(partial.needsRebasedMatrices());
+        assertEquals(InvalidationReason.ENTITY_CHANGE, partial.reason());
+        assertEquals(1L, c.partialEntityUpdates());
+
+        // Record overlay with 300L; next frame entity stops moving (still 300L) -> FULL_REUSE!
+        c.recordDynamicOverlayRendered(300L);
+        Decision reused = c.evaluate(state, "BSL_v10.1.8.zip", "overworld", 1L, driver,
+                300L, true, true, 1);
+        assertEquals(Action.FULL_REUSE, reused.action());
+        assertTrue(reused.reuse());
+    }
+
+    @Test
+    void shadowCasterFingerprintIsWorldSpaceInvariantAndDetectsMotionAndVertexEdits() {
+        // In Minecraft/Facet, gbufferModelView is camera-relative (rotation only).
+        // Entity at world (15, 64, 25) with camera at (10, 64, 20) has camera-relative offset (5, 0, 5).
+        Lane2CaptureSession s1 = new Lane2CaptureSession(1L);
+        Matrix4f view1 = new Matrix4f().identity().rotateY((float) Math.toRadians(30.0));
+        Matrix4f invView1 = new Matrix4f(view1).invert();
+        float[] mv1 = new float[16];
+        new Matrix4f(view1).translate(5.0f, 0.0f, 5.0f).get(mv1);
+        byte[] verts1 = new byte[]{1, 2, 3, 4, 5, 6, 7, 8};
+        s1.capture(Lane2CaptureLedger.InputKind.ENTITY, false, true, 1, true,
+                Lane2CaptureLedger.SkySubStage.NONE,
+                new Lane2CaptureSession.Payload(verts1, 1, 7, mv1, null, 0L, 0L, 42,
+                        PackVertexRepack.DrawConstants.NONE));
+        s1.ledger().seal();
+        PackLane2Windows w1 = new PackLane2Windows(s1);
+        long fp1 = w1.computeShadowCasterFingerprint(invView1, 10.0, 64.0, 20.0);
+        assertEquals(1, w1.activeShadowCasterCount());
+
+        // Camera moves to (10.2, 64, 20) and rotates; stationary entity at world (15, 64, 25)
+        // now has camera-relative offset (4.8, 0, 5) -> SAME world-space fingerprint!
+        Lane2CaptureSession s2 = new Lane2CaptureSession(2L);
+        Matrix4f view2 = new Matrix4f().identity().rotateY((float) Math.toRadians(45.0));
+        Matrix4f invView2 = new Matrix4f(view2).invert();
+        float[] mv2 = new float[16];
+        new Matrix4f(view2).translate(4.8f, 0.0f, 5.0f).get(mv2);
+        s2.capture(Lane2CaptureLedger.InputKind.ENTITY, false, true, 1, true,
+                Lane2CaptureLedger.SkySubStage.NONE,
+                new Lane2CaptureSession.Payload(verts1, 1, 7, mv2, null, 0L, 0L, 42,
+                        PackVertexRepack.DrawConstants.NONE));
+        s2.ledger().seal();
+        PackLane2Windows w2 = new PackLane2Windows(s2);
+        long fp2 = w2.computeShadowCasterFingerprint(invView2, 10.2, 64.0, 20.0);
+        assertEquals(fp1, fp2, "stationary entity under camera motion must keep identical fingerprint");
+
+        // Entity moves by 0.1 blocks in world space (camera-relative offset 4.9, 0, 5) -> DIFFERENT hash
+        Lane2CaptureSession s3 = new Lane2CaptureSession(3L);
+        float[] mv3 = new float[16];
+        new Matrix4f(view2).translate(4.9f, 0.0f, 5.0f).get(mv3);
+        s3.capture(Lane2CaptureLedger.InputKind.ENTITY, false, true, 1, true,
+                Lane2CaptureLedger.SkySubStage.NONE,
+                new Lane2CaptureSession.Payload(verts1, 1, 7, mv3, null, 0L, 0L, 42,
+                        PackVertexRepack.DrawConstants.NONE));
+        s3.ledger().seal();
+        PackLane2Windows w3 = new PackLane2Windows(s3);
+        long fp3 = w3.computeShadowCasterFingerprint(invView2, 10.2, 64.0, 20.0);
+        assertNotEquals(fp1, fp3, "moving entity must immediately change fingerprint");
+
+        // Entity stays in place but limb vertex data changes -> DIFFERENT hash
+        Lane2CaptureSession s4 = new Lane2CaptureSession(4L);
+        byte[] vertsAnimated = new byte[]{1, 2, 3, 4, 9, 6, 7, 8};
+        s4.capture(Lane2CaptureLedger.InputKind.ENTITY, false, true, 1, true,
+                Lane2CaptureLedger.SkySubStage.NONE,
+                new Lane2CaptureSession.Payload(vertsAnimated, 1, 7, mv2, null, 0L, 0L, 42,
+                        PackVertexRepack.DrawConstants.NONE));
+        s4.ledger().seal();
+        PackLane2Windows w4 = new PackLane2Windows(s4);
+        long fp4 = w4.computeShadowCasterFingerprint(invView2, 10.2, 64.0, 20.0);
+        assertNotEquals(fp1, fp4, "animated entity vertices must immediately change fingerprint");
     }
 
     @Test

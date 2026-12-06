@@ -1086,23 +1086,39 @@ public final class PackFrameExecutor implements AutoCloseable {
         // S-4 + PR-A: evaluate shadow reuse BEFORE clearFrameImages so shadow-reuse frames
         // can suppress clearing ShadowPass-only clear=true custom images (e.g. voxel_img)
         // that shadowcomp.csh still reads from T_0.
+        // S-4: evaluate whether the previous shadow map can be reused or partially updated
+        // (dynamic entity overlay over snapshotted static terrain). When reusing or partially
+        // updating, downstream passes and dynamic overlay draws sample/render with the cached
+        // shadow matrices rebased to the current camera origin so world-space alignment stays exact.
         boolean hasShadow = hasPlannedShadowPass && pack.terrainPrograms().hasShadowPass();
-        boolean reuseShadowThisFrame = false;
+        ShadowMapReuseController.Action shadowAction = ShadowMapReuseController.Action.FULL_RENDER;
         long terrainGenAtShadowDecision = hasShadow ? terrainDriver.terrainResidencyGeneration() : -1L;
+        long shadowCasterFingerprint = 0L;
+        int activeShadowCasters = 0;
         if (hasShadow) {
+            if (env.lane2() instanceof PackLane2Windows windows) {
+                var fs = pack.frameState();
+                shadowCasterFingerprint = windows.computeShadowCasterFingerprint(
+                        fs.gbufferModelViewInverse,
+                        fs.cameraPosition.x, fs.cameraPosition.y, fs.cameraPosition.z);
+                activeShadowCasters = windows.activeShadowCasterCount();
+            }
             ShadowMapReuseController.Decision shadowDecision = shadowReuse.evaluate(
                     pack.frameState(), activePackIdentity, pack.dimensionName(),
-                    currentResizeGen, terrainDriver);
-            reuseShadowThisFrame = shadowDecision.reuse();
-            // q-0185 instrument gap: the executor diagnostics summary had no caller,
-            // so legs could not read shadow reuse hits. Print it on a fixed cadence
-            // (first shadow frame, then every 300th); FacetLogLimiter bounds the tag
-            // in normal play and legs raise the per-tag bound.
+                    currentResizeGen, terrainDriver,
+                    shadowCasterFingerprint, attachments.hasTerrainShadowSnapshot());
+            shadowAction = shadowDecision.action();
+            // q-0185 instrument gap: print shadow cache diagnostics on a fixed cadence
+            // (first shadow frame, then every 300th).
             if (++shadowDecisionFrames % 300L == 1L) {
                 System.out.println("[Facet] FACET_SHADOW_CACHE shadowCache=["
                         + shadowReuse.diagnosticsSummary() + "]");
             }
         }
+        boolean reuseShadowThisFrame = shadowAction == ShadowMapReuseController.Action.FULL_REUSE;
+        boolean partialShadowOverlayThisFrame =
+                shadowAction == ShadowMapReuseController.Action.DYNAMIC_OVERLAY_UPDATE;
+        boolean rebaseShadowMatricesThisFrame = reuseShadowThisFrame || partialShadowOverlayThisFrame;
         // Custom images flagged clear=true start every frame at zero, not
         // just the resize frame: their storage writes would otherwise
         // accumulate across frames (shadow hunt H2-03). On shadow reuse frames,
@@ -1189,7 +1205,7 @@ public final class PackFrameExecutor implements AutoCloseable {
         // One write per stage slice: the matrix aliases are stage-relative (diagnosis
         // T0-4b), so the shadow and fullscreen stages bind their own slices, written here
         // before any pass records.
-        if (reuseShadowThisFrame) {
+        if (rebaseShadowMatricesThisFrame) {
             var frameState = pack.frameState();
             savedShadowModelView.set(frameState.shadowModelView);
             savedShadowModelViewInverse.set(frameState.shadowModelViewInverse);
@@ -1217,7 +1233,7 @@ public final class PackFrameExecutor implements AutoCloseable {
                 pack.terrainPrograms().patchStageUniforms(sliceSegment, gbufferSegment, ctx, slice);
             }
         } finally {
-            if (reuseShadowThisFrame) {
+            if (rebaseShadowMatricesThisFrame) {
                 var frameState = pack.frameState();
                 frameState.shadowModelView.set(savedShadowModelView);
                 frameState.shadowModelViewInverse.set(savedShadowModelViewInverse);
@@ -1245,7 +1261,7 @@ public final class PackFrameExecutor implements AutoCloseable {
         // shadow views outside any rendering scope. When shadow is active and not reused,
         // prepare the shadow view up front and record both views in one DualCull batch
         // (1 reset barrier + concurrent compute dispatches + 1 indirect-ready barrier).
-        if (hasShadow && !reuseShadowThisFrame) {
+        if (hasShadow && shadowAction == ShadowMapReuseController.Action.FULL_RENDER) {
             terrainDriver.prepareShadowView(env.shadowCamera(), env.shadowFrustum(),
                     env.shadowDistance(), ctx.frameId());
             for (PackExecutionPlan.OrderedPass ordered : pack.executionPlan().passes()) {
@@ -1257,6 +1273,13 @@ public final class PackFrameExecutor implements AutoCloseable {
             }
             terrainDriver.recordDualCullDispatch(cmd.address(), slot);
         } else {
+            if (partialShadowOverlayThisFrame) {
+                // Keep shadowPose synchronized with current camera origin for SHADOW_TRANSLUCENT
+                // (which draws with rebased T_0 shadowModelView = M_0 * T(C_1 - C_0)), without
+                // running shadow terrain GPU culling.
+                terrainDriver.prepareShadowView(env.shadowCamera(), env.shadowFrustum(),
+                        env.shadowDistance(), ctx.frameId());
+            }
             terrainDriver.recordMainCullDispatch(cmd.address(), slot);
         }
         // GPU compute vertex repack for large Lane 2 draws (outside any render pass):
@@ -1347,13 +1370,22 @@ public final class PackFrameExecutor implements AutoCloseable {
                 if (pipelineStatsPool != 0L) {
                     vkCmdBeginQuery(cmd, pipelineStatsPool, slot * PACK_STATS_QUERIES_PER_SLOT, 0);
                 }
-                runShadowStage(cmd, shadow, slot, env, seatFrameId, seatFrameSlot);
+                if (partialShadowOverlayThisFrame) {
+                    runShadowDynamicOverlayStage(cmd, shadow, slot, env, seatFrameId, seatFrameSlot);
+                    shadowReuse.recordDynamicOverlayRendered(shadowCasterFingerprint);
+                } else {
+                    boolean captureTerrainSnapshot = shadowReuse.isPackCompatible()
+                            && ShadowMapReuseController.isCacheEnabled();
+                    runShadowStage(cmd, shadow, slot, env, seatFrameId, seatFrameSlot,
+                            captureTerrainSnapshot, activeShadowCasters);
+                    shadowReuse.recordShadowRendered(pack.frameState(), activePackIdentity,
+                            pack.dimensionName(), currentResizeGen, terrainGenAtShadowDecision,
+                            shadowCasterFingerprint);
+                }
                 if (pipelineStatsPool != 0L) {
                     vkCmdEndQuery(cmd, pipelineStatsPool, slot * PACK_STATS_QUERIES_PER_SLOT);
                     statsShadowRecorded[slot] = true;
                 }
-                shadowReuse.recordShadowRendered(pack.frameState(), activePackIdentity,
-                        pack.dimensionName(), currentResizeGen, terrainGenAtShadowDecision);
             } else if (pass instanceof PackExecutionPlan.OrderedPass.BeginPass begin) {
                 runFullscreenPass(cmd, passKey(begin.name()), begin.program().orElse(null),
                         begin.inputTargets(), begin.outputTargets(), begin.barrier(),
@@ -1605,7 +1637,8 @@ public final class PackFrameExecutor implements AutoCloseable {
 
     private void runShadowStage(VkCommandBuffer cmd, PackExecutionPlan.OrderedPass.ShadowPass pass,
                                   int slot, PackFrameEnvironment env,
-                                  long seatFrameId, int seatFrameSlot) {
+                                  long seatFrameId, int seatFrameSlot,
+                                  boolean captureTerrainSnapshot, int activeShadowCasters) {
         applyBarrier(cmd, pass.barrier());
         for (String input : pass.inputTargets()) {
             attachments.transitionReadToSampled(cmd, input);
@@ -1651,6 +1684,8 @@ public final class PackFrameExecutor implements AutoCloseable {
         boolean hasShadowTex1 = attachments.has("shadowtex1");
         boolean needsShadowDepthSnapshot = hasShadowTex1 && hasTranslucentShadowWork;
         attachments.setShadowTex1AliasedToShadowTex0(hasShadowTex1 && !hasTranslucentShadowWork);
+        boolean splitForTerrainSnapshot = captureTerrainSnapshot
+                && (activeShadowCasters > 0 || hasTranslucentTerrainKind);
         attachments.flushBarriers(cmd);
         stream.beginRendering(clear);
         boolean inScope = true;
@@ -1664,6 +1699,83 @@ public final class PackFrameExecutor implements AutoCloseable {
                     terrainDriver.recordTerrainDrawsInScope(stream, kind, program.get());
                 }
             }
+            if (splitForTerrainSnapshot) {
+                // S-4 layered cache: snapshot pure static opaque terrain shadow targets
+                // before dynamic casters draw so subsequent entity-only updates can restore
+                // this snapshot via vkCmdCopyImage and skip opaque terrain entirely.
+                stream.endRendering();
+                inScope = false;
+                attachments.snapshotStaticTerrainShadow(cmd, pass.outputTargets(), true);
+                attachments.flushBarriers(cmd);
+                stream.beginRendering(load);
+                inScope = true;
+            }
+            drawShadowWindow(cmd, load, slot, env, pass, false);
+            if (needsShadowDepthSnapshot) {
+                stream.endRendering();
+                inScope = false;
+                snapshotShadowDepth(cmd);
+                attachments.flushBarriers(cmd);
+                stream.beginRendering(load);
+                inScope = true;
+            }
+            drawShadowWindow(cmd, load, slot, env, pass, true);
+            for (TerrainPassKind kind : pass.terrainKinds()) {
+                if (kind != TerrainPassKind.SHADOW_TRANSLUCENT) {
+                    continue;
+                }
+                var program = pack.terrainPrograms().programFor(kind);
+                if (program.isPresent()) {
+                    terrainDriver.recordTerrainDrawsInScope(stream, kind, program.get());
+                }
+            }
+        } finally {
+            if (inScope) {
+                stream.endRendering();
+            }
+        }
+        if (captureTerrainSnapshot && !splitForTerrainSnapshot) {
+            // No dynamic casters or translucent terrain ran: shadowtex0/shadowcolor* already
+            // hold pure static terrain, so snapshot once after the scope with zero extra split.
+            attachments.snapshotStaticTerrainShadow(cmd, pass.outputTargets(), false);
+        }
+    }
+
+    /**
+     * S-4 partial layered shadow update ({@link ShadowMapReuseController.Action#DYNAMIC_OVERLAY_UPDATE}):
+     * restores the snapshotted static terrain shadow map into {@code shadowtex0}/{@code shadowcolor*},
+     * skips all opaque terrain culling and draws, and renders only dynamic Lane 2 casters +
+     * {@code shadowtex1} snapshot + translucent shadow casters.
+     */
+    private void runShadowDynamicOverlayStage(VkCommandBuffer cmd,
+                                              PackExecutionPlan.OrderedPass.ShadowPass pass,
+                                              int slot, PackFrameEnvironment env,
+                                              long seatFrameId, int seatFrameSlot) {
+        applyBarrier(cmd, pass.barrier());
+        for (String input : pass.inputTargets()) {
+            attachments.transitionReadToSampled(cmd, input);
+        }
+        if (pass.terrainKinds().contains(TerrainPassKind.SHADOW_TRANSLUCENT)) {
+            transitionProgramInputs(cmd, terrainKey(TerrainPassKind.SHADOW_TRANSLUCENT));
+            transitionProgramInputs(cmd, terrainGeneralKey(TerrainPassKind.SHADOW_TRANSLUCENT));
+        }
+        attachments.restoreStaticTerrainShadow(cmd, pass.outputTargets());
+        ActiveRenderTargets load = attachments.activeTargets(pass.outputTargets(), false);
+        Lane1CommandStream stream = newLane1Stream(cmd, pass.outputTargets(), slot, env,
+                seatFrameId, seatFrameSlot, PackStageSlice.SHADOW, load.width(), load.height());
+        boolean hasTranslucentTerrainKind =
+                pass.terrainKinds().contains(TerrainPassKind.SHADOW_TRANSLUCENT)
+                        && pack.terrainPrograms().programFor(TerrainPassKind.SHADOW_TRANSLUCENT).isPresent();
+        boolean hasTranslucentShadowWork = !isShadowZeroTranslucentSkipEnabled()
+                || (hasTranslucentTerrainKind && terrainDriver.hasShadowTranslucentSections())
+                || env.lane2().hasTranslucentShadowDraws();
+        boolean hasShadowTex1 = attachments.has("shadowtex1");
+        boolean needsShadowDepthSnapshot = hasShadowTex1 && hasTranslucentShadowWork;
+        attachments.setShadowTex1AliasedToShadowTex0(hasShadowTex1 && !hasTranslucentShadowWork);
+        attachments.flushBarriers(cmd);
+        stream.beginRendering(load);
+        boolean inScope = true;
+        try {
             drawShadowWindow(cmd, load, slot, env, pass, false);
             if (hasTranslucentShadowWork) {
                 if (needsShadowDepthSnapshot) {
@@ -4581,6 +4693,9 @@ public final class PackFrameExecutor implements AutoCloseable {
                 // the previous rendered shadow frame's duration.
                 sums.put("shadow", 0L);
             }
+            if (pack.terrainPrograms().hasShadowPass()) {
+                shadowReuse.noteShadowGpuTimeNanos(sums.getOrDefault("shadow", 0L));
+            }
             stageTimingsNanos.putAll(sums);
             pendingSpanCounts[slot] = 0;
         }
@@ -4657,6 +4772,7 @@ public final class PackFrameExecutor implements AutoCloseable {
         if (!java.util.Objects.equals(this.activePackIdentity, packName)) {
             this.activePackIdentity = packName;
             shadowReuse.invalidate();
+            attachments.invalidateTerrainShadowSnapshot();
         }
         pipelines.notePack(packName);
     }
