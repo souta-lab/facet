@@ -119,6 +119,16 @@ public final class OcclusionCullManager {
     private long censusBoxGpuOccluded;
     private long censusSectionTests;
     private long censusSectionGpuOccluded;
+    // W-2 coverage completion (q-facet-shadow-0014, SHADOW-WORKGEN-1206): tested and
+    // culled already had counters (boxTests / boxGpuOccluded and the section pair), but
+    // nothing counted a GPU test that came back visible (passed), and nothing counted
+    // a due subject turned away by the per-frame test budget, so a leg could not tell
+    // "tested, everything passed" from "never tested", nor see the budget silently
+    // standing in for a verdict. passed is counted at the same drain seats as the
+    // occluded side, so tested = culled + passed holds by construction.
+    private long censusBoxPassed;
+    private long censusSectionPassed;
+    private long censusBoxBudgetDeferred;
     // Total onFrameBegin frames since construction / the last clearWorld. This - not the
     // occlusion-active frame count - drives the census print (q-facet-v040-0338, K-9):
     // driving the print from the active window made exactly the runs the Hi-Z counters
@@ -213,6 +223,9 @@ public final class OcclusionCullManager {
         censusBoxGpuOccluded = 0L;
         censusSectionTests = 0L;
         censusSectionGpuOccluded = 0L;
+        censusBoxPassed = 0L;
+        censusSectionPassed = 0L;
+        censusBoxBudgetDeferred = 0L;
         censusFrames = 0L;
         censusHiZActiveFrames = 0L;
         censusHiZGuardedFrames = 0L;
@@ -238,6 +251,9 @@ public final class OcclusionCullManager {
      * instantaneous tracked/occluded subject counts, in the key=value shape a leg reads
      * from the log. {@code boxOccluded} / {@code sectionOccluded} are the readings that
      * answer the acceptance question "is anything actually being culled" directly;
+     * {@code boxPassed} / {@code sectionPassed} are the coverage complement of the
+     * GPU-occluded counts (tested = culled + passed), and {@code boxBudgetDeferred}
+     * counts the due subjects the per-frame test budget turned away untested (W-2);
      * {@code occludedBoxes} / {@code occludedSections} are the same fact as a snapshot of
      * the subjects currently over the hysteresis threshold.
      */
@@ -257,8 +273,9 @@ public final class OcclusionCullManager {
         return String.format(java.util.Locale.ROOT,
                 "frame=%d boxVerdicts=%d boxOccluded=%d boxExempt=%d"
                         + " sectionVerdicts=%d sectionOccluded=%d"
-                        + " boxTests=%d boxGpuOccluded=%d"
-                        + " sectionTests=%d sectionGpuOccluded=%d"
+                        + " boxTests=%d boxGpuOccluded=%d boxPassed=%d"
+                        + " sectionTests=%d sectionGpuOccluded=%d sectionPassed=%d"
+                        + " boxBudgetDeferred=%d"
                         + " hiZActiveFrames=%d hiZGuardedFrames=%d"
                         + " trackedBoxes=%d occludedBoxes=%d"
                         + " trackedSections=%d occludedSections=%d",
@@ -266,7 +283,9 @@ public final class OcclusionCullManager {
                 censusBoxVerdicts, censusBoxOccluded, censusBoxExempt,
                 censusSectionVerdicts, censusSectionOccluded,
                 censusBoxTests, censusBoxGpuOccluded,
+                censusBoxPassed,
                 censusSectionTests, censusSectionGpuOccluded,
+                censusSectionPassed, censusBoxBudgetDeferred,
                 censusHiZActiveFrames, censusHiZGuardedFrames,
                 boxOccludedStreak.size(), occludedBoxes,
                 sectionOccludedStreak.size(), occludedSections);
@@ -363,6 +382,7 @@ public final class OcclusionCullManager {
                 for (int i = base; i < end; i++) {
                     if (slotSectionKeys[i] != Long.MIN_VALUE) {
                         censusSectionTests++;
+                        censusSectionPassed++;
                     }
                 }
                 continue;
@@ -375,6 +395,7 @@ public final class OcclusionCullManager {
                 boolean visible = (word & (1 << (i - base))) != 0;
                 censusSectionTests++;
                 if (visible) {
+                    censusSectionPassed++;
                     if (!emptyStreak) {
                         sectionOccludedStreak.remove(key);
                     }
@@ -406,12 +427,14 @@ public final class OcclusionCullManager {
             int fullMask = bits == 32 ? -1 : ((1 << bits) - 1);
             if ((word & fullMask) == fullMask && boxOccludedStreak.isEmpty()) {
                 censusBoxTests += bits;
+                censusBoxPassed += bits;
                 continue;
             }
             for (int i = base; i < end; i++) {
                 boolean visible = (word & (1 << (i - base))) != 0;
                 censusBoxTests++;
                 if (visible) {
+                    censusBoxPassed++;
                     if (!boxOccludedStreak.isEmpty()) {
                         boxOccludedStreak.remove(slotBoxKeys[i]);
                     }
@@ -509,6 +532,7 @@ public final class OcclusionCullManager {
         if (pendingCount >= MAX_OCCLUSION_BOXES) {
             // The frame's test budget is exhausted: keep the previous verdict (the safe
             // side) and retry on the next frame instead of dropping the subject's schedule.
+            censusBoxBudgetDeferred++;
             boxNextTestFrame.put(objectKey, currentFrameId + 1L);
             return boxVerdict(occluded);
         }

@@ -476,9 +476,13 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
     /** CPU copy of the last pushed sprite-rectangle table, for the R-125 rect-hash census. */
     private volatile float[] textureRectSnapshot = new float[0];
     private long frameId;
-    private int refusedUploads;
+    // Atomic since issue #446: the upload entry points bump these without the
+    // frontend monitor (the store's monitor owns the upload itself now).
+    private final java.util.concurrent.atomic.AtomicInteger refusedUploads =
+            new java.util.concurrent.atomic.AtomicInteger();
     /** Refusals at the resident-section cap, split out of {@link #refusedUploads} (D11-a). */
-    private int refusedCap;
+    private final java.util.concurrent.atomic.AtomicInteger refusedCap =
+            new java.util.concurrent.atomic.AtomicInteger();
 
     private record PipelineKey(int colorFormat, int depthFormat, int kindOrdinal, boolean general,
                                boolean reversedDepth) {
@@ -670,32 +674,35 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
         }
     }
 
-    public synchronized void uploadSection(int x, int y, int z, SectionGeometry geometry, long timeline) {
-        if (store.sectionCount() >= MAX_SECTIONS && !store.contains(x, y, z)) {
-            refusedUploads++;
-            refusedCap++;
-            return;
-        }
-        try {
-            store.upload(x, y, z, geometry, timeline);
-        } catch (IllegalStateException cannotFit) {
-            // The store's contract is to throw when no region can fit the geometry; the
+    // Issue #446: the upload path no longer nests this frontend's monitor around
+    // the store's. The cap check and the upload are one atomic store operation
+    // (TerrainSectionStore.uploadCapped / uploadRawCapped) under the store's
+    // single monitor - the same monitor stageDescriptors() already takes
+    // explicitly - and the refusal counters are atomic, so these entry points
+    // need no frontend lock at all. The store is also reached directly through
+    // TerrainWorld.store() by the draw stage, so its monitor is the one lock
+    // ownership can converge on; semantics (cap rule, cannot-fit refusal, retry
+    // contract) are unchanged.
+    public void uploadSection(int x, int y, int z, SectionGeometry geometry, long timeline) {
+        int outcome = store.uploadCapped(x, y, z, geometry, timeline, MAX_SECTIONS);
+        if (outcome == TerrainSectionStore.UPLOAD_REFUSED_CAP) {
+            refusedUploads.incrementAndGet();
+            refusedCap.incrementAndGet();
+        } else if (outcome == TerrainSectionStore.UPLOAD_REFUSED_FIT) {
+            // The store's contract is to refuse when no region can fit the geometry; the
             // frontend's contract is a refusal the driver can retry once space frees.
-            refusedUploads++;
+            refusedUploads.incrementAndGet();
         }
     }
 
     /** The raw-array counterpart of {@link #uploadSection} (S2-b-perf CPU-4). */
-    public synchronized void uploadSectionRaw(int x, int y, int z, SectionGeometryRaw raw, long timeline) {
-        if (store.sectionCount() >= MAX_SECTIONS && !store.contains(x, y, z)) {
-            refusedUploads++;
-            refusedCap++;
-            return;
-        }
-        try {
-            store.uploadRaw(x, y, z, raw, timeline);
-        } catch (IllegalStateException cannotFit) {
-            refusedUploads++;
+    public void uploadSectionRaw(int x, int y, int z, SectionGeometryRaw raw, long timeline) {
+        int outcome = store.uploadRawCapped(x, y, z, raw, timeline, MAX_SECTIONS);
+        if (outcome == TerrainSectionStore.UPLOAD_REFUSED_CAP) {
+            refusedUploads.incrementAndGet();
+            refusedCap.incrementAndGet();
+        } else if (outcome == TerrainSectionStore.UPLOAD_REFUSED_FIT) {
+            refusedUploads.incrementAndGet();
         }
     }
 
@@ -704,15 +711,15 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
         occlusionManager.removeSection(x, y, z);
     }
 
-    public synchronized boolean hasSection(int x, int y, int z) {
+    public boolean hasSection(int x, int y, int z) {
         return store.contains(x, y, z);
     }
 
-    public synchronized int sectionCount() {
+    public int sectionCount() {
         return store.sectionCount();
     }
 
-    public synchronized void collectCompleted(long completedSubmitWatermark) {
+    public void collectCompleted(long completedSubmitWatermark) {
         store.collectCompleted(completedSubmitWatermark);
     }
 
@@ -846,7 +853,7 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
 
 
     public int refusedUploads() {
-        return refusedUploads;
+        return refusedUploads.get();
     }
 
     /** The terrain driver the native pack frame seat records through (plan interface 1). */
@@ -860,11 +867,11 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
                 + " axisUsed=" + store.axisUsedBytes()
                 + " generalUsed=" + store.generalUsedBytes()
                 + " auxUsed=" + store.auxUsedBytes()
-                + " refusedUploads=" + refusedUploads
+                + " refusedUploads=" + refusedUploads.get()
                 + " refusedAxis=" + store.refusedAxis()
                 + " refusedGeneral=" + store.refusedGeneral()
                 + " refusedAux=" + store.refusedAux()
-                + " refusedCap=" + refusedCap
+                + " refusedCap=" + refusedCap.get()
                 + " atlasCells=" + atlasCellsU + "x" + atlasCellsV
                 + " texCells=" + textureCellCount;
     }
@@ -899,7 +906,7 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
                 + " refusedAxis=" + store.refusedAxis()
                 + " refusedGeneral=" + store.refusedGeneral()
                 + " refusedAux=" + store.refusedAux()
-                + " refusedCap=" + refusedCap;
+                + " refusedCap=" + refusedCap.get();
     }
 
     private static String mb(long bytes) {

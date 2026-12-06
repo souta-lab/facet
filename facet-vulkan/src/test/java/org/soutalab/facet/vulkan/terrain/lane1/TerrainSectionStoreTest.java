@@ -811,6 +811,28 @@ class TerrainSectionStoreTest {
     }
 
     @Test
+    void cappedUploadIsOneAtomicCapCheckAndUpload() {
+        // Issue #446: the frontend's old sectionCount -> contains -> upload
+        // sequence (three store-lock acquisitions from inside the frontend's
+        // own synchronized method) is one store operation with the same rules:
+        // at the cap a NEW section is refused, a resident one still replaces.
+        TerrainSectionStore store = newStore();
+        assertEquals(TerrainSectionStore.UPLOAD_OK,
+                store.uploadCapped(0, 0, 0, geometry(2, new short[0]), 1L, 1));
+        assertEquals(TerrainSectionStore.UPLOAD_REFUSED_CAP,
+                store.uploadCapped(1, 0, 0, geometry(2, new short[0]), 1L, 1));
+        assertEquals(1, store.sectionCount(), "the cap refusal must not upload");
+        assertEquals(TerrainSectionStore.UPLOAD_OK,
+                store.uploadCapped(0, 0, 0, geometry(3, new short[0]), 2L, 1),
+                "replacing a resident section is not a cap refusal");
+        assertEquals(3, store.descriptor(0, 0, 0).axisQuadCount());
+        assertEquals(TerrainSectionStore.UPLOAD_OK,
+                store.uploadRawCapped(5, 0, 0, rawOf(geometry(1, new short[0]), false), 1L, 4));
+        assertEquals(TerrainSectionStore.UPLOAD_REFUSED_CAP,
+                store.uploadRawCapped(6, 0, 0, rawOf(geometry(1, new short[0]), false), 1L, 2));
+    }
+
+    @Test
     void rawUploadDerivesTheSameTranslucentMeta() {
         SectionGeometry geometry = translucentGeometry(List.of(
                 waterQuad(0, 0, 16, 16), waterQuad(0, 0, 8, 8)), List.of());

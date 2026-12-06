@@ -2215,6 +2215,24 @@ public final class VulkanBackendAdapter implements VulkanRenderer, PackStageStat
         // No non-pack frame passes this seat, so the vanilla path pays
         // nothing.
         refreshTextures();
+        // Lane 4 pack-session lifecycle (LOD pack seats): the pack window suppresses
+        // the Lane 1 layer entry for the whole session, and facet$lane1PrepareFrame
+        // is the only caller of lane4.collectCompleted - so without this seat, slab
+        // regions parked by LodTileStore.releaseDeferred are never reclaimed while a
+        // pack is active, and tile churn eventually exhausts the slab and refuses
+        // new uploads. This seat runs ahead of every pack frame, so the reclamation
+        // rides here with the same completed-timeline value the vanilla path uses.
+        // The same refresh above may have just recreated the lightmap mirror, so the
+        // current lightmap view is noted here too: the pack compose pass binds the
+        // noted view instead of a handle an earlier Option A frame recorded, which
+        // a mirror recreation may already have destroyed.
+        if (this.lane4 != null) {
+            this.lane4.collectCompleted(
+                    this.frameCoordinator.scheduler == null ? 0L
+                            : this.frameCoordinator.scheduler.completedSubmitSequence());
+            this.lane4.noteCurrentLightmapView(this.funnel.lightmapTexture == null
+                    ? 0L : this.funnel.lightmapTexture.view());
+        }
     }
 
     /**

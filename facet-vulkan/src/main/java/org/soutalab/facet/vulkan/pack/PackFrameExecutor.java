@@ -2625,6 +2625,46 @@ public final class PackFrameExecutor implements AutoCloseable {
     }
 
     /**
+     * Whether this fullscreen pass overwrites every colour output opaquely:
+     * blending disabled and a full RGBA write mask on every colour attachment,
+     * and a fragment program with no discard. Only then may an output's prior
+     * contents be dropped at its attachment transition (UNDEFINED discard,
+     * PR #571 seat 4a) - the C-3a load-op twin of this predicate lives in
+     * {@link #discardClearLoadsWhenOpaque}.
+     */
+    private boolean isOpaqueFullOverwrite(String programKey, List<String> outputs,
+                                          BlendStateSpec blendSpec) {
+        if (outputs == null || outputs.isEmpty()) {
+            return false;
+        }
+        int colorCount = 0;
+        for (String output : outputs) {
+            if (attachments.has(output) && !PackAttachments.isDepth(attachments.spec(output))) {
+                colorCount++;
+            }
+        }
+        if (colorCount == 0) {
+            return false;
+        }
+        if (blendSpec != null) {
+            BlendStateSpec covering = blendSpec.covering(colorCount);
+            for (int i = 0; i < colorCount; i++) {
+                AttachmentBlendSpec state = covering.forAttachment(i);
+                if (state.blendEnabled() || state.colorWriteMask() != AttachmentBlendSpec.WRITE_RGBA) {
+                    return false;
+                }
+            }
+        }
+        ProgramInfo info = programs.get(programKey);
+        return info != null && !info.fragmentHasDiscard;
+    }
+
+    private boolean programReadsTarget(String programKey, String targetName) {
+        ProgramInfo info = programs.get(programKey);
+        return info != null && info.nameByBinding.containsValue(targetName);
+    }
+
+    /**
      * Scans a SPIR-V module header+instructions for fragment discard opcodes
      * ({@code OpKill}=252, {@code OpDemoteToHelperInvocation}=238,
      * {@code OpTerminateInvocation}=4416). Returns {@code true} conservatively
@@ -2914,12 +2954,18 @@ public final class PackFrameExecutor implements AutoCloseable {
             // image would bury it where no reader looks. The flip list itself
             // is decided once, at plan construction (flip parity, canonical in
             // docs/shaderpack-semantics.md); this seat only applies it.
+            boolean fullOpaqueNoDiscard = (viewport == null || viewport.isFull())
+                    && isOpaqueFullOverwrite(key, outputs, blendSpec);
             // Dead outputs are dropped to VK_NULL_HANDLE and never touched by
             // the rendering scope, so skip their attachment layout transitions.
             for (String output : outputs) {
-                if (deadOutputs == null || !deadOutputs.contains(output)) {
-                    attachments.transitionToAttachment(cmd, output, flipTargets.contains(output));
+                if (deadOutputs != null && deadOutputs.contains(output)) {
+                    continue;
                 }
+                boolean flip = flipTargets.contains(output);
+                boolean discardPrev = fullOpaqueNoDiscard
+                        && (flip || !programReadsTarget(key, output));
+                attachments.transitionToAttachment(cmd, output, flip, discardPrev);
             }
             targets = attachments.activeTargets(outputs, true, flipTargets);
             targets = discardClearLoadsWhenOpaque(key, targets, outputs, flipTargets, blendSpec,

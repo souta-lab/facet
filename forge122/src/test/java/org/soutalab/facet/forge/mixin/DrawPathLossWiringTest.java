@@ -144,8 +144,14 @@ class DrawPathLossWiringTest {
         String draw = read(
                 "forge122/src/main/java/org/soutalab/facet/core/FacetNativeDraw.java",
                 "src/main/java/org/soutalab/facet/core/FacetNativeDraw.java");
-        assertTrue(draw.contains("geometry.provenance() == DrawProvenance.MOD"),
-                "the excursion branch repeats the provenance term at the exit itself");
+        assertTrue(draw.contains("geometry.provenance()"),
+                "the exit hands the buffer's provenance to the refusal decision");
+        String refusal = read(
+                "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/NativeDrawRefusal.java",
+                "../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/NativeDrawRefusal.java");
+        assertTrue(refusal.contains("provenance == DrawProvenance.MOD"),
+                "the decision the exit executes repeats the provenance term (issue #451: "
+                        + "the executed DeviceLostRobustnessTest pins its effect over the input space)");
         String mixin = read(
                 "forge122/src/main/java/org/soutalab/facet/forge/mixin/core/VertexBufferMixin.java",
                 "src/main/java/org/soutalab/facet/forge/mixin/core/VertexBufferMixin.java");

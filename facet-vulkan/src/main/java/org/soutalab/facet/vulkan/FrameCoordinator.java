@@ -2879,6 +2879,31 @@ public void setLastFrameReachedQueue(boolean reached) {
         return result == org.lwjgl.vulkan.VK10.VK_ERROR_DEVICE_LOST;
     }
 
+    /** What {@code settleGpu} does with one {@code vkDeviceWaitIdle} result (issue #451 migration). */
+    enum facet$SettleWaitOutcome {
+        /** The wait succeeded: the settle proceeds to its confirmation bookkeeping. */
+        PROCEED,
+        /** The wait reported a device loss: the settle notes the stall and returns false, releasing nothing. */
+        ABSORB_DEVICE_LOSS,
+        /** Any other failure: the settle notes the stall and keeps its throw. */
+        THROW
+    }
+
+    /**
+     * The settle's whole decision over a wait result, as a pure function (issue #451: the contract that
+     * used to be pinned by source-order grep over {@code settleGpu} is executed against this function
+     * instead). The order is the contract: success proceeds, the device-loss report is absorbed, and
+     * every other result throws - the rule is consulted for every failure, before the throw.
+     */
+    static facet$SettleWaitOutcome facet$settleWaitOutcome(int result) {
+        if (result == org.lwjgl.vulkan.VK10.VK_SUCCESS) {
+            return facet$SettleWaitOutcome.PROCEED;
+        }
+        return facet$settleReportsDeviceLoss(result)
+                ? facet$SettleWaitOutcome.ABSORB_DEVICE_LOSS
+                : facet$SettleWaitOutcome.THROW;
+    }
+
     boolean settleGpu(String reason) {
         facet$watchDeviceWait(reason);
         if (this.gpuStalled) {
@@ -2908,9 +2933,10 @@ public void setLastFrameReachedQueue(boolean reached) {
             // This call's wait returned: answer its own token so a late watchdog for it cannot call it a stall.
             this.deviceWaitFinishedToken = this.submissionStatistics.deviceWaitToken();
         }
-        if (result != org.lwjgl.vulkan.VK10.VK_SUCCESS) {
+        facet$SettleWaitOutcome waitOutcome = facet$settleWaitOutcome(result);
+        if (waitOutcome != facet$SettleWaitOutcome.PROCEED) {
             this.noteStalled();
-            if (facet$settleReportsDeviceLoss(result)) {
+            if (waitOutcome == facet$SettleWaitOutcome.ABSORB_DEVICE_LOSS) {
                 // The device is already gone (issue #425, item 416): the wait did not lose it, it detected the
                 // loss. Every caller of this wait already treats a false return as "release nothing" - delete()
                 // stops, eviction keeps its regions, a recreation keeps the old target, the loading screen keeps

@@ -135,6 +135,59 @@ class OcclusionCensusContractTest {
     }
 
     @Test
+    void passedAndBudgetCoverageShowsInCensusCounts() {
+        // W-2 (q-facet-shadow-0014): the coverage complement of the culled counts.
+        // tested = culled + passed must be readable from the census line, and a due
+        // subject turned away by the per-frame test budget must leave a count.
+        OcclusionCullManager mgr = new OcclusionCullManager();
+        MemorySegment dstBoxes = directSegment(
+                OcclusionCullManager.BOX_RECORD_BYTES * OcclusionCullManager.MAX_OCCLUSION_BOXES);
+        long[] slotKeys = new long[OcclusionCullManager.MAX_OCCLUSION_BOXES];
+        MemorySegment allVisibleBits = directSegment(16);
+        allVisibleBits.set(java.lang.foreign.ValueLayout.JAVA_INT, 0L, -1);
+
+        mgr.onFrameBegin(1L, true, false, 0.0, 64.0, 0.0);
+
+        // One box test that comes back visible: tested 1, culled 0, passed 1.
+        assertTrue(mgr.queryBoxVisible(42L, 100.0, 64.0, 100.0, 101.0, 65.0, 101.0,
+                0.0, 0.0, 0.0));
+        mgr.stageBoxQueries(dstBoxes, slotKeys, 0.0, 64.0, 0.0);
+        mgr.drainBoxVisibility(allVisibleBits, slotKeys, 1);
+
+        // One section test that comes back visible: tested 1, culled 0, passed 1.
+        long[] secKeys = new long[]{OcclusionCullManager.sectionKey(10, 4, 0)};
+        mgr.drainSectionVisibility(allVisibleBits, secKeys, 1);
+
+        // Fill the frame's test budget with distinct due subjects, then one more due
+        // subject must be deferred untested - and counted, not silently dropped.
+        // The fill keys start at 100_000 so none of them collides with key 42 above:
+        // a subject already tested this frame returns early in queryBoxVisible
+        // without consuming budget, so reusing 1..MAX would leave the budget one
+        // short and the last subject would be enqueued instead of deferred.
+        for (long key = 100_000L; key < 100_000L + OcclusionCullManager.MAX_OCCLUSION_BOXES; key++) {
+            mgr.queryBoxVisible(key, 100.0, 64.0, 100.0, 101.0, 65.0, 101.0,
+                    0.0, 0.0, 0.0);
+        }
+        assertTrue(mgr.queryBoxVisible(777_777L, 100.0, 64.0, 100.0, 101.0, 65.0, 101.0,
+                0.0, 0.0, 0.0));
+
+        String summary = mgr.censusSummary();
+        assertTrue(summary.contains("boxTests=1"), summary);
+        assertTrue(summary.contains("boxGpuOccluded=0"), summary);
+        assertTrue(summary.contains("boxPassed=1"), summary);
+        assertTrue(summary.contains("sectionTests=1"), summary);
+        assertTrue(summary.contains("sectionGpuOccluded=0"), summary);
+        assertTrue(summary.contains("sectionPassed=1"), summary);
+        assertTrue(summary.contains("boxBudgetDeferred=1"), summary);
+
+        mgr.clearWorld();
+        summary = mgr.censusSummary();
+        assertTrue(summary.contains("boxPassed=0"), summary);
+        assertTrue(summary.contains("sectionPassed=0"), summary);
+        assertTrue(summary.contains("boxBudgetDeferred=0"), summary);
+    }
+
+    @Test
     void clearWorldStartsANewCensus() {
         OcclusionCullManager mgr = new OcclusionCullManager();
         mgr.onFrameBegin(1L, true, false, 0.0, 64.0, 0.0);

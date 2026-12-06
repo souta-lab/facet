@@ -498,6 +498,54 @@ public final class TerrainSectionStore {
                 }, timelineValue);
     }
 
+    /** {@link #uploadCapped} outcome: the section was uploaded. */
+    public static final int UPLOAD_OK = 0;
+    /** {@link #uploadCapped} outcome: refused at the resident-section cap. */
+    public static final int UPLOAD_REFUSED_CAP = 1;
+    /** {@link #uploadCapped} outcome: refused because no region could fit the geometry. */
+    public static final int UPLOAD_REFUSED_FIT = 2;
+
+    /**
+     * The frontend's upload as ONE atomic store operation (issue #446): the cap
+     * check ({@code sectionCount} + {@code contains}) and the upload itself run
+     * under this store's single monitor, instead of the frontend re-acquiring
+     * the store three times per upload from inside its own synchronized method
+     * (the double-lock form). Outcomes are reported as the {@code UPLOAD_*}
+     * codes so the caller keeps its refusal accounting without a second lock;
+     * the upload's own contract is unchanged - a cannot-fit upload leaves the
+     * previous residency untouched.
+     */
+    public synchronized int uploadCapped(int sectionX, int sectionY, int sectionZ,
+                                         SectionGeometry geometry, long timelineValue,
+                                         int maxSections) {
+        if (sections.size() >= maxSections
+                && !sections.containsKey(sectionKey(sectionX, sectionY, sectionZ))) {
+            return UPLOAD_REFUSED_CAP;
+        }
+        try {
+            upload(sectionX, sectionY, sectionZ, geometry, timelineValue);
+            return UPLOAD_OK;
+        } catch (IllegalStateException cannotFit) {
+            return UPLOAD_REFUSED_FIT;
+        }
+    }
+
+    /** The raw-array counterpart of {@link #uploadCapped}. */
+    public synchronized int uploadRawCapped(int sectionX, int sectionY, int sectionZ,
+                                            SectionGeometryRaw raw, long timelineValue,
+                                            int maxSections) {
+        if (sections.size() >= maxSections
+                && !sections.containsKey(sectionKey(sectionX, sectionY, sectionZ))) {
+            return UPLOAD_REFUSED_CAP;
+        }
+        try {
+            uploadRaw(sectionX, sectionY, sectionZ, raw, timelineValue);
+            return UPLOAD_OK;
+        } catch (IllegalStateException cannotFit) {
+            return UPLOAD_REFUSED_FIT;
+        }
+    }
+
     /** How one upload writes its quads into the slab segments, per layer. */
     private interface LayerWriter {
         void writeAxis(MemorySegment segment, int layer, int quadCursor, int count);

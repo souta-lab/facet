@@ -103,6 +103,14 @@ public final class Lane4LodFrontend implements PackLodDriver, AutoCloseable {
     private final long[] boundDepthViews = new long[FRAME_SLOTS];
     private final long[] boundDepthSamplers = new long[FRAME_SLOTS];
 
+    // The renderer's current lightmap view, noted by the adapter ahead of every pack
+    // frame (and by recordOptionAPrePass on the vanilla path). The lightmap mirror is
+    // recreated on resize / resource reload, so a view recorded into boundLightmapViews
+    // by an earlier Option A frame can name an already-destroyed VkImageView; the pack
+    // compose pass must bind the view that is current at bind time, never the recorded
+    // one. 0 until the first note.
+    private volatile long currentLightmapView;
+
     // Seat #4 fallback: 1x1 white dummy lightmap, used only until a real Minecraft lightmap
     // view is supplied through the Option A path. Cleared white and transitioned to
     // SHADER_READ_ONLY_OPTIMAL inside the first pack compose pass that binds it.
@@ -220,6 +228,11 @@ public final class Lane4LodFrontend implements PackLodDriver, AutoCloseable {
         store.collectCompleted(completedTimeline);
     }
 
+    /** Notes the renderer's current lightmap view (see {@link #currentLightmapView}). */
+    public void noteCurrentLightmapView(long lightmapView) {
+        this.currentLightmapView = lightmapView;
+    }
+
     public LodBudgetLimits budget() {
         return budget;
     }
@@ -270,6 +283,7 @@ public final class Lane4LodFrontend implements PackLodDriver, AutoCloseable {
         if (this.lastDrawFrameId == frameId) {
             return false;
         }
+        noteCurrentLightmapView(lightmapView);
         this.lastDrawFrameId = frameId;
         this.lastRenderDistanceChunks = Math.max(2, renderDistanceChunks);
         this.lastCamera = new CameraPose(cameraX, cameraY, cameraZ, 0f, 0f);
@@ -369,11 +383,14 @@ public final class Lane4LodFrontend implements PackLodDriver, AutoCloseable {
         VkCommandBuffer cmd = new VkCommandBuffer(cmdStream.nativeCommandBuffer(), context.device());
         int slot = Math.floorMod(frameSlot, FRAME_SLOTS);
         // Seat #4: the lightmap binding must never fall back to depthtex1View (a depth image
-        // sampled as light). Until a real lightmap view arrives via the Option A path, bind
-        // the 1x1 white dummy instead.
-        long boundLm = boundLightmapViews[slot];
-        boolean realLm = boundLm != 0L && boundLm != dummyLightmapView;
-        long lmView = realLm ? boundLm : dummyLightmapView;
+        // sampled as light). Bind the lightmap view that is current at bind time
+        // (currentLightmapView, noted ahead of every pack frame): the view an earlier
+        // Option A frame recorded into boundLightmapViews[slot] may already be destroyed
+        // if the lightmap mirror was recreated by a resize or resource reload since.
+        // Until a real lightmap view is noted, bind the 1x1 white dummy instead.
+        long currentLm = currentLightmapView;
+        boolean realLm = currentLm != 0L;
+        long lmView = realLm ? currentLm : dummyLightmapView;
         this.lastBoundLightmapIsReal = realLm;
         long dSampler = depthtex1Sampler != 0L ? depthtex1Sampler : lightmapSampler;
 

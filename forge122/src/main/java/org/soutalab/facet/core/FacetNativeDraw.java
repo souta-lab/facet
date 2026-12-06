@@ -3,6 +3,7 @@ package org.soutalab.facet.core;
 import org.soutalab.facet.vulkan.FacetBackends;
 import org.soutalab.facet.vulkan.DirectGlFrameBridge;
 import org.soutalab.facet.vulkan.DrawProvenance;
+import org.soutalab.facet.vulkan.NativeDrawRefusal;
 import org.soutalab.facet.vulkan.NativeDrawSkipCensus;
 import org.soutalab.facet.vulkan.NativeGeometryBuffer;
 import org.soutalab.facet.vulkan.VulkanBackendAdapter;
@@ -91,7 +92,12 @@ public final class FacetNativeDraw {
         if (backend.submitRetainedGeometry(geometry, mode)) {
             return true;
         }
-        if (backend.facet$isGpuStalled()) {
+        // The refusal's fate is decided by NativeDrawRefusal.decide (issue #451: the decision used to
+        // be pinned here by source-order grep; it is a pure function now and the tests execute it).
+        // The branch comments below stay with the outcomes they describe.
+        NativeDrawRefusal.Outcome refusal = NativeDrawRefusal.decide(backend.facet$isGpuStalled(),
+                backend.lastRefusalWasCustomProgram(), geometry.provenance(), DirectGlFrameBridge.bound());
+        if (refusal == NativeDrawRefusal.Outcome.STALLED_SKIP) {
             // The stall latch is up (issue #425, item 416): the device is gone or stopped, no draw can be
             // recorded, and the renderer is rebuilt by the reload path, not by this call. The reporter's
             // second report was this entry throwing the latch's refusal into RenderGlobal.renderSky, which
@@ -104,8 +110,7 @@ public final class FacetNativeDraw {
             NativeDrawSkipCensus.noteStalledSkip();
             return true;
         }
-        if (backend.lastRefusalWasCustomProgram() && geometry.provenance() == DrawProvenance.MOD
-                && DirectGlFrameBridge.bound()) {
+        if (refusal == NativeDrawRefusal.Outcome.EXCURSION) {
             // DP-02's exit (Fix B), provenance-scoped (ruling #19233): the shutter refused the
             // program owner's own retained buffer because a guest program is bound, and a frame
             // recording is open to borrow. Hand the draw to the caller uncancelled - the vanilla body's
