@@ -58,6 +58,18 @@ public final class BackendCallCounters {
      */
     private static long lane3SinkCalls;
     private static long lane3Draws;
+
+    /**
+     * U-2 descriptor-resolution stamp outcomes in {@code PackFrameExecutor.bindSet},
+     * counted UNCONDITIONALLY like the Lane 3 family: a hit is a cacheable
+     * (slot, slice) whose live resolution stamp still equals the snapshot's stamp,
+     * so the resolution was skipped; a miss is a cacheable bind whose stamp moved
+     * (or was never written), so the full resolution ran. Separating the two is
+     * what makes the U-2 stamp's completeness and hit rate measurable at all
+     * (q-facet-v040-0371; the pre-existing instruments could not split them).
+     */
+    private static long u2StampHits;
+    private static long u2StampMisses;
     private static long lane3Dispatches;
     private static long lane3DroppedDraws;
 
@@ -97,6 +109,8 @@ public final class BackendCallCounters {
     private static long lastReportedLane3Dispatches;
     private static long lastReportedLane3DroppedDraws;
     private static long lastReportedLane3Excursions;
+    private static long lastReportedU2StampHits;
+    private static long lastReportedU2StampMisses;
     private static final long[] lastReportedLane3Ops = new long[Lane3Op.values().length];
     private static long lastReportedFrame = -1L;
 
@@ -214,12 +228,33 @@ public final class BackendCallCounters {
         return lane3Draws;
     }
 
+    /** One U-2 stamp hit: a cacheable bind skipped its descriptor resolution. */
+    public static void noteU2StampHit() {
+        u2StampHits++;
+    }
+
+    /** One U-2 stamp miss: a cacheable bind re-ran its descriptor resolution. */
+    public static void noteU2StampMiss() {
+        u2StampMisses++;
+    }
+
+    /** The U-2 stamp hit total since boot. */
+    public static long u2StampHits() {
+        return u2StampHits;
+    }
+
+    /** The U-2 stamp miss total since boot. */
+    public static long u2StampMisses() {
+        return u2StampMisses;
+    }
+
     /** The keys as one space-separated fragment, for a reader that prints its own line. */
     public static String format() {
         return "stubDispatchCalls=" + calls + " stubDispatchNanos=" + callNanos
                 + " explicitBarriers=" + barriers + " fboSwitches=" + fboSwitches
                 + " lane3SinkCalls=" + lane3SinkCalls + " lane3Draws=" + lane3Draws
                 + " lane3Dispatches=" + lane3Dispatches + " lane3DroppedDraws=" + lane3DroppedDraws
+                + " u2StampHits=" + u2StampHits + " u2StampMisses=" + u2StampMisses
                 + " lane3Excursions=" + lane3Excursions + " lane3BootExcursions=" + lane3BootExcursions
                 + " lane3Ops=[" + opBreakdown(lane3Ops) + "]"
                 + " lane3BootOps=[" + opBreakdown(lane3BootOps) + "]";
@@ -261,6 +296,8 @@ public final class BackendCallCounters {
                 + " lane3Draws=" + (lane3Draws - lastReportedLane3Draws)
                 + " lane3Dispatches=" + (lane3Dispatches - lastReportedLane3Dispatches)
                 + " lane3DroppedDraws=" + (lane3DroppedDraws - lastReportedLane3DroppedDraws)
+                + " u2StampHits=" + (u2StampHits - lastReportedU2StampHits)
+                + " u2StampMisses=" + (u2StampMisses - lastReportedU2StampMisses)
                 + " lane3Excursions=" + (lane3Excursions - lastReportedLane3Excursions));
         Lane3Op[] ops = Lane3Op.values();
         for (int i = 0; i < ops.length; i++) {
@@ -278,6 +315,8 @@ public final class BackendCallCounters {
         lastReportedLane3Dispatches = lane3Dispatches;
         lastReportedLane3DroppedDraws = lane3DroppedDraws;
         lastReportedLane3Excursions = lane3Excursions;
+        lastReportedU2StampHits = u2StampHits;
+        lastReportedU2StampMisses = u2StampMisses;
         System.arraycopy(lane3Ops, 0, lastReportedLane3Ops, 0, lane3Ops.length);
         lastReportedFrame = frameId;
     }

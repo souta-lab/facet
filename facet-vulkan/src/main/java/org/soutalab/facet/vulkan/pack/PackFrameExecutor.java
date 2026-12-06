@@ -3367,6 +3367,7 @@ public final class PackFrameExecutor implements AutoCloseable {
             if (info.writtenBySlotSlice[flag]
                     && info.lastWritesBySlotSlice[flag] != null
                     && info.resolvedStampBySlotSlice[flag] == stamp) {
+                org.soutalab.facet.vulkan.BackendCallCounters.noteU2StampHit();
                 // K-13: the skipped resolution would have re-noted every
                 // fallback its writes fell to; replay the stored notes so
                 // the census keeps its per-resolution counting.
@@ -3383,6 +3384,9 @@ public final class PackFrameExecutor implements AutoCloseable {
                 }
                 return;
             }
+        }
+        if (cacheable) {
+            org.soutalab.facet.vulkan.BackendCallCounters.noteU2StampMiss();
         }
         List<PackDescriptorManager.Write> resolved = resolveWrites(programKey, slot, env, slice);
         capturingFallbacks = false;
