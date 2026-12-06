@@ -318,6 +318,7 @@ final class VulkanModelInstances {
         org.lwjgl.vulkan.VkWriteDescriptorSet.Buffer write = org.lwjgl.vulkan.VkWriteDescriptorSet.calloc(1, stack);
         write.get(0).sType$Default().dstSet(set).dstBinding(0)
                 .descriptorType(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER).descriptorCount(1).pBufferInfo(info);
+        VulkanDescriptorWrites.noteFrameImage(write, "VulkanModelInstances");
         vkUpdateDescriptorSets(this.context.device(), write, null);
         this.descriptorPool = pool;
         this.recordsSet = set;

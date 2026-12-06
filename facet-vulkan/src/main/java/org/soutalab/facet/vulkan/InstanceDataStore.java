@@ -480,6 +480,7 @@ final class InstanceDataStore {
                 .descriptorType(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC)
                 .descriptorCount(1)
                 .pBufferInfo(info);
+        VulkanDescriptorWrites.noteFrameImage(write, "InstanceDataStore");
         vkUpdateDescriptorSets(this.context.device(), write, null);
     }
 
@@ -604,6 +605,7 @@ final class InstanceDataStore {
             // Census wiring (q-facet-v040-0418): the lightmap layout arrives as a caller argument,
             // so this write declares whatever the caller believed; the census names it in-leg.
             VulkanDescriptorWrites.note(write, "InstanceDataStore");
+            VulkanDescriptorWrites.noteFrameImage(write, "InstanceDataStore");
             vkUpdateDescriptorSets(this.context.device(), write, null);
         }
     }

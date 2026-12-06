@@ -324,6 +324,7 @@ public final class VulkanImmediateBlockRecordsPipeline {
                     .descriptorCount(1)
                     .pImageInfo(image);
             facet$noteDescWrite(write, texture.image());
+            VulkanDescriptorWrites.noteFrameImage(write, "VulkanImmediateBlockRecordsPipeline");
             vkUpdateDescriptorSets(this.context.device(), write, null);
             this.setsByTextureView.put(descriptorKey, set);
             facet$noteCachedKey(descriptorKey);

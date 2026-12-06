@@ -159,6 +159,7 @@ final class VulkanOpaqueCopy {
             // outright, so a copy served from an image resting in another layout is exactly the
             // declaration half of a 09600 - on the dispatch bind point rather than the draw one.
             VulkanDescriptorWrites.note(write, "VulkanOpaqueCopy", sourceImage);
+            VulkanDescriptorWrites.noteFrameImage(write, "VulkanOpaqueCopy");
             vkUpdateDescriptorSets(device, write, null);
         } catch (RuntimeException | LinkageError error) {
             if (!this.context.facet$isDeviceLost()) destroyScratch(next);

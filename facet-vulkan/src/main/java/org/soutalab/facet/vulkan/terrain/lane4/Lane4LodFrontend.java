@@ -1,4 +1,5 @@
 package org.soutalab.facet.vulkan.terrain.lane4;
+import org.soutalab.facet.vulkan.VulkanDescriptorWrites;
 
 import org.joml.Matrix4f;
 import org.lwjgl.system.MemoryStack;
@@ -674,6 +675,7 @@ public final class Lane4LodFrontend implements PackLodDriver, AutoCloseable {
                         .dstBinding(3)
                         .descriptorType(VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
                         .pImageInfo(dInfo);
+                VulkanDescriptorWrites.noteFrameImage(writes, "Lane4LodFrontend");
                 VK10.vkUpdateDescriptorSets(context.device(), writes, null);
             }
             boundLightmapViews[slot] = lightmapView;
@@ -960,6 +962,7 @@ public final class Lane4LodFrontend implements PackLodDriver, AutoCloseable {
                 writes.get(1).sType$Default()
                         .dstSet(descriptorSets[s]).dstBinding(1)
                         .descriptorType(VK10.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER).pBufferInfo(descInfo);
+                VulkanDescriptorWrites.noteFrameImage(writes, "Lane4LodFrontend");
                 VK10.vkUpdateDescriptorSets(context.device(), writes, null);
             }
         }

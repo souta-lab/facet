@@ -807,6 +807,7 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
         if (textures.length > 0) {
             VulkanDescriptorWrites.note(writes, "VulkanDirectGlSink", textures[0].image());
         }
+        VulkanDescriptorWrites.noteFrameImage(writes, "VulkanDirectGlSink");
         VK10.vkUpdateDescriptorSets(this.device, writes, null);
         this.samplerSetCache.put(generation, textures, set);
         return set;
@@ -2107,6 +2108,7 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
             var write = VkWriteDescriptorSet.calloc(1, stack);
             write.get(0).sType$Default().dstSet(set.handle()).dstBinding(UNIFORM_BINDING).descriptorCount(1)
                     .descriptorType(VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC).pBufferInfo(info);
+            VulkanDescriptorWrites.noteFrameImage(write, "VulkanDirectGlSink");
             VK10.vkUpdateDescriptorSets(this.device, write, null);
             program.uniformSets[slot] = set;
             if (replaced != null) {
@@ -2315,6 +2317,7 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
                             ? VK10.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER : VK10.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER)
                     .pBufferInfo(VkDescriptorBufferInfo.create(infos.get(i + 1).address(), 1));
         }
+        VulkanDescriptorWrites.noteFrameImage(writes, "VulkanDirectGlSink");
         VK10.vkUpdateDescriptorSets(this.device, writes, null);
         CachedProgramSet entry = CachedProgramSet.create(set, pool, uniformBuffer, uniformRange, blockCount,
                 this.scratchBlockGuests, this.scratchBlockBuffers,

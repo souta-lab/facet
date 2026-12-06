@@ -1,4 +1,5 @@
 package org.soutalab.facet.vulkan.terrain.lane1;
+import org.soutalab.facet.vulkan.VulkanDescriptorWrites;
 
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
@@ -1695,6 +1696,7 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
                 writes.put(6, bufferWrite(stack, set, 6, visibleBits, SECTION_BITS_BYTES));
                 writes.put(7, bufferWrite(stack, set, 7, cullFaceCounts[slot].buffer(), FACE_COUNTS_BYTES));
                 writes.put(8, bufferWrite(stack, set, 8, cullVisMask[slot].buffer(), SECTION_BITS_BYTES));
+                VulkanDescriptorWrites.noteFrameImage(writes, "Lane1TerrainFrontend");
                 VK10.vkUpdateDescriptorSets(context.device(), writes, null);
                 source.retain();
                 if (cullImages[slot] != null) {
@@ -1728,6 +1730,7 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
                             boxCullQueries[slot].buffer(), OcclusionCullManager.BOX_BUFFER_BYTES));
                     boxWrites.put(3, bufferWrite(stack, boxSet, 3,
                             boxCullBits[slot].buffer(), OcclusionCullManager.BOX_BITS_BYTES));
+                    VulkanDescriptorWrites.noteFrameImage(boxWrites, "Lane1TerrainFrontend");
                     VK10.vkUpdateDescriptorSets(context.device(), boxWrites, null);
                     source.retain();
                     if (boxCullImages[slot] != null) {
@@ -1900,6 +1903,7 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
                 writes.put(4, bufferWrite(stack, set, 4, frameRanges[slot].buffer(), RANGES_BYTES));
                 writes.put(5, bufferWrite(stack, set, 5, shadowCullFaceCounts[slot].buffer(), FACE_COUNTS_BYTES));
                 writes.put(6, bufferWrite(stack, set, 6, shadowCullVisMask[slot].buffer(), SECTION_BITS_BYTES));
+                VulkanDescriptorWrites.noteFrameImage(writes, "Lane1TerrainFrontend");
                 VK10.vkUpdateDescriptorSets(context.device(), writes, null);
                 shadowCullSetBound[slot] = true;
             }
@@ -2143,6 +2147,7 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
                 writes.put(6, bufferWrite(stack, set, 6, visibleBits, SECTION_BITS_BYTES));
                 writes.put(7, bufferWrite(stack, set, 7, cullFaceCounts[slot].buffer(), FACE_COUNTS_BYTES));
                 writes.put(8, bufferWrite(stack, set, 8, cullVisMask[slot].buffer(), SECTION_BITS_BYTES));
+                VulkanDescriptorWrites.noteFrameImage(writes, "Lane1TerrainFrontend");
                 VK10.vkUpdateDescriptorSets(context.device(), writes, null);
                 source.retain();
                 if (cullImages[slot] != null) {
@@ -2176,6 +2181,7 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
                             boxCullQueries[slot].buffer(), OcclusionCullManager.BOX_BUFFER_BYTES));
                     boxWrites.put(3, bufferWrite(stack, boxSet, 3,
                             boxCullBits[slot].buffer(), OcclusionCullManager.BOX_BITS_BYTES));
+                    VulkanDescriptorWrites.noteFrameImage(boxWrites, "Lane1TerrainFrontend");
                     VK10.vkUpdateDescriptorSets(context.device(), boxWrites, null);
                     source.retain();
                     if (boxCullImages[slot] != null) {
@@ -2204,6 +2210,7 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
                         FACE_COUNTS_BYTES));
                 shadowWrites.put(6, bufferWrite(stack, shadowSet, 6, shadowCullVisMask[slot].buffer(),
                         SECTION_BITS_BYTES));
+                VulkanDescriptorWrites.noteFrameImage(shadowWrites, "Lane1TerrainFrontend");
                 VK10.vkUpdateDescriptorSets(context.device(), shadowWrites, null);
                 shadowCullSetBound[slot] = true;
             }
@@ -2852,6 +2859,7 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
                 imageWrite(stack, writes.get(level * 2 + 1), set, 1, VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
                         pyramid.levelViews[level], VK10.VK_NULL_HANDLE);
             }
+            VulkanDescriptorWrites.noteFrameImage(writes, "Lane1TerrainFrontend");
             VK10.vkUpdateDescriptorSets(context.device(), writes, null);
             if (pyramid.levels >= 4) {
                 long spdSet = hiZSpdProgram.sets[setBank * FRAME_SLOTS + slot];
@@ -2862,6 +2870,7 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
                     imageWrite(stack, spdWrites.get(1 + m), spdSet, 1 + m,
                             VK10.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, pyramid.levelViews[m], VK10.VK_NULL_HANDLE);
                 }
+                VulkanDescriptorWrites.noteFrameImage(spdWrites, "Lane1TerrainFrontend");
                 VK10.vkUpdateDescriptorSets(context.device(), spdWrites, null);
             }
             if (pyramid.levels > 4) {
@@ -2893,6 +2902,7 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
                                 VK10.VK_NULL_HANDLE);
                     }
                 }
+                VulkanDescriptorWrites.noteFrameImage(continueWrites, "Lane1TerrainFrontend");
                 VK10.vkUpdateDescriptorSets(context.device(), continueWrites, null);
             }
         }
@@ -3688,6 +3698,7 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
             for (int i = 0; i < writes.size(); i++) {
                 buffer.put(i, writes.get(i));
             }
+            VulkanDescriptorWrites.noteFrameImage(buffer, "Lane1TerrainFrontend");
             VK10.vkUpdateDescriptorSets(context.device(), buffer, null);
         }
     }
@@ -3751,6 +3762,7 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
                     }
                 }
             }
+            VulkanDescriptorWrites.noteFrameImage(writes, "Lane1TerrainFrontend");
             VK10.vkUpdateDescriptorSets(context.device(), writes, null);
         }
         // R-125 discriminator instrument 3: the bind as actually written - slot, the atlas

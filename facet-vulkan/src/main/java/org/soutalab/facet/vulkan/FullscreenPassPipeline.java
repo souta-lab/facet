@@ -185,6 +185,7 @@ final class FullscreenPassPipeline {
             // reports VUID-vkCmdDraw-None-09600, instead of surviving as the unwired remainder.
             VulkanDescriptorWrites.note(writes, "FullscreenPassPipeline");
         }
+        VulkanDescriptorWrites.noteFrameImage(writes, "FullscreenPassPipeline");
         vkUpdateDescriptorSets(device, writes, null);
         return set;
     }

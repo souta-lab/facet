@@ -985,6 +985,7 @@ public final class VulkanImmediateTextureRecordsPipeline {
                     .descriptorCount(1)
                     .pImageInfo(image);
             facet$noteDescWrite(write, texture.image());
+            VulkanDescriptorWrites.noteFrameImage(write, "VulkanImmediateTextureRecordsPipeline");
             vkUpdateDescriptorSets(this.context.device(), write, null);
             this.setsByTextureView.put(key, set);
             this.descriptorSetTextureKeys.put(set, key);
@@ -1098,6 +1099,7 @@ public final class VulkanImmediateTextureRecordsPipeline {
                     .descriptorCount(1)
                     .pImageInfo(lightmapImage);
             facet$noteDescWrite(writes, texture.image());
+            VulkanDescriptorWrites.noteFrameImage(writes, "VulkanImmediateTextureRecordsPipeline");
             vkUpdateDescriptorSets(this.context.device(), writes, null);
             this.setsByTextureView.put(key, set);
             this.descriptorSetTextureKeys.put(set, key);

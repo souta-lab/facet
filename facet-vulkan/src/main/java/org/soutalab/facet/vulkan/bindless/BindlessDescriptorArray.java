@@ -1,4 +1,5 @@
 package org.soutalab.facet.vulkan.bindless;
+import org.soutalab.facet.vulkan.VulkanDescriptorWrites;
 
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.VkDescriptorImageInfo;
@@ -159,6 +160,7 @@ public final class BindlessDescriptorArray {
                     .descriptorCount(1)
                     .descriptorType(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
                     .pImageInfo(imageInfo);
+            VulkanDescriptorWrites.noteFrameImage(write, "BindlessDescriptorArray");
             vkUpdateDescriptorSets(this.context.device(), write, null);
         }
     }

@@ -2,6 +2,7 @@
  * Built-in shader pack engine for Facet (LGPL-3.0).
  */
 package org.soutalab.facet.vulkan.pack;
+import org.soutalab.facet.vulkan.VulkanDescriptorWrites;
 
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.VkDescriptorBufferInfo;
@@ -655,6 +656,7 @@ final class PackDescriptorManager implements AutoCloseable {
                     vkWrite.pImageInfo(info);
                 }
             }
+            VulkanDescriptorWrites.noteFrameImage(vkWrites, "PackDescriptorManager");
             vkUpdateDescriptorSets(device, vkWrites, null);
         }
     }

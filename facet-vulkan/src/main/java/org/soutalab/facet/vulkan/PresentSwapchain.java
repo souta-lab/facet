@@ -1316,6 +1316,11 @@ final class PresentSwapchain {
             funnel.facet$notePublishRegistryRefusal(glTextureName, image, width, height, false);
             return;
         }
+        if (frameImage) {
+            // Stage 3 of the 09600 hunt (q-facet-v040-0421): the frame-write trace matches descriptor
+            // writes against this view, so the publish that births the frame texture registers it.
+            VulkanDescriptorWrites.noteFrameImageIdentity(image, view);
+        }
         funnel.publishedTextures.putPublished(glTextureName, published);
         this.publishedFrameImages.put(glTextureName, image);
         funnel.publishedTextures.noteCreated();

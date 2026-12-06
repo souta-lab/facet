@@ -432,6 +432,7 @@ public final class VulkanImmediateItemRecordsPipeline {
                     .pImageInfo(image);
             facet$noteDescWrite(write, texture.image());
             VulkanDescriptorWrites.note(write, "VulkanImmediateItemRecordsPipeline", texture.image());
+            VulkanDescriptorWrites.noteFrameImage(write, "VulkanImmediateItemRecordsPipeline");
             vkUpdateDescriptorSets(this.context.device(), write, null);
             this.setsByTextureView.put(texture.key(), set);
             this.poolByDescriptorSet.put(set, this.lastAllocationPool);
@@ -524,6 +525,7 @@ public final class VulkanImmediateItemRecordsPipeline {
                     .pImageInfo(lightImage);
             facet$noteDescWrite(write, texture.image());
             VulkanDescriptorWrites.note(write, "VulkanImmediateItemRecordsPipeline", texture.image());
+            VulkanDescriptorWrites.noteFrameImage(write, "VulkanImmediateItemRecordsPipeline");
             vkUpdateDescriptorSets(this.context.device(), write, null);
             this.setsByTextureView.put(descriptorKey, set);
             this.poolByDescriptorSet.put(set, this.lastAllocationPool);

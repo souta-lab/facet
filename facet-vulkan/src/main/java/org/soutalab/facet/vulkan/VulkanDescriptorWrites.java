@@ -17,9 +17,72 @@ import org.soutalab.facet.core.DebugProps;
  * Off unless {@code -Dfacet.vulkan.descWriteCensus=true}: a per-write line is diagnostic, and the finding it
  * belongs to is one message at frame 0.
  */
-final class VulkanDescriptorWrites {
+public final class VulkanDescriptorWrites {
     /** Whether the census prints; off by default because it is one line per descriptor write. */
     private static final boolean ENABLED = org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.vulkan.descWriteCensus");
+    /**
+     * Whether the frame-image write trace prints; separate from the census because the census is a
+     * bounded sample and the writer this hunts hides behind the bound (q-facet-v040-0421).
+     */
+    private static final boolean FRAME_TRACE = org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.vulkan.frameWriteTrace");
+    /** The published frame colour image and its view, registered by the present path at publish time. */
+    private static volatile long frameImage;
+    private static volatile long frameView;
+    /** How many frame-image writes were printed; reported on the line, never used as a cap. */
+    private static int framePrinted;
+
+    /**
+     * Registers the frame colour image and view the present path just published, so descriptor
+     * writes can be matched against the frame image itself. A {@code VkWriteDescriptorSet} names
+     * only the view, so the view is the match key and the image rides along for the printed line.
+     */
+    public static void noteFrameImageIdentity(long image, long view) {
+        if (image == 0L || view == 0L) {
+            return;
+        }
+        frameImage = image;
+        frameView = view;
+    }
+
+    /**
+     * Prints, with no sample cap, every write in {@code writes} whose image info names the frame
+     * image's view (stage 3 of the VUID-vkCmdDraw-None-09600 hunt, q-facet-v040-0421).
+     * <p>
+     * The bounded census above erased itself twice: LEG661/LEG665 showed the violation surviving
+     * while no censused write touched the frame image, leaving a writer that is either unwired or
+     * reached only through a descriptor set cached from frame 0. This trace is wired at every
+     * {@code vkUpdateDescriptorSets} call site and prints unconditionally on a frame-image match,
+     * so whichever call issues the GENERAL declaration for the frame image names its owner class
+     * on the line. Off unless {@code facet.vulkan.frameWriteTrace} is set in the probes list.
+     */
+    public static void noteFrameImage(VkWriteDescriptorSet.Buffer writes, String owner) {
+        if (!FRAME_TRACE || writes == null || frameView == 0L) {
+            return;
+        }
+        for (int i = 0; i < writes.remaining(); i++) {
+            VkWriteDescriptorSet write = writes.get(i);
+            VkDescriptorImageInfo.Buffer images = write.pImageInfo();
+            if (images == null) {
+                continue;
+            }
+            for (int j = 0; j < images.remaining(); j++) {
+                VkDescriptorImageInfo info = images.get(j);
+                if (info.imageView() != frameView) {
+                    continue;
+                }
+                framePrinted++;
+                System.out.println("[Facet] FACET_DESC_FRAME_WRITE owner=" + owner
+                        + " seq=" + framePrinted
+                        + " set=" + Long.toHexString(write.dstSet())
+                        + " binding=" + write.dstBinding()
+                        + " arrayElement=" + write.dstArrayElement()
+                        + " count=" + write.descriptorCount()
+                        + " layout=" + nameOf(info.imageLayout())
+                        + " image=" + Long.toHexString(frameImage)
+                        + " view=" + Long.toHexString(info.imageView()));
+            }
+        }
+    }
     /** How many writes were printed, so a long run cannot flood the log. */
     private static int printed;
 
