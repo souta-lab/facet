@@ -44,16 +44,41 @@ public record PackCompilerCapabilities(
         int maxCullDistances,
         int maxCombinedClipAndCullDistances,
         boolean clipDistanceSupported,
-        boolean cullDistanceSupported) {
+        boolean cullDistanceSupported,
+        boolean shaderFloat16Supported,
+        int vendorId) {
 
-    /** Default Vulkan 1.3 capabilities (with geometry shaders enabled). */
+    public static final int VENDOR_INTEL = 0x8086;
+    public boolean isIntelGpu() { return vendorId == VENDOR_INTEL; }
+
+    /** Backwards-compatible constructor for callers that do not specify {@code shaderFloat16Supported}. */
+    public PackCompilerCapabilities(
+            boolean supportsCompute,
+            boolean supportsSSBO,
+            boolean supportsImageLoadStore,
+            boolean supportsBufferBlending,
+            boolean supportsTesselation,
+            boolean supportsGeometryShader,
+            int maxGlslVersion,
+            int maxClipDistances,
+            int maxCullDistances,
+            int maxCombinedClipAndCullDistances,
+            boolean clipDistanceSupported,
+            boolean cullDistanceSupported) {
+        this(supportsCompute, supportsSSBO, supportsImageLoadStore, supportsBufferBlending,
+                supportsTesselation, supportsGeometryShader, maxGlslVersion,
+                maxClipDistances, maxCullDistances, maxCombinedClipAndCullDistances,
+                clipDistanceSupported, cullDistanceSupported, false, 0);
+    }
+
+    /** Default Vulkan 1.3 capabilities (with geometry shaders enabled, optional FP16 off until device publishes). */
     public static final PackCompilerCapabilities DEFAULT_VULKAN_13 = new PackCompilerCapabilities(
-            true, true, true, true, false, true, 450, 8, 8, 8, true, true);
+            true, true, true, true, false, true, 450, 8, 8, 8, true, true, false, 0);
 
     /** Returns a copy with the physical device's measured geometry-shader support. */
     public static PackCompilerCapabilities forDevice(boolean geometryShaderSupported) {
         return new PackCompilerCapabilities(
-                true, true, true, true, false, geometryShaderSupported, 450, 8, 8, 8, true, true);
+                true, true, true, true, false, geometryShaderSupported, 450, 8, 8, 8, true, true, false, 0);
     }
 
     /**
@@ -115,7 +140,7 @@ public record PackCompilerCapabilities(
                 supportsCompute, supportsSSBO, supportsImageLoadStore, supportsBufferBlending,
                 supportsTesselation, supportsGeometryShader, maxGlslVersion,
                 maxClipDistances, maxCullDistances, maxCombinedClipAndCullDistances,
-                clipDistanceSupported, cullDistanceSupported);
+                clipDistanceSupported, cullDistanceSupported, shaderFloat16Supported, vendorId);
     }
 
     /** Returns a copy carrying one device's measured clip/cull feature bits. */
@@ -125,7 +150,21 @@ public record PackCompilerCapabilities(
                 supportsCompute, supportsSSBO, supportsImageLoadStore, supportsBufferBlending,
                 supportsTesselation, supportsGeometryShader, maxGlslVersion,
                 maxClipDistances, maxCullDistances, maxCombinedClipAndCullDistances,
-                clipDistanceSupported, cullDistanceSupported);
+                clipDistanceSupported, cullDistanceSupported, shaderFloat16Supported, vendorId);
+    }
+
+    /** Returns a copy carrying one device's measured {@code shaderFloat16} feature bit and PCI vendor ID. */
+    public PackCompilerCapabilities withShaderFloat16(boolean shaderFloat16Supported, int vendorId) {
+        return new PackCompilerCapabilities(
+                supportsCompute, supportsSSBO, supportsImageLoadStore, supportsBufferBlending,
+                supportsTesselation, supportsGeometryShader, maxGlslVersion,
+                maxClipDistances, maxCullDistances, maxCombinedClipAndCullDistances,
+                clipDistanceSupported, cullDistanceSupported, shaderFloat16Supported, vendorId);
+    }
+
+    /** Returns a copy carrying one device's measured {@code shaderFloat16} feature bit. */
+    public PackCompilerCapabilities withShaderFloat16(boolean shaderFloat16Supported) {
+        return withShaderFloat16(shaderFloat16Supported, vendorId);
     }
 
     /** Active capabilities consulted by static {@link FeatureFlags} checks. */

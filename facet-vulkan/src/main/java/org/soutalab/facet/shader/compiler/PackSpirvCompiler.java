@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * Compiles transformed GLSL sources into Vulkan SPIR-V {@link SpirvModuleBundle}s and derives
@@ -328,6 +329,54 @@ public interface PackSpirvCompiler {
     }
 
     /**
+     * Pack programs whose fragment modules are never lowered by {@link SpirvFloat16Pass},
+     * by source name. An entry is admitted only with presented-frame evidence that the
+     * FP16 lowering breaks that program's output while the FP32 module is correct.
+     *
+     * <p>{@code gbuffers_skybasic}: on RADV, the FP16 lowering of BSL's sky-gradient
+     * program destroys the presented sky (the upper sky and the horizon band render
+     * near-black; terrain, forest and water are unaffected). The module is 3,445 words,
+     * below the Intel size gate's 5,000-word floor, so it is lowered only where no size
+     * gate applies and the defect never appears on Intel. Evidence:
+     * FP16-646-AB-2026-12-06.md (A/B presented frames) and
+     * FP16-SKY-FIX-2026-12-06.md (program identification).
+     *
+     * <p>{@code deferred1}: excluding gbuffers_skybasic alone did not cure the sky
+     * (LEG646-SKY-2026-12-06), and the single-program bisection on the same jar
+     * (FP16-BISECT2-2026-12-06) isolated the seat here: with only deferred1 excluded
+     * via the probe, the horizon-band dark-pixel rate fell from the defective 0.0785
+     * (S0 baseline) to 0.0000, while excluding composite7 alone left it at 0.0754.
+     */
+    Set<String> FP16_EXCLUDED_PROGRAMS = Set.of("gbuffers_skybasic", "deferred1");
+
+    /**
+     * Whether {@code programName}'s fragment module is kept FP32: membership in the
+     * static {@link #FP16_EXCLUDED_PROGRAMS} set, or naming by the diagnostic probe
+     * {@code facet.pack.fp16Exclude} inside {@code -Dfacet.debug.probes} (a
+     * '+'-separated list of additional program names; the probe list itself is
+     * comma-separated, so the value cannot carry commas). The probe exists to
+     * bisect a presented-frame FP16 defect across candidate programs on one jar
+     * (LEG646-SKY-2026-12-06: the skybasic exclusion alone did not cure the sky,
+     * so the seat is another program in the sky/composite chain); a program is
+     * admitted to the static set only on the evidence that hunt produces.
+     */
+    private static boolean isFp16Excluded(String programName) {
+        if (FP16_EXCLUDED_PROGRAMS.contains(programName)) {
+            return true;
+        }
+        String extra = org.soutalab.facet.core.FacetDebugFlags.probeString("facet.pack.fp16Exclude");
+        if (extra == null || extra.isBlank()) {
+            return false;
+        }
+        for (String name : extra.split("\\+")) {
+            if (name.trim().equals(programName)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * Default production compiler backed by Facet's {@link ModGlslTranslator} (Vulkan GLSL 450
      * lowering + fractional pow NaN guard + std140 UBO packing) and {@link ModShaderCompiler}
      * (LWJGL shaderc + SpirvDiskCache).
@@ -434,6 +483,57 @@ public interface PackSpirvCompiler {
             }
             int[] vertWords = bytesToWords(vertBytes);
             int[] fragWords = SpirvPhiWebSplitPass.rewrite(bytesToWords(fragBytes));
+            java.util.List<NamedDescriptorBinding> named = namedBindings(lowered);
+            org.soutalab.facet.shader.features.PackCompilerCapabilities fp16Caps =
+                    org.soutalab.facet.shader.features.PackCompilerCapabilities.active();
+            boolean fp16SizeEligible = !fp16Caps.isIntelGpu()
+                    || org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.pack.fp16All")
+                    || (fragWords.length >= 5_000 && fragWords.length <= 10_500);
+            boolean fp16Excluded = isFp16Excluded(programName);
+            boolean fp16Disabled = org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.pack.noFp16");
+            int fragWordsIn = fragWords.length;
+            int fp16LoweredIds = -1;
+            // FP16 lowering stack (#646 gating + #643 forms): the exclusion set
+            // (incl. deferred1, the RADV sky seat) and the facet.pack.noFp16 kill
+            // switch gate every lowering form. Inside the gate,
+            // facet.pack.fp16TypeLevel on a shaderFloat16-enabled device selects
+            // the type-level rewrite (SpirvFp16Convert, #643); otherwise the
+            // value-level pass (SpirvFloat16Pass, #646) runs where the device
+            // capability and the Intel size window allow, with the
+            // RelaxedPrecision decoration pass (#643, ex-#599) as fallback form.
+            // Depth-derived data flow stays protected inside all passes.
+            if (!fp16Disabled && !fp16Excluded) {
+                java.util.Set<Integer> depthBindings = new java.util.HashSet<>();
+                for (NamedDescriptorBinding binding : named) {
+                    if (binding.kind() == DescriptorBindingPlan.Kind.COMBINED_IMAGE_SAMPLER
+                            && (binding.name().startsWith("depthtex")
+                            || binding.name().startsWith("shadowtex"))) {
+                        depthBindings.add(binding.binding());
+                    }
+                }
+                if (org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.pack.fp16TypeLevel")
+                        && org.soutalab.facet.shader.features.Fp16DeviceCap.shaderFloat16Enabled()) {
+                    fragWords = SpirvFp16Convert.convertFragment(fragWords, depthBindings).words();
+                } else if (fp16Caps.shaderFloat16Supported() && fp16SizeEligible) {
+                    SpirvFloat16Pass.Result lowered16 = SpirvFloat16Pass.lowerFragment(fragWords, depthBindings);
+                    fragWords = lowered16.words();
+                    fp16LoweredIds = lowered16.loweredIds();
+                } else {
+                    fragWords = SpirvRelaxedPrecision.relaxFragment(fragWords, depthBindings).words();
+                }
+            }
+            if (fp16Caps.shaderFloat16Supported()) {
+                // One line per program per pack compile: the presented-frame
+                // FP16 defect hunt (LEG646-SKY-2026-12-06) could not separate
+                // "the exclusion set is honoured" from "another program is the
+                // seat" without per-program evidence of what was lowered.
+                System.out.println("[Facet] FACET_FP16 program=" + programName
+                        + " fragWords=" + fragWordsIn
+                        + " sizeEligible=" + fp16SizeEligible
+                        + " excluded=" + fp16Excluded
+                        + " disabled=" + fp16Disabled
+                        + " loweredIds=" + fp16LoweredIds);
+            }
             int[] geomWords = lowered.geometry() == null ? null
                     : bytesToWords(ModShaderCompiler.compileGeometry(lowered.geometry()));
 
@@ -458,7 +558,7 @@ public interface PackSpirvCompiler {
                     : new SpirvModuleBundle(vertWords, fragWords, geomWords);
             DescriptorBindingPlan plan = buildDescriptorPlan(lowered, geometryGlsl != null,
                     windowSupply);
-            return new CompiledProgram(bundle, plan, namedBindings(lowered), depthPrepassFragWords);
+            return new CompiledProgram(bundle, plan, named, depthPrepassFragWords);
         }
 
         @Override

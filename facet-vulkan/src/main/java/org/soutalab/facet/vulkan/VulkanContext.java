@@ -4865,6 +4865,13 @@ public final class VulkanContext {
     /** Whether multiDrawIndirect was reported by the device and therefore enabled at creation. */
     private boolean multiDrawIndirectSupported;
     private boolean shaderInt64Supported;
+    /** Whether shaderFloat16 (VkPhysicalDeviceShaderFloat16Int8Features) was reported and enabled. */
+    private boolean shaderFloat16Supported;
+
+    /** {@return whether shaderFloat16 was reported by the device and enabled at creation}. */
+    public boolean shaderFloat16Supported() {
+        return this.shaderFloat16Supported;
+    }
     /** Whether shaderClipDistance was reported by the device and therefore enabled at creation. */
     private boolean shaderClipDistanceSupported;
     /** Whether shaderCullDistance was reported by the device and therefore enabled at creation. */
@@ -4932,6 +4939,8 @@ public final class VulkanContext {
      * had, so the feature is an acceleration of the existing bookkeeping where it exists, never a new gate.
      */
     private boolean timelineSemaphoreSupported;
+    /** {@return whether {@code VkPhysicalDeviceVulkan12Features.shaderFloat16} was reported and enabled}. */
+    public boolean isShaderFloat16Supported() { return this.shaderFloat16Supported; }
     /**
      * The frame timeline (Stage 2): the one timeline semaphore every batched submission signals, or null when
      * the device did not report {@code timelineSemaphore}. Created with the device, deleted before it.
@@ -5765,11 +5774,6 @@ public final class VulkanContext {
             // compile against the specification floor unconditionally, so the
             // clip/cull trim and the geometry-source gate ran on defaults that
             // need not be this device's.
-            PackCompilerCapabilities.publishDevice(PackCompilerCapabilities.forDevice(
-                    this.geometryShaderSupported,
-                    this.maxClipDistances, this.maxCullDistances,
-                    this.maxCombinedClipAndCullDistances,
-                    this.shaderClipDistanceSupported, this.shaderCullDistanceSupported));
             // The compute capability answers GL queries give (GlComputeLimits): the same limits
             // read, published once for the query routers, which have no device handle of their own.
             GlComputeLimits.publish(
@@ -5898,6 +5902,32 @@ public final class VulkanContext {
                     createInfo.pNext(drawParametersFeatures.address());
                 }
             }
+            // Type-level FP16 pack shaders (q-facet-v040-0388): a fragment module carrying real
+            // OpTypeFloat 16 values declares the Float16 capability, which is only legal on a
+            // device created with shaderFloat16 enabled (VkPhysicalDeviceShaderFloat16Int8Features,
+            // the VUID-08740 family again). Query and enable exactly what the device reports,
+            // appended to the end of the pNext chain like the draw-parameters struct above, and
+            // publish the answer for the pack compiler seat (Fp16DeviceCap). Both target GPUs
+            // (RX 6400 / UHD 630) report shaderFloat16 = true (ISA inventory, 2026-12-05).
+            {
+                org.lwjgl.vulkan.VkPhysicalDeviceShaderFloat16Int8Features supported =
+                        org.lwjgl.vulkan.VkPhysicalDeviceShaderFloat16Int8Features.calloc(stack).sType$Default();
+                org.lwjgl.vulkan.VkPhysicalDeviceFeatures2 features2 =
+                        org.lwjgl.vulkan.VkPhysicalDeviceFeatures2.calloc(stack).sType$Default()
+                                .pNext(supported.address());
+                org.lwjgl.vulkan.VK11.vkGetPhysicalDeviceFeatures2(this.physicalDevice, features2);
+                this.shaderFloat16Supported = supported.shaderFloat16();
+                org.soutalab.facet.shader.features.Fp16DeviceCap.publish(this.shaderFloat16Supported);
+                if (this.shaderFloat16Supported) {
+                    org.lwjgl.vulkan.VkPhysicalDeviceShaderFloat16Int8Features enable =
+                            org.lwjgl.vulkan.VkPhysicalDeviceShaderFloat16Int8Features.calloc(stack)
+                                    .sType$Default().shaderFloat16(true);
+                    if (createInfo.pNext() != 0L) {
+                        org.lwjgl.system.MemoryUtil.memPutLong(enable.address() + 8L, createInfo.pNext());
+                    }
+                    createInfo.pNext(enable.address());
+                }
+            }
             // One descriptor set for every texture a window draws (architecture section 11.6): the shaders index an
             // array of sampled images with a value that comes from the draw itself, which is why the array needs
             // non-uniform indexing, a runtime-sized binding and update-after-bind - descriptors are written as textures
@@ -5971,12 +6001,14 @@ public final class VulkanContext {
                 // timeline is not required - a device that does not report it keeps the fence synchronisation
                 // it has today (see timelineSemaphoreSupported's contract) - so its absence refuses nothing.
                 this.timelineSemaphoreSupported = supported12.timelineSemaphore();
+                this.shaderFloat16Supported = supported12.shaderFloat16();
                 if (this.drawIndirectCountSupported || this.timelineSemaphoreSupported
-                        || this.textureArraySupported) {
+                        || this.shaderFloat16Supported || this.textureArraySupported) {
                     indirectCountFeatures = org.lwjgl.vulkan.VkPhysicalDeviceVulkan12Features.calloc(stack)
                             .sType$Default()
                             .drawIndirectCount(this.drawIndirectCountSupported)
                             .timelineSemaphore(this.timelineSemaphoreSupported)
+                            .shaderFloat16(this.shaderFloat16Supported)
                             // Promoted descriptor-indexing fields (R-44, VUID-02830): on a 1.2+
                             // device these live on this struct, never on a second standalone
                             // indexing struct in the same chain. Each is set to exactly the
@@ -6045,6 +6077,12 @@ public final class VulkanContext {
                         lastDeviceLossReport));
             }
             this.device = new VkDevice(handle.get(0), this.physicalDevice, createInfo);
+            PackCompilerCapabilities.publishDevice(PackCompilerCapabilities.forDevice(
+                    this.geometryShaderSupported,
+                    this.maxClipDistances, this.maxCullDistances,
+                    this.maxCombinedClipAndCullDistances,
+                    this.shaderClipDistanceSupported, this.shaderCullDistanceSupported)
+                    .withShaderFloat16(this.shaderFloat16Supported, deviceProperties.vendorID()));
             this.memoryProfile = org.soutalab.facet.vulkan.hal.VulkanMemoryProfile.fromDevice(
                     this.physicalDevice);
             System.out.println("[Facet] FACET_MEMORY_PROFILE profile=" + this.memoryProfile
@@ -6070,6 +6108,7 @@ public final class VulkanContext {
                     + " drawIndirectCount=" + this.drawIndirectCountSupported
                     + " maxDrawIndirectCount=" + this.maxDrawIndirectCount
                     + " timelineSemaphore=" + this.timelineSemaphoreSupported
+                    + " shaderFloat16=" + this.shaderFloat16Supported
                     + " textureArray=" + this.textureArraySupported
                     + " pipelineStatisticsQuery=" + this.pipelineStatisticsQuerySupported
                     + " dynamicRendering=" + this.dynamicRenderingSupported

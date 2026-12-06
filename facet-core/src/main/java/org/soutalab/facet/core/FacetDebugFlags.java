@@ -55,6 +55,8 @@ public final class FacetDebugFlags {
             "facet.lane1.gpuCull",
             "facet.lane1.hiZ",
             "facet.terrain.greedy",
+            "facet.pack.noFp16",
+            "facet.pack.fp16TypeLevel",
             "facet.shaderc.timeoutMs",
             "facet.spirvCache.dir",
             "facet.spirvCache.enabled",
