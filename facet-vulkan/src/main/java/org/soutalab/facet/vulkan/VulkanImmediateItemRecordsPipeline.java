@@ -65,6 +65,27 @@ public final class VulkanImmediateItemRecordsPipeline {
 
     /** Bounded census of the layout a descriptor is actually written with, for VUID-vkCmdDraw-None-09600. */
     private static int descLayoutLogs;
+    private static int itemDescLogs;
+
+    /**
+     * One bounded FACET_ITEM_DESC line per newly created descriptor set, under the textureDiagnostics probe:
+     * the log-side proof of which view/sampler handle a presented frame actually descriptorised, to be matched
+     * against the FACET_SAMPLER lines of the same run (LEG444 design).
+     */
+    private static void facet$noteItemDesc(VulkanGlTexture texture) {
+        if (!org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.vulkan.textureDiagnostics")) {
+            return;
+        }
+        if (!VulkanDiagnostics.withinLimit(itemDescLogs++, 128)) {
+            return;
+        }
+        System.out.println("[Facet] FACET_ITEM_DESC obj=" + Integer.toHexString(System.identityHashCode(texture))
+                + " size=" + texture.width() + "x" + texture.height()
+                + " view=" + Long.toHexString(texture.view())
+                + " sampler=" + Long.toHexString(texture.sampler())
+                + " maxLod=" + texture.samplerMaxLod()
+                + " key=" + Long.toHexString(texture.key()));
+    }
 
     /** Prints the layout of the descriptor write about to be issued, bounded, so the offending write names itself. */
     static void facet$noteDescWrite(org.lwjgl.vulkan.VkWriteDescriptorSet.Buffer write) {
@@ -432,6 +453,7 @@ public final class VulkanImmediateItemRecordsPipeline {
             facet$noteDescWrite(write);
             VulkanDescriptorWrites.note(write, "VulkanImmediateItemRecordsPipeline");
             vkUpdateDescriptorSets(this.context.device(), write, null);
+            facet$noteItemDesc(texture);
             this.setsByTextureView.put(texture.key(), set);
             this.poolByDescriptorSet.put(set, this.lastAllocationPool);
             facet$noteCachedKey(texture.key());
@@ -524,6 +546,7 @@ public final class VulkanImmediateItemRecordsPipeline {
             facet$noteDescWrite(write);
             VulkanDescriptorWrites.note(write, "VulkanImmediateItemRecordsPipeline");
             vkUpdateDescriptorSets(this.context.device(), write, null);
+            facet$noteItemDesc(texture);
             this.setsByTextureView.put(descriptorKey, set);
             this.poolByDescriptorSet.put(set, this.lastAllocationPool);
             facet$noteCachedKey(descriptorKey);

@@ -4107,7 +4107,11 @@ public final class VulkanGlTexture {
                         + " writes=" + levelWrites(level) + " behind=" + (levelBehind(level) ? "yes" : "no")
                         + " " + pixelSummary(read, levelWidth, levelHeight));
                 if ((long) levelWidth * levelHeight > MIRROR_DUMP_MAX_PIXELS) {
-                    // The numbers above are the measurement; a megapixel PNG would only cost the frame it measures.
+                    // Tile the level into 256x256 PNGs so an oversized level 0 (1024x512 = 524,288px) is still
+                    // directly readable texel by texel: the summary numbers cannot separate "the mirror's level 0
+                    // already holds smoothed texels" (supply side) from "the presentation stage smooths them", and
+                    // that separation is the open question of the held-item blur defect (LEG444 successor).
+                    writeMirrorTiles(read, levelWidth, levelHeight, glTextureId, level);
                     continue;
                 }
                 writePng(read, levelWidth, levelHeight,
@@ -4116,6 +4120,43 @@ public final class VulkanGlTexture {
                                 + Integer.toHexString(System.identityHashCode(this)) + ".png"));
             } finally {
                 MemoryUtil.memFree(read);
+            }
+        }
+    }
+
+    /** Tile edge for the oversized-level dump; 256x256 = 65,536px stays under {@link #MIRROR_DUMP_MAX_PIXELS}. */
+    private static final int MIRROR_DUMP_TILE = 256;
+
+    /**
+     * Writes one level's pixels as 256x256 tile PNGs, covering the whole level. Rows are copied out of the
+     * tightly packed RGBA8 readback (GL row order, row 0 at the bottom) without flipping, so a tile lines up
+     * row for row with the untiled dump of a smaller level.
+     */
+    private void writeMirrorTiles(java.nio.ByteBuffer read, int levelWidth, int levelHeight, int glTextureId,
+            int level) {
+        for (int tileY = 0; tileY * MIRROR_DUMP_TILE < levelHeight; tileY++) {
+            for (int tileX = 0; tileX * MIRROR_DUMP_TILE < levelWidth; tileX++) {
+                int tileWidth = Math.min(MIRROR_DUMP_TILE, levelWidth - tileX * MIRROR_DUMP_TILE);
+                int tileHeight = Math.min(MIRROR_DUMP_TILE, levelHeight - tileY * MIRROR_DUMP_TILE);
+                java.nio.ByteBuffer tile = MemoryUtil.memAlloc(tileWidth * tileHeight * BYTES_PER_PIXEL);
+                try {
+                    for (int row = 0; row < tileHeight; row++) {
+                        int src = ((tileY * MIRROR_DUMP_TILE + row) * levelWidth + tileX * MIRROR_DUMP_TILE)
+                                * BYTES_PER_PIXEL;
+                        java.nio.ByteBuffer slice = read.duplicate();
+                        slice.position(src);
+                        slice.limit(src + tileWidth * BYTES_PER_PIXEL);
+                        tile.put(slice);
+                    }
+                    tile.flip();
+                    writePng(tile, tileWidth, tileHeight,
+                            new java.io.File(MIRROR_DUMP_DIR, "mirror-gl" + glTextureId + "-" + levelWidth + "x"
+                                    + levelHeight + "-l" + level + "-tile" + tileX + "x" + tileY + "-n"
+                                    + this.mirrorDumps + "-obj"
+                                    + Integer.toHexString(System.identityHashCode(this)) + ".png"));
+                } finally {
+                    MemoryUtil.memFree(tile);
+                }
             }
         }
     }
