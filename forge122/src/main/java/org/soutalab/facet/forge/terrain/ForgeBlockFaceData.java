@@ -150,6 +150,19 @@ public final class ForgeBlockFaceData implements BlockFaceData {
     private long currentEpoch;
     private long populatedRowsCount;
     private long evictedQuadRowsCount;
+    // FACET_BAKE_CENSUS accumulation (q-facet-shadow-0042): the lazy build has no
+    // eager pool to total at build() time, so populateStateRow adds each state's
+    // quad count and its markDuplicateQuads result into these counters the first
+    // time the state is populated. bakeCensusCounted is deliberately separate
+    // from rowPopulated: eviction clears rowPopulated and the state is later
+    // re-populated, but its quads must count toward the census only once.
+    private long bakeCensusTotalQuads;
+    private long bakeCensusDuplicateQuads;
+    private final boolean[] bakeCensusCounted;
+    private long bakeCensusLastPrintedPopulatedRows;
+
+    /** Populated-row cadence at which populateStateRow re-prints the bake census line. */
+    static final long BAKE_CENSUS_REPRINT_ROWS = 1000L;
 
     /**
      * Structural upper bound on resident general-quad arrays across all lazily populated states.
@@ -207,6 +220,7 @@ public final class ForgeBlockFaceData implements BlockFaceData {
         this.resolvesActual = tables.resolvesActual;
         this.stateCount = tables.size;
         this.rowPopulated = new byte[tables.size];
+        this.bakeCensusCounted = new boolean[tables.size];
         this.stateQuads = new java.util.concurrent.atomic.AtomicReferenceArray<>(tables.size);
         this.air = tables.air;
         this.fullCube = tables.fullCube;
@@ -435,6 +449,7 @@ public final class ForgeBlockFaceData implements BlockFaceData {
         }
 
         int quadCount = tables.generalCount[id];
+        int duplicateCount = 0;
         StateQuads builtQuads = null;
         if (quadCount > 0) {
             float[] pos = rowPositions.toFloatArray();
@@ -446,10 +461,20 @@ public final class ForgeBlockFaceData implements BlockFaceData {
             if (quadCount >= 2) {
                 SpecialFaceCullRules.markDuplicateQuads(pos, meta, uvs, cull, layer, 0, quadCount, dup);
             }
+            duplicateCount = countMarked(dup);
             builtQuads = new StateQuads(pos, meta, uvs, cull, layer, dup, quadCount, epoch);
             stateQuads.set(id, builtQuads);
         } else {
             stateQuads.set(id, null);
+        }
+        // The bake census counts this state once, on its first population only:
+        // a state evicted under the resident byte cap and later re-populated
+        // rebuilds the same quads, and counting them again would inflate the
+        // total past the number of distinct quads that exist.
+        if (!bakeCensusCounted[id]) {
+            bakeCensusCounted[id] = true;
+            bakeCensusTotalQuads += quadCount;
+            bakeCensusDuplicateQuads += duplicateCount;
         }
 
         tables.neighborBrightness[id] = state.useNeighborBrightness();
@@ -469,6 +494,15 @@ public final class ForgeBlockFaceData implements BlockFaceData {
         }
         rowPopulated[id] = 1;
         populatedRowsCount++;
+        // Population is lazy, so the build-time census line only ever carries
+        // the eagerly populated probe states. Re-print the accumulated line on
+        // a coarse cadence as rows populate, so a leg log's later lines carry
+        // the real totals (the last line is within one cadence of the final
+        // count, and the exact totals stay readable via the accessors below).
+        if (populatedRowsCount - bakeCensusLastPrintedPopulatedRows >= BAKE_CENSUS_REPRINT_ROWS) {
+            bakeCensusLastPrintedPopulatedRows = populatedRowsCount;
+            System.out.println(bakeCensusLine());
+        }
 
         if (builtQuads != null) {
             residentQuadBytes += builtQuads.approxBytes;
@@ -515,6 +549,28 @@ public final class ForgeBlockFaceData implements BlockFaceData {
     /** {@return number of cold state quad rows evicted under the resident quad byte cap}. */
     public long evictedQuadRowsCount() {
         return evictedQuadRowsCount;
+    }
+
+    /**
+     * {@return total general quads across every state populated so far, each state
+     * counted once on its first population (the FACET_BAKE_CENSUS total)}. Written
+     * under the {@code populateStateRow} lock; read on the client thread.
+     */
+    public long bakeCensusTotalQuads() {
+        return bakeCensusTotalQuads;
+    }
+
+    /** {@return signed-duplicate quads across every state populated so far, counted as above}. */
+    public long bakeCensusDuplicateQuads() {
+        return bakeCensusDuplicateQuads;
+    }
+
+    /** The FACET_BAKE_CENSUS line over the totals accumulated so far. */
+    public String bakeCensusLine() {
+        return org.soutalab.facet.impl.model.ModelBakePolicy.censusLine(
+                bakeCensusTotalQuads, bakeCensusDuplicateQuads,
+                org.soutalab.facet.impl.model.ModelPhaseTrace.lastBakeNanos(),
+                org.soutalab.facet.impl.model.ModelPhaseTrace.lastModelTotalNanos());
     }
 
     /**
@@ -588,10 +644,10 @@ public final class ForgeBlockFaceData implements BlockFaceData {
             }
         }
         printOccludesCensus(tables);
-        System.out.println(org.soutalab.facet.impl.model.ModelBakePolicy.censusLine(
-                0L, 0L,
-                org.soutalab.facet.impl.model.ModelPhaseTrace.lastBakeNanos(),
-                org.soutalab.facet.impl.model.ModelPhaseTrace.lastModelTotalNanos()));
+        // At this point only AIR and the occludes probes are populated, so this
+        // line carries their totals; populateStateRow re-prints the line with
+        // the accumulated real totals as lazy population grows.
+        System.out.println(data.bakeCensusLine());
         return data;
     }
 
@@ -603,7 +659,8 @@ public final class ForgeBlockFaceData implements BlockFaceData {
 
     /**
      * The number of set bytes in a mask (the census's duplicate count). A plain loop: the mask is
-     * read once per build, and {@code Long.bitCount} on a byte array would need the same walk.
+     * read once per state population, and {@code Long.bitCount} on a byte array would need the
+     * same walk.
      */
     private static int countMarked(byte[] mask) {
         int count = 0;
