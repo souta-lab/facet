@@ -1999,18 +1999,30 @@ public final class FacetTerrainDriver {
             snapshots++;
             int sx = keyX(k), sy = keyY(k), sz = keyZ(k);
             WorldSectionSnapshot snapshot = scheduler.acquireSnapshot();
+            RawSectionNeighborhood raw = scheduler.acquireRawNeighborhood();
+            boolean usedRaw = false;
             // A fill that throws leaves the snapshot half-written: it is dropped, not
             // returned to the pool (the pre-pool code dropped it the same way). Once the
             // build is handed off, the future's completion - success, failure, or the
-            // cancellation an unload triggers - returns the snapshot to the pool.
+            // cancellation an unload triggers - returns both snapshot and raw to the pool.
             // The scan is stAsync's seat: the per-section world read the build waits on.
             boolean filled;
             org.soutalab.facet.vulkan.FramePassTimings.begin("stAsync");
             try {
-                ForgeSectionScanner.fill(snapshot, world, faceData, fluids, sx, sy, sz);
+                usedRaw = ForgeSectionScanner.captureRaw(
+                        raw, snapshot, world, faceData, fluids, sx, sy, sz);
+                if (!usedRaw) {
+                    scheduler.releaseRawNeighborhood(raw);
+                    raw = null;
+                    ForgeSectionScanner.fill(snapshot, world, faceData, fluids, sx, sy, sz);
+                }
                 filled = true;
             } catch (Throwable fillFailure) {
                 filled = false;
+                if (raw != null) {
+                    scheduler.releaseRawNeighborhood(raw);
+                    raw = null;
+                }
                 // Isolate the failure to this section (BH7-1): without the catch the
                 // exception escaped scheduleBuilds - and because the key was already
                 // un-dirtied and never reached pending, a resident section whose fill
@@ -2031,8 +2043,11 @@ public final class FacetTerrainDriver {
             if (!filled) {
                 continue;
             }
-            // quickbench corpus capture (inert unless -Dfacet.quickbench.capture is set).
-            QuickBenchCapture.offer(snapshot, faceData);
+            // quickbench corpus capture (inert unless -Dfacet.quickbench.capture is set;
+            // captureRaw falls back to sync fill whenever quickbench capture is enabled).
+            if (!usedRaw) {
+                QuickBenchCapture.offer(snapshot, faceData);
+            }
             if (LittleTilesTerrainAdapter.present()) {
                 littleTiles.triggerSection(world, sx, sy, sz);
             }
@@ -2057,14 +2072,26 @@ public final class FacetTerrainDriver {
             } else {
                 awaitingLight.remove(k);
             }
+            final RawSectionNeighborhood capturedRaw = raw;
+            final ForgeBlockFaceData capturedFaceData = faceData;
             CompletableFuture<MeshBuffers> future;
             org.soutalab.facet.vulkan.FramePassTimings.begin("stBuildIssue");
             try {
-                future = scheduler.build(snapshot, faceData, buildOptions());
+                if (capturedRaw != null) {
+                    future = scheduler.build(snapshot, capturedFaceData, buildOptions(),
+                            () -> ForgeSectionScanner.unpackRaw(capturedRaw, snapshot, capturedFaceData));
+                } else {
+                    future = scheduler.build(snapshot, capturedFaceData, buildOptions());
+                }
             } finally {
                 org.soutalab.facet.vulkan.FramePassTimings.end("stBuildIssue");
             }
-            future.whenComplete((buffers, error) -> scheduler.releaseSnapshot(snapshot));
+            future.whenComplete((buffers, error) -> {
+                scheduler.releaseSnapshot(snapshot);
+                if (capturedRaw != null) {
+                    scheduler.releaseRawNeighborhood(capturedRaw);
+                }
+            });
             pending.put(k, future);
             pendingSinceMillis.put(k, System.currentTimeMillis());
             pendingBuildGenerations.put(k, faceDataGeneration);
