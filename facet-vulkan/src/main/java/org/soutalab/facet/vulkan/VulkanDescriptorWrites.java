@@ -63,6 +63,16 @@ final class VulkanDescriptorWrites {
      * that stops at forty writes never reaches the menu phase where it happens.
      */
     static void note(VkWriteDescriptorSet.Buffer write, String owner) {
+        note(write, owner, 0L);
+    }
+
+    /**
+     * The same census line with the {@code VkImage} handle behind the write's view named beside it
+     * (q-facet-v040-0404): a layout declaration can only be attributed to an image - the frame image of
+     * VUID-vkCmdDraw-None-09600, a pair image, any other - when the line carries the image handle itself,
+     * not only the view, whose handle differs from the image's.
+     */
+    static void note(VkWriteDescriptorSet.Buffer write, String owner, long image) {
         if (!ENABLED) {
             return;
         }
@@ -89,7 +99,8 @@ final class VulkanDescriptorWrites {
         }
         printed++;
         System.out.println("[Facet] FACET_DESC_LAYOUT_WRITE owner=" + owner + " writes=" + write.remaining()
-                + " layout=" + nameOf(layout) + " image=" + Long.toHexString(images.get(0).imageView())
+                + " layout=" + nameOf(layout) + " image=" + Long.toHexString(image)
+                + " view=" + Long.toHexString(images.get(0).imageView())
                 + " unreadable=" + unreadable);
     }
 

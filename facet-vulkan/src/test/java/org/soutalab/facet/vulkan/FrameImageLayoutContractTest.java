@@ -52,6 +52,36 @@ class FrameImageLayoutContractTest {
     }
 
     @Test
+    void thePublishedDeclaredLayoutNamesTheRestingLayout() {
+        // q-facet-v040-0404: a published wrapper born declaring GENERAL for the frame image is the
+        // recorded-layout half of the title-screen VUID-vkCmdDraw-None-09600 pair.
+        org.junit.jupiter.api.Assertions.assertEquals(GllessFrameTarget.COLOR_RENDER_LAYOUT,
+                PresentSwapchain.facet$publishedDeclaredLayout(true),
+                "the frame image's published wrapper declares the layout the image rests in");
+        org.junit.jupiter.api.Assertions.assertEquals(
+                org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_GENERAL,
+                PresentSwapchain.facet$publishedDeclaredLayout(false),
+                "pair publications keep the GENERAL declaration of the pair contract");
+    }
+
+    @Test
+    void thePublicationPublishesWithTheDeclaredLayout() throws IOException {
+        // The registry pin below spans the signature's line break, so the read is normalised to LF:
+        // a CRLF checkout (Windows CI) carries the same signature with \r\n and must not defeat the pin.
+        String source = presentSource();
+        assertTrue(source.contains("facet$publishedDeclaredLayout(frameImage)"),
+                "the frame texture publication publishes through the declared-layout decision");
+        String registry = Files.readString(findRepoFile(
+                "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanTextureRegistry.java"))
+                .replace("\r\n", "\n");
+        assertTrue(registry.contains("publishExternalImage(int glTextureId, long image, long view, int width,"
+                        + " int height,\n            int declaredLayout)"),
+                "the registry offers the declared-layout publication overload");
+        assertTrue(registry.contains("shareExternal(this.context, image, view, width, height, declaredLayout)"),
+                "the overload passes the declared layout to the wrapper it builds");
+    }
+
+    @Test
     void theRoutedReadsNameTheFrameImagesRestingLayout() throws IOException {
         String source = copyServiceSource();
         assertTrue(source.contains("private int facet$readRestingLayout(long image)"),

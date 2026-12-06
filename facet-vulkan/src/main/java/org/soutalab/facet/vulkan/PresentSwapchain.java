@@ -1264,6 +1264,21 @@ final class PresentSwapchain {
      * is the pair.
      */
     /**
+     * {@return the layout a published wrapper is born declaring for the image it stands for}.
+     * <p>
+     * Pair images rest in {@code GENERAL} under the pair contract, so GENERAL is their true declaration. The
+     * frame colour image rests in {@link GllessFrameTarget#COLOR_RENDER_LAYOUT} since PR #551, and a wrapper
+     * born declaring GENERAL for it made every descriptor path that reads the wrapper's recorded layout
+     * declare a layout the image was not in - the title-screen VUID-vkCmdDraw-None-09600 of
+     * q-facet-v040-0403/0404 (declaration GENERAL, image in COLOR_ATTACHMENT_OPTIMAL). Static and pure so
+     * the decision is pinned by contract test without a device.
+     */
+    static int facet$publishedDeclaredLayout(boolean frameImage) {
+        return frameImage ? GllessFrameTarget.COLOR_RENDER_LAYOUT
+                : org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_GENERAL;
+    }
+
+    /**
      * {@return the reason this publication's arguments refuse it}, or {@code null} when the
      * publication may proceed: {@code name-zero} and {@code image-zero} can only arrive past
      * the recorder doors' own loud refusals (an internal inconsistency), while
@@ -1296,7 +1311,12 @@ final class PresentSwapchain {
         if (current != null) {
             seatOwner.facet$registry().unpublishExternalImage(glTextureName);
         }
-        VulkanGlTexture published = seatOwner.facet$registry().publishExternalImage(glTextureName, image, view, width, height);
+        // The frame colour image is the one published image whose resting layout is not GENERAL: it rests in
+        // COLOR_RENDER_LAYOUT, so its wrapper must be born declaring that layout (q-facet-v040-0404). Every
+        // other publication here is a pair or pair-adjacent image under the GENERAL contract.
+        boolean frameImage = funnel.frameTarget != null && image == funnel.frameTarget.colorImage();
+        VulkanGlTexture published = seatOwner.facet$registry().publishExternalImage(glTextureName, image, view,
+                width, height, facet$publishedDeclaredLayout(frameImage));
         if (published == null) {
             funnel.facet$notePublishRegistryRefusal(glTextureName, image, width, height, false);
             return;
@@ -1316,7 +1336,7 @@ final class PresentSwapchain {
         // serves that transition, like every other published texture. The owner's own acquire names the
         // tracked layout it restores from, so a sampling move in between is the same lag every published
         // name's owner already lives with.
-        published.notePairImage(offTarget != null && (offTarget.isChainPairColorImage(image)
+        published.notePairImage(!frameImage && offTarget != null && (offTarget.isChainPairColorImage(image)
                 || image == offTarget.offTargetColorImage()));
         if (offTarget != null) {
             long owner = offTarget.chainPairIdentityForImage(image);

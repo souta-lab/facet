@@ -804,6 +804,9 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
                     .descriptorType(VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
                     .pImageInfo(VkDescriptorImageInfo.create(infos.get(i).address(), 1));
         }
+        if (textures.length > 0) {
+            VulkanDescriptorWrites.note(writes, "VulkanDirectGlSink", textures[0].image());
+        }
         VK10.vkUpdateDescriptorSets(this.device, writes, null);
         this.samplerSetCache.put(generation, textures, set);
         return set;

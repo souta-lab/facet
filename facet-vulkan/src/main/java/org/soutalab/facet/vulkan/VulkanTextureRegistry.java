@@ -628,6 +628,20 @@ public final class VulkanTextureRegistry {
      *         be built - the immediate path then refuses the batch exactly as it did before
      */
     public VulkanGlTexture publishExternalImage(int glTextureId, long image, long view, int width, int height) {
+        return publishExternalImage(glTextureId, image, view, width, height, VK_IMAGE_LAYOUT_GENERAL);
+    }
+
+    /**
+     * The same publication, with the layout the image actually rests in named by its owner.
+     * <p>
+     * The no-layout form's standing {@code GENERAL} declaration is the pair contract, and it is false for the
+     * frame colour image, which rests in {@code COLOR_ATTACHMENT_OPTIMAL} since PR #551: a wrapper born
+     * declaring GENERAL for it is the recorded-layout half of VUID-vkCmdDraw-None-09600 (the title-screen
+     * leg's ten reports, q-facet-v040-0403/0404). The owner names the resting layout here so the wrapper's
+     * record - the value descriptor paths that read the recorded layout declare - is true from birth.
+     */
+    public VulkanGlTexture publishExternalImage(int glTextureId, long image, long view, int width, int height,
+            int declaredLayout) {
         if (glTextureId == 0 || image == 0L || view == 0L || width <= 0 || height <= 0) {
             this.failureCount++;
             this.lastFailure = "an external image for GL texture " + glTextureId + " (image=0x"
@@ -669,7 +683,7 @@ public final class VulkanTextureRegistry {
         }
         VulkanGlTexture shared;
         try {
-            shared = VulkanGlTexture.shareExternal(this.context, image, view, width, height, VK_IMAGE_LAYOUT_GENERAL);
+            shared = VulkanGlTexture.shareExternal(this.context, image, view, width, height, declaredLayout);
         } catch (RuntimeException | LinkageError error) {
             this.failureCount++;
             this.lastFailure = "external image for GL texture " + glTextureId + ": " + error;
@@ -687,7 +701,7 @@ public final class VulkanTextureRegistry {
         if (this.externalLogged.size() < 8 && this.externalLogged.add(glTextureId)) {
             System.out.println("[Facet] FACET_EXTERNAL_IMAGE published glTexture=" + glTextureId
                     + " image=0x" + Long.toHexString(image) + " view=0x" + Long.toHexString(view)
-                    + " size=" + width + "x" + height + " layout=GENERAL owner=renderer"
+                    + " size=" + width + "x" + height + " layout=" + shared.currentLayoutName() + " owner=renderer"
                     + " (the immediate path resolves this name through the wrapper; nothing here creates,"
                     + " resizes or frees the image)");
         }
