@@ -25,7 +25,12 @@ import java.util.Locale;
  *     per-batch work including any flush it triggers;</li>
  * <li>{@code submit} - the frame-boundary submit, {@code facet$finishFrameBuffer};</li>
  * <li>{@code fence} - waits on frame fences, the renderer blocking on the GPU;</li>
- * <li>{@code slot} - waits for a frame slot's own previous submission, also the GPU;</li>
+ * <li>{@code slot} - the frame head's slot-reuse span <em>outside</em> the fence wait inside it (the
+ *     batched-submit flush and completion poll around the wait). The frame head subtracts the fence wait it
+ *     measured from the span it files here (see {@link #slotSpanOutsideFence}), because the span wraps the
+ *     wait: filing both whole subtracted the wait twice in the split and crushed {@code other} to zero on
+ *     exactly the GPU-bound scenes the split exists to explain (measured on UHD BSL: fence 26.1 ms of a
+ *     40.9 ms frame, {@code other} read 0.0 while ~13.8 ms of CPU work stood behind the double count);</li>
  * <li>{@code present} - the swap point, {@code facet$presentFrame};</li>
  * <li>{@code gpu} - the GPU's own duration for the frame's window passes, from the timestamp queries this flag
  *     turns on for them (0 when the queue cannot record timestamps);</li>
@@ -204,7 +209,28 @@ public final class FrameBudgetTimings {
         if (ENABLED) currentFence += nanos;
     }
 
-    /** Adds one frame-slot reuse wait: the client thread blocked on this slot's previous submission. */
+    /**
+     * The fence wait accumulated so far for the frame being built. The frame head reads it around its
+     * slot wait so the slot span it files can exclude the fence wait inside it (see {@link #addSlotWait}).
+     */
+    static long fenceWaitNanos() {
+        return currentFence;
+    }
+
+    /**
+     * {@return the slot-reuse span to file for a frame-head slot wait}: the whole span minus the fence
+     * wait measured inside it, floored at zero. The two buckets stay disjoint in the split this way; the
+     * fence wait is the {@code fence} bucket's, and the remainder is the flush and poll around it.
+     */
+    static long slotSpanOutsideFence(long slotSpanNanos, long fenceWaitDeltaNanos) {
+        return Math.max(0L, slotSpanNanos - fenceWaitDeltaNanos);
+    }
+
+    /**
+     * Adds one frame head's slot-reuse span outside the fence wait inside it: the client thread's work
+     * around the wait for this slot's previous submission (flushing the batch that submission rode in,
+     * polling the confirmations), never the wait itself - that is {@link #addFenceWait}'s.
+     */
     public static void addSlotWait(long nanos) {
         if (ENABLED) currentSlot += nanos;
     }

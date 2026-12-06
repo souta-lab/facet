@@ -46,6 +46,21 @@ class FrameBudgetTimingsTest {
     }
 
     @Test
+    void slotSpanOutsideFenceExcludesTheWaitItWraps() {
+        // The frame head's slot span wraps the fence wait it contains: filing the whole span as the
+        // slot bucket would subtract the wait twice in the split (once as fence, once inside slot) and
+        // crush the remainder to zero on GPU-bound scenes. The filed span is what stands around the
+        // wait - the batch flush and the completion poll - and a fence delta larger than the span (a
+        // mid-frame slot wait filed under fence while this span was open) floors at zero, never negative.
+        assertEquals(300_000L, FrameBudgetTimings.slotSpanOutsideFence(26_400_000L, 26_100_000L),
+                "the span outside the fence wait is what the slot bucket files");
+        assertEquals(0L, FrameBudgetTimings.slotSpanOutsideFence(100_000L, 200_000L),
+                "an over-covering fence delta floors at zero");
+        assertEquals(500_000L, FrameBudgetTimings.slotSpanOutsideFence(500_000L, 0L),
+                "a slot span with no fence wait inside it passes through whole");
+    }
+
+    @Test
     void otherIsTheUnaccountedRemainder() {
         long[] sample = FrameBudgetTimings.split(16_000_000L, 1_000_000L, 4_000_000L, 300_000L, 200_000L, 0L,
                 100_000L, 9_000_000L, 2_000_000L);

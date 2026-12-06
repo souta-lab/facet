@@ -906,6 +906,7 @@ public final class FrameCoordinator implements org.soutalab.facet.vulkan.pack.Pa
         try {
             if (this.scheduler.isPending(this.frameSlot)) {
                 long waitStart = System.nanoTime();
+                long fenceWaitBefore = FrameBudgetTimings.fenceWaitNanos();
                 // This slot's own previous submission is still in flight: only this one blocks the reset below. Every
                 // submission older than it has completed by the queue's own ordering, which is what the sequence watermark
                 // records after a successful wait.
@@ -918,7 +919,14 @@ public final class FrameCoordinator implements org.soutalab.facet.vulkan.pack.Pa
                 }
                 long waitNanos = System.nanoTime() - waitStart;
                 this.slotWaitNanos += waitNanos;
-                FrameBudgetTimings.addSlotWait(waitNanos);
+                // The budget's slot bucket is the span around the fence wait (the batch flush and the
+                // completion poll), not the wait itself: waitForSlot already filed the wait under the
+                // fence bucket, and filing the whole span here as well subtracted it twice in the budget
+                // split, crushing the CPU remainder to zero on GPU-bound scenes (UHD BSL: fence 26.1 ms
+                // of a 40.9 ms frame, other read 0.0). The boundary split above keeps the whole span -
+                // it reports the wait, not a remainder.
+                FrameBudgetTimings.addSlotWait(FrameBudgetTimings.slotSpanOutsideFence(waitNanos,
+                        FrameBudgetTimings.fenceWaitNanos() - fenceWaitBefore));
                 if (waitNanos > 50_000_000L) {
                     System.out.println("[Facet] FACET_SLOT_WAIT millis=" + (waitNanos / 1_000_000L)
                             + " slot=" + this.frameSlot + " frame=" + this.frameId);
