@@ -1208,6 +1208,7 @@ public final class VulkanBackendAdapter implements VulkanRenderer, PackStageStat
         this.funnel.facet$reportFlushReasons(false);
         this.funnel.facet$reportWindowSplitIfDue();
         DrawCounters.reportIfDue(this.frameCoordinator.frameId);
+        org.soutalab.facet.vulkan.terrain.lane1.ShadowVertexCensus.reportIfDue(this.frameCoordinator.frameId);
         BackendCallCounters.reportIfDue(this.frameCoordinator.frameId);
         // The native pack frame seat closes with the frame buffer it was opened on -
         // in a finally, so an exception escaping the coordinator's finish cannot leave
