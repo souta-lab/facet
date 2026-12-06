@@ -2357,9 +2357,12 @@ public final class PackFrameExecutor implements AutoCloseable {
             String cacheKey = key + "@" + colorFormats + "/" + depthFormat
                     + "/" + effectiveDepthWrite + "/" + program.faceCullEnabled()
                     + "/" + effectiveDepthOp + "/" + mode;
+            int[] effectiveVertexWords = (depthPrepass && program.depthPrepassVertexWords() != null)
+                    ? program.depthPrepassVertexWords()
+                    : program.spirv().vertexWords();
             PackPipelineFactory.GraphicsRequest request = new PackPipelineFactory.GraphicsRequest(
                     cacheKey,
-                    program.spirv().vertexWords(), effectiveFragmentWords,
+                    effectiveVertexWords, effectiveFragmentWords,
                     program.spirv().geometryWords(),
                     descriptors.pipelineLayout(key),
                     colorFormats, depthFormat, effectiveBlendSpec,

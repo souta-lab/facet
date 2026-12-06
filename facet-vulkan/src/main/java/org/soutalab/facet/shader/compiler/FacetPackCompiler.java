@@ -530,7 +530,8 @@ public final class FacetPackCompiler {
                     true,
                     null,
                     DepthCompareOp.LESS_OR_EQUAL,
-                    compiledGeneral.depthPrepassFragmentWords());
+                    compiledGeneral.depthPrepassFragmentWords(),
+                    compiledGeneral.depthPrepassVertexWords());
             terrainPrograms.put(kind, new TerrainStageProgram(
                     kind,
                     compiled.spirv(),
@@ -543,7 +544,8 @@ public final class FacetPackCompiler {
                     false,
                     generalProgram,
                     DepthCompareOp.LESS_OR_EQUAL,
-                    compiled.depthPrepassFragmentWords()));
+                    compiled.depthPrepassFragmentWords(),
+                    compiled.depthPrepassVertexWords()));
         }
 
         TerrainVertexRequirements combinedReqs = new TerrainVertexRequirements(
@@ -2912,7 +2914,7 @@ public final class FacetPackCompiler {
                 bundle.vertexWords(), rewrittenFrag, bundle.geometryWords());
         return new PackSpirvCompiler.CompiledProgram(
                 rewrittenBundle, compiled.bindings(), compiled.namedBindings(),
-                compiled.depthPrepassFragmentWords());
+                compiled.depthPrepassFragmentWords(), compiled.depthPrepassVertexWords());
     }
 
     /**
@@ -2952,11 +2954,24 @@ public final class FacetPackCompiler {
         SpirvModuleBundle trimmed = SpirvClipCullTrim.trim(dropped,
                 caps.maxClipDistances(), caps.maxCullDistances(),
                 caps.maxCombinedClipAndCullDistances());
+        int[] origPrepassVert = compiled.depthPrepassVertexWords();
+        int[] trimmedPrepassVert = origPrepassVert;
+        if (origPrepassVert != null) {
+            SpirvModuleBundle pvBundle = SpirvModuleBundle.of(origPrepassVert, bundle.fragmentWords());
+            SpirvModuleBundle pvDropped = SpirvClipCullTrim.dropDeclarationsForDisabledFeatures(pvBundle,
+                    caps.clipDistanceSupported(), caps.cullDistanceSupported());
+            SpirvModuleBundle pvTrimmed = SpirvClipCullTrim.trim(pvDropped,
+                    caps.maxClipDistances(), caps.maxCullDistances(),
+                    caps.maxCombinedClipAndCullDistances());
+            if (pvTrimmed != pvBundle) {
+                trimmedPrepassVert = pvTrimmed.vertexWords();
+            }
+        }
         if (trimmed == dropped) {
-            return dropped == bundle ? compiled
+            return (dropped == bundle && trimmedPrepassVert == origPrepassVert) ? compiled
                     : new PackSpirvCompiler.CompiledProgram(
                             dropped, compiled.bindings(), compiled.namedBindings(),
-                            compiled.depthPrepassFragmentWords());
+                            compiled.depthPrepassFragmentWords(), trimmedPrepassVert);
         }
         SpirvClipCullTrim.ModuleShape vertexBefore = SpirvClipCullTrim.analyze(bundle.vertexWords());
         SpirvClipCullTrim.ModuleShape vertexAfter = SpirvClipCullTrim.analyze(trimmed.vertexWords());
@@ -2970,7 +2985,7 @@ public final class FacetPackCompiler {
                 caps.maxCombinedClipAndCullDistances());
         return new PackSpirvCompiler.CompiledProgram(
                 trimmed, compiled.bindings(), compiled.namedBindings(),
-                compiled.depthPrepassFragmentWords());
+                compiled.depthPrepassFragmentWords(), trimmedPrepassVert);
     }
 
     /**

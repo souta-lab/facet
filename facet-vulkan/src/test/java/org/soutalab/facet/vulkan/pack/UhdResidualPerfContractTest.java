@@ -121,6 +121,55 @@ class UhdResidualPerfContractTest {
     }
 
     @Test
+    void stripVertOutputsForDepthPrepassStripsUnusedVaryingsAndPreservesRequired() {
+        String vertGlsl = """
+                #version 450
+                layout(location = 0) out vec2 texcoord;
+                layout(location = 1) flat out vec3 normal;
+                layout(location = 2) smooth out vec4 glcolor;
+                flat layout(location = 3) out int blockId;
+                layout(location = 4) out mat3 tbn;
+                void helper(out vec3 dst) { dst = vec3(1.0); }
+                void main() {
+                    texcoord = vec2(0.5);
+                    normal = vec3(0.0, 1.0, 0.0);
+                    glcolor = vec4(1.0);
+                    blockId = 7;
+                    tbn = mat3(1.0);
+                    gl_Position = vec4(0.0, 0.0, 0.0, 1.0);
+                }
+                """;
+
+        // MAIN_SOLID (null FS): empty required set strips all location-qualified varyings.
+        String solidStripped = org.soutalab.facet.shader.compiler.PackSpirvCompiler
+                .stripVertOutputsForDepthPrepass(vertGlsl, java.util.Set.of());
+        assertNotNull(solidStripped);
+        assertFalse(solidStripped.contains("out vec2 texcoord;"));
+        assertFalse(solidStripped.contains("flat out vec3 normal;"));
+        assertFalse(solidStripped.contains("smooth out vec4 glcolor;"));
+        assertFalse(solidStripped.contains("out int blockId;"));
+        assertFalse(solidStripped.contains("out mat3 tbn;"));
+        assertTrue(solidStripped.contains("vec2 texcoord;"));
+        assertTrue(solidStripped.contains("vec3 normal;"));
+        assertTrue(solidStripped.contains("void helper(out vec3 dst)"));
+
+        // MAIN_CUTOUT: keep only texcoord (loc 0) and tbn overlapping loc 5; strip normal, glcolor, blockId.
+        String cutoutStripped = org.soutalab.facet.shader.compiler.PackSpirvCompiler
+                .stripVertOutputsForDepthPrepass(vertGlsl, java.util.Set.of(0, 5));
+        assertNotNull(cutoutStripped);
+        assertTrue(cutoutStripped.contains("layout(location = 0) out vec2 texcoord;"));
+        assertTrue(cutoutStripped.contains("layout(location = 4) out mat3 tbn;"));
+        assertFalse(cutoutStripped.contains("flat out vec3 normal;"));
+        assertFalse(cutoutStripped.contains("smooth out vec4 glcolor;"));
+        assertFalse(cutoutStripped.contains("out int blockId;"));
+
+        // Interface block bails out defensively.
+        String withBlock = "#version 450\nlayout(location = 0) out VertOut { vec2 uv; } vout;\nvoid main() {}\n";
+        assertNull(org.soutalab.facet.shader.compiler.PackSpirvCompiler
+                .stripVertOutputsForDepthPrepass(withBlock, java.util.Set.of()));
+    }
+
+    @Test
     void depthPrepassRejectedWhenFragmentDiscardsOrWritesDepthOrBlends() {
         int[] cleanVert = minimalSpirv();
         // OpKill (opcode 252, wordCount 1)

@@ -26,26 +26,39 @@ public interface PackSpirvCompiler {
 
     record CompiledProgram(SpirvModuleBundle spirv, DescriptorBindingPlan bindings,
                            java.util.List<NamedDescriptorBinding> namedBindings,
-                           @Nullable int[] depthPrepassFragmentWords) {
+                           @Nullable int[] depthPrepassFragmentWords,
+                           @Nullable int[] depthPrepassVertexWords) {
         public CompiledProgram {
             Objects.requireNonNull(spirv, "spirv");
             Objects.requireNonNull(bindings, "bindings");
             namedBindings = namedBindings == null ? java.util.List.of() : java.util.List.copyOf(namedBindings);
             depthPrepassFragmentWords = depthPrepassFragmentWords == null ? null : depthPrepassFragmentWords.clone();
+            depthPrepassVertexWords = depthPrepassVertexWords == null ? null : depthPrepassVertexWords.clone();
+        }
+
+        public CompiledProgram(SpirvModuleBundle spirv, DescriptorBindingPlan bindings,
+                               java.util.List<NamedDescriptorBinding> namedBindings,
+                               @Nullable int[] depthPrepassFragmentWords) {
+            this(spirv, bindings, namedBindings, depthPrepassFragmentWords, null);
         }
 
         public CompiledProgram(SpirvModuleBundle spirv, DescriptorBindingPlan bindings,
                                java.util.List<NamedDescriptorBinding> namedBindings) {
-            this(spirv, bindings, namedBindings, null);
+            this(spirv, bindings, namedBindings, null, null);
         }
 
         public CompiledProgram(SpirvModuleBundle spirv, DescriptorBindingPlan bindings) {
-            this(spirv, bindings, java.util.List.of(), null);
+            this(spirv, bindings, java.util.List.of(), null, null);
         }
 
         @Override
         public @Nullable int[] depthPrepassFragmentWords() {
             return depthPrepassFragmentWords == null ? null : depthPrepassFragmentWords.clone();
+        }
+
+        @Override
+        public @Nullable int[] depthPrepassVertexWords() {
+            return depthPrepassVertexWords == null ? null : depthPrepassVertexWords.clone();
         }
     }
 
@@ -67,6 +80,91 @@ public interface PackSpirvCompiler {
             return null;
         }
         return m.replaceAll("");
+    }
+
+    /**
+     * Matches vertex stage {@code layout(location = N) ... out <type>} declarations (with optional
+     * interpolation qualifiers before or after {@code layout(...)}). Group 1 is the integer location;
+     * group 2 is the first token after {@code out} (the type name, or block name if followed by '{').
+     */
+    java.util.regex.Pattern VERT_LAYOUT_OUT_PATTERN = java.util.regex.Pattern.compile(
+            "(?:(?:flat|noperspective|smooth|centroid|sample|invariant|precise)\\s+)*"
+                    + "layout\\s*\\([^)]*\\blocation\\s*=\\s*(\\d+)[^)]*\\)\\s*"
+                    + "(?:(?:flat|noperspective|smooth|centroid|sample|invariant|precise)\\s+)*"
+                    + "out\\s+([A-Za-z_]\\w*)");
+
+    java.util.regex.Pattern VERT_OUT_BLOCK_PATTERN = java.util.regex.Pattern.compile(
+            "\\blayout\\s*\\([^)]*\\blocation\\s*=\\s*\\d+[^)]*\\)[^;{}]*\\bout\\s+[A-Za-z_]\\w*\\s*\\{");
+
+    /**
+     * Converts unreferenced vertex stage {@code layout(location = N) out ...} varying declarations
+     * in lowered Vulkan GLSL 450 source into plain module-scope globals so {@code shaderc -O}
+     * dead-code-eliminates normals, tangents, lightmaps, fog, shadow coordinates, and other
+     * shading-only varyings during {@code DEPTH_PREPASS} while preserving {@code gl_Position},
+     * built-ins, and every location in {@code requiredOutputLocations}.
+     *
+     * <p>Returns {@code null} if the source declares a location-qualified output interface block
+     * or if no output declaration is stripped.
+     */
+    static @Nullable String stripVertOutputsForDepthPrepass(
+            String loweredVertex, java.util.Set<Integer> requiredOutputLocations) {
+        if (loweredVertex == null || loweredVertex.isEmpty()) {
+            return null;
+        }
+        if (VERT_OUT_BLOCK_PATTERN.matcher(loweredVertex).find()) {
+            return null;
+        }
+        java.util.Set<Integer> required = requiredOutputLocations == null
+                ? java.util.Set.of() : requiredOutputLocations;
+        java.util.regex.Matcher m = VERT_LAYOUT_OUT_PATTERN.matcher(loweredVertex);
+        StringBuilder out = new StringBuilder(loweredVertex.length());
+        int lastEnd = 0;
+        boolean strippedAny = false;
+        while (m.find()) {
+            int loc = Integer.parseInt(m.group(1));
+            String typeToken = m.group(2);
+            boolean keep = required.contains(loc);
+            if (!keep && !required.isEmpty() && typeToken.startsWith("mat")) {
+                // Matrices occupy up to 4 consecutive locations; keep conservatively if any overlaps.
+                for (int offset = 1; offset <= 3; offset++) {
+                    if (required.contains(loc + offset)) {
+                        keep = true;
+                        break;
+                    }
+                }
+            }
+            if (!keep) {
+                out.append(loweredVertex, lastEnd, m.start());
+                out.append(typeToken);
+                lastEnd = m.end();
+                strippedAny = true;
+            }
+        }
+        if (!strippedAny) {
+            return null;
+        }
+        out.append(loweredVertex, lastEnd, loweredVertex.length());
+        return out.toString();
+    }
+
+    private static boolean spirvHasDiscardOp(int[] words) {
+        if (words == null || words.length < 5 || words[0] != SpirvModuleBundle.SPIRV_MAGIC) {
+            return false;
+        }
+        int i = 5;
+        while (i < words.length) {
+            int header = words[i];
+            int wordCount = header >>> 16;
+            int opcode = header & 0xFFFF;
+            if (wordCount <= 0 || i + wordCount > words.length) {
+                break;
+            }
+            if (opcode == 252 || opcode == 4416) { // OpKill or OpTerminateInvocation
+                return true;
+            }
+            i += wordCount;
+        }
+        return false;
     }
 
     /**
@@ -438,6 +536,7 @@ public interface PackSpirvCompiler {
                     : bytesToWords(ModShaderCompiler.compileGeometry(lowered.geometry()));
 
             int[] depthPrepassFragWords = null;
+            int[] depthPrepassVertWords = null;
             if (compileDepthPrepass && geomWords == null) {
                 String stripped = stripFragOutputsForDepthPrepass(lowered.fragment());
                 if (stripped != null) {
@@ -451,6 +550,34 @@ public interface PackSpirvCompiler {
                         // skip the alpha-discard depth prepass for that program.
                     }
                 }
+                boolean hasDiscard = spirvHasDiscardOp(fragWords);
+                java.util.Set<Integer> requiredVertOutputs = null;
+                if (!hasDiscard) {
+                    requiredVertOutputs = java.util.Set.of();
+                } else if (depthPrepassFragWords != null) {
+                    java.util.Set<Integer> locs = new java.util.HashSet<>();
+                    for (org.soutalab.facet.vulkan.pack.SpirvReflection.InputDetail in
+                            : org.soutalab.facet.vulkan.pack.SpirvReflection.inputDetails(depthPrepassFragWords)) {
+                        locs.add(in.location());
+                    }
+                    requiredVertOutputs = locs;
+                }
+                if (requiredVertOutputs != null) {
+                    String strippedVert = stripVertOutputsForDepthPrepass(lowered.vertex(), requiredVertOutputs);
+                    if (strippedVert != null) {
+                        try {
+                            byte[] prepassVertBytes = ModShaderCompiler.compile(strippedVert, true);
+                            if (prepassVertBytes != null && prepassVertBytes.length >= 20) {
+                                int[] candidate = bytesToWords(prepassVertBytes);
+                                if (candidate.length < vertWords.length) {
+                                    depthPrepassVertWords = candidate;
+                                }
+                            }
+                        } catch (RuntimeException ignored) {
+                            // Defensive fallback: retain the full vertex shader for depth prepass.
+                        }
+                    }
+                }
             }
 
             SpirvModuleBundle bundle = geomWords == null
@@ -458,7 +585,8 @@ public interface PackSpirvCompiler {
                     : new SpirvModuleBundle(vertWords, fragWords, geomWords);
             DescriptorBindingPlan plan = buildDescriptorPlan(lowered, geometryGlsl != null,
                     windowSupply);
-            return new CompiledProgram(bundle, plan, namedBindings(lowered), depthPrepassFragWords);
+            return new CompiledProgram(bundle, plan, namedBindings(lowered),
+                    depthPrepassFragWords, depthPrepassVertWords);
         }
 
         @Override
