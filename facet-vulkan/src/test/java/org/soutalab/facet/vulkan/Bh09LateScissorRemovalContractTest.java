@@ -13,9 +13,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * BH-09's late scissor capture, removed (2026-11-29 ruling; slice
- * {@code v040/bh09-rule-removal}). Pinned by source reading in the house style (see
- * {@link PackWindowWiringCensusTest}), plus one behavioural test of the counter that
- * stays behind.
+ * {@code v040/bh09-rule-removal}). The counter that stays behind and the draw
+ * seat's rectangle rule are executed behaviourally; the group-close wiring is
+ * pinned by source reading in the house style (see
+ * {@link PackWindowWiringCensusTest}), because closing a group needs a live
+ * recorder frame.
  *
  * <p>The defect: a group opened with the scissor disabled was re-read against the live
  * raster state when it closed, and if the game had enabled a scissor in between, the
@@ -85,19 +87,61 @@ class Bh09LateScissorRemovalContractTest {
     }
 
     @Test
-    void theDrawAppliesOnlyTheGroupsOwnCapturedClip() throws IOException {
-        // The other end of the chain: the draw reads the group's own fields and applies
-        // the clip only when the group carries an enabled one. A group that opened with
-        // the scissor disabled therefore reaches the draw unclipped however the live
-        // scissor moved afterwards - the sidebar-label draw sequence cannot lose its
-        // group to a rectangle it was never offered under.
+    void theDrawSeatFeedsTheGroupsOwnCaptureToTheRectangleRule() throws IOException {
+        // Structural pin (exception under docs/test-contracts.md): the seat itself
+        // issues vkCmdSetViewport/vkCmdSetScissor on a live frame command buffer, so
+        // it cannot run without a device. What can run is the rectangle rule it feeds
+        // - the tests below execute that rule directly. This pin only certifies the
+        // wiring: the seat hands the rule the group's own open-time capture, never a
+        // live re-read.
         String recorder = read(VULKAN + "Lane2ImmediateRecorder.java");
-        assertTrue(recorder.contains("int[] clip = group.scissorBox;"),
+        int seat = recorder.indexOf("void facet$setGroupViewport(");
+        assertTrue(seat >= 0, "the group viewport seat is present");
+        String window = recorder.substring(seat,
+                recorder.indexOf("facet$issueViewportScissor(rect);", seat));
+        assertTrue(window.contains("int[] clip = group.scissorBox;"),
                 "the draw reads the group's captured rectangle");
-        assertTrue(recorder.contains("boolean clipEnabled = group.scissorEnabled;"),
+        assertTrue(window.contains("boolean clipEnabled = group.scissorEnabled;"),
                 "the draw reads the group's captured enable");
-        assertTrue(recorder.contains("if (clip != null && clipEnabled)"),
-                "the clip is applied only for a group that carries an enabled one");
+        assertTrue(window.contains("facet$viewportScissorRectInto(viewport, clip, clipEnabled,"),
+                "the seat delegates the rectangle to the shared pure rule");
+    }
+
+    @Test
+    void aGroupThatOpenedScissorDisabledReachesTheDrawUnclipped() {
+        // The other end of the chain, executed: the draw's rectangle rule receives
+        // the group's captured enable, so a group that opened with the scissor
+        // disabled is issued the full viewport rectangle even though a clip box was
+        // captured later in the frame - the sidebar-label draw sequence cannot lose
+        // its group to a rectangle it was never offered under.
+        int[] rect = Lane2ImmediateRecorder.facet$viewportScissorRect(
+                new int[] {0, 0, 854, 480}, new int[] {10, 20, 100, 50}, false, 854, 480);
+        assertEquals(0, rect[4], "scissor x is the viewport's, not the late clip's");
+        assertEquals(0, rect[5], "scissor y is the viewport's, not the late clip's");
+        assertEquals(854, rect[6], "a disabled capture clips nothing horizontally");
+        assertEquals(480, rect[7], "a disabled capture clips nothing vertically");
+    }
+
+    @Test
+    void aGroupWithoutAClipBoxReachesTheDrawUnclipped() {
+        int[] rect = Lane2ImmediateRecorder.facet$viewportScissorRect(
+                new int[] {0, 0, 854, 480}, null, false, 854, 480);
+        assertEquals(854, rect[6], "no clip box: the scissor is the viewport rectangle");
+        assertEquals(480, rect[7], "no clip box: the scissor is the viewport rectangle");
+    }
+
+    @Test
+    void anEnabledCaptureClipsTheDrawToTheIntersection() {
+        int[] rect = Lane2ImmediateRecorder.facet$viewportScissorRect(
+                new int[] {0, 0, 854, 480}, new int[] {800, 400, 100, 100}, true, 854, 480);
+        assertEquals(800, rect[4], "the scissor starts at the captured box");
+        assertEquals(400, rect[5], "the scissor starts at the captured box");
+        assertEquals(54, rect[6], "the box is intersected with the viewport (854 - 800)");
+        assertEquals(80, rect[7], "the box is intersected with the viewport (480 - 400)");
+        int[] disjoint = Lane2ImmediateRecorder.facet$viewportScissorRect(
+                new int[] {0, 0, 854, 480}, new int[] {900, 0, 10, 10}, true, 854, 480);
+        assertEquals(0, disjoint[6], "a disjoint enabled clip becomes a zero extent: nothing rasterizes");
+        assertEquals(0, disjoint[7], "a disjoint enabled clip becomes a zero extent: nothing rasterizes");
     }
 
     @Test

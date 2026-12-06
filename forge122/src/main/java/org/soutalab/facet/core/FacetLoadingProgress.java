@@ -167,12 +167,12 @@ public final class FacetLoadingProgress {
             }
         } finally {
             refreshing = false;
-            // This frame is drawn on the thread that is loading the game: at most ~30 frames a second, and never more
-            // than a fifth of the thread (the next frame waits four times as long as this one took). A leg whose
-            // refreshes ran every 16 ms spent the whole startup drawing the splash and never reached the menu.
+            // This frame is drawn on the thread that is loading the game: cap at 10 FPS (100 ms) and never more
+            // than ~6% of the thread (16x took), down from 30 FPS / 20% which consumed up to ~120s of a 250-mod
+            // startup wall clock on rendering and hashing splash frames.
             long took = System.nanoTime() - frameStart;
-            long interval = cls == null ? 33_000_000L : Math.max(33_000_000L, cls.intervalNanos());
-            nextRefresh = System.nanoTime() + Math.max(interval, 4L * took);
+            long interval = cls == null ? 100_000_000L : Math.max(100_000_000L, cls.intervalNanos());
+            nextRefresh = System.nanoTime() + Math.max(interval, 16L * took);
         }
     }
 

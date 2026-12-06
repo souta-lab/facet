@@ -47,7 +47,7 @@ import java.util.concurrent.atomic.AtomicLong;
 public final class FacetAtlasLoader {
     private static final Logger LOGGER = LogManager.getLogger("FacetAtlasLoader");
     public static final boolean ENABLED = !"false".equals(org.soutalab.facet.core.FacetDebugFlags.probeString("facet.parallelAtlas", "true"));
-    private static final int WORKERS = Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors() - 1));
+    private static final int WORKERS = Math.max(1, Math.min(8, Runtime.getRuntime().availableProcessors() - 1));
     private static final ExecutorService POOL = Executors.newFixedThreadPool(WORKERS, new ThreadFactory() {
         private final AtomicInteger counter = new AtomicInteger();
 

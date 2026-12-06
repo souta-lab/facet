@@ -23,10 +23,30 @@ public final class CtmTileSelector {
      * @param seed     per-rule seed for {@code method=random}
      * @param patternU face-plane pattern coordinate for {@code repeat}
      * @param patternV face-plane pattern coordinate for {@code repeat}
+     * @param linkedX  representative coordinate for {@code linked=true}
+     *                 (the caller replaces the block position per the
+     *                 grammar's linked rules; ignored otherwise)
+     * @param linkedY  representative coordinate, see {@code linkedX}
+     * @param linkedZ  representative coordinate, see {@code linkedX}
+     * @param patternUOpposite pattern coordinate of the opposite-paired
+     *                 face ({@code face & ~1}); {@code repeat} rules with
+     *                 {@code symmetry=opposite} read the pattern through
+     *                 the paired face, as the originals mask the face
+     *                 before computing it
+     * @param patternVOpposite pattern coordinate, see {@code patternUOpposite}
      * @return slot into {@code scanned.tiles()}, or {@link #NO_TILE}
      */
+    /** Selection without linked / opposite-pattern data: both default to the face's own values. */
     public static int select(ScannedCtmRule scanned, int mask, int x, int y, int z,
                              int face, long seed, int patternU, int patternV) {
+        return select(scanned, mask, x, y, z, face, seed, patternU, patternV,
+                x, y, z, patternU, patternV);
+    }
+
+    public static int select(ScannedCtmRule scanned, int mask, int x, int y, int z,
+                             int face, long seed, int patternU, int patternV,
+                             int linkedX, int linkedY, int linkedZ,
+                             int patternUOpposite, int patternVOpposite) {
         CtmRule rule = scanned.rule();
         return switch (rule.method()) {
             case CTM -> CtmNeighbourhood.tileIndex47(mask);
@@ -37,13 +57,17 @@ public final class CtmTileSelector {
             case ALL, FIXED -> 0;
             case SIDES -> face >= 2 ? 0 : NO_TILE;
             case RANDOM -> {
-                int slot = rule.randomSlot(x, y, z, face, seed);
+                int slot = rule.linked()
+                        ? rule.randomSlot(linkedX, linkedY, linkedZ, face, seed)
+                        : rule.randomSlot(x, y, z, face, seed);
                 yield slot == TileRange.SKIP ? NO_TILE : indexOfTile(rule, slot);
             }
             case REPEAT -> {
                 int w = scanned.repeatWidth();
                 int h = scanned.repeatHeight();
-                yield Math.floorMod(patternU, w) + w * Math.floorMod(patternV, h);
+                int pu = rule.symmetry() == 2 ? patternUOpposite : patternU;
+                int pv = rule.symmetry() == 2 ? patternVOpposite : patternV;
+                yield Math.floorMod(pu, w) + w * Math.floorMod(pv, h);
             }
             case CTM_COMPACT -> compactSlot(scanned, mask);
             case OVERLAY_CTM -> scanned.cutoutOverlay() ? CtmNeighbourhood.tileIndex47(mask) : NO_TILE;

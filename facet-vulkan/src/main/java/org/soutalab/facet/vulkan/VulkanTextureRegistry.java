@@ -1934,6 +1934,7 @@ public final class VulkanTextureRegistry {
         // chain instead - level 0 is copied and the levels above it are regenerated from it, which is the
         // configuration this project measured as the closest to the GL reference, and leaves no level stale. The
         int appliedLevels = wholeTexture ? 1 : producerDepth;
+        this.lastAnnouncedAppliedLevels = appliedLevels;
         java.nio.ByteBuffer[] levelBytes = this.announceLevelBytes;
         if (levelBytes.length < appliedLevels) {
             levelBytes = new java.nio.ByteBuffer[appliedLevels];
@@ -2004,6 +2005,12 @@ public final class VulkanTextureRegistry {
      */
     private java.nio.ByteBuffer[] announceScratch = new java.nio.ByteBuffer[0];
     private java.nio.ByteBuffer[] announceLevelBytes = new java.nio.ByteBuffer[16];
+    private int lastAnnouncedAppliedLevels;
+
+    /** {@return how many mip levels the last successful {@link #announceFullPixels} call applied}. */
+    public int lastAnnouncedAppliedLevels() {
+        return this.lastAnnouncedAppliedLevels;
+    }
 
     private java.nio.ByteBuffer announceScratch(int level, int bytes) {
         if (level >= this.announceScratch.length) {

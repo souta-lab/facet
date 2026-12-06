@@ -42,14 +42,17 @@ import java.nio.charset.StandardCharsets;
 import java.util.Objects;
 
 import org.jetbrains.annotations.Nullable;
+import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.PointerBuffer;
 
 /**
  * This class provides functionality for managing native memory.
  *
  * <p>
- * Low-level native memory operations are delegated to the LWJGL2 backend's
- * {@link org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities} implementation.
+ * Low-level native memory operations are delegated to LWJGL 3's
+ * {@link org.lwjgl.system.MemoryUtil} (the same backend the LWJGL2 compatibility
+ * {@code MemoryUtilities} bridges to). Only the text codecs and allocator accessors
+ * that LWJGL does not expose publicly are implemented locally.
  * </p>
  *
  * <p>
@@ -201,9 +204,7 @@ public final class MemoryUtilities {
     /**
      * Unsafe version of {@link #memAlloc}. May return {@link #NULL} if {@code size} is zero or the allocation failed.
      */
-    public static long nmemAlloc(long size) {
-        return ALLOCATOR.malloc(size);
-    }
+    public static long nmemAlloc(long size) { return MemoryUtil.nmemAlloc(size); }
 
     /**
      * Unsafe version of {@link #memAlloc} that checks the returned pointer.
@@ -213,13 +214,7 @@ public final class MemoryUtilities {
      *
      * @throws OutOfMemoryError if the function failed to allocate the requested block of memory
      */
-    public static long nmemAllocChecked(long size) {
-        long address = nmemAlloc(size != 0 ? size : 1L);
-        if (CHECKS && address == NULL) {
-            throw new OutOfMemoryError();
-        }
-        return address;
-    }
+    public static long nmemAllocChecked(long size) { return MemoryUtil.nmemAllocChecked(size); }
 
     private static long getAllocationSize(int elements, int elementShift) {
         return apiCheckAllocation(
@@ -247,68 +242,52 @@ public final class MemoryUtilities {
      *
      * @throws OutOfMemoryError if the function failed to allocate the requested block of memory
      */
-    public static ByteBuffer memAlloc(int size) {
-        return wrapBufferByte(nmemAllocChecked(size), size);
-    }
+    public static ByteBuffer memAlloc(int size) { return MemoryUtil.memAlloc(size); }
 
     /**
      * ShortBuffer version of {@link #memAlloc}.
      *
      * @param size the number of short values to allocate.
      */
-    public static ShortBuffer memAllocShort(int size) {
-        return wrapBufferShort(nmemAllocChecked(getAllocationSize(size, 1)), size);
-    }
+    public static ShortBuffer memAllocShort(int size) { return MemoryUtil.memAllocShort(size); }
 
     /**
      * IntBuffer version of {@link #memAlloc}.
      *
      * @param size the number of int values to allocate.
      */
-    public static IntBuffer memAllocInt(int size) {
-        return wrapBufferInt(nmemAllocChecked(getAllocationSize(size, 2)), size);
-    }
+    public static IntBuffer memAllocInt(int size) { return MemoryUtil.memAllocInt(size); }
 
     /**
      * FloatBuffer version of {@link #memAlloc}.
      *
      * @param size the number of float values to allocate.
      */
-    public static FloatBuffer memAllocFloat(int size) {
-        return wrapBufferFloat(nmemAllocChecked(getAllocationSize(size, 2)), size);
-    }
+    public static FloatBuffer memAllocFloat(int size) { return MemoryUtil.memAllocFloat(size); }
 
     /**
      * LongBuffer version of {@link #memAlloc}.
      *
      * @param size the number of long values to allocate.
      */
-    public static LongBuffer memAllocLong(int size) {
-        return wrapBufferLong(nmemAllocChecked(getAllocationSize(size, 3)), size);
-    }
+    public static LongBuffer memAllocLong(int size) { return MemoryUtil.memAllocLong(size); }
 
     /**
      * DoubleBuffer version of {@link #memAlloc}.
      *
      * @param size the number of double values to allocate.
      */
-    public static DoubleBuffer memAllocDouble(int size) {
-        return wrapBufferDouble(nmemAllocChecked(getAllocationSize(size, 3)), size);
-    }
+    public static DoubleBuffer memAllocDouble(int size) { return MemoryUtil.memAllocDouble(size); }
 
     /**
      * PointerBuffer version of {@link #memAlloc}.
      *
      * @param size the number of pointer values to allocate.
      */
-    public static PointerBuffer memAllocPointer(int size) {
-        return PointerBuffer.create(memAlloc(Math.toIntExact(getAllocationSize(size, POINTER_SHIFT))));
-    }
+    public static PointerBuffer memAllocPointer(int size) { return MemoryUtil.memAllocPointer(size); }
 
     /** Unsafe version of {@link #memFree}. */
-    public static void nmemFree(long ptr) {
-        ALLOCATOR.free(ptr);
-    }
+    public static void nmemFree(long ptr) { MemoryUtil.nmemFree(ptr); }
 
     /**
      * The standard C free function.
@@ -323,68 +302,34 @@ public final class MemoryUtilities {
      *            functions, it causes undefined behavior. If {@code ptr} is a {@link #NULL} pointer, the function does
      *            nothing.
      */
-    public static void memFree(@Nullable Buffer ptr) {
-        if (ptr != null) {
-            nmemFree(org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities.memAddress0(ptr));
-        }
-    }
+    public static void memFree(@Nullable Buffer ptr) { MemoryUtil.memFree(ptr); }
 
     /** {@code ByteBuffer} version of {@link #memFree(Buffer)}. */
-    public static void memFree(@Nullable ByteBuffer ptr) {
-        if (ptr != null) {
-            nmemFree(org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities.memAddress0(ptr));
-        }
-    }
+    public static void memFree(@Nullable ByteBuffer ptr) { MemoryUtil.memFree(ptr); }
 
     /** {@code ShortBuffer} version of {@link #memFree(Buffer)}. */
-    public static void memFree(@Nullable ShortBuffer ptr) {
-        if (ptr != null) {
-            nmemFree(org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities.memAddress0(ptr));
-        }
-    }
+    public static void memFree(@Nullable ShortBuffer ptr) { MemoryUtil.memFree(ptr); }
 
     /** {@code CharBuffer} version of {@link #memFree(Buffer)}. */
-    public static void memFree(@Nullable CharBuffer ptr) {
-        if (ptr != null) {
-            nmemFree(org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities.memAddress0(ptr));
-        }
-    }
+    public static void memFree(@Nullable CharBuffer ptr) { MemoryUtil.memFree(ptr); }
 
     /** {@code IntBuffer} version of {@link #memFree(Buffer)}. */
-    public static void memFree(@Nullable IntBuffer ptr) {
-        if (ptr != null) {
-            nmemFree(org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities.memAddress0(ptr));
-        }
-    }
+    public static void memFree(@Nullable IntBuffer ptr) { MemoryUtil.memFree(ptr); }
 
     /** {@code LongBuffer} version of {@link #memFree(Buffer)}. */
-    public static void memFree(@Nullable LongBuffer ptr) {
-        if (ptr != null) {
-            nmemFree(org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities.memAddress0(ptr));
-        }
-    }
+    public static void memFree(@Nullable LongBuffer ptr) { MemoryUtil.memFree(ptr); }
 
     /** {@code FloatBuffer} version of {@link #memFree(Buffer)}. */
-    public static void memFree(@Nullable FloatBuffer ptr) {
-        if (ptr != null) {
-            nmemFree(org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities.memAddress0(ptr));
-        }
-    }
+    public static void memFree(@Nullable FloatBuffer ptr) { MemoryUtil.memFree(ptr); }
 
     /** {@code DoubleBuffer} version of {@link #memFree(Buffer)}. */
-    public static void memFree(@Nullable DoubleBuffer ptr) {
-        if (ptr != null) {
-            nmemFree(org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities.memAddress0(ptr));
-        }
-    }
+    public static void memFree(@Nullable DoubleBuffer ptr) { MemoryUtil.memFree(ptr); }
 
     /**
      * Unsafe version of {@link #memCalloc}. May return {@link #NULL} if {@code num} or {@code size} are zero or the
      * allocation failed.
      */
-    public static long nmemCalloc(long num, long size) {
-        return ALLOCATOR.calloc(num, size);
-    }
+    public static long nmemCalloc(long num, long size) { return MemoryUtil.nmemCalloc(num, size); }
 
     /**
      * Unsafe version of {@link #memCalloc} that checks the returned pointer.
@@ -394,18 +339,7 @@ public final class MemoryUtilities {
      *
      * @throws OutOfMemoryError if the function failed to allocate the requested block of memory
      */
-    public static long nmemCallocChecked(long num, long size) {
-        if (num == 0L || size == 0L) {
-            num = 1L;
-            size = 1L;
-        }
-
-        long address = nmemCalloc(num, size);
-        if (CHECKS && address == NULL) {
-            throw new OutOfMemoryError();
-        }
-        return address;
-    }
+    public static long nmemCallocChecked(long num, long size) { return MemoryUtil.nmemCallocChecked(num, size); }
 
     /**
      * The standard C calloc function.
@@ -428,79 +362,61 @@ public final class MemoryUtilities {
      *
      * @throws OutOfMemoryError if the function failed to allocate the requested block of memory
      */
-    public static ByteBuffer memCalloc(int num, int size) {
-        return wrapBufferByte(nmemCallocChecked(num, size), num * size);
-    }
+    public static ByteBuffer memCalloc(int num, int size) { return MemoryUtil.memCalloc(num, size); }
 
     /**
      * Alternative version of {@link #memCalloc}.
      *
      * @param num the number of bytes to allocate.
      */
-    public static ByteBuffer memCalloc(int num) {
-        return wrapBufferByte(nmemCallocChecked(num, 1), num);
-    }
+    public static ByteBuffer memCalloc(int num) { return MemoryUtil.memCalloc(num); }
 
     /**
      * ShortBuffer version of {@link #memCalloc}.
      *
      * @param num the number of short values to allocate.
      */
-    public static ShortBuffer memCallocShort(int num) {
-        return wrapBufferShort(nmemCallocChecked(num, 2), num);
-    }
+    public static ShortBuffer memCallocShort(int num) { return MemoryUtil.memCallocShort(num); }
 
     /**
      * IntBuffer version of {@link #memCalloc}.
      *
      * @param num the number of int values to allocate.
      */
-    public static IntBuffer memCallocInt(int num) {
-        return wrapBufferInt(nmemCallocChecked(num, 4), num);
-    }
+    public static IntBuffer memCallocInt(int num) { return MemoryUtil.memCallocInt(num); }
 
     /**
      * FloatBuffer version of {@link #memCalloc}.
      *
      * @param num the number of float values to allocate.
      */
-    public static FloatBuffer memCallocFloat(int num) {
-        return wrapBufferFloat(nmemCallocChecked(num, 4), num);
-    }
+    public static FloatBuffer memCallocFloat(int num) { return MemoryUtil.memCallocFloat(num); }
 
     /**
      * LongBuffer version of {@link #memCalloc}.
      *
      * @param num the number of long values to allocate.
      */
-    public static LongBuffer memCallocLong(int num) {
-        return wrapBufferLong(nmemCallocChecked(num, 8), num);
-    }
+    public static LongBuffer memCallocLong(int num) { return MemoryUtil.memCallocLong(num); }
 
     /**
      * DoubleBuffer version of {@link #memCalloc}.
      *
      * @param num the number of double values to allocate.
      */
-    public static DoubleBuffer memCallocDouble(int num) {
-        return wrapBufferDouble(nmemCallocChecked(num, 8), num);
-    }
+    public static DoubleBuffer memCallocDouble(int num) { return MemoryUtil.memCallocDouble(num); }
 
     /**
      * PointerBuffer version of {@link #memCalloc}.
      *
      * @param num the number of pointer values to allocate.
      */
-    public static PointerBuffer memCallocPointer(int num) {
-        return PointerBuffer.create(memCalloc(Math.toIntExact(getAllocationSize(num, POINTER_SHIFT))));
-    }
+    public static PointerBuffer memCallocPointer(int num) { return MemoryUtil.memCallocPointer(num); }
 
     /**
      * Unsafe version of {@link #memRealloc}. May return {@link #NULL} if {@code size} is zero or the allocation failed.
      */
-    public static long nmemRealloc(long ptr, long size) {
-        return ALLOCATOR.realloc(ptr, size);
-    }
+    public static long nmemRealloc(long ptr, long size) { return MemoryUtil.nmemRealloc(ptr, size); }
 
     /**
      * Unsafe version of {@link #memRealloc} that checks the returned pointer.
@@ -510,13 +426,7 @@ public final class MemoryUtilities {
      *
      * @throws OutOfMemoryError if the function failed to allocate the requested block of memory
      */
-    public static long nmemReallocChecked(long ptr, long size) {
-        long address = nmemRealloc(ptr, size != 0 ? size : 1L);
-        if (CHECKS && address == NULL) {
-            throw new OutOfMemoryError();
-        }
-        return address;
-    }
+    public static long nmemReallocChecked(long ptr, long size) { return MemoryUtil.nmemReallocChecked(ptr, size); }
 
     private static <T extends Buffer> T realloc(@Nullable T old_p, T new_p, int size) {
         if (old_p != null) {
@@ -553,238 +463,128 @@ public final class MemoryUtilities {
      *                          pointed to by argument {@code ptr} is not deallocated (it is still valid, and with its
      *                          contents unchanged).
      */
-    public static ByteBuffer memRealloc(@Nullable ByteBuffer ptr, int size) {
-        return realloc(
-                ptr,
-                memByteBuffer(nmemReallocChecked(ptr == null ? NULL : org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities.memAddress0(ptr), size), size),
-                size);
-    }
+    public static ByteBuffer memRealloc(@Nullable ByteBuffer ptr, int size) { return MemoryUtil.memRealloc(ptr, size); }
 
     /**
      * ShortBuffer version of {@link #memRealloc}.
      *
      * @param size the number of short values to allocate.
      */
-    public static ShortBuffer memRealloc(@Nullable ShortBuffer ptr, int size) {
-        return realloc(
-                ptr,
-                memShortBuffer(
-                        nmemReallocChecked(
-                                ptr == null ? NULL : org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities.memAddress0(ptr),
-                                getAllocationSize(size, 1)),
-                        size),
-                size);
-    }
+    public static ShortBuffer memRealloc(@Nullable ShortBuffer ptr, int size) { return MemoryUtil.memRealloc(ptr, size); }
 
     /**
      * IntBuffer version of {@link #memRealloc}.
      *
      * @param size the number of int values to allocate.
      */
-    public static IntBuffer memRealloc(@Nullable IntBuffer ptr, int size) {
-        return realloc(
-                ptr,
-                memIntBuffer(
-                        nmemReallocChecked(
-                                ptr == null ? NULL : org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities.memAddress0(ptr),
-                                getAllocationSize(size, 2)),
-                        size),
-                size);
-    }
+    public static IntBuffer memRealloc(@Nullable IntBuffer ptr, int size) { return MemoryUtil.memRealloc(ptr, size); }
 
     /**
      * LongBuffer version of {@link #memRealloc}.
      *
      * @param size the number of long values to allocate.
      */
-    public static LongBuffer memRealloc(@Nullable LongBuffer ptr, int size) {
-        return realloc(
-                ptr,
-                memLongBuffer(
-                        nmemReallocChecked(
-                                ptr == null ? NULL : org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities.memAddress0(ptr),
-                                getAllocationSize(size, 3)),
-                        size),
-                size);
-    }
+    public static LongBuffer memRealloc(@Nullable LongBuffer ptr, int size) { return MemoryUtil.memRealloc(ptr, size); }
 
     /**
      * FloatBuffer version of {@link #memRealloc}.
      *
      * @param size the number of float values to allocate.
      */
-    public static FloatBuffer memRealloc(@Nullable FloatBuffer ptr, int size) {
-        return realloc(
-                ptr,
-                memFloatBuffer(
-                        nmemReallocChecked(
-                                ptr == null ? NULL : org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities.memAddress0(ptr),
-                                getAllocationSize(size, 2)),
-                        size),
-                size);
-    }
+    public static FloatBuffer memRealloc(@Nullable FloatBuffer ptr, int size) { return MemoryUtil.memRealloc(ptr, size); }
 
     /**
      * DoubleBuffer version of {@link #memRealloc}.
      *
      * @param size the number of double values to allocate.
      */
-    public static DoubleBuffer memRealloc(@Nullable DoubleBuffer ptr, int size) {
-        return realloc(
-                ptr,
-                memDoubleBuffer(
-                        nmemReallocChecked(
-                                ptr == null ? NULL : org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities.memAddress0(ptr),
-                                getAllocationSize(size, 3)),
-                        size),
-                size);
-    }
+    public static DoubleBuffer memRealloc(@Nullable DoubleBuffer ptr, int size) { return MemoryUtil.memRealloc(ptr, size); }
 
     /**
      * PointerBuffer version of {@link #memRealloc}.
      *
      * @param size the number of pointer values to allocate.
      */
-    public static PointerBuffer memRealloc(@Nullable PointerBuffer ptr, int size) {
-
-        PointerBuffer buffer = memPointerBuffer(
-                nmemReallocChecked(ptr == null ? NULL : memAddress(ptr), getAllocationSize(size, POINTER_SHIFT)),
-                size);
-        if (ptr != null) {
-            buffer.position(min(ptr.position(), size));
-        }
-        return buffer;
-    }
+    public static PointerBuffer memRealloc(@Nullable PointerBuffer ptr, int size) { return MemoryUtil.memRealloc(ptr, size); }
 
     /**
      * Returns the memory address of the specified buffer. [INTERNAL USE ONLY]
      */
-    public static long memAddress0(Buffer buffer) {
-        return org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities.memAddress0(buffer);
-    }
+    public static long memAddress0(Buffer buffer) { return MemoryUtil.memAddress0(buffer); }
 
     /** {@code ByteBuffer} version of {@link #memAddress0(Buffer)}. */
-    public static long memAddress0(ByteBuffer buffer) {
-        return org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities.memAddress0(buffer);
-    }
+    public static long memAddress0(ByteBuffer buffer) { return MemoryUtil.memAddress0(buffer); }
 
     /** {@code ShortBuffer} version of {@link #memAddress0(Buffer)}. */
-    public static long memAddress0(ShortBuffer buffer) {
-        return org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities.memAddress0(buffer);
-    }
+    public static long memAddress0(ShortBuffer buffer) { return MemoryUtil.memAddress0(buffer); }
 
     /** {@code CharBuffer} version of {@link #memAddress0(Buffer)}. */
-    public static long memAddress0(CharBuffer buffer) {
-        return org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities.memAddress0(buffer);
-    }
+    public static long memAddress0(CharBuffer buffer) { return MemoryUtil.memAddress0(buffer); }
 
     /** {@code IntBuffer} version of {@link #memAddress0(Buffer)}. */
-    public static long memAddress0(IntBuffer buffer) {
-        return org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities.memAddress0(buffer);
-    }
+    public static long memAddress0(IntBuffer buffer) { return MemoryUtil.memAddress0(buffer); }
 
     /** {@code LongBuffer} version of {@link #memAddress0(Buffer)}. */
-    public static long memAddress0(LongBuffer buffer) {
-        return org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities.memAddress0(buffer);
-    }
+    public static long memAddress0(LongBuffer buffer) { return MemoryUtil.memAddress0(buffer); }
 
     /** {@code FloatBuffer} version of {@link #memAddress0(Buffer)}. */
-    public static long memAddress0(FloatBuffer buffer) {
-        return org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities.memAddress0(buffer);
-    }
+    public static long memAddress0(FloatBuffer buffer) { return MemoryUtil.memAddress0(buffer); }
 
     /** {@code DoubleBuffer} version of {@link #memAddress0(Buffer)}. */
-    public static long memAddress0(DoubleBuffer buffer) {
-        return org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities.memAddress0(buffer);
-    }
+    public static long memAddress0(DoubleBuffer buffer) { return MemoryUtil.memAddress0(buffer); }
 
     /**
      * Returns the memory address at the current position of the specified buffer. This is effectively a pointer value
      * that can be used in native function calls.
      */
-    public static long memAddress(ByteBuffer buffer) {
-        return buffer.position() + memAddress0(buffer);
-    }
+    public static long memAddress(ByteBuffer buffer) { return MemoryUtil.memAddress(buffer); }
 
     /**
      * Returns the memory address at the specified position of the specified buffer.
      *
      * @see #memAddress(ByteBuffer)
      */
-    public static long memAddress(ByteBuffer buffer, int position) {
-        Objects.requireNonNull(buffer);
-        return memAddress0(buffer) + Integer.toUnsignedLong(position);
-    }
+    public static long memAddress(ByteBuffer buffer, int position) { return MemoryUtil.memAddress(buffer, position); }
 
     private static long address(int position, int elementShift, long address) {
         return address + ((position & 0xFFFF_FFFFL) << elementShift);
     }
 
     /** ShortBuffer version of {@link #memAddress(ByteBuffer)}. */
-    public static long memAddress(ShortBuffer buffer) {
-        return address(buffer.position(), 1, memAddress0(buffer));
-    }
+    public static long memAddress(ShortBuffer buffer) { return MemoryUtil.memAddress(buffer); }
 
     /** ShortBuffer version of {@link #memAddress(ByteBuffer, int)}. */
-    public static long memAddress(ShortBuffer buffer, int position) {
-        Objects.requireNonNull(buffer);
-        return address(position, 1, memAddress0(buffer));
-    }
+    public static long memAddress(ShortBuffer buffer, int position) { return MemoryUtil.memAddress(buffer, position); }
 
     /** CharBuffer version of {@link #memAddress(ByteBuffer)}. */
-    public static long memAddress(CharBuffer buffer) {
-        return address(buffer.position(), 1, memAddress0(buffer));
-    }
+    public static long memAddress(CharBuffer buffer) { return MemoryUtil.memAddress(buffer); }
 
     /** CharBuffer version of {@link #memAddress(ByteBuffer, int)}. */
-    public static long memAddress(CharBuffer buffer, int position) {
-        Objects.requireNonNull(buffer);
-        return address(position, 1, memAddress0(buffer));
-    }
+    public static long memAddress(CharBuffer buffer, int position) { return MemoryUtil.memAddress(buffer, position); }
 
     /** IntBuffer version of {@link #memAddress(ByteBuffer)}. */
-    public static long memAddress(IntBuffer buffer) {
-        return address(buffer.position(), 2, memAddress0(buffer));
-    }
+    public static long memAddress(IntBuffer buffer) { return MemoryUtil.memAddress(buffer); }
 
     /** IntBuffer version of {@link #memAddress(ByteBuffer, int)}. */
-    public static long memAddress(IntBuffer buffer, int position) {
-        Objects.requireNonNull(buffer);
-        return address(position, 2, memAddress0(buffer));
-    }
+    public static long memAddress(IntBuffer buffer, int position) { return MemoryUtil.memAddress(buffer, position); }
 
     /** FloatBuffer version of {@link #memAddress(ByteBuffer)}. */
-    public static long memAddress(FloatBuffer buffer) {
-        return address(buffer.position(), 2, memAddress0(buffer));
-    }
+    public static long memAddress(FloatBuffer buffer) { return MemoryUtil.memAddress(buffer); }
 
     /** FloatBuffer version of {@link #memAddress(ByteBuffer, int)}. */
-    public static long memAddress(FloatBuffer buffer, int position) {
-        Objects.requireNonNull(buffer);
-        return address(position, 2, memAddress0(buffer));
-    }
+    public static long memAddress(FloatBuffer buffer, int position) { return MemoryUtil.memAddress(buffer, position); }
 
     /** LongBuffer version of {@link #memAddress(ByteBuffer)}. */
-    public static long memAddress(LongBuffer buffer) {
-        return address(buffer.position(), 3, memAddress0(buffer));
-    }
+    public static long memAddress(LongBuffer buffer) { return MemoryUtil.memAddress(buffer); }
 
     /** LongBuffer version of {@link #memAddress(ByteBuffer, int)}. */
-    public static long memAddress(LongBuffer buffer, int position) {
-        Objects.requireNonNull(buffer);
-        return address(position, 3, memAddress0(buffer));
-    }
+    public static long memAddress(LongBuffer buffer, int position) { return MemoryUtil.memAddress(buffer, position); }
 
     /** DoubleBuffer version of {@link #memAddress(ByteBuffer)}. */
-    public static long memAddress(DoubleBuffer buffer) {
-        return address(buffer.position(), 3, memAddress0(buffer));
-    }
+    public static long memAddress(DoubleBuffer buffer) { return MemoryUtil.memAddress(buffer); }
 
     /** DoubleBuffer version of {@link #memAddress(ByteBuffer, int)}. */
-    public static long memAddress(DoubleBuffer buffer, int position) {
-        Objects.requireNonNull(buffer);
-        return address(position, 3, memAddress0(buffer));
-    }
+    public static long memAddress(DoubleBuffer buffer, int position) { return MemoryUtil.memAddress(buffer, position); }
 
     /** PointerBuffer version of {@link #memAddress(ByteBuffer)}. */
     public static long memAddress(PointerBuffer buffer) {
@@ -798,54 +598,28 @@ public final class MemoryUtilities {
     }
 
     /** Polymorphic version of {@link #memAddress(ByteBuffer)}. */
-    public static long memAddress(Buffer buffer) {
-        int elementShift;
-        if (buffer instanceof ByteBuffer) {
-            elementShift = 0;
-        } else if (buffer instanceof ShortBuffer || buffer instanceof CharBuffer) {
-            elementShift = 1;
-        } else if (buffer instanceof IntBuffer || buffer instanceof FloatBuffer) {
-            elementShift = 2;
-        } else {
-            elementShift = 3;
-        }
-        return address(buffer.position(), elementShift, org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities.memAddress0(buffer));
-    }
+    public static long memAddress(Buffer buffer) { return MemoryUtil.memAddress(buffer); }
 
     /** Null-safe version of {@link #memAddress(ByteBuffer)}. Returns {@link #NULL} if the specified buffer is null. */
-    public static long memAddressSafe(@Nullable ByteBuffer buffer) {
-        return buffer == null ? NULL : memAddress0(buffer) + buffer.position();
-    }
+    public static long memAddressSafe(@Nullable ByteBuffer buffer) { return MemoryUtil.memAddressSafe(buffer); }
 
     /** ShortBuffer version of {@link #memAddressSafe(ByteBuffer)}. */
-    public static long memAddressSafe(@Nullable ShortBuffer buffer) {
-        return buffer == null ? NULL : address(buffer.position(), 1, memAddress0(buffer));
-    }
+    public static long memAddressSafe(@Nullable ShortBuffer buffer) { return MemoryUtil.memAddressSafe(buffer); }
 
     /** CharBuffer version of {@link #memAddressSafe(ByteBuffer)}. */
-    public static long memAddressSafe(@Nullable CharBuffer buffer) {
-        return buffer == null ? NULL : address(buffer.position(), 1, memAddress0(buffer));
-    }
+    public static long memAddressSafe(@Nullable CharBuffer buffer) { return MemoryUtil.memAddressSafe(buffer); }
 
     /** IntBuffer version of {@link #memAddressSafe(ByteBuffer)}. */
-    public static long memAddressSafe(@Nullable IntBuffer buffer) {
-        return buffer == null ? NULL : address(buffer.position(), 2, memAddress0(buffer));
-    }
+    public static long memAddressSafe(@Nullable IntBuffer buffer) { return MemoryUtil.memAddressSafe(buffer); }
 
     /** FloatBuffer version of {@link #memAddressSafe(ByteBuffer)}. */
-    public static long memAddressSafe(@Nullable FloatBuffer buffer) {
-        return buffer == null ? NULL : address(buffer.position(), 2, memAddress0(buffer));
-    }
+    public static long memAddressSafe(@Nullable FloatBuffer buffer) { return MemoryUtil.memAddressSafe(buffer); }
 
     /** LongBuffer version of {@link #memAddressSafe(ByteBuffer)}. */
-    public static long memAddressSafe(@Nullable LongBuffer buffer) {
-        return buffer == null ? NULL : address(buffer.position(), 3, memAddress0(buffer));
-    }
+    public static long memAddressSafe(@Nullable LongBuffer buffer) { return MemoryUtil.memAddressSafe(buffer); }
 
     /** DoubleBuffer version of {@link #memAddressSafe(ByteBuffer)}. */
-    public static long memAddressSafe(@Nullable DoubleBuffer buffer) {
-        return buffer == null ? NULL : address(buffer.position(), 3, memAddress0(buffer));
-    }
+    public static long memAddressSafe(@Nullable DoubleBuffer buffer) { return MemoryUtil.memAddressSafe(buffer); }
 
     /** Pointer version of {@link #memAddressSafe(ByteBuffer)}. */
     public static long memAddressSafe(@Nullable Pointer pointer) {
@@ -856,12 +630,7 @@ public final class MemoryUtilities {
      * Creates a new direct ByteBuffer that starts at the specified memory address and has the specified capacity. The
      * returned ByteBuffer instance will be set to the native {@link ByteOrder}.
      */
-    public static ByteBuffer memByteBuffer(long address, int capacity) {
-        if (CHECKS) {
-            check(address);
-        }
-        return wrapBufferByte(address, capacity);
-    }
+    public static ByteBuffer memByteBuffer(long address, int capacity) { return MemoryUtil.memByteBuffer(address, capacity); }
 
     /**
      * Like {@link #memByteBuffer(long, int) memByteBuffer}, but returns {@code null} if {@code address} is
@@ -880,12 +649,7 @@ public final class MemoryUtilities {
      * will be set to the native {@link ByteOrder}.
      * </p>
      */
-    public static ByteBuffer memByteBuffer(ShortBuffer buffer) {
-        if (CHECKS && (Integer.MAX_VALUE >> 1) < buffer.remaining()) {
-            throw new IllegalStateException("The source buffer range is too wide");
-        }
-        return wrapBufferByte(memAddress(buffer), buffer.remaining() << 1);
-    }
+    public static ByteBuffer memByteBuffer(ShortBuffer buffer) { return MemoryUtil.memByteBuffer(buffer); }
 
     /**
      * Creates a {@link ByteBuffer} instance as a view of the specified {@link CharBuffer} between its current position
@@ -896,12 +660,7 @@ public final class MemoryUtilities {
      * be set to the native {@link ByteOrder}.
      * </p>
      */
-    public static ByteBuffer memByteBuffer(CharBuffer buffer) {
-        if (CHECKS && (Integer.MAX_VALUE >> 1) < buffer.remaining()) {
-            throw new IllegalStateException("The source buffer range is too wide");
-        }
-        return wrapBufferByte(memAddress(buffer), buffer.remaining() << 1);
-    }
+    public static ByteBuffer memByteBuffer(CharBuffer buffer) { return MemoryUtil.memByteBuffer(buffer); }
 
     /**
      * Creates a {@link ByteBuffer} instance as a view of the specified {@link IntBuffer} between its current position
@@ -912,12 +671,7 @@ public final class MemoryUtilities {
      * be set to the native {@link ByteOrder}.
      * </p>
      */
-    public static ByteBuffer memByteBuffer(IntBuffer buffer) {
-        if (CHECKS && (Integer.MAX_VALUE >> 2) < buffer.remaining()) {
-            throw new IllegalStateException("The source buffer range is too wide");
-        }
-        return wrapBufferByte(memAddress(buffer), buffer.remaining() << 2);
-    }
+    public static ByteBuffer memByteBuffer(IntBuffer buffer) { return MemoryUtil.memByteBuffer(buffer); }
 
     /**
      * Creates a {@link ByteBuffer} instance as a view of the specified {@link LongBuffer} between its current position
@@ -928,12 +682,7 @@ public final class MemoryUtilities {
      * be set to the native {@link ByteOrder}.
      * </p>
      */
-    public static ByteBuffer memByteBuffer(LongBuffer buffer) {
-        if (CHECKS && (Integer.MAX_VALUE >> 3) < buffer.remaining()) {
-            throw new IllegalStateException("The source buffer range is too wide");
-        }
-        return wrapBufferByte(memAddress(buffer), buffer.remaining() << 3);
-    }
+    public static ByteBuffer memByteBuffer(LongBuffer buffer) { return MemoryUtil.memByteBuffer(buffer); }
 
     /**
      * Creates a {@link ByteBuffer} instance as a view of the specified {@link FloatBuffer} between its current position
@@ -944,12 +693,7 @@ public final class MemoryUtilities {
      * will be set to the native {@link ByteOrder}.
      * </p>
      */
-    public static ByteBuffer memByteBuffer(FloatBuffer buffer) {
-        if (CHECKS && (Integer.MAX_VALUE >> 2) < buffer.remaining()) {
-            throw new IllegalStateException("The source buffer range is too wide");
-        }
-        return wrapBufferByte(memAddress(buffer), buffer.remaining() << 2);
-    }
+    public static ByteBuffer memByteBuffer(FloatBuffer buffer) { return MemoryUtil.memByteBuffer(buffer); }
 
     /**
      * Creates a {@link ByteBuffer} instance as a view of the specified {@link DoubleBuffer} between its current
@@ -960,12 +704,7 @@ public final class MemoryUtilities {
      * will be set to the native {@link ByteOrder}.
      * </p>
      */
-    public static ByteBuffer memByteBuffer(DoubleBuffer buffer) {
-        if (CHECKS && (Integer.MAX_VALUE >> 3) < buffer.remaining()) {
-            throw new IllegalStateException("The source buffer range is too wide");
-        }
-        return wrapBufferByte(memAddress(buffer), buffer.remaining() << 3);
-    }
+    public static ByteBuffer memByteBuffer(DoubleBuffer buffer) { return MemoryUtil.memByteBuffer(buffer); }
 
     /**
      * Creates a new direct ShortBuffer that starts at the specified memory address and has the specified capacity.
@@ -975,12 +714,7 @@ public final class MemoryUtilities {
      * {@code memByteBuffer(address, capacity * 2).asShortBuffer()}.
      * </p>
      */
-    public static ShortBuffer memShortBuffer(long address, int capacity) {
-        if (CHECKS) {
-            check(address);
-        }
-        return wrapBufferShort(address, capacity);
-    }
+    public static ShortBuffer memShortBuffer(long address, int capacity) { return MemoryUtil.memShortBuffer(address, capacity); }
 
     /** Like {@link #memShortBuffer}, but returns {@code null} if {@code address} is {@link #NULL}. */
     public static @Nullable ShortBuffer memShortBufferSafe(long address, int capacity) {
@@ -995,12 +729,7 @@ public final class MemoryUtilities {
      * {@code memByteBuffer(address, capacity * 2).asCharBuffer()}.
      * </p>
      */
-    public static CharBuffer memCharBuffer(long address, int capacity) {
-        if (CHECKS) {
-            check(address);
-        }
-        return wrapBufferChar(address, capacity);
-    }
+    public static CharBuffer memCharBuffer(long address, int capacity) { return MemoryUtil.memCharBuffer(address, capacity); }
 
     /** Like {@link #memCharBuffer}, but returns {@code null} if {@code address} is {@link #NULL}. */
     public static @Nullable CharBuffer memCharBufferSafe(long address, int capacity) {
@@ -1015,12 +744,7 @@ public final class MemoryUtilities {
      * {@code memByteBuffer(address, capacity * 4).asIntBuffer()}.
      * </p>
      */
-    public static IntBuffer memIntBuffer(long address, int capacity) {
-        if (CHECKS) {
-            check(address);
-        }
-        return wrapBufferInt(address, capacity);
-    }
+    public static IntBuffer memIntBuffer(long address, int capacity) { return MemoryUtil.memIntBuffer(address, capacity); }
 
     /** Like {@link #memIntBuffer}, but returns {@code null} if {@code address} is {@link #NULL}. */
     public static @Nullable IntBuffer memIntBufferSafe(long address, int capacity) {
@@ -1035,12 +759,7 @@ public final class MemoryUtilities {
      * {@code memByteBuffer(address, capacity * 8).asLongBuffer()}.
      * </p>
      */
-    public static LongBuffer memLongBuffer(long address, int capacity) {
-        if (CHECKS) {
-            check(address);
-        }
-        return wrapBufferLong(address, capacity);
-    }
+    public static LongBuffer memLongBuffer(long address, int capacity) { return MemoryUtil.memLongBuffer(address, capacity); }
 
     /** Like {@link #memLongBuffer}, but returns {@code null} if {@code address} is {@link #NULL}. */
     public static @Nullable LongBuffer memLongBufferSafe(long address, int capacity) {
@@ -1055,12 +774,7 @@ public final class MemoryUtilities {
      * {@code memByteBuffer(address, capacity * 4).asFloatBuffer()}.
      * </p>
      */
-    public static FloatBuffer memFloatBuffer(long address, int capacity) {
-        if (CHECKS) {
-            check(address);
-        }
-        return wrapBufferFloat(address, capacity);
-    }
+    public static FloatBuffer memFloatBuffer(long address, int capacity) { return MemoryUtil.memFloatBuffer(address, capacity); }
 
     /** Like {@link #memFloatBuffer}, but returns {@code null} if {@code address} is {@link #NULL}. */
     public static @Nullable FloatBuffer memFloatBufferSafe(long address, int capacity) {
@@ -1075,12 +789,7 @@ public final class MemoryUtilities {
      * {@code memByteBuffer(address, capacity * 8).asDoubleBuffer()}.
      * </p>
      */
-    public static DoubleBuffer memDoubleBuffer(long address, int capacity) {
-        if (CHECKS) {
-            check(address);
-        }
-        return wrapBufferDouble(address, capacity);
-    }
+    public static DoubleBuffer memDoubleBuffer(long address, int capacity) { return MemoryUtil.memDoubleBuffer(address, capacity); }
 
     /** Like {@link #memDoubleBuffer}, but returns {@code null} if {@code address} is {@link #NULL}. */
     public static @Nullable DoubleBuffer memDoubleBufferSafe(long address, int capacity) {
@@ -1096,12 +805,7 @@ public final class MemoryUtilities {
      * POINTER_SIZE))}.
      * </p>
      */
-    public static PointerBuffer memPointerBuffer(long address, int capacity) {
-        if (CHECKS) {
-            check(address);
-        }
-        return PointerBuffer.create(memByteBuffer(address, capacity));
-    }
+    public static PointerBuffer memPointerBuffer(long address, int capacity) { return MemoryUtil.memPointerBuffer(address, capacity); }
 
     /** Like {@link #memPointerBuffer}, but returns {@code null} if {@code address} is {@link #NULL}. */
     public static @Nullable PointerBuffer memPointerBufferSafe(long address, int capacity) {
@@ -1117,9 +821,7 @@ public final class MemoryUtilities {
      * Escape Analysis).
      * </p>
      */
-    public static ByteBuffer memDuplicate(ByteBuffer buffer) {
-        return org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities.memDuplicate(buffer);
-    }
+    public static ByteBuffer memDuplicate(ByteBuffer buffer) { return MemoryUtil.memDuplicate(buffer); }
 
     /**
      * Duplicates the specified buffer.
@@ -1130,9 +832,7 @@ public final class MemoryUtilities {
      * Escape Analysis).
      * </p>
      */
-    public static ShortBuffer memDuplicate(ShortBuffer buffer) {
-        return org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities.memDuplicate(buffer);
-    }
+    public static ShortBuffer memDuplicate(ShortBuffer buffer) { return MemoryUtil.memDuplicate(buffer); }
 
     /**
      * Duplicates the specified buffer.
@@ -1143,9 +843,7 @@ public final class MemoryUtilities {
      * Escape Analysis).
      * </p>
      */
-    public static CharBuffer memDuplicate(CharBuffer buffer) {
-        return org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities.memDuplicate(buffer);
-    }
+    public static CharBuffer memDuplicate(CharBuffer buffer) { return MemoryUtil.memDuplicate(buffer); }
 
     /**
      * Duplicates the specified buffer.
@@ -1156,9 +854,7 @@ public final class MemoryUtilities {
      * Escape Analysis).
      * </p>
      */
-    public static IntBuffer memDuplicate(IntBuffer buffer) {
-        return org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities.memDuplicate(buffer);
-    }
+    public static IntBuffer memDuplicate(IntBuffer buffer) { return MemoryUtil.memDuplicate(buffer); }
 
     /**
      * Duplicates the specified buffer.
@@ -1169,9 +865,7 @@ public final class MemoryUtilities {
      * Escape Analysis).
      * </p>
      */
-    public static LongBuffer memDuplicate(LongBuffer buffer) {
-        return org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities.memDuplicate(buffer);
-    }
+    public static LongBuffer memDuplicate(LongBuffer buffer) { return MemoryUtil.memDuplicate(buffer); }
 
     /**
      * Duplicates the specified buffer.
@@ -1182,9 +876,7 @@ public final class MemoryUtilities {
      * Escape Analysis).
      * </p>
      */
-    public static FloatBuffer memDuplicate(FloatBuffer buffer) {
-        return org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities.memDuplicate(buffer);
-    }
+    public static FloatBuffer memDuplicate(FloatBuffer buffer) { return MemoryUtil.memDuplicate(buffer); }
 
     /**
      * Duplicates the specified buffer.
@@ -1195,9 +887,7 @@ public final class MemoryUtilities {
      * via Escape Analysis).
      * </p>
      */
-    public static DoubleBuffer memDuplicate(DoubleBuffer buffer) {
-        return org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities.memDuplicate(buffer);
-    }
+    public static DoubleBuffer memDuplicate(DoubleBuffer buffer) { return MemoryUtil.memDuplicate(buffer); }
 
     /**
      * Slices the specified buffer. The returned buffer will have the same {@link ByteOrder} as the source buffer.
@@ -1208,9 +898,7 @@ public final class MemoryUtilities {
      * Escape Analysis).
      * </p>
      */
-    public static ByteBuffer memSlice(ByteBuffer buffer) {
-        return org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities.memSlice(buffer);
-    }
+    public static ByteBuffer memSlice(ByteBuffer buffer) { return MemoryUtil.memSlice(buffer); }
 
     /**
      * Slices the specified buffer.
@@ -1221,9 +909,7 @@ public final class MemoryUtilities {
      * Escape Analysis).
      * </p>
      */
-    public static ShortBuffer memSlice(ShortBuffer buffer) {
-        return org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities.memSlice(buffer);
-    }
+    public static ShortBuffer memSlice(ShortBuffer buffer) { return MemoryUtil.memSlice(buffer); }
 
     /**
      * Slices the specified buffer.
@@ -1234,9 +920,7 @@ public final class MemoryUtilities {
      * Escape Analysis).
      * </p>
      */
-    public static CharBuffer memSlice(CharBuffer buffer) {
-        return org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities.memSlice(buffer);
-    }
+    public static CharBuffer memSlice(CharBuffer buffer) { return MemoryUtil.memSlice(buffer); }
 
     /**
      * Slices the specified buffer.
@@ -1247,9 +931,7 @@ public final class MemoryUtilities {
      * Escape Analysis).
      * </p>
      */
-    public static IntBuffer memSlice(IntBuffer buffer) {
-        return org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities.memSlice(buffer);
-    }
+    public static IntBuffer memSlice(IntBuffer buffer) { return MemoryUtil.memSlice(buffer); }
 
     /**
      * Slices the specified buffer.
@@ -1260,9 +942,7 @@ public final class MemoryUtilities {
      * Escape Analysis).
      * </p>
      */
-    public static LongBuffer memSlice(LongBuffer buffer) {
-        return org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities.memSlice(buffer);
-    }
+    public static LongBuffer memSlice(LongBuffer buffer) { return MemoryUtil.memSlice(buffer); }
 
     /**
      * Slices the specified buffer.
@@ -1273,9 +953,7 @@ public final class MemoryUtilities {
      * Escape Analysis).
      * </p>
      */
-    public static FloatBuffer memSlice(FloatBuffer buffer) {
-        return org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities.memSlice(buffer);
-    }
+    public static FloatBuffer memSlice(FloatBuffer buffer) { return MemoryUtil.memSlice(buffer); }
 
     /**
      * Slices the specified buffer.
@@ -1286,9 +964,7 @@ public final class MemoryUtilities {
      * Escape Analysis).
      * </p>
      */
-    public static DoubleBuffer memSlice(DoubleBuffer buffer) {
-        return org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities.memSlice(buffer);
-    }
+    public static DoubleBuffer memSlice(DoubleBuffer buffer) { return MemoryUtil.memSlice(buffer); }
 
     /**
      * Returns a slice of the specified buffer between {@code (buffer.position() + offset)} and
@@ -1302,10 +978,7 @@ public final class MemoryUtilities {
      * @param offset   the slice offset, it must be &le; {@code buffer.remaining()}
      * @param capacity the slice length, it must be &le; {@code buffer.capacity() - (buffer.position() + offset)}
      */
-    public static ByteBuffer memSlice(ByteBuffer buffer, int offset, int capacity) {
-        checkSliceRange(buffer, offset, capacity);
-        return org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities.memSlice(buffer, offset, capacity);
-    }
+    public static ByteBuffer memSlice(ByteBuffer buffer, int offset, int capacity) { return MemoryUtil.memSlice(buffer, offset, capacity); }
 
     /**
      * Returns a slice of the specified buffer between {@code (buffer.position() + offset)} and
@@ -1318,10 +991,7 @@ public final class MemoryUtilities {
      * @param offset   the slice offset, it must be &le; {@code buffer.remaining()}
      * @param capacity the slice length, it must be &le; {@code buffer.capacity() - (buffer.position() + offset)}
      */
-    public static ShortBuffer memSlice(ShortBuffer buffer, int offset, int capacity) {
-        checkSliceRange(buffer, offset, capacity);
-        return org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities.memSlice(buffer, offset, capacity);
-    }
+    public static ShortBuffer memSlice(ShortBuffer buffer, int offset, int capacity) { return MemoryUtil.memSlice(buffer, offset, capacity); }
 
     /**
      * Returns a slice of the specified buffer between {@code (buffer.position() + offset)} and
@@ -1334,10 +1004,7 @@ public final class MemoryUtilities {
      * @param offset   the slice offset, it must be &le; {@code buffer.remaining()}
      * @param capacity the slice length, it must be &le; {@code buffer.capacity() - (buffer.position() + offset)}
      */
-    public static CharBuffer memSlice(CharBuffer buffer, int offset, int capacity) {
-        checkSliceRange(buffer, offset, capacity);
-        return org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities.memSlice(buffer, offset, capacity);
-    }
+    public static CharBuffer memSlice(CharBuffer buffer, int offset, int capacity) { return MemoryUtil.memSlice(buffer, offset, capacity); }
 
     /**
      * Returns a slice of the specified buffer between {@code (buffer.position() + offset)} and
@@ -1350,10 +1017,7 @@ public final class MemoryUtilities {
      * @param offset   the slice offset, it must be &le; {@code buffer.remaining()}
      * @param capacity the slice length, it must be &le; {@code buffer.capacity() - (buffer.position() + offset)}
      */
-    public static IntBuffer memSlice(IntBuffer buffer, int offset, int capacity) {
-        checkSliceRange(buffer, offset, capacity);
-        return org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities.memSlice(buffer, offset, capacity);
-    }
+    public static IntBuffer memSlice(IntBuffer buffer, int offset, int capacity) { return MemoryUtil.memSlice(buffer, offset, capacity); }
 
     /**
      * Returns a slice of the specified buffer between {@code (buffer.position() + offset)} and
@@ -1366,10 +1030,7 @@ public final class MemoryUtilities {
      * @param offset   the slice offset, it must be &le; {@code buffer.remaining()}
      * @param capacity the slice length, it must be &le; {@code buffer.capacity() - (buffer.position() + offset)}
      */
-    public static LongBuffer memSlice(LongBuffer buffer, int offset, int capacity) {
-        checkSliceRange(buffer, offset, capacity);
-        return org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities.memSlice(buffer, offset, capacity);
-    }
+    public static LongBuffer memSlice(LongBuffer buffer, int offset, int capacity) { return MemoryUtil.memSlice(buffer, offset, capacity); }
 
     /**
      * Returns a slice of the specified buffer between {@code (buffer.position() + offset)} and
@@ -1382,10 +1043,7 @@ public final class MemoryUtilities {
      * @param offset   the slice offset, it must be &le; {@code buffer.remaining()}
      * @param capacity the slice length, it must be &le; {@code buffer.capacity() - (buffer.position() + offset)}
      */
-    public static FloatBuffer memSlice(FloatBuffer buffer, int offset, int capacity) {
-        checkSliceRange(buffer, offset, capacity);
-        return org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities.memSlice(buffer, offset, capacity);
-    }
+    public static FloatBuffer memSlice(FloatBuffer buffer, int offset, int capacity) { return MemoryUtil.memSlice(buffer, offset, capacity); }
 
     /**
      * Returns a slice of the specified buffer between {@code (buffer.position() + offset)} and
@@ -1398,10 +1056,7 @@ public final class MemoryUtilities {
      * @param offset   the slice offset, it must be &le; {@code buffer.remaining()}
      * @param capacity the slice length, it must be &le; {@code buffer.capacity() - (buffer.position() + offset)}
      */
-    public static DoubleBuffer memSlice(DoubleBuffer buffer, int offset, int capacity) {
-        checkSliceRange(buffer, offset, capacity);
-        return org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities.memSlice(buffer, offset, capacity);
-    }
+    public static DoubleBuffer memSlice(DoubleBuffer buffer, int offset, int capacity) { return MemoryUtil.memSlice(buffer, offset, capacity); }
 
     private static void checkSliceRange(Buffer buffer, int offset, int capacity) {
         int position = buffer.position() + offset;
@@ -1418,133 +1073,84 @@ public final class MemoryUtilities {
      *
      * @param value the value to set (memSet will convert it to unsigned byte)
      */
-    public static void memSet(ByteBuffer ptr, int value) {
-        memSet(memAddress(ptr), value, ptr.remaining());
-    }
+    public static void memSet(ByteBuffer ptr, int value) { MemoryUtil.memSet(ptr, value); }
 
     /**
      * Sets all bytes in a specified block of memory to a fixed value (usually zero).
      *
      * @param value the value to set (memSet will convert it to unsigned byte)
      */
-    public static void memSet(ShortBuffer ptr, int value) {
-        memSet(memAddress(ptr), value, apiGetBytes(ptr.remaining(), 1));
-    }
+    public static void memSet(ShortBuffer ptr, int value) { MemoryUtil.memSet(ptr, value); }
 
     /**
      * Sets all bytes in a specified block of memory to a fixed value (usually zero).
      *
      * @param value the value to set (memSet will convert it to unsigned byte)
      */
-    public static void memSet(CharBuffer ptr, int value) {
-        memSet(memAddress(ptr), value, apiGetBytes(ptr.remaining(), 1));
-    }
+    public static void memSet(CharBuffer ptr, int value) { MemoryUtil.memSet(ptr, value); }
 
     /**
      * Sets all bytes in a specified block of memory to a fixed value (usually zero).
      *
      * @param value the value to set (memSet will convert it to unsigned byte)
      */
-    public static void memSet(IntBuffer ptr, int value) {
-        memSet(memAddress(ptr), value, apiGetBytes(ptr.remaining(), 2));
-    }
+    public static void memSet(IntBuffer ptr, int value) { MemoryUtil.memSet(ptr, value); }
 
     /**
      * Sets all bytes in a specified block of memory to a fixed value (usually zero).
      *
      * @param value the value to set (memSet will convert it to unsigned byte)
      */
-    public static void memSet(LongBuffer ptr, int value) {
-        memSet(memAddress(ptr), value, apiGetBytes(ptr.remaining(), 3));
-    }
+    public static void memSet(LongBuffer ptr, int value) { MemoryUtil.memSet(ptr, value); }
 
     /**
      * Sets all bytes in a specified block of memory to a fixed value (usually zero).
      *
      * @param value the value to set (memSet will convert it to unsigned byte)
      */
-    public static void memSet(FloatBuffer ptr, int value) {
-        memSet(memAddress(ptr), value, apiGetBytes(ptr.remaining(), 2));
-    }
+    public static void memSet(FloatBuffer ptr, int value) { MemoryUtil.memSet(ptr, value); }
 
     /**
      * Sets all bytes in a specified block of memory to a fixed value (usually zero).
      *
      * @param value the value to set (memSet will convert it to unsigned byte)
      */
-    public static void memSet(DoubleBuffer ptr, int value) {
-        memSet(memAddress(ptr), value, apiGetBytes(ptr.remaining(), 3));
-    }
+    public static void memSet(DoubleBuffer ptr, int value) { MemoryUtil.memSet(ptr, value); }
 
     /**
      * Sets all bytes in a specified block of memory to a copy of another block.
      */
-    public static void memCopy(ByteBuffer src, ByteBuffer dst) {
-        if (CHECKS) {
-            check(dst, src.remaining());
-        }
-        MultiReleaseMemCopy.copy(memAddress(src), memAddress(dst), src.remaining());
-    }
+    public static void memCopy(ByteBuffer src, ByteBuffer dst) { MemoryUtil.memCopy(src, dst); }
 
     /**
      * Sets all bytes in a specified block of memory to a copy of another block.
      */
-    public static void memCopy(ShortBuffer src, ShortBuffer dst) {
-        if (CHECKS) {
-            check(dst, src.remaining());
-        }
-        MultiReleaseMemCopy.copy(memAddress(src), memAddress(dst), apiGetBytes(src.remaining(), 1));
-    }
+    public static void memCopy(ShortBuffer src, ShortBuffer dst) { MemoryUtil.memCopy(src, dst); }
 
     /**
      * Sets all bytes in a specified block of memory to a copy of another block.
      */
-    public static void memCopy(CharBuffer src, CharBuffer dst) {
-        if (CHECKS) {
-            check((Buffer) dst, src.remaining());
-        }
-        MultiReleaseMemCopy.copy(memAddress(src), memAddress(dst), apiGetBytes(src.remaining(), 1));
-    }
+    public static void memCopy(CharBuffer src, CharBuffer dst) { MemoryUtil.memCopy(src, dst); }
 
     /**
      * Sets all bytes in a specified block of memory to a copy of another block.
      */
-    public static void memCopy(IntBuffer src, IntBuffer dst) {
-        if (CHECKS) {
-            check(dst, src.remaining());
-        }
-        MultiReleaseMemCopy.copy(memAddress(src), memAddress(dst), apiGetBytes(src.remaining(), 2));
-    }
+    public static void memCopy(IntBuffer src, IntBuffer dst) { MemoryUtil.memCopy(src, dst); }
 
     /**
      * Sets all bytes in a specified block of memory to a copy of another block.
      */
-    public static void memCopy(LongBuffer src, LongBuffer dst) {
-        if (CHECKS) {
-            check(dst, src.remaining());
-        }
-        MultiReleaseMemCopy.copy(memAddress(src), memAddress(dst), apiGetBytes(src.remaining(), 3));
-    }
+    public static void memCopy(LongBuffer src, LongBuffer dst) { MemoryUtil.memCopy(src, dst); }
 
     /**
      * Sets all bytes in a specified block of memory to a copy of another block.
      */
-    public static void memCopy(FloatBuffer src, FloatBuffer dst) {
-        if (CHECKS) {
-            check(dst, src.remaining());
-        }
-        MultiReleaseMemCopy.copy(memAddress(src), memAddress(dst), apiGetBytes(src.remaining(), 2));
-    }
+    public static void memCopy(FloatBuffer src, FloatBuffer dst) { MemoryUtil.memCopy(src, dst); }
 
     /**
      * Sets all bytes in a specified block of memory to a copy of another block.
      */
-    public static void memCopy(DoubleBuffer src, DoubleBuffer dst) {
-        if (CHECKS) {
-            check(dst, src.remaining());
-        }
-        MultiReleaseMemCopy.copy(memAddress(src), memAddress(dst), apiGetBytes(src.remaining(), 3));
-    }
+    public static void memCopy(DoubleBuffer src, DoubleBuffer dst) { MemoryUtil.memCopy(src, dst); }
 
     /**
      * Sets all bytes in a specified block of memory to a fixed value (usually zero).
@@ -1552,92 +1158,46 @@ public final class MemoryUtilities {
      * @param value the value to set (memSet will convert it to unsigned byte)
      * @param bytes the number of bytes to set
      */
-    public static void memSet(long ptr, int value, long bytes) {
-        if (DEBUG && (ptr == NULL || bytes < 0)) {
-            throw new IllegalArgumentException();
-        }
-
-        org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities.memSet(ptr, value, bytes);
-    }
+    public static void memSet(long ptr, int value, long bytes) { MemoryUtil.memSet(ptr, value, bytes); }
 
     /**
      * Sets all bytes in a specified block of memory to a copy of another block.
      */
-    public static void memCopy(long src, long dst, long bytes) {
-        if (DEBUG && (src == NULL || dst == NULL || bytes < 0)) {
-            throw new IllegalArgumentException();
-        }
+    public static void memCopy(long src, long dst, long bytes) { MemoryUtil.memCopy(src, dst, bytes); }
 
-        org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities.memCopy(src, dst, bytes);
-    }
+    public static boolean memGetBoolean(long ptr) { return MemoryUtil.memGetBoolean(ptr); }
 
-    public static boolean memGetBoolean(long ptr) {
-        return org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities.memGetBoolean(ptr);
-    }
+    public static byte memGetByte(long ptr) { return MemoryUtil.memGetByte(ptr); }
 
-    public static byte memGetByte(long ptr) {
-        return org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities.memGetByte(ptr);
-    }
+    public static short memGetShort(long ptr) { return MemoryUtil.memGetShort(ptr); }
 
-    public static short memGetShort(long ptr) {
-        return org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities.memGetShort(ptr);
-    }
+    public static int memGetInt(long ptr) { return MemoryUtil.memGetInt(ptr); }
 
-    public static int memGetInt(long ptr) {
-        return org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities.memGetInt(ptr);
-    }
+    public static long memGetLong(long ptr) { return MemoryUtil.memGetLong(ptr); }
 
-    public static long memGetLong(long ptr) {
-        return org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities.memGetLong(ptr);
-    }
+    public static float memGetFloat(long ptr) { return MemoryUtil.memGetFloat(ptr); }
 
-    public static float memGetFloat(long ptr) {
-        return org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities.memGetFloat(ptr);
-    }
+    public static double memGetDouble(long ptr) { return MemoryUtil.memGetDouble(ptr); }
 
-    public static double memGetDouble(long ptr) {
-        return org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities.memGetDouble(ptr);
-    }
+    public static long memGetCLong(long ptr) { return MemoryUtil.memGetCLong(ptr); }
 
-    public static long memGetCLong(long ptr) {
-        return org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities.memGetCLong(ptr);
-    }
+    public static long memGetAddress(long ptr) { return MemoryUtil.memGetAddress(ptr); }
 
-    public static long memGetAddress(long ptr) {
-        return org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities.memGetAddress(ptr);
-    }
+    public static void memPutByte(long ptr, byte value) { MemoryUtil.memPutByte(ptr, value); }
 
-    public static void memPutByte(long ptr, byte value) {
-        org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities.memPutByte(ptr, value);
-    }
+    public static void memPutShort(long ptr, short value) { MemoryUtil.memPutShort(ptr, value); }
 
-    public static void memPutShort(long ptr, short value) {
-        org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities.memPutShort(ptr, value);
-    }
+    public static void memPutInt(long ptr, int value) { MemoryUtil.memPutInt(ptr, value); }
 
-    public static void memPutInt(long ptr, int value) {
-        org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities.memPutInt(ptr, value);
-    }
+    public static void memPutLong(long ptr, long value) { MemoryUtil.memPutLong(ptr, value); }
 
-    public static void memPutLong(long ptr, long value) {
-        org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities.memPutLong(ptr, value);
-    }
+    public static void memPutFloat(long ptr, float value) { MemoryUtil.memPutFloat(ptr, value); }
 
-    public static void memPutFloat(long ptr, float value) {
-        org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities.memPutFloat(ptr, value);
-    }
+    public static void memPutDouble(long ptr, double value) { MemoryUtil.memPutDouble(ptr, value); }
 
-    public static void memPutDouble(long ptr, double value) {
-        org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities.memPutDouble(ptr, value);
-    }
+    public static void memPutCLong(long ptr, long value) { MemoryUtil.memPutCLong(ptr, value); }
 
-    public static void memPutCLong(long ptr, long value) {
-        org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities.memPutCLong(ptr, value);
-    }
-
-    public static void memPutAddress(long ptr, long value) {
-        org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities.memPutAddress(ptr, value);
-    }
+    public static void memPutAddress(long ptr, long value) { MemoryUtil.memPutAddress(ptr, value); }
 
     private static int write8(long target, int offset, int value) {
         org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities.memPutByte(target + Integer.toUnsignedLong(offset), (byte) value);
@@ -1664,9 +1224,7 @@ public final class MemoryUtilities {
      *
      * @throws BufferOverflowException if more than {@link Integer#MAX_VALUE} bytes are required to encode the text.
      */
-    public static ByteBuffer memASCII(CharSequence text) {
-        return memASCII(text, true);
-    }
+    public static ByteBuffer memASCII(CharSequence text) { return MemoryUtil.memASCII(text); }
 
     /** Like {@link #memASCII(CharSequence) memASCII}, but returns {@code null} if {@code text} is {@code null}. */
     public static @Nullable ByteBuffer memASCIISafe(@Nullable CharSequence text) {
@@ -1682,15 +1240,7 @@ public final class MemoryUtilities {
      *
      * @throws BufferOverflowException if more than {@link Integer#MAX_VALUE} bytes are required to encode the text.
      */
-    public static ByteBuffer memASCII(CharSequence text, boolean nullTerminated) {
-        int length = memLengthASCII(text, nullTerminated);
-        long target = nmemAlloc(length);
-        if (CHECKS && target == NULL) {
-            throw new OutOfMemoryError();
-        }
-        encodeASCIIUnsafe(text, nullTerminated, target);
-        return wrapBufferByte(target, length);
-    }
+    public static ByteBuffer memASCII(CharSequence text, boolean nullTerminated) { return MemoryUtil.memASCII(text, nullTerminated); }
 
     /**
      * Like {@link #memASCII(CharSequence, boolean) memASCII}, but returns {@code null} if {@code text} is {@code null}.
@@ -1710,13 +1260,7 @@ public final class MemoryUtilities {
      *
      * @throws BufferOverflowException if more than {@code target.remaining()} bytes are required to encode the text.
      */
-    public static int memASCII(CharSequence text, boolean nullTerminated, ByteBuffer target) {
-        if (target.remaining() < memLengthASCII(text, nullTerminated)) {
-            throw new BufferOverflowException();
-        }
-        long address = memAddress(target);
-        return encodeASCIIUnsafe(text, nullTerminated, address);
-    }
+    public static int memASCII(CharSequence text, boolean nullTerminated, ByteBuffer target) { return MemoryUtil.memASCII(text, nullTerminated, target); }
 
     /**
      * Encodes and optionally null-terminates the specified text using ASCII encoding. The encoded text is stored in the
@@ -1730,12 +1274,7 @@ public final class MemoryUtilities {
      * @throws BufferOverflowException if more than {@code target.capacity() - offset} bytes are required to encode the
      *                                 text.
      */
-    public static int memASCII(CharSequence text, boolean nullTerminated, ByteBuffer target, int offset) {
-        if (target.capacity() - offset < memLengthASCII(text, nullTerminated)) {
-            throw new BufferOverflowException();
-        }
-        return encodeASCIIUnsafe(text, nullTerminated, memAddress(target, offset));
-    }
+    public static int memASCII(CharSequence text, boolean nullTerminated, ByteBuffer target, int offset) { return MemoryUtil.memASCII(text, nullTerminated, target, offset); }
 
     static int encodeASCIIUnsafe(CharSequence text, boolean nullTerminated, long target) {
         int i = 0, len = text.length();
@@ -1758,13 +1297,7 @@ public final class MemoryUtilities {
      *
      * @throws BufferOverflowException if more than {@link Integer#MAX_VALUE} bytes are required to encode the text.
      */
-    public static int memLengthASCII(CharSequence value, boolean nullTerminated) {
-        int len = value.length() + (nullTerminated ? 1 : 0);
-        if (len < 0) {
-            throw new BufferOverflowException();
-        }
-        return len;
-    }
+    public static int memLengthASCII(CharSequence value, boolean nullTerminated) { return MemoryUtil.memLengthASCII(value, nullTerminated); }
 
     /**
      * Returns a ByteBuffer containing the specified text UTF-8 encoded and null-terminated.
@@ -1773,9 +1306,7 @@ public final class MemoryUtilities {
      *
      * @throws BufferOverflowException if more than {@link Integer#MAX_VALUE} bytes are required to encode the text.
      */
-    public static ByteBuffer memUTF8(CharSequence text) {
-        return memUTF8(text, true);
-    }
+    public static ByteBuffer memUTF8(CharSequence text) { return MemoryUtil.memUTF8(text); }
 
     /** Like {@link #memUTF8(CharSequence) memUTF8}, but returns {@code null} if {@code text} is {@code null}. */
     public static @Nullable ByteBuffer memUTF8Safe(@Nullable CharSequence text) {
@@ -1791,15 +1322,7 @@ public final class MemoryUtilities {
      *
      * @throws BufferOverflowException if more than {@link Integer#MAX_VALUE} bytes are required to encode the text.
      */
-    public static ByteBuffer memUTF8(CharSequence text, boolean nullTerminated) {
-        int length = memLengthUTF8(text, nullTerminated);
-        long target = nmemAlloc(length);
-        if (CHECKS && target == NULL) {
-            throw new OutOfMemoryError();
-        }
-        encodeUTF8Unsafe(text, nullTerminated, target);
-        return wrapBufferByte(target, length);
-    }
+    public static ByteBuffer memUTF8(CharSequence text, boolean nullTerminated) { return MemoryUtil.memUTF8(text, nullTerminated); }
 
     /**
      * Like {@link #memUTF8(CharSequence, boolean) memUTF8}, but returns {@code null} if {@code text} is {@code null}.
@@ -1819,12 +1342,7 @@ public final class MemoryUtilities {
      *
      * @throws BufferOverflowException if more than {@code target.remaining} bytes are required to encode the text.
      */
-    public static int memUTF8(CharSequence text, boolean nullTerminated, ByteBuffer target) {
-        if (target.remaining() < memLengthASCII(text, nullTerminated)) {
-            throw new BufferOverflowException();
-        }
-        return encodeUTF8Safe(text, nullTerminated, memAddress(target), target.remaining());
-    }
+    public static int memUTF8(CharSequence text, boolean nullTerminated, ByteBuffer target) { return MemoryUtil.memUTF8(text, nullTerminated, target); }
 
     /**
      * Encodes and optionally null-terminates the specified text using UTF-8 encoding. The encoded text is stored in the
@@ -1838,12 +1356,7 @@ public final class MemoryUtilities {
      * @throws BufferOverflowException if more than {@code target.capacity() - offset} bytes are required to encode the
      *                                 text.
      */
-    public static int memUTF8(CharSequence text, boolean nullTerminated, ByteBuffer target, int offset) {
-        if (target.capacity() - offset < memLengthASCII(text, nullTerminated)) {
-            throw new BufferOverflowException();
-        }
-        return encodeUTF8Safe(text, nullTerminated, memAddress(target, offset), target.capacity() - offset);
-    }
+    public static int memUTF8(CharSequence text, boolean nullTerminated, ByteBuffer target, int offset) { return MemoryUtil.memUTF8(text, nullTerminated, target, offset); }
 
     static int encodeUTF8Unsafe(CharSequence text, boolean nullTerminated, long target) {
         int p = 0, i = 0, len = text.length();
@@ -1929,40 +1442,7 @@ public final class MemoryUtilities {
      *
      * @throws BufferOverflowException if more than {@link Integer#MAX_VALUE} bytes are required to encode the text.
      */
-    public static int memLengthUTF8(CharSequence value, boolean nullTerminated) {
-        int len = value.length();
-        int bytes = len + (nullTerminated ? 1 : 0); // start with 1:1
-
-        for (int i = 0; i < len; i++) {
-            char c = value.charAt(i);
-
-            if (c < 0x80) {
-                // 1 input char -> 1 output byte
-            } else {
-                if (c < 0x800) {
-                    // c <= 127: 0 (1 input char -> 1 output byte)
-                    // c >= 128: 1 (1 input char -> 2 output bytes)
-                    bytes += (0x7F - c) >>> 31;
-                } else {
-                    // non-high-surrogate: 1 input char -> 3 output bytes
-                    // surrogate-pair: 2 input chars -> 4 output bytes
-                    bytes += 2;
-                    if (isHighSurrogate(c)) {
-                        i++;
-                    }
-                }
-                if (bytes < 0) {
-                    throw new BufferOverflowException();
-                }
-            }
-        }
-
-        if (bytes < 0) {
-            throw new BufferOverflowException();
-        }
-
-        return bytes;
-    }
+    public static int memLengthUTF8(CharSequence value, boolean nullTerminated) { return MemoryUtil.memLengthUTF8(value, nullTerminated); }
 
     /**
      * Returns a ByteBuffer containing the specified text UTF-16 encoded and null-terminated.
@@ -1971,9 +1451,7 @@ public final class MemoryUtilities {
      *
      * @throws BufferOverflowException if more than {@link Integer#MAX_VALUE} bytes are required to encode the text.
      */
-    public static ByteBuffer memUTF16(CharSequence text) {
-        return memUTF16(text, true);
-    }
+    public static ByteBuffer memUTF16(CharSequence text) { return MemoryUtil.memUTF16(text); }
 
     /** Like {@link #memUTF16(CharSequence) memUTF16}, but returns {@code null} if {@code text} is {@code null}. */
     public static @Nullable ByteBuffer memUTF16Safe(@Nullable CharSequence text) {
@@ -1989,15 +1467,7 @@ public final class MemoryUtilities {
      *
      * @throws BufferOverflowException if more than {@link Integer#MAX_VALUE} bytes are required to encode the text.
      */
-    public static ByteBuffer memUTF16(CharSequence text, boolean nullTerminated) {
-        int length = memLengthUTF16(text, nullTerminated);
-        long target = nmemAlloc(length);
-        if (CHECKS && target == NULL) {
-            throw new OutOfMemoryError();
-        }
-        encodeUTF16Unsafe(text, nullTerminated, target);
-        return wrapBufferByte(target, length);
-    }
+    public static ByteBuffer memUTF16(CharSequence text, boolean nullTerminated) { return MemoryUtil.memUTF16(text, nullTerminated); }
 
     /**
      * Like {@link #memUTF16(CharSequence, boolean) memUTF16}, but returns {@code null} if {@code text} is {@code null}.
@@ -2017,13 +1487,7 @@ public final class MemoryUtilities {
      *
      * @throws BufferOverflowException if more than {@code target.remaining()} bytes are required to encode the text.
      */
-    public static int memUTF16(CharSequence text, boolean nullTerminated, ByteBuffer target) {
-        if (target.remaining() < memLengthUTF16(text, nullTerminated)) {
-            throw new BufferOverflowException();
-        }
-        long address = memAddress(target);
-        return encodeUTF16Unsafe(text, nullTerminated, address);
-    }
+    public static int memUTF16(CharSequence text, boolean nullTerminated, ByteBuffer target) { return MemoryUtil.memUTF16(text, nullTerminated, target); }
 
     /**
      * Encodes and optionally null-terminates the specified text using UTF-16 encoding. The encoded text is stored in
@@ -2038,13 +1502,7 @@ public final class MemoryUtilities {
      * @throws BufferOverflowException if more than {@code target.capacity() - offset} bytes are required to encode the
      *                                 text.
      */
-    public static int memUTF16(CharSequence text, boolean nullTerminated, ByteBuffer target, int offset) {
-        if (target.capacity() - offset < memLengthUTF16(text, nullTerminated)) {
-            throw new BufferOverflowException();
-        }
-        long address = memAddress(target, offset);
-        return encodeUTF16Unsafe(text, nullTerminated, address);
-    }
+    public static int memUTF16(CharSequence text, boolean nullTerminated, ByteBuffer target, int offset) { return MemoryUtil.memUTF16(text, nullTerminated, target, offset); }
 
     static int encodeUTF16Unsafe(CharSequence text, boolean nullTerminated, long target) {
         int p = 0, i = 0, len = text.length();
@@ -2065,13 +1523,7 @@ public final class MemoryUtilities {
      *
      * @param nullTerminated if true, add the number of bytes required for null-termination
      */
-    public static int memLengthUTF16(CharSequence value, boolean nullTerminated) {
-        int len = value.length() + (nullTerminated ? 1 : 0);
-        if (len < 0 || 0x3FFFFFFF < len) {
-            throw new BufferOverflowException();
-        }
-        return len << 1;
-    }
+    public static int memLengthUTF16(CharSequence value, boolean nullTerminated) { return MemoryUtil.memLengthUTF16(value, nullTerminated); }
 
     private static int memLengthNT1(long address, int maxLength) {
         if (CHECKS) {
@@ -2153,9 +1605,7 @@ public final class MemoryUtilities {
      * This method is useful for reading ASCII and UTF8 encoded text.
      * </p>
      */
-    public static int memLengthNT1(ByteBuffer buffer) {
-        return memLengthNT1(memAddress(buffer), buffer.remaining());
-    }
+    public static int memLengthNT1(ByteBuffer buffer) { return MemoryUtil.memLengthNT1(buffer); }
 
     private static int memLengthNT2(long address, int maxLength) {
         if (CHECKS) {
@@ -2237,9 +1687,7 @@ public final class MemoryUtilities {
      * This method is useful for reading UTF16 encoded text.
      * </p>
      */
-    public static int memLengthNT2(ByteBuffer buffer) {
-        return memLengthNT2(memAddress(buffer), buffer.remaining());
-    }
+    public static int memLengthNT2(ByteBuffer buffer) { return MemoryUtil.memLengthNT2(buffer); }
 
     /**
      * Creates a new direct ByteBuffer that starts at the specified memory address and has capacity equal to the
@@ -2250,9 +1698,7 @@ public final class MemoryUtilities {
      * This method is useful for reading ASCII and UTF8 encoded text.
      * </p>
      */
-    public static ByteBuffer memByteBufferNT1(long address) {
-        return memByteBuffer(address, memLengthNT1(address, Integer.MAX_VALUE));
-    }
+    public static ByteBuffer memByteBufferNT1(long address) { return MemoryUtil.memByteBufferNT1(address); }
 
     /**
      * Creates a new direct ByteBuffer that starts at the specified memory address and has capacity equal to the
@@ -2263,9 +1709,7 @@ public final class MemoryUtilities {
      * This method is useful for reading ASCII and UTF8 encoded text.
      * </p>
      */
-    public static ByteBuffer memByteBufferNT1(long address, int maxLength) {
-        return memByteBuffer(address, memLengthNT1(address, maxLength));
-    }
+    public static ByteBuffer memByteBufferNT1(long address, int maxLength) { return MemoryUtil.memByteBufferNT1(address, maxLength); }
 
     /**
      * Like {@link #memByteBufferNT1(long) memByteBufferNT1}, but returns {@code null} if {@code address} is
@@ -2292,9 +1736,7 @@ public final class MemoryUtilities {
      * This method is useful for reading UTF16 encoded text.
      * </p>
      */
-    public static ByteBuffer memByteBufferNT2(long address) {
-        return memByteBufferNT2(address, Integer.MAX_VALUE - 1);
-    }
+    public static ByteBuffer memByteBufferNT2(long address) { return MemoryUtil.memByteBufferNT2(address); }
 
     /**
      * Creates a new direct ByteBuffer that starts at the specified memory address and has capacity equal to the
@@ -2305,14 +1747,7 @@ public final class MemoryUtilities {
      * This method is useful for reading UTF16 encoded text.
      * </p>
      */
-    public static ByteBuffer memByteBufferNT2(long address, int maxLength) {
-        if (DEBUG) {
-            if ((maxLength & 1) != 0) {
-                throw new IllegalArgumentException("The maximum length must be an even number.");
-            }
-        }
-        return memByteBuffer(address, memLengthNT2(address, maxLength));
-    }
+    public static ByteBuffer memByteBufferNT2(long address, int maxLength) { return MemoryUtil.memByteBufferNT2(address, maxLength); }
 
     /**
      * Like {@link #memByteBufferNT2(long) memByteBufferNT2}, but returns {@code null} if {@code address} is
@@ -2333,26 +1768,14 @@ public final class MemoryUtilities {
     /**
      * Converts the null-terminated ASCII encoded string at the specified memory address to a {@link String}.
      */
-    public static String memASCII(long address) {
-        return memASCII(address, memLengthNT1(address, Integer.MAX_VALUE));
-    }
+    public static String memASCII(long address) { return MemoryUtil.memASCII(address); }
 
     /**
      * Converts the ASCII encoded string at the specified memory address to a {@link String}.
      *
      * @param length  the number of bytes to decode
      */
-    public static String memASCII(long address, int length) {
-        if (length <= 0) {
-            return "";
-        }
-
-        byte[] ascii = length <= ARRAY_TLC_SIZE ? ARRAY_TLC_BYTE.get() : new byte[length];
-        memByteBuffer(address, length).get(ascii, 0, length);
-        // ISO-8859-1 maps each byte to the char of the same value, which is exactly the
-        // legacy hibyte=0 String constructor's semantics for every byte, not just ASCII.
-        return new String(ascii, 0, length, StandardCharsets.ISO_8859_1);
-    }
+    public static String memASCII(long address, int length) { return MemoryUtil.memASCII(address, length); }
 
     /**
      * Decodes the bytes with index {@code [position(), position()+remaining()}) in {@code buffer}, as an ASCII string.
@@ -2362,9 +1785,7 @@ public final class MemoryUtilities {
      * operation.
      * </p>
      */
-    public static String memASCII(ByteBuffer buffer) {
-        return memASCII(memAddress(buffer), buffer.remaining());
-    }
+    public static String memASCII(ByteBuffer buffer) { return MemoryUtil.memASCII(buffer); }
 
     /** Like {@link #memASCII(long) memASCII}, but returns {@code null} if {@code address} is {@link #NULL}. */
     public static @Nullable String memASCIISafe(long address) {
@@ -2391,9 +1812,7 @@ public final class MemoryUtilities {
      *
      * @param length the number of bytes to decode
      */
-    public static String memASCII(ByteBuffer buffer, int length) {
-        return memASCII(memAddress(buffer), length);
-    }
+    public static String memASCII(ByteBuffer buffer, int length) { return MemoryUtil.memASCII(buffer, length); }
 
     /**
      * Decodes the bytes with index {@code [offset, offset+length}) in {@code buffer}, as an ASCII string.
@@ -2405,25 +1824,19 @@ public final class MemoryUtilities {
      *
      * @param length the number of bytes to decode
      */
-    public static String memASCII(ByteBuffer buffer, int length, int offset) {
-        return memASCII(memAddress(buffer, offset), length);
-    }
+    public static String memASCII(ByteBuffer buffer, int length, int offset) { return MemoryUtil.memASCII(buffer, length, offset); }
 
     /**
      * Converts the null-terminated UTF-8 encoded string at the specified memory address to a {@link String}.
      */
-    public static String memUTF8(long address) {
-        return MultiReleaseTextDecoding.decodeUTF8(address, memLengthNT1(address, Integer.MAX_VALUE));
-    }
+    public static String memUTF8(long address) { return MemoryUtil.memUTF8(address); }
 
     /**
      * Converts the UTF-8 encoded string at the specified memory address to a {@link String}.
      *
      * @param length  the number of bytes to decode
      */
-    public static String memUTF8(long address, int length) {
-        return MultiReleaseTextDecoding.decodeUTF8(address, length);
-    }
+    public static String memUTF8(long address, int length) { return MemoryUtil.memUTF8(address, length); }
 
     /**
      * Decodes the bytes with index {@code [position(), position()+remaining()}) in {@code buffer}, as a UTF-8 string.
@@ -2433,9 +1846,7 @@ public final class MemoryUtilities {
      * operation.
      * </p>
      */
-    public static String memUTF8(ByteBuffer buffer) {
-        return MultiReleaseTextDecoding.decodeUTF8(memAddress(buffer), buffer.remaining());
-    }
+    public static String memUTF8(ByteBuffer buffer) { return MemoryUtil.memUTF8(buffer); }
 
     /** Like {@link #memUTF8(long) memUTF8}, but returns {@code null} if {@code address} is {@link #NULL}. */
     public static @Nullable String memUTF8Safe(long address) {
@@ -2463,9 +1874,7 @@ public final class MemoryUtilities {
      *
      * @param length the number of bytes to decode
      */
-    public static String memUTF8(ByteBuffer buffer, int length) {
-        return MultiReleaseTextDecoding.decodeUTF8(memAddress(buffer), length);
-    }
+    public static String memUTF8(ByteBuffer buffer, int length) { return MemoryUtil.memUTF8(buffer, length); }
 
     /**
      * Decodes the bytes with index {@code [offset, offset+length}) in {@code buffer}, as a UTF-8 string.
@@ -2477,39 +1886,19 @@ public final class MemoryUtilities {
      *
      * @param length the number of bytes to decode
      */
-    public static String memUTF8(ByteBuffer buffer, int length, int offset) {
-        return MultiReleaseTextDecoding.decodeUTF8(memAddress(buffer, offset), length);
-    }
+    public static String memUTF8(ByteBuffer buffer, int length, int offset) { return MemoryUtil.memUTF8(buffer, length, offset); }
 
     /**
      * Converts the null-terminated UTF-16 encoded string at the specified memory address to a {@link String}.
      */
-    public static String memUTF16(long address) {
-        return memUTF16(address, memLengthNT2(address, Integer.MAX_VALUE - 1) >> 1);
-    }
+    public static String memUTF16(long address) { return MemoryUtil.memUTF16(address); }
 
     /**
      * Converts the UTF-16 encoded string at the specified memory address to a {@link String}.
      *
      * @param length  the number of characters to decode
      */
-    public static String memUTF16(long address, int length) {
-        if (length <= 0) {
-            return "";
-        }
-
-        if (DEBUG) {
-            // The implementation below does no codepoint validation.
-            int len = length << 1;
-            byte[] bytes = len <= ARRAY_TLC_SIZE ? ARRAY_TLC_BYTE.get() : new byte[len];
-            memByteBuffer(address, len).get(bytes, 0, len);
-            return new String(bytes, 0, len, UTF16);
-        }
-
-        char[] chars = length <= ARRAY_TLC_SIZE ? ARRAY_TLC_CHAR.get() : new char[length];
-        memCharBuffer(address, length).get(chars, 0, length);
-        return new String(chars, 0, length);
-    }
+    public static String memUTF16(long address, int length) { return MemoryUtil.memUTF16(address, length); }
 
     /**
      * Decodes the bytes with index {@code [position(), position()+remaining()}) in {@code buffer}, as a UTF-16 string.
@@ -2519,9 +1908,7 @@ public final class MemoryUtilities {
      * operation.
      * </p>
      */
-    public static String memUTF16(ByteBuffer buffer) {
-        return memUTF16(memAddress(buffer), buffer.remaining() >> 1);
-    }
+    public static String memUTF16(ByteBuffer buffer) { return MemoryUtil.memUTF16(buffer); }
 
     /** Like {@link #memUTF16(long) memUTF16}, but returns {@code null} if {@code address} is {@link #NULL}. */
     public static @Nullable String memUTF16Safe(long address) {
@@ -2548,9 +1935,7 @@ public final class MemoryUtilities {
      *
      * @param length the number of characters to decode
      */
-    public static String memUTF16(ByteBuffer buffer, int length) {
-        return memUTF16(memAddress(buffer), length);
-    }
+    public static String memUTF16(ByteBuffer buffer, int length) { return MemoryUtil.memUTF16(buffer, length); }
 
     /**
      * Decodes the bytes with index {@code [offset, offset+(length*2)}) in {@code buffer}, as a UTF-16 string.
@@ -2563,9 +1948,7 @@ public final class MemoryUtilities {
      * @param length the number of characters to decode
      * @param offset the offset at which to start decoding, in bytes.
      */
-    public static String memUTF16(ByteBuffer buffer, int length, int offset) {
-        return memUTF16(memAddress(buffer, offset), length);
-    }
+    public static String memUTF16(ByteBuffer buffer, int length, int offset) { return MemoryUtil.memUTF16(buffer, length, offset); }
 
     static ByteBuffer wrapBufferByte(long address, int capacity) {
         return org.soutalab.facet.glcompat.gtnh.lwjgl2.memory.MemoryUtilities.memByteBuffer(address, capacity);

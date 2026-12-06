@@ -48,7 +48,18 @@ public final class CtmResolver {
             int faceOrdinal,
             long seed,
             int patternU,
-            int patternV) {
+            int patternV,
+            int linkedX, int linkedY, int linkedZ,
+            int patternUOpposite,
+            int patternVOpposite) {
+
+        /** Query without linked / opposite-pattern data: both default to the face's own values. */
+        public FaceQuery(String tileName, String blockName, String faceName, String biome,
+                         int blockY, int neighbourMask, int x, int y, int z, int faceOrdinal,
+                         long seed, int patternU, int patternV) {
+            this(tileName, blockName, faceName, biome, blockY, neighbourMask, x, y, z,
+                    faceOrdinal, seed, patternU, patternV, x, y, z, patternU, patternV);
+        }
     }
 
     public Optional<Resolved> resolve(FaceQuery q) {
@@ -80,7 +91,9 @@ public final class CtmResolver {
             }
             long ruleSeed = q.seed() ^ (s.rule().sourceName().hashCode() & 0xFFFFFFFFL);
             int slot = CtmTileSelector.select(s, neighbourhood.applyAsInt(s),
-                    q.x(), q.y(), q.z(), q.faceOrdinal(), ruleSeed, q.patternU(), q.patternV());
+                    q.x(), q.y(), q.z(), q.faceOrdinal(), ruleSeed, q.patternU(), q.patternV(),
+                    q.linkedX(), q.linkedY(), q.linkedZ(),
+                    q.patternUOpposite(), q.patternVOpposite());
             if (slot == CtmTileSelector.NO_TILE || slot >= s.tiles().size()) {
                 continue;
             }

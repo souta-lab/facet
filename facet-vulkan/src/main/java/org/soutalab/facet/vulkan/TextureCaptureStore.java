@@ -135,7 +135,7 @@ public final class TextureCaptureStore {
         this.patchBranchLone = 0;
         this.patchBranchPaste = 0;
         this.texPatchBytes = 0L;
-        facet$announcedPending = false;
+        facet$announcedRemainingMask = 0;
         facet$announcedCaptureSkips = 0L;
     }
 
@@ -673,23 +673,46 @@ public final class TextureCaptureStore {
      * and the upload it announces are adjacent statements in the same method, so no other upload can intervene, and a
      * token that does not match is dropped rather than left for a later call. A refused announcement never sets one.
      */
-    private static int facet$announcedLevel;
     private static int facet$announcedX;
     private static int facet$announcedY;
     private static int facet$announcedWidth;
     private static int facet$announcedHeight;
-    private static boolean facet$announcedPending;
+    /** Bitmask of mip levels (0..29) armed for skip by the last announcement. */
+    private static int facet$announcedRemainingMask;
     /** Patches whose capture the announcement made unnecessary; the count is the saving, not a loss. */
     private static long facet$announcedCaptureSkips;
 
-    /** Arms the one-shot skip for the patch an announcement just applied. See the fields above. */
+    /** Arms the one-shot skip for a single level of the patch an announcement just applied. */
     public static void facet$noteAnnouncedPatch(int level, int x, int y, int width, int height) {
-        facet$announcedLevel = level;
-        facet$announcedX = x;
-        facet$announcedY = y;
-        facet$announcedWidth = width;
-        facet$announcedHeight = height;
-        facet$announcedPending = true;
+        if (level < 0 || level >= 30) {
+            facet$announcedRemainingMask = 0;
+            return;
+        }
+        facet$announcedX = x << level;
+        facet$announcedY = y << level;
+        facet$announcedWidth = width << level;
+        facet$announcedHeight = height << level;
+        facet$announcedRemainingMask = 1 << level;
+    }
+
+    /**
+     * Arms the skip for mip levels {@code 0 .. appliedLevels-1} of the patch an announcement just applied.
+     * {@code TextureUtil.uploadTextureMipmap} issues one {@code glTexSubImage2D} per mip level at
+     * {@code (x >> level, y >> level, width >> level, height >> level)}; arming only level 0 let levels 1..4
+     * fall through into redundant RGBA8 conversions and off-heap {@code texPatchBacklog} allocations for every
+     * sprite in a 250-mod atlas stitch and every animated sprite tick.
+     */
+    public static void facet$noteAnnouncedPatchLevels(int appliedLevels, int baseX, int baseY, int baseWidth, int baseHeight) {
+        if (appliedLevels <= 0) {
+            facet$announcedRemainingMask = 0;
+            return;
+        }
+        int clamped = Math.min(appliedLevels, 30);
+        facet$announcedX = baseX;
+        facet$announcedY = baseY;
+        facet$announcedWidth = baseWidth;
+        facet$announcedHeight = baseHeight;
+        facet$announcedRemainingMask = (1 << clamped) - 1;
     }
 
     /** {@return how many captures the announcement made unnecessary} */
@@ -703,15 +726,20 @@ public final class TextureCaptureStore {
         if (isProxyTarget(target)) {
             return;
         }
-        if (facet$announcedPending) {
-            boolean announced = facet$announcedLevel == level && facet$announcedX == xOffset
-                    && facet$announcedY == yOffset && facet$announcedWidth == width
-                    && facet$announcedHeight == height;
-            facet$announcedPending = false;
+        int mask = facet$announcedRemainingMask;
+        if (mask != 0) {
+            int bit = (level >= 0 && level < 30) ? (1 << level) : 0;
+            boolean announced = (mask & bit) != 0
+                    && (facet$announcedX >> level) == xOffset
+                    && (facet$announcedY >> level) == yOffset
+                    && (facet$announcedWidth >> level) == width
+                    && (facet$announcedHeight >> level) == height;
             if (announced) {
+                facet$announcedRemainingMask = mask & ~bit;
                 facet$announcedCaptureSkips++;
                 return;
             }
+            facet$announcedRemainingMask = 0;
         }
         // The stub's half of an upload: the format conversion and the write into the captured level. Inside the tick
         // this is the animated sprite's patch, and it is the second conversion of the same pixels the announcement

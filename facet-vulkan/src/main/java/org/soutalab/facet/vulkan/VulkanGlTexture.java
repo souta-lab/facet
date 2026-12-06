@@ -1816,8 +1816,12 @@ public final class VulkanGlTexture {
                     recreateImageResources(extentW, extentH);
                 }
                 long applied = this.lastAppliedPatchSerial;
-                // One command buffer and one submission for the whole drain (see patchBatch).
+                // One command buffer and coalesced multi-region copies for the whole drain (see patchBatch).
+                if (context.facet$textureUploadServiceOrNull() != null) {
+                    context.facet$drainTextureUploads();
+                }
                 this.patchBatching = true;
+                this.regionDeferring = true;
                 try {
                 if (level != null) {
                     int[] offset = this.patchOffsetScratch;
@@ -1839,6 +1843,7 @@ public final class VulkanGlTexture {
                     applied = Math.max(applied, patch.serial);
                 }
                 } finally {
+                    this.regionDeferring = false;
                     this.patchBatching = false;
                     submitPatchBatch();
                 }
@@ -2033,7 +2038,7 @@ public final class VulkanGlTexture {
         // A patch writes into levels a queued shared-service upload may still be heading for:
         // the patch must land after the upload it patches, so the queue drains first - the same
         // discipline the deferred patch batch keeps against whole writes, one level up.
-        if (context.facet$textureUploadServiceOrNull() != null) {
+        if (!this.patchBatching && context.facet$textureUploadServiceOrNull() != null) {
             context.facet$drainTextureUploads();
         }
         if (levels == null || suppliedLevels <= 0 || levels.length < suppliedLevels) {
@@ -5004,8 +5009,9 @@ public final class VulkanGlTexture {
         // so it goes to the queue first and its fence is the one the wait covers.
         submitPatchBatch();
         long capacity = Math.max(required, stagingCapacity);
-        if (stagingBuffer != 0L && capacity < STAGING_RING_MIN_BYTES) {
-            capacity = Math.max(required, Math.min(STAGING_RING_MIN_BYTES, stagingCapacity * 2L));
+        long targetRingMin = this.patchBatching ? STAGING_RING_BATCH_MIN_BYTES : STAGING_RING_MIN_BYTES;
+        if (stagingBuffer != 0L && capacity < targetRingMin) {
+            capacity = Math.max(required, Math.min(targetRingMin, stagingCapacity * 2L));
         }
         ensureStaging(capacity);
         stagingCursor = required;
@@ -5014,6 +5020,8 @@ public final class VulkanGlTexture {
 
     /** The size a frequently patched texture's staging ring grows to; see {@link #reserveStagingSlice(long)}. */
     private static final long STAGING_RING_MIN_BYTES = 1L << 20;
+    /** Larger staging ring cap while a patch batch (atlas stitch / animation pass) is open, reducing fence waits. */
+    private static final long STAGING_RING_BATCH_MIN_BYTES = 8L << 20;
 
     /**
      * Patch uploads recorded into one command buffer while a backlog drains.
@@ -5109,6 +5117,9 @@ public final class VulkanGlTexture {
     public boolean beginPatchBatch() {
         if (this.patchBatching) {
             return false;
+        }
+        if (context.facet$textureUploadServiceOrNull() != null) {
+            context.facet$drainTextureUploads();
         }
         this.patchBatching = true;
         this.regionDeferring = true;

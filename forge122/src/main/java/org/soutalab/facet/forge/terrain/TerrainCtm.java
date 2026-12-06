@@ -76,6 +76,21 @@ final class TerrainCtm {
         int x = snapshot.sectionX() * 16 + i % size - 1;
         int y = snapshot.sectionY() * 16 + i / (size * size) - 1;
         int z = snapshot.sectionZ() * 16 + i / size % size - 1;
+        int[] pattern = patternCoords(dir, x, y, z);
+        int[] patternOpposite = patternCoords(dir & ~1, x, y, z);
+        int[] linked = linkedCoords(state, x, y, z);
+        var query = new CtmResolver.FaceQuery(spriteNames.apply(original), blockNames.apply(state),
+                faceName(dir), snapshot.ctmBiome(i), y, 0, x, y, z, dir, 0,
+                pattern[0], pattern[1], linked[0], linked[1], linked[2],
+                patternOpposite[0], patternOpposite[1]);
+        return rules.resolve(query, rule -> neighbours(snapshot, data, rule, i, dir, state, original),
+                        rule -> rule.metadata().isEmpty() || rule.metadata().contains(blockMetadata.applyAsInt(state)),
+                        ref -> ref.kind() == TileRef.Kind.DEFAULT || tiles.containsKey(ref))
+                .map(result -> tiles.get(result.tile())).orElse(null);
+    }
+
+    /** Face-plane pattern coordinates of one face direction (the repeat method's grid axes). */
+    private static int[] patternCoords(int dir, int x, int y, int z) {
         int u = switch (dir) {
             case TerrainDirs.NORTH -> -x - 1;
             case TerrainDirs.WEST -> z;
@@ -87,12 +102,40 @@ final class TerrainCtm {
             case TerrainDirs.UP -> z;
             default -> -y;
         };
-        var query = new CtmResolver.FaceQuery(spriteNames.apply(original), blockNames.apply(state),
-                faceName(dir), snapshot.ctmBiome(i), y, 0, x, y, z, dir, 0, u, v);
-        return rules.resolve(query, rule -> neighbours(snapshot, data, rule, i, dir, state, original),
-                        rule -> rule.metadata().isEmpty() || rule.metadata().contains(blockMetadata.applyAsInt(state)),
-                        ref -> ref.kind() == TileRef.Kind.DEFAULT || tiles.containsKey(ref))
-                .map(result -> tiles.get(result.tile())).orElse(null);
+        return new int[]{u, v};
+    }
+
+    /**
+     * The representative coordinate a {@code linked=true} rule reads instead
+     * of the block's own position (the grammar's BlockOrientation rules).
+     * Only the cases decidable from the block name + legacy meta this seat
+     * already carries are applied: a double plant's upper half reads its
+     * lower half, and a bed's foot reads its head. The remaining original
+     * case — tracing a crossed-squares column (render type 1) down to its
+     * base — needs the block's render shape, which this seat does not have;
+     * those blocks keep their own position (recorded as a residual in
+     * issue #429, not silently approximated).
+     */
+    private int[] linkedCoords(int state, int x, int y, int z) {
+        String name = blockNames.apply(state);
+        int meta = blockMetadata.applyAsInt(state);
+        if ("minecraft:double_plant".equals(name) && (meta & 8) != 0) {
+            return new int[]{x, y - 1, z};
+        }
+        if ("minecraft:bed".equals(name)) {
+            if ((meta & 8) != 0) {
+                return new int[]{x, y, z};
+            }
+            // Foot block: the head lies one step along the bed's facing
+            // (horizontal index 0=south, 1=west, 2=north, 3=east).
+            return switch (meta & 3) {
+                case 0 -> new int[]{x, y, z + 1};
+                case 1 -> new int[]{x - 1, y, z};
+                case 2 -> new int[]{x, y, z - 1};
+                default -> new int[]{x + 1, y, z};
+            };
+        }
+        return new int[]{x, y, z};
     }
 
     private int neighbours(WorldSectionSnapshot snapshot, BlockFaceData data, ScannedCtmRule scanned,

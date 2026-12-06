@@ -25,7 +25,9 @@ public record CtmRule(
         int maxHeight,
         int[] weights,
         String sourceName,
-        boolean innerSeams) {
+        boolean innerSeams,
+        int symmetry,
+        boolean linked) {
 
     public enum Method {
         CTM, CTM_COMPACT, OVERLAY, OVERLAY_CTM, RANDOM, REPEAT, FIXED,
@@ -90,12 +92,34 @@ public record CtmRule(
                 props.getInt("maxHeight", Integer.MAX_VALUE),
                 weights,
                 sourceName,
-                props.getBoolean("innerSeams", false));
+                props.getBoolean("innerSeams", false),
+                symmetryDivisor(props.get("symmetry")),
+                props.getBoolean("linked", false));
+    }
+
+    /**
+     * The {@code symmetry=} divisor of the grammar: {@code opposite} groups
+     * the six faces into the three opposite pairs (divisor 2), {@code all}
+     * collapses every face into one group (divisor 6), anything else keeps
+     * faces distinct (divisor 1). The original implementations feed
+     * {@code face / symmetry} — not the raw face — into the per-position
+     * choice, so paired faces share one random pick.
+     */
+    static int symmetryDivisor(String symmetry) {
+        if (symmetry == null) {
+            return 1;
+        }
+        return switch (symmetry.trim().toLowerCase(Locale.ROOT)) {
+            case "all" -> 6;
+            case "opposite" -> 2;
+            default -> 1;
+        };
     }
 
     /** Slot for {@code method=random}: stable per position via {@link WeightedRandomPicker}. */
     public int randomSlot(int x, int y, int z, int face, long seed) {
-        int slot = WeightedRandomPicker.pickForPosition(weights, x, y, z, face, seed);
+        int groupedFace = face < 0 ? 0 : face / symmetry;
+        int slot = WeightedRandomPicker.pickForPosition(weights, x, y, z, groupedFace, seed);
         return slot < 0 || slot >= tiles.size() ? TileRange.SKIP : tiles.get(slot);
     }
 

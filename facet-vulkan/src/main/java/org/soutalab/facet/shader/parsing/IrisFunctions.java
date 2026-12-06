@@ -268,12 +268,27 @@ public class IrisFunctions {
 				IrisFunctions.<II2IFunction>addVectorizable("mod", Math::floorMod);
 				IrisFunctions.<FF2FFunction>add("mod", (a, b) -> (float) (a - b * Math.floor(a / b)));
 				IrisFunctions.<FFF2FFunction>add("smoothstep", (edge0, edge1, x) -> {
+					// GLSL leaves edge0 == edge1 undefined; Facet defines it as
+					// step(edge0, x) so packs get a deterministic boundary value.
+					if (edge0 == edge1) {
+						return x < edge0 ? 0.0f : 1.0f;
+					}
 					float t = Math.max(0.0f, Math.min(1.0f, (x - edge0) / (edge1 - edge0)));
 					return t * t * (3.0f - 2.0f * t);
 				});
+				// #443: smoothstep with a vector x (scalar edges and vector edges)
+				IrisFunctions.addScalarScalarVecTernary("smoothstep",
+					(edge0, edge1, x) -> edge0 == edge1
+						? (x < edge0 ? 0.0f : 1.0f)
+						: smoothstepComponent(edge0, edge1, x));
+				IrisFunctions.addVecVecVecTernary("smoothstep",
+					(edge0, edge1, x) -> edge0 == edge1
+						? (x < edge0 ? 0.0f : 1.0f)
+						: smoothstepComponent(edge0, edge1, x));
 
-				// TODO: min and max require vararg for optifine compat
-				// TODO: glsl has vecn min(vecn a, float b)
+				// OptiFine vararg min/max (3-16 args) is registered below as a
+				// fake vararg; the GLSL vecn min/max(vecn, float) forms follow
+				// the vec-vec registrations (#443).
 				IrisFunctions.<II2IFunction>addVectorizable("min", Math::min);
 				IrisFunctions.<FF2FFunction>add("min", Math::min);
 
@@ -287,6 +302,10 @@ public class IrisFunctions {
 				IrisFunctions.addBinaryOpJOML("max", VectorType.VEC2, Vector2f::max);
 				IrisFunctions.addBinaryOpJOML("max", VectorType.VEC3, Vector3f::max);
 				IrisFunctions.addBinaryOpJOML("max", VectorType.VEC4, Vector4f::max);
+
+				// #443: GLSL genType min/max(genType, float)
+				IrisFunctions.addVecScalarBinary("min", Math::min);
+				IrisFunctions.addVecScalarBinary("max", Math::max);
 
 				{
 					// Fake vararg
@@ -363,7 +382,9 @@ public class IrisFunctions {
 				}
 
 				// if max < min => undefined behaviour
-				// TODO: glsl has vecn mix(vecn x, float min, float max)
+				// #443: GLSL genType clamp(genType, float, float)
+				IrisFunctions.addVecScalarScalarTernary("clamp",
+					(val, min, max) -> Math.max(min, Math.min(max, val)));
 				IrisFunctions.<III2IFunction>addVectorizable("clamp",
 					(val, min, max) -> Math.max(min, Math.min(max, val)));
 				IrisFunctions.<FFF2FFunction>add("clamp",
@@ -381,15 +402,17 @@ public class IrisFunctions {
 					dest.max(min);
 				});
 
-				// TODO: glsl has vecn mix(vecn x, vecn y, float a)
 				IrisFunctions.<FFF2FFunction>add("mix", (x, y, a) -> x + (y - x) * a);
-				// TODO flaot vector lerp
+				// #443: GLSL genType mix(genType, genType, float) and
+				// mix(genType, genType, genType)
+				IrisFunctions.addVecVecScalarTernary("mix", (x, y, a) -> x + (y - x) * a);
+				IrisFunctions.addVecVecVecTernary("mix", (x, y, a) -> x + (y - x) * a);
 
-				// TODO: glsl has vecn step(float edge, vecn x)
 				IrisFunctions.<II2IFunction>addVectorizable("step", (edge, x) -> (x < edge) ? 0 : 1);
 				IrisFunctions.<FF2FFunction>add("step", (edge, x) -> (x < edge) ? 0 : 1);
-				// TODO float vector step
-				// TODO: smooth step
+				// #443: GLSL genType step(float, genType) and step(genType, genType)
+				IrisFunctions.addScalarVecBinary("step", (edge, x) -> (x < edge) ? 0.0f : 1.0f);
+				IrisFunctions.addVecVecBinary("step", (edge, x) -> (x < edge) ? 0.0f : 1.0f);
 			}
 
 			{
@@ -427,7 +450,9 @@ public class IrisFunctions {
 					// if(boolean, primitive, primitive) -> primitive
 					// if(boolean, xvec, xvec) -> xvec
 					// TODO: REDO: if(bvec, xvec, xvec) -> xvec
-					// TODO: optifine requires vararg
+					// OptiFine vararg if(c1, v1, c2, v2, ..., default) is
+					// registered below as a fake vararg for primitives and
+					// vector types (#443).
 					for (Type.Primitive type : Type.AllPrimitives) {
 						add("if", new AbstractTypedFunction(type, new Type[]{Type.Boolean, type, type}) {
 							@Override
@@ -476,8 +501,38 @@ public class IrisFunctions {
 												params[i + 1].evaluateTo(context, functionReturn);
 												return;
 											}
-											params[finalLength].evaluateTo(context, functionReturn);
 										}
+										// No condition matched: the trailing
+										// default is evaluated exactly once
+										// (the old shape re-evaluated it after
+										// every false condition).
+										params[finalLength].evaluateTo(context, functionReturn);
+									}
+								});
+							}
+						}
+						// #443: the same fake vararg for vector values, so
+						// if(c1, vecA, c2, vecB, vecDefault) resolves too.
+						for (int length = 2; length <= 16; length++) {
+							for (Type type : VectorType.AllVectorTypes) {
+								Type[] params = new Type[length * 2 + 1];
+								for (int i = 0; i < length * 2; i += 2) {
+									params[i] = Type.Boolean;
+									params[i + 1] = type;
+								}
+								params[length * 2] = type;
+								int finalLength = length * 2;
+								add("if", new AbstractTypedFunction(type, params) {
+									@Override
+									public void evaluateTo(Expression[] params, FunctionContext context, FunctionReturn functionReturn) {
+										for (int i = 0; i < finalLength; i += 2) {
+											params[i].evaluateTo(context, functionReturn);
+											if (functionReturn.booleanReturn) {
+												params[i + 1].evaluateTo(context, functionReturn);
+												return;
+											}
+										}
+										params[finalLength].evaluateTo(context, functionReturn);
 									}
 								});
 							}
@@ -1270,6 +1325,201 @@ public class IrisFunctions {
 
 	static <T extends TypedFunction> void add(String name, T function) {
 		builder.add(name, function);
+	}
+
+	// ---- #443: vector/scalar mixed forms ---------------------------------
+	// The JOML helpers above only cover same-type operands. The GLSL forms
+	// packs actually write - min(vec, float), clamp(vec, float, float),
+	// mix(vec, vec, float), step(float, vec), smoothstep(float, float, vec) -
+	// are registered here per component. Components are copied out of the
+	// (possibly shared) JOML instance before the next parameter is evaluated,
+	// and every evaluation builds a fresh result vector.
+
+	interface FloatBinaryOp {
+		float apply(float a, float b);
+	}
+
+	interface FloatTernaryOp {
+		float apply(float a, float b, float c);
+	}
+
+	static float smoothstepComponent(float edge0, float edge1, float x) {
+		float t = Math.max(0.0f, Math.min(1.0f, (x - edge0) / (edge1 - edge0)));
+		return t * t * (3.0f - 2.0f * t);
+	}
+
+	static float[] floatVecComponents(Object vector) {
+		if (vector instanceof Vector2f v) {
+			return new float[]{v.x, v.y};
+		}
+		if (vector instanceof Vector3f v) {
+			return new float[]{v.x, v.y, v.z};
+		}
+		if (vector instanceof Vector4f v) {
+			return new float[]{v.x, v.y, v.z, v.w};
+		}
+		throw new IllegalArgumentException("not a float vector: " + vector);
+	}
+
+	static Object buildFloatVec(float[] components) {
+		return switch (components.length) {
+			case 2 -> new Vector2f(components[0], components[1]);
+			case 3 -> new Vector3f(components[0], components[1], components[2]);
+			case 4 -> new Vector4f(components[0], components[1], components[2], components[3]);
+			default -> throw new IllegalArgumentException("bad vector size " + components.length);
+		};
+	}
+
+	private static VectorType floatVecType(int size) {
+		return VectorType.of(Type.Float, size);
+	}
+
+	static void addVecScalarBinary(String name, FloatBinaryOp op) {
+		for (int size = 2; size <= 4; size++) {
+			VectorType type = floatVecType(size);
+			add(name, new AbstractTypedFunction(type, new Type[]{type, Type.Float}) {
+				@Override
+				public void evaluateTo(Expression[] params, FunctionContext context, FunctionReturn functionReturn) {
+					params[0].evaluateTo(context, functionReturn);
+					float[] a = floatVecComponents(functionReturn.objectReturn);
+					params[1].evaluateTo(context, functionReturn);
+					float b = functionReturn.floatReturn;
+					float[] out = new float[a.length];
+					for (int i = 0; i < a.length; i++) {
+						out[i] = op.apply(a[i], b);
+					}
+					functionReturn.objectReturn = buildFloatVec(out);
+				}
+			});
+		}
+	}
+
+	static void addScalarVecBinary(String name, FloatBinaryOp op) {
+		for (int size = 2; size <= 4; size++) {
+			VectorType type = floatVecType(size);
+			add(name, new AbstractTypedFunction(type, new Type[]{Type.Float, type}) {
+				@Override
+				public void evaluateTo(Expression[] params, FunctionContext context, FunctionReturn functionReturn) {
+					params[0].evaluateTo(context, functionReturn);
+					float a = functionReturn.floatReturn;
+					params[1].evaluateTo(context, functionReturn);
+					float[] b = floatVecComponents(functionReturn.objectReturn);
+					float[] out = new float[b.length];
+					for (int i = 0; i < b.length; i++) {
+						out[i] = op.apply(a, b[i]);
+					}
+					functionReturn.objectReturn = buildFloatVec(out);
+				}
+			});
+		}
+	}
+
+	static void addVecVecBinary(String name, FloatBinaryOp op) {
+		for (int size = 2; size <= 4; size++) {
+			VectorType type = floatVecType(size);
+			add(name, new AbstractTypedFunction(type, new Type[]{type, type}) {
+				@Override
+				public void evaluateTo(Expression[] params, FunctionContext context, FunctionReturn functionReturn) {
+					params[0].evaluateTo(context, functionReturn);
+					float[] a = floatVecComponents(functionReturn.objectReturn);
+					params[1].evaluateTo(context, functionReturn);
+					float[] b = floatVecComponents(functionReturn.objectReturn);
+					float[] out = new float[a.length];
+					for (int i = 0; i < a.length; i++) {
+						out[i] = op.apply(a[i], b[i]);
+					}
+					functionReturn.objectReturn = buildFloatVec(out);
+				}
+			});
+		}
+	}
+
+	static void addVecScalarScalarTernary(String name, FloatTernaryOp op) {
+		for (int size = 2; size <= 4; size++) {
+			VectorType type = floatVecType(size);
+			add(name, new AbstractTypedFunction(type, new Type[]{type, Type.Float, Type.Float}) {
+				@Override
+				public void evaluateTo(Expression[] params, FunctionContext context, FunctionReturn functionReturn) {
+					params[0].evaluateTo(context, functionReturn);
+					float[] a = floatVecComponents(functionReturn.objectReturn);
+					params[1].evaluateTo(context, functionReturn);
+					float b = functionReturn.floatReturn;
+					params[2].evaluateTo(context, functionReturn);
+					float c = functionReturn.floatReturn;
+					float[] out = new float[a.length];
+					for (int i = 0; i < a.length; i++) {
+						out[i] = op.apply(a[i], b, c);
+					}
+					functionReturn.objectReturn = buildFloatVec(out);
+				}
+			});
+		}
+	}
+
+	static void addVecVecScalarTernary(String name, FloatTernaryOp op) {
+		for (int size = 2; size <= 4; size++) {
+			VectorType type = floatVecType(size);
+			add(name, new AbstractTypedFunction(type, new Type[]{type, type, Type.Float}) {
+				@Override
+				public void evaluateTo(Expression[] params, FunctionContext context, FunctionReturn functionReturn) {
+					params[0].evaluateTo(context, functionReturn);
+					float[] a = floatVecComponents(functionReturn.objectReturn);
+					params[1].evaluateTo(context, functionReturn);
+					float[] b = floatVecComponents(functionReturn.objectReturn);
+					params[2].evaluateTo(context, functionReturn);
+					float c = functionReturn.floatReturn;
+					float[] out = new float[a.length];
+					for (int i = 0; i < a.length; i++) {
+						out[i] = op.apply(a[i], b[i], c);
+					}
+					functionReturn.objectReturn = buildFloatVec(out);
+				}
+			});
+		}
+	}
+
+	static void addVecVecVecTernary(String name, FloatTernaryOp op) {
+		for (int size = 2; size <= 4; size++) {
+			VectorType type = floatVecType(size);
+			add(name, new AbstractTypedFunction(type, new Type[]{type, type, type}) {
+				@Override
+				public void evaluateTo(Expression[] params, FunctionContext context, FunctionReturn functionReturn) {
+					params[0].evaluateTo(context, functionReturn);
+					float[] a = floatVecComponents(functionReturn.objectReturn);
+					params[1].evaluateTo(context, functionReturn);
+					float[] b = floatVecComponents(functionReturn.objectReturn);
+					params[2].evaluateTo(context, functionReturn);
+					float[] c = floatVecComponents(functionReturn.objectReturn);
+					float[] out = new float[a.length];
+					for (int i = 0; i < a.length; i++) {
+						out[i] = op.apply(a[i], b[i], c[i]);
+					}
+					functionReturn.objectReturn = buildFloatVec(out);
+				}
+			});
+		}
+	}
+
+	static void addScalarScalarVecTernary(String name, FloatTernaryOp op) {
+		for (int size = 2; size <= 4; size++) {
+			VectorType type = floatVecType(size);
+			add(name, new AbstractTypedFunction(type, new Type[]{Type.Float, Type.Float, type}) {
+				@Override
+				public void evaluateTo(Expression[] params, FunctionContext context, FunctionReturn functionReturn) {
+					params[0].evaluateTo(context, functionReturn);
+					float a = functionReturn.floatReturn;
+					params[1].evaluateTo(context, functionReturn);
+					float b = functionReturn.floatReturn;
+					params[2].evaluateTo(context, functionReturn);
+					float[] c = floatVecComponents(functionReturn.objectReturn);
+					float[] out = new float[c.length];
+					for (int i = 0; i < c.length; i++) {
+						out[i] = op.apply(a, b, c[i]);
+					}
+					functionReturn.objectReturn = buildFloatVec(out);
+				}
+			});
+		}
 	}
 
 	static void addCast(final String name, final Type from, final Type to, final Consumer<FunctionReturn> function) {

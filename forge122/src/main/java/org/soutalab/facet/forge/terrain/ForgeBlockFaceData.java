@@ -140,21 +140,74 @@ public final class ForgeBlockFaceData implements BlockFaceData {
     private long blockColorRegistration;
     private int blockColorMapSize; // handler-map size the array above was computed against; -1 = map unread
     private final boolean[] dynamicModel;  // per state: model reads the extended state (R-143)
-    private final int[] generalOffset;     // per state, into the quad pool
-    private final int[] generalCount;
-    private final float[] quadPositions;   // pool: 12 floats per quad
-    private final int[] quadMeta;          // pool: texture, normalPacked, tintIndex, shade|(alpha<<8) per quad
-    private final int[] quadUvs;           // pool: 4 packed Q1.15 UV words per quad
-    private final byte[] quadCullFaces;    // pool: cull facing per quad (TerrainDirs index, -1 = none)
-    private final byte[] quadLayerFaces;   // pool: AO layer facing per quad (ModelQuadView.layerFace)
-    private final byte[] quadDuplicates;   // pool: 1 = signed duplicate of an earlier quad of the same state
+    private final Tables tables;
+    private final org.soutalab.facet.shader.block_rendering.BlockRenderingSettings packSettings;
+    private final byte[] rowPopulated;     // 0 = unbuilt, 1 = built on demand
+    private final java.util.concurrent.atomic.AtomicReferenceArray<StateQuads> stateQuads;
+    private final it.unimi.dsi.fastutil.ints.IntLinkedOpenHashSet quadLru =
+            new it.unimi.dsi.fastutil.ints.IntLinkedOpenHashSet();
+    private long residentQuadBytes;
+    private long currentEpoch;
+    private long populatedRowsCount;
+    private long evictedQuadRowsCount;
 
-    private ForgeBlockFaceData(AtlasSpriteIndex sprites, Tables tables) {
+    /**
+     * Structural upper bound on resident general-quad arrays across all lazily populated states.
+     * When exceeded, cold states not touched within {@link #EVICT_EPOCH_GRACE} lookups are evicted
+     * oldest-first and transparently re-populated on demand if seen again.
+     */
+    static final long MAX_RESIDENT_QUAD_BYTES = 64L * 1024L * 1024L;
+    static final long EVICT_EPOCH_GRACE = 256L;
+
+    /** Reusable client-thread scratch buffers for on-demand single-state {@link #populateStateRow}. */
+    private final FloatArrayList rowPositions = new FloatArrayList();
+    private final IntArrayList rowMeta = new IntArrayList();
+    private final IntArrayList rowUvs = new IntArrayList();
+    private final FloatArrayList rowAtlasUvs = new FloatArrayList();
+    private final IntArrayList rowNeedsCorrection = new IntArrayList();
+    private final ByteArrayList rowCullFaces = new ByteArrayList();
+    private final ByteArrayList rowLayerFaces = new ByteArrayList();
+    private final IntArrayList rowTintScratch = new IntArrayList();
+
+    /** Immutable per-state general quad slice, published lock-free to mesher workers. */
+    private static final class StateQuads {
+        final float[] positions;
+        final int[] meta;
+        final int[] uvs;
+        final byte[] cullFaces;
+        final byte[] layerFaces;
+        final byte[] duplicates;
+        final int count;
+        final int approxBytes;
+        volatile long lastUsedEpoch;
+
+        StateQuads(float[] positions, int[] meta, int[] uvs, byte[] cullFaces, byte[] layerFaces,
+                   byte[] duplicates, int count, long epoch) {
+            this.positions = positions;
+            this.meta = meta;
+            this.uvs = uvs;
+            this.cullFaces = cullFaces;
+            this.layerFaces = layerFaces;
+            this.duplicates = duplicates;
+            this.count = count;
+            this.approxBytes = positions.length * 4 + meta.length * 4 + uvs.length * 4
+                    + cullFaces.length + layerFaces.length + duplicates.length + 128;
+            this.lastUsedEpoch = epoch;
+        }
+    }
+
+    private ForgeBlockFaceData(AtlasSpriteIndex sprites, Tables tables,
+                               @org.jetbrains.annotations.Nullable
+                               org.soutalab.facet.shader.block_rendering.BlockRenderingSettings packSettings) {
         this.sprites = sprites;
+        this.tables = tables;
+        this.packSettings = packSettings;
         this.states = tables.statesList;
         this.stateIds = tables.stateIds;
         this.resolvesActual = tables.resolvesActual;
         this.stateCount = tables.size;
+        this.rowPopulated = new byte[tables.size];
+        this.stateQuads = new java.util.concurrent.atomic.AtomicReferenceArray<>(tables.size);
         this.air = tables.air;
         this.fullCube = tables.fullCube;
         this.occludes = tables.occludes;
@@ -185,15 +238,7 @@ public final class ForgeBlockFaceData implements BlockFaceData {
         this.blockColorMapSize = tables.blockColorMapSize;
         this.blockColorRegistration = tables.blockColorRegistration;
         this.dynamicModel = tables.dynamicModel;
-        this.generalOffset = tables.generalOffset;
-        this.generalCount = tables.generalCount;
-        this.quadPositions = tables.quadPositions;
-        this.quadMeta = tables.quadMeta;
-        this.quadUvs = tables.quadUvs;
-        this.quadCullFaces = tables.quadCullFaces;
-        this.quadLayerFaces = tables.quadLayerFaces;
         this.terrainCtm = CtmAtlas.bind(sprites, this);
-        this.quadDuplicates = tables.quadDuplicates;
     }
 
     /**
@@ -240,7 +285,7 @@ public final class ForgeBlockFaceData implements BlockFaceData {
      * than failing the build.
      */
     static boolean resolvesActualState(Block block) {
-        for (String name : new String[]{"getActualState", "func_176221_a"}) {
+        for (String name : new String[]{"func_176221_a", "getActualState"}) {
             try {
                 java.lang.reflect.Method method = block.getClass().getMethod(name,
                         IBlockState.class, IBlockAccess.class, BlockPos.class);
@@ -320,8 +365,156 @@ public final class ForgeBlockFaceData implements BlockFaceData {
      * stored state's row for those, never to air.
      */
     public int idOfState(IBlockState state) {
-        Integer id = stateIds.get(state);
-        return id == null ? -1 : id;
+        Integer boxed = stateIds.get(state);
+        if (boxed == null) {
+            return -1;
+        }
+        int id = boxed.intValue();
+        ensurePopulated(id);
+        return id;
+    }
+
+    /**
+     * Ensures state {@code id}'s face table row and general quads are populated on demand.
+     * Called on the client thread from {@link #idOfState(IBlockState)} before any snapshot
+     * referencing {@code id} is handed to background mesher workers.
+     */
+    private void ensurePopulated(int id) {
+        if (id < 0 || id >= stateCount) {
+            return;
+        }
+        long epoch = ++currentEpoch;
+        if (rowPopulated[id] != 0) {
+            StateQuads existing = stateQuads.get(id);
+            if (existing != null) {
+                existing.lastUsedEpoch = epoch;
+                synchronized (quadLru) {
+                    quadLru.addAndMoveToLast(id);
+                }
+            }
+            return;
+        }
+        populateStateRow(id, epoch);
+    }
+
+    private synchronized void populateStateRow(int id, long epoch) {
+        if (rowPopulated[id] != 0) {
+            return;
+        }
+        IBlockState state = states.get(id);
+        if (state == null) {
+            tables.air[id] = true;
+            rowPopulated[id] = 1;
+            return;
+        }
+        // Reset per-face defaults in case this row was previously evicted and is being rebuilt.
+        int faceBase = id * 6;
+        for (int dir = 0; dir < TerrainDirs.COUNT; dir++) {
+            tables.faceTexture[faceBase + dir] = 0;
+            tables.faceCell[faceBase + dir] = 0;
+            tables.faceTintIndices[faceBase + dir] = -1;
+            tables.faceAlpha[faceBase + dir] = (byte) 0xFF;
+            tables.faceGeneral[faceBase + dir] = false;
+        }
+        tables.tintIndices[id] = null;
+        tables.generalOffset[id] = 0;
+        tables.generalCount[id] = 0;
+
+        rowPositions.clear();
+        rowMeta.clear();
+        rowUvs.clear();
+        rowAtlasUvs.clear();
+        rowNeedsCorrection.clear();
+        rowCullFaces.clear();
+        rowLayerFaces.clear();
+
+        fillRow(tables, sprites, id, state, rowPositions, rowMeta, rowUvs, rowAtlasUvs,
+                rowNeedsCorrection, rowCullFaces, rowLayerFaces, packSettings);
+        if (!rowNeedsCorrection.isEmpty()) {
+            correctMisdeclaredSprites(sprites, rowMeta, rowUvs, rowAtlasUvs, rowNeedsCorrection);
+        }
+
+        int quadCount = tables.generalCount[id];
+        StateQuads builtQuads = null;
+        if (quadCount > 0) {
+            float[] pos = rowPositions.toFloatArray();
+            int[] meta = rowMeta.toIntArray();
+            int[] uvs = rowUvs.toIntArray();
+            byte[] cull = rowCullFaces.toByteArray();
+            byte[] layer = rowLayerFaces.toByteArray();
+            byte[] dup = new byte[quadCount];
+            if (quadCount >= 2) {
+                SpecialFaceCullRules.markDuplicateQuads(pos, meta, uvs, cull, layer, 0, quadCount, dup);
+            }
+            builtQuads = new StateQuads(pos, meta, uvs, cull, layer, dup, quadCount, epoch);
+            stateQuads.set(id, builtQuads);
+        } else {
+            stateQuads.set(id, null);
+        }
+
+        tables.neighborBrightness[id] = state.useNeighborBrightness();
+        rowTintScratch.clear();
+        if (tables.fullCube[id]) {
+            for (int dir = 0; dir < TerrainDirs.COUNT; dir++) {
+                addTintIndex(rowTintScratch, tables.faceTintIndices[faceBase + dir]);
+            }
+        }
+        if (builtQuads != null) {
+            for (int q = 0; q < builtQuads.count; q++) {
+                addTintIndex(rowTintScratch, builtQuads.meta[q * 4 + 2]);
+            }
+        }
+        if (!rowTintScratch.isEmpty()) {
+            tables.tintIndices[id] = rowTintScratch.toIntArray();
+        }
+        rowPopulated[id] = 1;
+        populatedRowsCount++;
+
+        if (builtQuads != null) {
+            residentQuadBytes += builtQuads.approxBytes;
+            synchronized (quadLru) {
+                quadLru.addAndMoveToLast(id);
+                evictColdQuadRowsLocked(id, epoch);
+            }
+        }
+    }
+
+    private void evictColdQuadRowsLocked(int protectId, long epoch) {
+        while (residentQuadBytes > MAX_RESIDENT_QUAD_BYTES && !quadLru.isEmpty()) {
+            int oldestId = quadLru.firstInt();
+            if (oldestId == protectId) {
+                break;
+            }
+            StateQuads oldest = stateQuads.get(oldestId);
+            if (oldest == null) {
+                quadLru.removeFirstInt();
+                continue;
+            }
+            if (epoch - oldest.lastUsedEpoch < EVICT_EPOCH_GRACE) {
+                break;
+            }
+            quadLru.removeFirstInt();
+            stateQuads.set(oldestId, null);
+            tables.generalCount[oldestId] = 0;
+            rowPopulated[oldestId] = 0;
+            residentQuadBytes -= oldest.approxBytes;
+            evictedQuadRowsCount++;
+        }
+    }
+
+    /** {@return current resident bytes held in lazily populated per-state general quad arrays}. */
+    public long residentQuadBytes() {
+        return residentQuadBytes;
+    }
+
+    /** {@return number of states populated on demand since this table was built}. */
+    public long populatedRowsCount() {
+        return populatedRowsCount;
+    }
+
+    /** {@return number of cold state quad rows evicted under the resident quad byte cap}. */
+    public long evictedQuadRowsCount() {
+        return evictedQuadRowsCount;
     }
 
     /**
@@ -368,85 +561,38 @@ public final class ForgeBlockFaceData implements BlockFaceData {
             }
             tables.resolvesActual[id] = dynamic;
         }
-        // The pool accumulators are primitive buffers, not boxed lists (R-354): the
-        // values are only ever appended in quad order and read back by index, and in
-        // a large modpack the boxed form's build-time peak - one Float/Integer object
-        // per value on top of the reference array - measured about 1.4G against the
-        // finished tables' about 0.21G and OOM-killed the first terrain setup
-        // (HPROF-RETENTION-ANALYSIS-2026-12-02). The primitive form holds the same
-        // values in the same order at 4 B (1 B for cullFaces) per value.
-        FloatArrayList positions = new FloatArrayList();
-        IntArrayList meta = new IntArrayList();
-        IntArrayList uvs = new IntArrayList();
-        FloatArrayList atlasUvs = new FloatArrayList();
-        IntArrayList needsCorrection = new IntArrayList();
-        ByteArrayList cullFaces = new ByteArrayList();
-        ByteArrayList layerFaces = new ByteArrayList();
-        // The escape census counts inside fillRow, so its reset precedes the loop
-        // (the rescue census below counts after the loop and resets there instead).
+        // Lazy on-demand table build: instead of eagerly calling getModelForState/getQuads on
+        // all 100k-500k+ block states across a 250-mod pack (which defeats VintageFix's dynamic
+        // model baking and retains hundreds of MB of unused quads permanently), build only the
+        // lightweight state index and block-level flags here. Each state's baked row and quads
+        // are populated on demand on the client thread the first time a chunk references that
+        // state, under a bounded LRU resident byte cap (MAX_RESIDENT_QUAD_BYTES).
         resetAxisCellEscapeCensus();
         resetPoolQuadCensus();
-        for (int id = 0; id < tables.size; id++) {
-            IBlockState state = states.get(id);
-            if (state == null) {
-                tables.air[id] = true;
-                continue;
-            }
-            fillRow(tables, sprites, id, state, positions, meta, uvs, atlasUvs, needsCorrection, cullFaces,
-                    layerFaces, packSettings);
-        }
         resetRescueCensus();
-        correctMisdeclaredSprites(sprites, meta, uvs, atlasUvs, needsCorrection);
-        printRescueCensus();
-        printAxisCellEscapeCensus();
-        printPoolQuadCensus();
-        tables.quadPositions = positions.toFloatArray();
-        tables.quadMeta = meta.toIntArray();
-        tables.quadUvs = uvs.toIntArray();
-        tables.quadCullFaces = cullFaces.toByteArray();
-        tables.quadLayerFaces = layerFaces.toByteArray();
-        // #429 section 10 (SpecialFaceCullRules): the signed-duplicate mask over the pool, computed
-        // once here so the mesher's inner loop reads one byte per quad instead of re-comparing corners.
-        tables.quadDuplicates = computeDuplicateQuads(tables);
-        // The #429 section 6c census line: the pooled quad total, the signed-duplicate count this
-        // build found, and the entry measurement's bake share (the 6b input) - one line per build,
-        // so every leg log carries the numbers both conditional entries are decided on.
-        System.out.println(org.soutalab.facet.impl.model.ModelBakePolicy.censusLine(
-                tables.quadMeta.length / 4, countMarked(tables.quadDuplicates),
-                org.soutalab.facet.impl.model.ModelPhaseTrace.lastBakeNanos(),
-                org.soutalab.facet.impl.model.ModelPhaseTrace.lastModelTotalNanos()));
-        // Resolve only the distinct model tint indices used by this state; the
-        // section scanner reads the finished rows without walking model quads.
-        IntArrayList indices = new IntArrayList();
-        for (int id = 0; id < tables.size; id++) {
-            IBlockState state = states.get(id);
-            if (state == null) {
-                continue;
-            }
-            tables.neighborBrightness[id] = state.useNeighborBrightness();
-            indices.clear();
-            if (tables.fullCube[id]) {
-                for (int dir = 0; dir < TerrainDirs.COUNT; dir++) {
-                    addTintIndex(indices, tables.faceTintIndices[id * 6 + dir]);
-                }
-            }
-            for (int q = 0; q < tables.generalCount[id]; q++) {
-                addTintIndex(indices, tables.quadMeta[(tables.generalOffset[id] + q) * 4 + 2]);
-            }
-            if (!indices.isEmpty()) {
-                tables.tintIndices[id] = indices.toIntArray();
-            }
-        }
-        printOccludesCensus(tables);
-        // R-112 (Neon ruling Q11): in the same precompute pass, classify each state by
-        // whether its tint may be shared down a column. The classification reads the
-        // live handler registry once here; the scanner's cell loop then branches on
-        // this flat array alone (an O(1) read, no map lookup, no class test).
         tables.blockColorRegistration = BLOCK_COLOR_REGISTRATIONS.get();
         Map<IRegistryDelegate<Block>, IBlockColor> handlers = liveBlockColorMap();
         tables.columnTintCacheable = computeColumnTintCacheable(states, handlers);
         tables.blockColorMapSize = handlers == null ? -1 : handlers.size();
-        return new ForgeBlockFaceData(sprites, tables);
+        ForgeBlockFaceData data = new ForgeBlockFaceData(sprites, tables, packSettings);
+        // Eagerly populate AIR (id 0) and the six fixed occludes-census probe blocks so
+        // FACET_OCCLUDES_CENSUS prints the exact live rows immediately at table build.
+        data.ensurePopulated(AIR);
+        Block[] probes = {net.minecraft.init.Blocks.LEAVES, net.minecraft.init.Blocks.GLASS,
+                net.minecraft.init.Blocks.ICE, net.minecraft.init.Blocks.WATER,
+                net.minecraft.init.Blocks.STONE, net.minecraft.init.Blocks.STONE_SLAB};
+        for (Block probe : probes) {
+            Integer probeId = tables.stateIds.get(probe.getDefaultState());
+            if (probeId != null) {
+                data.ensurePopulated(probeId.intValue());
+            }
+        }
+        printOccludesCensus(tables);
+        System.out.println(org.soutalab.facet.impl.model.ModelBakePolicy.censusLine(
+                0L, 0L,
+                org.soutalab.facet.impl.model.ModelPhaseTrace.lastBakeNanos(),
+                org.soutalab.facet.impl.model.ModelPhaseTrace.lastModelTotalNanos()));
+        return data;
     }
 
     private static void addTintIndex(IntArrayList indices, int tintIndex) {
@@ -2242,16 +2388,20 @@ public final class ForgeBlockFaceData implements BlockFaceData {
 
     @Override
     public int generalQuadCount(int state) {
-        return state >= 0 && state < stateCount ? generalCount[state] : 0;
+        if (state < 0 || state >= stateCount) {
+            return 0;
+        }
+        StateQuads quads = stateQuads.get(state);
+        return quads == null ? 0 : quads.count;
     }
 
     @Override
     public boolean generalQuadDuplicate(int state, int quadIndex) {
-        if (state < 0 || state >= stateCount || quadDuplicates == null) {
+        if (state < 0 || state >= stateCount || quadIndex < 0) {
             return false;
         }
-        int poolIndex = generalOffset[state] + quadIndex;
-        return poolIndex >= 0 && poolIndex < quadDuplicates.length && quadDuplicates[poolIndex] != 0;
+        StateQuads quads = stateQuads.get(state);
+        return quads != null && quadIndex < quads.duplicates.length && quads.duplicates[quadIndex] != 0;
     }
 
     @Override
@@ -2261,18 +2411,21 @@ public final class ForgeBlockFaceData implements BlockFaceData {
 
     @Override
     public void readGeneralQuad(int state, int quadIndex, ModelQuadView out) {
-        int poolIndex = generalOffset[state] + quadIndex;
-        System.arraycopy(quadPositions, poolIndex * 12, out.positions, 0, 12);
-        out.textureIndex = quadMeta[poolIndex * 4];
-        out.normalPacked = quadMeta[poolIndex * 4 + 1];
-        out.tintIndex = quadMeta[poolIndex * 4 + 2];
-        int shadeWord = quadMeta[poolIndex * 4 + 3];
+        StateQuads quads = stateQuads.get(state);
+        if (quads == null || quadIndex < 0 || quadIndex >= quads.count) {
+            return;
+        }
+        System.arraycopy(quads.positions, quadIndex * 12, out.positions, 0, 12);
+        out.textureIndex = quads.meta[quadIndex * 4];
+        out.normalPacked = quads.meta[quadIndex * 4 + 1];
+        out.tintIndex = quads.meta[quadIndex * 4 + 2];
+        int shadeWord = quads.meta[quadIndex * 4 + 3];
         out.shade = shadeWord & 0xFF;
         out.alpha = (shadeWord >>> 8) & 0xFF;
         out.noGreedyWhenPack = noGreedy[state];
-        System.arraycopy(quadUvs, poolIndex * 4, out.uvPacked, 0, 4);
-        out.cullFace = quadCullFaces[poolIndex];
-        out.layerFace = quadLayerFaces[poolIndex];
+        System.arraycopy(quads.uvs, quadIndex * 4, out.uvPacked, 0, 4);
+        out.cullFace = quads.cullFaces[quadIndex];
+        out.layerFace = quads.layerFaces[quadIndex];
     }
 
     // ---------------------------------------------------------------------------------------------

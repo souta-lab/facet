@@ -23,17 +23,19 @@ package org.soutalab.facet.core.shader;
  * itself rather than a body on it; the weather is the {@code WEATHER} input
  * kind (the rain and snow streaks of the weather phase).
  *
- * <p>The sixth toggle of the family, {@code weatherParticles}, is
- * deliberately not carried here - a named remainder, not an oversight. The
- * weather particles (the rain splashes) are drawn inside the shared particle
- * pass, and the capture classifies that pass's batched draws as
- * {@code PARTICLE} inputs with no per-particle provenance: no window can
- * gate the weather particles without gating every particle in the scene.
- * The only other seat is suppressing the spawn itself (a simulation seat in
- * the game's rain code, not a render-consumption seat), which this record's
- * ride does not reach. Until a ruling gives the directive a seat of its own,
- * it stays parsed-and-retained on the pack side and is named here so the
- * remainder is visible rather than silent.
+ * <p>The sixth toggle of the family, {@code weatherParticles}, is carried
+ * here as {@code renderWeatherParticles} but is NOT consumed by a window:
+ * the weather particles (the rain splashes) are drawn inside the shared
+ * particle pass, and the capture classifies that pass's batched draws as
+ * {@code PARTICLE} inputs with no per-particle provenance, so no window can
+ * gate them without gating every particle in the scene. Its seat is the
+ * spawn side instead (the R-323 ruling): on pack activation
+ * {@code ShaderPackRuntime} derives {@code shouldSuppressWeatherParticles()}
+ * from this component, and {@code MixinEntityRendererWeatherParticles}
+ * redirects only the {@code spawnParticle} call inside
+ * {@code EntityRenderer.addRainParticles} - the one spawn site that creates
+ * rain splashes - so {@code weatherParticles = false} suppresses exactly
+ * the rain splashes and leaves every other particle untouched.
  */
 public record PackSkyWeatherDirectives(
         boolean renderSun,

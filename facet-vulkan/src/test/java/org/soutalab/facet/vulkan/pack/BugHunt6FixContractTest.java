@@ -32,6 +32,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * them in reverse order on failure, and only then assigns the fields; a
  * failure after assignment (program registration) rolls back through the
  * ordinary {@code close()}.
+ * <p>
+ * Execution split (docs/test-contracts.md): the rollback helper
+ * {@code closePartlyBuilt} is a pure function of its parts, so it is executed
+ * below. The rest are structural exceptions: every other seat here calls
+ * Vulkan creation functions on a live {@code VkDevice} (image/view creation,
+ * bind, map, and the executor's component constructors), and the failure
+ * each pin guards against is a failure <em>of those calls</em> - there is no
+ * device-free path that reaches the seat, let alone one that can make the
+ * call fail on demand.
  */
 class BugHunt6FixContractTest {
 
@@ -118,6 +127,31 @@ class BugHunt6FixContractTest {
         assertTrue(helperBody.contains("if (part != null)")
                         && helperBody.contains("failure.addSuppressed(closeFailure);"),
                 "the rollback skips unbuilt parts and never masks the original failure");
+    }
+
+    @Test
+    void partlyBuiltRollbackClosesInOrderSkipsNullsAndSuppresses() throws Exception {
+        // The helper's own contract, executed: parts close in the order given
+        // (the constructor passes them in reverse construction order), unbuilt
+        // (null) parts are skipped, and a close failure is suppressed onto the
+        // original failure instead of masking it.
+        java.lang.reflect.Method rollback = PackFrameExecutor.class.getDeclaredMethod(
+                "closePartlyBuilt", Throwable.class, AutoCloseable[].class);
+        rollback.setAccessible(true);
+        java.util.List<String> closed = new java.util.ArrayList<>();
+        RuntimeException failure = new RuntimeException("build failed");
+        AutoCloseable first = () -> closed.add("first");
+        AutoCloseable failing = () -> {
+            closed.add("failing");
+            throw new Exception("close failed");
+        };
+        rollback.invoke(null, failure, (Object) new AutoCloseable[] {first, null, failing});
+        assertEquals(java.util.List.of("first", "failing"), closed,
+                "every non-null part closes, in the order given");
+        assertEquals(1, failure.getSuppressed().length,
+                "the close failure is suppressed onto the original failure");
+        assertEquals("close failed", failure.getSuppressed()[0].getMessage(),
+                "the suppressed failure is the close failure, not a replacement");
     }
 
     private static int occurrences(String text, String needle) {

@@ -28,10 +28,34 @@ public class TextureMapStitchPhaseMixin {
     @Inject(method = "loadTextureAtlas", at = @At("HEAD"), require = 0)
     private void facet$stitchBegin(IResourceManager resourceManager, CallbackInfo ci) {
         ModelPhaseTrace.stitchBegin();
+        // Bracket the entire atlas stitch upload loop in a single Vulkan patch batch:
+        // TextureMap.finishLoading uploads tens of thousands of sprites one by one through
+        // TextureUtil.uploadTextureMipmap, and submitting each sprite individually creates
+        // O(sprites) command buffers, barriers and fence waits (measured: 48,835 submits in
+        // a 250-mod pack). Pending batching attaches automatically as soon as sprite #1 creates
+        // the atlas mirror and flushes in a handful of batched multi-region transfers.
+        try {
+            org.soutalab.facet.vulkan.FacetBackend backend =
+                    org.soutalab.facet.vulkan.FacetBackends.current();
+            if (backend != null) {
+                backend.beginAnimationUploads(((TextureMap) (Object) this).getGlTextureId());
+            }
+        } catch (Throwable ignored) {
+            // A batching hint must never break atlas stitching.
+        }
     }
 
     @Inject(method = "loadTextureAtlas", at = @At("RETURN"), require = 0)
     private void facet$stitchEnd(IResourceManager resourceManager, CallbackInfo ci) {
+        try {
+            org.soutalab.facet.vulkan.FacetBackend backend =
+                    org.soutalab.facet.vulkan.FacetBackends.current();
+            if (backend != null) {
+                backend.endAnimationUploads();
+            }
+        } catch (Throwable ignored) {
+            // A batching hint must never break atlas stitching.
+        }
         if (!ModelPhaseTrace.ENABLED) {
             return;
         }

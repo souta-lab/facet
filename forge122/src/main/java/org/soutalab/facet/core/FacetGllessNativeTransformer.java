@@ -1051,6 +1051,167 @@ public class FacetGllessNativeTransformer implements IClassTransformer {
         return false;
     }
 
+    // Table-driven routes for emitDefaultReturn (#449): pure forwards whose argument loads are fully
+    // determined by the descriptor. Each row is {route name, descriptor, FacetGllessHint method}; the hint
+    // method carries the same descriptor as the route. Blocks with conversions, extra logic or non-canonical
+    // loads stay as explicit code in emitDefaultReturn below.
+    private static final String[][] DEFAULT_RETURN_ROUTES = {
+            {"nglDepthFunc", "(I)V", "glDepthFunc"},
+            {"glDepthFunc", "(I)V", "glDepthFunc"},
+            // The light map's coordinate pair reaches the renderer through LightmapCoordsMixin
+            // (OpenGlHelper.setLightmapTextureCoords), not through this call, so the default answer is a bare return:
+            // it was still crossing a native trampoline to do nothing - measured at 3.3e6 calls in one session, the
+            // hottest entry point in the log.
+            //
+            // With the legacy capture armed this is not a no-op any more: unit 0 IS the coordinate the capture's
+            // layouts carry, and a mod drawing legacy geometry with the multi-texture spelling was keeping the previous
+            // UV - the same wrong-atlas-region defect glTexCoord2i had. The unit decides, inside the capture: unit 0
+            // is applied, any other unit is counted, because writing a lightmap coordinate into the albedo pair is a
+            // wrong picture rather than a missing one.
+            {"glMultiTexCoord2f", "(IFF)V", "glLegacyMultiTexCoord2f"},
+            // Legacy immediate mode. The census measured these as the largest unmapped class in a menu run (82% of the
+            // zero-answered calls), and unlike the state classes each call is a draw the picture lost.
+            {"glBegin", "(I)V", "glLegacyBegin"},
+            {"glEnd", "()V", "glLegacyEnd"},
+            {"glVertex3f", "(FFF)V", "glLegacyVertex3f"},
+            // The other vertex spellings GL has, and mods use: a legacy renderer that only understood
+            // glVertex3f lost the vertices of any mod that rounded its positions through glVertex3d or wrote flat
+            // geometry with glVertex2f. Each one appends through the same capture; the double forms narrow to the float
+            // layout and the four-component forms divide by w, which is the whole of GL's vertex semantics here.
+            {"glVertex2f", "(FF)V", "glLegacyVertex2f"},
+            {"glVertex2d", "(DD)V", "glLegacyVertex2d"},
+            {"glVertex3d", "(DDD)V", "glLegacyVertex3d"},
+            {"glVertex4f", "(FFFF)V", "glLegacyVertex4f"},
+            {"glTexCoord2f", "(FF)V", "glLegacyTexCoord2f"},
+            {"glTexCoord2d", "(DD)V", "glLegacyTexCoord2d"},
+            // glRect* is the one legacy primitive that is not a vertex spelling: GL defines it as a whole quad, so each
+            // call is a draw. It was in VOID_NOOPS, which means a mod drawing its boxes this way lost the rectangle itself.
+            // The capture expands it with GL's own four (texcoord, vertex) pairs, in the layout the run is opened for.
+            {"glRectf", "(FFFF)V", "glLegacyRectf"},
+            // glIsEnabled is a native returning a boolean: unhandled, it answered false for every capability.
+            {"glIsEnabled", "(I)Z", "glIsEnabled"},
+            // These typed natives otherwise return without ever reaching the existing pending-clear producer.
+            {"glClear", "(I)V", "glClear"},
+            {"glClearColor", "(FFFF)V", "glClearColor"},
+            {"glClearDepth", "(D)V", "glClearDepth"},
+            {"glClearStencil", "(I)V", "glClearStencil"},
+            {"glStencilFunc", "(III)V", "glStencilFunc"},
+            {"glStencilFuncSeparate", "(IIII)V", "glStencilFuncSeparate"},
+            {"glStencilOp", "(III)V", "glStencilOp"},
+            {"glStencilOpSeparate", "(IIII)V", "glStencilOpSeparate"},
+            {"glStencilMask", "(I)V", "glStencilMask"},
+            {"glStencilMaskSeparate", "(II)V", "glStencilMaskSeparate"},
+            {"glViewport", "(IIII)V", "glViewport"},
+            // The texture-env family, both directions. RenderLivingBase.setBrightness writes the hurt overlay through
+            // GlStateManager.glTexEnv*, lwjglx delegates those to these natives, and the generic rewrite below would drop
+            // them - measured on legs plain-hurt3/plain-hurt4: a hurt zombie rendered untinted while the stub recorded
+            // zero COMBINE writes. Routed to the stub's per-unit state instead.
+            {"glTexEnvi", "(III)V", "glTexEnvi"},
+            {"glTexEnvf", "(IIF)V", "glTexEnvf"},
+            {"nglTexEnviv", "(IIJ)V", "glTexEnvPtr"},
+            {"nglTexEnvfv", "(IIJ)V", "glTexEnvPtr"},
+            {"nglGetTexEnviv", "(IIJ)V", "glGetTexEnvInt"},
+            {"nglGetTexEnvfv", "(IIJ)V", "glGetTexEnvFloats"},
+            {"glIsList", "(I)Z", "glIsList"},
+            {"nglIsList", "(I)Z", "glIsList"},
+    };
+
+
+    /** Emits the table-driven pure forward for {@code name + descriptor}, if one is registered. */
+    private static boolean emitTableRoute(MethodVisitor method, String name, String descriptor) {
+        for (String[] route : DEFAULT_RETURN_ROUTES) {
+            if (route[0].equals(name) && route[1].equals(descriptor)) {
+                emitHintForward(method, descriptor, route[2]);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Loads every argument of {@code descriptor} in order (slots are descriptor-determined for these static
+     * natives), calls the same-descriptor FacetGllessHint method and returns its result.
+     */
+    private static void emitHintForward(MethodVisitor method, String descriptor, String hintName) {
+        int slot = 0;
+        int index = 1;
+        while (descriptor.charAt(index) != ')') {
+            char type = descriptor.charAt(index);
+            switch (type) {
+                case 'Z':
+                case 'B':
+                case 'C':
+                case 'S':
+                case 'I':
+                    method.visitVarInsn(Opcodes.ILOAD, slot);
+                    slot += 1;
+                    index += 1;
+                    break;
+                case 'F':
+                    method.visitVarInsn(Opcodes.FLOAD, slot);
+                    slot += 1;
+                    index += 1;
+                    break;
+                case 'J':
+                    method.visitVarInsn(Opcodes.LLOAD, slot);
+                    slot += 2;
+                    index += 1;
+                    break;
+                case 'D':
+                    method.visitVarInsn(Opcodes.DLOAD, slot);
+                    slot += 2;
+                    index += 1;
+                    break;
+                case 'L':
+                    method.visitVarInsn(Opcodes.ALOAD, slot);
+                    slot += 1;
+                    index = descriptor.indexOf(';', index) + 1;
+                    break;
+                case '[':
+                    method.visitVarInsn(Opcodes.ALOAD, slot);
+                    slot += 1;
+                    while (descriptor.charAt(index) == '[') {
+                        index++;
+                    }
+                    if (descriptor.charAt(index) == 'L') {
+                        index = descriptor.indexOf(';', index) + 1;
+                    } else {
+                        index++;
+                    }
+                    break;
+                default:
+                    throw new IllegalArgumentException("bad descriptor " + descriptor);
+            }
+        }
+        method.visitMethodInsn(Opcodes.INVOKESTATIC, "org/soutalab/facet/core/FacetGllessHint",
+                hintName, descriptor, false);
+        String returnType = descriptor.substring(descriptor.indexOf(')') + 1);
+        switch (returnType) {
+            case "V":
+                method.visitInsn(Opcodes.RETURN);
+                break;
+            case "Z":
+            case "B":
+            case "C":
+            case "S":
+            case "I":
+                method.visitInsn(Opcodes.IRETURN);
+                break;
+            case "J":
+                method.visitInsn(Opcodes.LRETURN);
+                break;
+            case "F":
+                method.visitInsn(Opcodes.FRETURN);
+                break;
+            case "D":
+                method.visitInsn(Opcodes.DRETURN);
+                break;
+            default:
+                method.visitInsn(Opcodes.ARETURN);
+                break;
+        }
+    }
+
     private static void emitDefaultReturn(MethodVisitor method, String name, String descriptor) {
         if (emitNativeRasterAdapter(method, name, descriptor)) return;
         if (emitRawColourRoute(method, name, descriptor)) return;
@@ -1089,113 +1250,11 @@ public class FacetGllessNativeTransformer implements IClassTransformer {
         if (facet$routeModProgram(method, name, descriptor)) {
             return;
         }
-        if (("nglDepthFunc".equals(name) || "glDepthFunc".equals(name)) && "(I)V".equals(descriptor)) {
-            method.visitVarInsn(Opcodes.ILOAD, 0);
-            method.visitMethodInsn(Opcodes.INVOKESTATIC, "org/soutalab/facet/core/FacetGllessHint",
-                    "glDepthFunc", "(I)V", false);
-            method.visitInsn(Opcodes.RETURN);
-            return;
-        }
-        if ("glMultiTexCoord2f".equals(name) && "(IFF)V".equals(descriptor)) {
-            // The light map's coordinate pair reaches the renderer through LightmapCoordsMixin
-            // (OpenGlHelper.setLightmapTextureCoords), not through this call, so the default answer is a bare return:
-            // it was still crossing a native trampoline to do nothing - measured at 3.3e6 calls in one session, the
-            // hottest entry point in the log.
-            //
-            // With the legacy capture armed this is not a no-op any more: unit 0 IS the coordinate the capture's
-            // layouts carry, and a mod drawing legacy geometry with the multi-texture spelling was keeping the previous
-            // UV - the same wrong-atlas-region defect glTexCoord2i had. The unit decides, inside the capture: unit 0
-            // is applied, any other unit is counted, because writing a lightmap coordinate into the albedo pair is a
-            // wrong picture rather than a missing one.
-            {
-                method.visitVarInsn(Opcodes.ILOAD, 0);
-                method.visitVarInsn(Opcodes.FLOAD, 1);
-                method.visitVarInsn(Opcodes.FLOAD, 2);
-                method.visitMethodInsn(Opcodes.INVOKESTATIC, "org/soutalab/facet/core/FacetGllessHint",
-                        "glLegacyMultiTexCoord2f", "(IFF)V", false);
-            }
-            method.visitInsn(Opcodes.RETURN);
-            return;
-        }
-        // Legacy immediate mode. The census measured these as the largest unmapped class in a menu run (82% of the
-        // zero-answered calls), and unlike the state classes each call is a draw the picture lost.
-        if ("glBegin".equals(name) && "(I)V".equals(descriptor)) {
-            method.visitVarInsn(Opcodes.ILOAD, 0);
-            method.visitMethodInsn(Opcodes.INVOKESTATIC, "org/soutalab/facet/core/FacetGllessHint",
-                    "glLegacyBegin", "(I)V", false);
-            method.visitInsn(Opcodes.RETURN);
-            return;
-        }
-        if ("glEnd".equals(name) && "()V".equals(descriptor)) {
-            method.visitMethodInsn(Opcodes.INVOKESTATIC, "org/soutalab/facet/core/FacetGllessHint",
-                    "glLegacyEnd", "()V", false);
-            method.visitInsn(Opcodes.RETURN);
-            return;
-        }
-        if ("glVertex3f".equals(name) && "(FFF)V".equals(descriptor)) {
-            for (int slot = 0; slot < 3; slot++) method.visitVarInsn(Opcodes.FLOAD, slot);
-            method.visitMethodInsn(Opcodes.INVOKESTATIC, "org/soutalab/facet/core/FacetGllessHint",
-                    "glLegacyVertex3f", "(FFF)V", false);
-            method.visitInsn(Opcodes.RETURN);
-            return;
-        }
-
-        // The other vertex spellings GL has, and mods use: a legacy renderer that only understood
-        // glVertex3f lost the vertices of any mod that rounded its positions through glVertex3d or wrote flat
-        // geometry with glVertex2f. Each one appends through the same capture; the double forms narrow to the float
-        // layout and the four-component forms divide by w, which is the whole of GL's vertex semantics here.
-        if ("glVertex2f".equals(name) && "(FF)V".equals(descriptor)) {
-            method.visitVarInsn(Opcodes.FLOAD, 0);
-            method.visitVarInsn(Opcodes.FLOAD, 1);
-            method.visitMethodInsn(Opcodes.INVOKESTATIC, "org/soutalab/facet/core/FacetGllessHint",
-                    "glLegacyVertex2f", "(FF)V", false);
-            method.visitInsn(Opcodes.RETURN);
-            return;
-        }
-        if ("glVertex2d".equals(name) && "(DD)V".equals(descriptor)) {
-            method.visitVarInsn(Opcodes.DLOAD, 0);
-            method.visitVarInsn(Opcodes.DLOAD, 2);
-            method.visitMethodInsn(Opcodes.INVOKESTATIC, "org/soutalab/facet/core/FacetGllessHint",
-                    "glLegacyVertex2d", "(DD)V", false);
-            method.visitInsn(Opcodes.RETURN);
-            return;
-        }
-        if ("glVertex3d".equals(name) && "(DDD)V".equals(descriptor)) {
-            method.visitVarInsn(Opcodes.DLOAD, 0);
-            method.visitVarInsn(Opcodes.DLOAD, 2);
-            method.visitVarInsn(Opcodes.DLOAD, 4);
-            method.visitMethodInsn(Opcodes.INVOKESTATIC, "org/soutalab/facet/core/FacetGllessHint",
-                    "glLegacyVertex3d", "(DDD)V", false);
-            method.visitInsn(Opcodes.RETURN);
-            return;
-        }
-        if ("glVertex4f".equals(name) && "(FFFF)V".equals(descriptor)) {
-            for (int slot = 0; slot < 4; slot++) method.visitVarInsn(Opcodes.FLOAD, slot);
-            method.visitMethodInsn(Opcodes.INVOKESTATIC, "org/soutalab/facet/core/FacetGllessHint",
-                    "glLegacyVertex4f", "(FFFF)V", false);
-            method.visitInsn(Opcodes.RETURN);
-            return;
-        }
+        if (emitTableRoute(method, name, descriptor)) return;
         if ("glVertex4d".equals(name) && "(DDDD)V".equals(descriptor)) {
             for (int slot = 0; slot < 8; slot += 2) method.visitVarInsn(Opcodes.DLOAD, slot);
             method.visitMethodInsn(Opcodes.INVOKESTATIC, "org/soutalab/facet/core/FacetGllessHint",
                     "glLegacyVertex4d", "(DDDD)V", false);
-            method.visitInsn(Opcodes.RETURN);
-            return;
-        }
-        if ("glTexCoord2f".equals(name) && "(FF)V".equals(descriptor)) {
-            method.visitVarInsn(Opcodes.FLOAD, 0);
-            method.visitVarInsn(Opcodes.FLOAD, 1);
-            method.visitMethodInsn(Opcodes.INVOKESTATIC, "org/soutalab/facet/core/FacetGllessHint",
-                    "glLegacyTexCoord2f", "(FF)V", false);
-            method.visitInsn(Opcodes.RETURN);
-            return;
-        }
-        if ("glTexCoord2d".equals(name) && "(DD)V".equals(descriptor)) {
-            method.visitVarInsn(Opcodes.DLOAD, 0);
-            method.visitVarInsn(Opcodes.DLOAD, 2);
-            method.visitMethodInsn(Opcodes.INVOKESTATIC, "org/soutalab/facet/core/FacetGllessHint",
-                    "glLegacyTexCoord2d", "(DD)V", false);
             method.visitInsn(Opcodes.RETURN);
             return;
         }
@@ -1231,16 +1290,6 @@ public class FacetGllessNativeTransformer implements IClassTransformer {
         }
         if ("glTexCoord2s".equals(name) && "(SS)V".equals(descriptor)) {
             emitLegacyIntRoute(method, "glLegacyTexCoord2s", "(II)V");
-            return;
-        }
-        // glRect* is the one legacy primitive that is not a vertex spelling: GL defines it as a whole quad, so each
-        // call is a draw. It was in VOID_NOOPS, which means a mod drawing its boxes this way lost the rectangle itself.
-        // The capture expands it with GL's own four (texcoord, vertex) pairs, in the layout the run is opened for.
-        if ("glRectf".equals(name) && "(FFFF)V".equals(descriptor)) {
-            for (int slot = 0; slot < 4; slot++) method.visitVarInsn(Opcodes.FLOAD, slot);
-            method.visitMethodInsn(Opcodes.INVOKESTATIC, "org/soutalab/facet/core/FacetGllessHint",
-                    "glLegacyRectf", "(FFFF)V", false);
-            method.visitInsn(Opcodes.RETURN);
             return;
         }
         if ("glRectd".equals(name) && "(DDDD)V".equals(descriptor)) {
@@ -1474,114 +1523,11 @@ public class FacetGllessNativeTransformer implements IClassTransformer {
             method.visitInsn(Opcodes.RETURN);
             return;
         }
-        // glIsEnabled is a native returning a boolean: unhandled, it answered false for every capability.
-        if ("glIsEnabled".equals(name) && "(I)Z".equals(descriptor)) {
-            method.visitVarInsn(Opcodes.ILOAD, 0);
-            method.visitMethodInsn(Opcodes.INVOKESTATIC, "org/soutalab/facet/core/FacetGllessHint",
-                    "glIsEnabled", "(I)Z", false);
-            method.visitInsn(Opcodes.IRETURN);
-            return;
-        }
-        // These typed natives otherwise return without ever reaching the existing pending-clear producer.
-        if ("glClear".equals(name) && "(I)V".equals(descriptor)) {
-            method.visitVarInsn(Opcodes.ILOAD, 0);
-            method.visitMethodInsn(Opcodes.INVOKESTATIC, "org/soutalab/facet/core/FacetGllessHint",
-                    "glClear", "(I)V", false);
-            method.visitInsn(Opcodes.RETURN);
-            return;
-        }
-        if ("glClearColor".equals(name) && "(FFFF)V".equals(descriptor)) {
-            method.visitVarInsn(Opcodes.FLOAD, 0);
-            method.visitVarInsn(Opcodes.FLOAD, 1);
-            method.visitVarInsn(Opcodes.FLOAD, 2);
-            method.visitVarInsn(Opcodes.FLOAD, 3);
-            method.visitMethodInsn(Opcodes.INVOKESTATIC, "org/soutalab/facet/core/FacetGllessHint",
-                    "glClearColor", "(FFFF)V", false);
-            method.visitInsn(Opcodes.RETURN);
-            return;
-        }
-        if ("glClearDepth".equals(name) && "(D)V".equals(descriptor)) {
-            method.visitVarInsn(Opcodes.DLOAD, 0);
-            method.visitMethodInsn(Opcodes.INVOKESTATIC, "org/soutalab/facet/core/FacetGllessHint",
-                    "glClearDepth", "(D)V", false);
-            method.visitInsn(Opcodes.RETURN);
-            return;
-        }
         if ("glClearDepthf".equals(name) && "(F)V".equals(descriptor)) {
             method.visitVarInsn(Opcodes.FLOAD, 0);
             method.visitInsn(Opcodes.F2D);
             method.visitMethodInsn(Opcodes.INVOKESTATIC, "org/soutalab/facet/core/FacetGllessHint",
                     "glClearDepth", "(D)V", false);
-            method.visitInsn(Opcodes.RETURN);
-            return;
-        }
-        if ("glClearStencil".equals(name) && "(I)V".equals(descriptor)) {
-            method.visitVarInsn(Opcodes.ILOAD, 0);
-            method.visitMethodInsn(Opcodes.INVOKESTATIC, "org/soutalab/facet/core/FacetGllessHint",
-                    "glClearStencil", "(I)V", false);
-            method.visitInsn(Opcodes.RETURN);
-            return;
-        }
-        if ("glStencilFunc".equals(name) && "(III)V".equals(descriptor)) {
-            method.visitVarInsn(Opcodes.ILOAD, 0);
-            method.visitVarInsn(Opcodes.ILOAD, 1);
-            method.visitVarInsn(Opcodes.ILOAD, 2);
-            method.visitMethodInsn(Opcodes.INVOKESTATIC, "org/soutalab/facet/core/FacetGllessHint",
-                    "glStencilFunc", "(III)V", false);
-            method.visitInsn(Opcodes.RETURN);
-            return;
-        }
-        if ("glStencilFuncSeparate".equals(name) && "(IIII)V".equals(descriptor)) {
-            method.visitVarInsn(Opcodes.ILOAD, 0);
-            method.visitVarInsn(Opcodes.ILOAD, 1);
-            method.visitVarInsn(Opcodes.ILOAD, 2);
-            method.visitVarInsn(Opcodes.ILOAD, 3);
-            method.visitMethodInsn(Opcodes.INVOKESTATIC, "org/soutalab/facet/core/FacetGllessHint",
-                    "glStencilFuncSeparate", "(IIII)V", false);
-            method.visitInsn(Opcodes.RETURN);
-            return;
-        }
-        if ("glStencilOp".equals(name) && "(III)V".equals(descriptor)) {
-            method.visitVarInsn(Opcodes.ILOAD, 0);
-            method.visitVarInsn(Opcodes.ILOAD, 1);
-            method.visitVarInsn(Opcodes.ILOAD, 2);
-            method.visitMethodInsn(Opcodes.INVOKESTATIC, "org/soutalab/facet/core/FacetGllessHint",
-                    "glStencilOp", "(III)V", false);
-            method.visitInsn(Opcodes.RETURN);
-            return;
-        }
-        if ("glStencilOpSeparate".equals(name) && "(IIII)V".equals(descriptor)) {
-            method.visitVarInsn(Opcodes.ILOAD, 0);
-            method.visitVarInsn(Opcodes.ILOAD, 1);
-            method.visitVarInsn(Opcodes.ILOAD, 2);
-            method.visitVarInsn(Opcodes.ILOAD, 3);
-            method.visitMethodInsn(Opcodes.INVOKESTATIC, "org/soutalab/facet/core/FacetGllessHint",
-                    "glStencilOpSeparate", "(IIII)V", false);
-            method.visitInsn(Opcodes.RETURN);
-            return;
-        }
-        if ("glStencilMask".equals(name) && "(I)V".equals(descriptor)) {
-            method.visitVarInsn(Opcodes.ILOAD, 0);
-            method.visitMethodInsn(Opcodes.INVOKESTATIC, "org/soutalab/facet/core/FacetGllessHint",
-                    "glStencilMask", "(I)V", false);
-            method.visitInsn(Opcodes.RETURN);
-            return;
-        }
-        if ("glStencilMaskSeparate".equals(name) && "(II)V".equals(descriptor)) {
-            method.visitVarInsn(Opcodes.ILOAD, 0);
-            method.visitVarInsn(Opcodes.ILOAD, 1);
-            method.visitMethodInsn(Opcodes.INVOKESTATIC, "org/soutalab/facet/core/FacetGllessHint",
-                    "glStencilMaskSeparate", "(II)V", false);
-            method.visitInsn(Opcodes.RETURN);
-            return;
-        }
-        if ("glViewport".equals(name) && "(IIII)V".equals(descriptor)) {
-            method.visitVarInsn(Opcodes.ILOAD, 0);
-            method.visitVarInsn(Opcodes.ILOAD, 1);
-            method.visitVarInsn(Opcodes.ILOAD, 2);
-            method.visitVarInsn(Opcodes.ILOAD, 3);
-            method.visitMethodInsn(Opcodes.INVOKESTATIC, "org/soutalab/facet/core/FacetGllessHint",
-                    "glViewport", "(IIII)V", false);
             method.visitInsn(Opcodes.RETURN);
             return;
         }
@@ -1672,55 +1618,6 @@ public class FacetGllessNativeTransformer implements IClassTransformer {
             method.visitVarInsn(Opcodes.LLOAD, 3);
             method.visitMethodInsn(Opcodes.INVOKESTATIC, "org/soutalab/facet/core/FacetGllessHint",
                     "glGetTexLevelParameteriv", "(IIIJ)V", false);
-            method.visitInsn(Opcodes.RETURN);
-            return;
-        }
-        // The texture-env family, both directions. RenderLivingBase.setBrightness writes the hurt overlay through
-        // GlStateManager.glTexEnv*, lwjglx delegates those to these natives, and the generic rewrite below would drop
-        // them - measured on legs plain-hurt3/plain-hurt4: a hurt zombie rendered untinted while the stub recorded
-        // zero COMBINE writes. Routed to the stub's per-unit state instead.
-        if ("glTexEnvi".equals(name) && "(III)V".equals(descriptor)) {
-            method.visitVarInsn(Opcodes.ILOAD, 0);
-            method.visitVarInsn(Opcodes.ILOAD, 1);
-            method.visitVarInsn(Opcodes.ILOAD, 2);
-            method.visitMethodInsn(Opcodes.INVOKESTATIC, "org/soutalab/facet/core/FacetGllessHint",
-                    "glTexEnvi", "(III)V", false);
-            method.visitInsn(Opcodes.RETURN);
-            return;
-        }
-        if ("glTexEnvf".equals(name) && "(IIF)V".equals(descriptor)) {
-            method.visitVarInsn(Opcodes.ILOAD, 0);
-            method.visitVarInsn(Opcodes.ILOAD, 1);
-            method.visitVarInsn(Opcodes.FLOAD, 2);
-            method.visitMethodInsn(Opcodes.INVOKESTATIC, "org/soutalab/facet/core/FacetGllessHint",
-                    "glTexEnvf", "(IIF)V", false);
-            method.visitInsn(Opcodes.RETURN);
-            return;
-        }
-        if (("nglTexEnviv".equals(name) || "nglTexEnvfv".equals(name)) && "(IIJ)V".equals(descriptor)) {
-            method.visitVarInsn(Opcodes.ILOAD, 0);
-            method.visitVarInsn(Opcodes.ILOAD, 1);
-            method.visitVarInsn(Opcodes.LLOAD, 2);
-            method.visitMethodInsn(Opcodes.INVOKESTATIC, "org/soutalab/facet/core/FacetGllessHint",
-                    "glTexEnvPtr", "(IIJ)V", false);
-            method.visitInsn(Opcodes.RETURN);
-            return;
-        }
-        if ("nglGetTexEnviv".equals(name) && "(IIJ)V".equals(descriptor)) {
-            method.visitVarInsn(Opcodes.ILOAD, 0);
-            method.visitVarInsn(Opcodes.ILOAD, 1);
-            method.visitVarInsn(Opcodes.LLOAD, 2);
-            method.visitMethodInsn(Opcodes.INVOKESTATIC, "org/soutalab/facet/core/FacetGllessHint",
-                    "glGetTexEnvInt", "(IIJ)V", false);
-            method.visitInsn(Opcodes.RETURN);
-            return;
-        }
-        if ("nglGetTexEnvfv".equals(name) && "(IIJ)V".equals(descriptor)) {
-            method.visitVarInsn(Opcodes.ILOAD, 0);
-            method.visitVarInsn(Opcodes.ILOAD, 1);
-            method.visitVarInsn(Opcodes.LLOAD, 2);
-            method.visitMethodInsn(Opcodes.INVOKESTATIC, "org/soutalab/facet/core/FacetGllessHint",
-                    "glGetTexEnvFloats", "(IIJ)V", false);
             method.visitInsn(Opcodes.RETURN);
             return;
         }
@@ -1887,13 +1784,6 @@ public class FacetGllessNativeTransformer implements IClassTransformer {
         // matrix mode stayed MODELVIEW and its projection multiply landed on the model-view stack.
         String matrixEntry = name.startsWith("ngl") ? name.substring(1) : name;
         if (emitRawMatrixRoute(method, matrixEntry, descriptor)) {
-            return;
-        }
-        if (("glIsList".equals(name) || "nglIsList".equals(name)) && "(I)Z".equals(descriptor)) {
-            method.visitVarInsn(Opcodes.ILOAD, 0);
-            method.visitMethodInsn(Opcodes.INVOKESTATIC, "org/soutalab/facet/core/FacetGllessHint",
-                    "glIsList", "(I)Z", false);
-            method.visitInsn(Opcodes.IRETURN);
             return;
         }
         // Object-existence queries. LWJGL's glIsTexture and friends are natives returning a boolean; unhandled they

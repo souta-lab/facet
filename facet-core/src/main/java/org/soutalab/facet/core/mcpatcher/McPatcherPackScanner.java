@@ -82,11 +82,26 @@ public final class McPatcherPackScanner {
                 String dir = path.substring(0, path.lastIndexOf('/'));
                 String assetsRoot = "assets/" + l.namespace();
                 List<TileRef> tiles = TileRef.expand(props.tokens("tiles"), dir, assetsRoot);
+                CtmRule parsed = CtmRule.parse(props, path);
+                int repeatWidth = props.getInt("width", 1);
+                int repeatHeight = props.getInt("height", 1);
+                // method=repeat is the one grammar form whose dimensions are
+                // load-bearing: the originals reject the rule outright when
+                // width/height are missing or non-positive, or when the tile
+                // count differs from width*height. Silently clamping to 1x1
+                // (the old behaviour here) renders a broken pack wrong
+                // instead of not at all, so the rule is skipped instead.
+                if (parsed.method() == CtmRule.Method.REPEAT
+                        && (repeatWidth <= 0 || repeatHeight <= 0
+                            || tiles.size() != repeatWidth * repeatHeight)) {
+                    skipped.add(path);
+                    continue;
+                }
                 ctm.add(new ScannedCtmRule(
-                        CtmRule.parse(props, path),
+                        parsed,
                         tiles,
-                        Math.max(1, props.getInt("width", 1)),
-                        Math.max(1, props.getInt("height", 1)),
+                        Math.max(1, repeatWidth),
+                        Math.max(1, repeatHeight),
                         inferMatchBlocks(path),
                         path, TileRange.expand(props.tokens("metadata")),
                         props.getInt("tintIndex", -1) == -1

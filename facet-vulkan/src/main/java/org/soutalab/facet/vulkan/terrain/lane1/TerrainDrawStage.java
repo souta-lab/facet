@@ -656,7 +656,11 @@ public final class TerrainDrawStage implements PackTerrainDriver {
                 Arrays.fill(cacheCentroids, count, cacheCount, null);
             }
             cacheCount = count;
-            if (!shadowPass && !translucentOnly && pose != null && count > 1) {
+            if (!translucentOnly && pose != null && count > 1) {
+                // Shadow scopes rebuild with the shadow camera's pose too (PR #571
+                // seat 3, shadow side): SHADOW_SOLID / SHADOW_CUTOUT are depth-only,
+                // so the gain is Early-Z depth-write/bandwidth rejection only, but
+                // the order is keyed to this scope's own pose like the main side.
                 buildOpaqueFrontToBackOrder(pose, count);
                 opaqueOrderValid = true;
             } else {
@@ -1140,9 +1144,11 @@ public final class TerrainDrawStage implements PackTerrainDriver {
 
     /**
      * Sorts visible section cache indices {@code [0, count)} front-to-back (ascending
-     * squared distance from {@code pose} to each section centre) for main opaque passes
-     * on the CPU visible-set path, improving Early-Z rejection for heavy shader-pack
-     * gbuffer shaders on integrated GPUs where GPU cull/Hi-Z is disabled.
+     * squared distance from {@code pose} to each section centre) for opaque passes
+     * on the CPU visible-set path - main passes (MAIN_SOLID / MAIN_CUTOUT) with the
+     * view pose, shadow passes (SHADOW_SOLID / SHADOW_CUTOUT) with the shadow camera
+     * pose - improving Early-Z rejection for heavy shader-pack gbuffer shaders on
+     * integrated GPUs where GPU cull/Hi-Z is disabled.
      * Uses a single-pass O(N) 128-bucket counting sort instead of O(N log N) merge sort.
      */
     private void buildOpaqueFrontToBackOrder(CameraPose pose, int count) {

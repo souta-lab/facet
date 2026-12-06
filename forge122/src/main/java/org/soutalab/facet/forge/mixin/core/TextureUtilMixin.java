@@ -123,7 +123,11 @@ public class TextureUtilMixin {
             // census wants it: the walk ran on every int[] upload - Forge's cloud colour texture every frame and the
             // light map every tick - and was the main thread's largest allocation site after the frame arena (JFR,
             // Intel world, ~1 MB/s of Throwable.fillInStackTrace with gluPerspectiveSite).
-            StackTraceElement[] stack = censusDue || net.minecraft.client.Minecraft.getMinecraft().world == null
+            // The splash only runs on early low GL texture ids before a world exists; walking the stack on every
+            // mod's int[] texture upload while world == null caused thousands of fillInStackTrace() allocations
+            // during 250-mod startup.
+            StackTraceElement[] stack = censusDue
+                    || (glTextureId <= 64 && net.minecraft.client.Minecraft.getMinecraft().world == null)
                     ? Thread.currentThread().getStackTrace() : new StackTraceElement[0];
             boolean fromSplash = false;
             for (StackTraceElement frame : stack) {

@@ -48,6 +48,11 @@ class DeviceLostRobustnessTest {
     /**
      * The settle itself: the absorbed result returns false (every caller already reads false as "release
      * nothing") and the throw survives for the results the rule does not absorb, in that order.
+     * <p>
+     * Structural exception (docs/test-contracts.md): settleGpu issues
+     * {@code vkDeviceWaitIdle} on a live device and its branch is driven by that
+     * call's result, so the seat cannot be executed without a device. The rule
+     * it consults is the pure function executed above.
      */
     @Test
     void theSettleConsultsTheRuleBeforeItsThrow() throws IOException {
@@ -77,6 +82,14 @@ class DeviceLostRobustnessTest {
      * RenderGlobal's sky draw after window renderer creation had failed closed, a designed state
      * whose failure is already reported at the creation seat. It is a counted skip now, checked
      * before any submission happens.
+     * <p>
+     * Execution split (docs/test-contracts.md): the no-backend case is executed by
+     * {@code FacetNativeDrawNoBackendTest} in forge122 (no backend installed is the
+     * test JVM's natural state). The stalled and live-refusal branches stay a
+     * structural exception here: the entry gates on
+     * {@code instanceof VulkanBackendAdapter}, an adapter cannot be constructed
+     * without a device, and a plain {@code FacetBackend} fake never reaches these
+     * branches - so no device-free execution can drive them.
      */
     @Test
     void theNativeDrawEntrySkipsWhileStalledAndOnLiveRefusals() throws IOException {
@@ -95,12 +108,8 @@ class DeviceLostRobustnessTest {
                         + "and the frame continues degraded (the excursion never takes a stalled refusal)");
         assertFalse(source.contains("native VertexBuffer draw refused"),
                 "no refusal throw remains: a refusal degrades to the counted skip (DP-02)");
-        int noBackend = source.indexOf("NativeDrawSkipCensus.noteNoBackendSkip()");
-        int submit = source.indexOf("submitRetainedGeometry");
-        assertTrue(noBackend >= 0 && noBackend < submit,
-                "the no-backend case is a counted skip, checked ahead of the submission");
         assertFalse(source.contains("throw new IllegalStateException"),
-                "no throw remains in the entry: backend absence degrades like every refusal");
+                "no throw remains in the entry: every refusal degrades to a counted skip");
     }
 
     /** Test working directories differ between the module gate and a repo-root run; both shapes are tried. */
