@@ -630,6 +630,8 @@ public final class FacetPackCompiler {
                     caps, namedBindings, computeModules, computeIndirectPointers,
                     terrainDrawTargets, nonTerrainDrawTargets, renderTargetNames, uniformPacker.layout(),
                     enablement, translucentCatalogNames);
+            applyHalfResCompositePlans(renderTargets, passes, namedBindings,
+                    uniformPacker.layout(), caps);
         } finally {
             this.activeFullscreenPatches = null;
             this.activeComputePatches = null;
@@ -2809,6 +2811,89 @@ public final class FacetPackCompiler {
                         : spirvCompiler.compileGraphics(src.getName(), patched.vertex(), patched.fragment(),
                                 patched.geometry(), uniformLayout),
                 caps)));
+    }
+
+    /**
+     * Runs {@link HalfResCompositePlanner} over the compiled RenderGraph and attaches
+     * {@link PackExecutionPlan.HalfResPassPlan} to eligible low-frequency fullscreen passes.
+     * Passes whose fragment shader reads {@code gl_FragCoord} are recompiled with the
+     * {@code facet_fragCoordScaleBias} push constant so half-res execution maps cleanly to
+     * full-res texel coordinates while full-res execution remains bit-identical.
+     */
+    private void applyHalfResCompositePlans(
+            List<RenderTargetSpec> renderTargets,
+            List<OrderedPass> passes,
+            Map<String, List<NamedDescriptorBinding>> namedBindings,
+            PackUniformLayout uniformLayout,
+            PackCompilerCapabilities caps) {
+        Set<String> storageTargetNames = new LinkedHashSet<>();
+        for (List<NamedDescriptorBinding> list : namedBindings.values()) {
+            for (NamedDescriptorBinding b : list) {
+                if (b.kind() == org.soutalab.facet.core.shader.DescriptorBindingPlan.Kind.STORAGE_IMAGE
+                        && b.name() != null) {
+                    storageTargetNames.add(org.soutalab.facet.core.shader.PackImageNames.canonical(b.name()));
+                }
+            }
+        }
+        Map<String, PackExecutionPlan.HalfResPassPlan> plans = HalfResCompositePlanner.analyze(
+                renderTargets, passes, namedBindings, storageTargetNames);
+        if (plans.isEmpty()) {
+            return;
+        }
+        Map<String, PatchedSources> patchedByName = new LinkedHashMap<>();
+        if (activeFullscreenPatches != null) {
+            for (Map.Entry<ProgramSource, PatchedSources> entry : activeFullscreenPatches.entrySet()) {
+                patchedByName.put(entry.getKey().getName(), entry.getValue());
+            }
+        }
+        StringBuilder logSummary = new StringBuilder();
+        for (int i = 0; i < passes.size(); i++) {
+            OrderedPass pass = passes.get(i);
+            PackExecutionPlan.HalfResPassPlan basePlan = plans.get(pass.name());
+            if (basePlan == null) {
+                continue;
+            }
+            PatchedSources patched = patchedByName.get(pass.name());
+            boolean usesFragCoord = patched != null
+                    && patched.fragment() != null
+                    && patched.fragment().contains("gl_FragCoord");
+            SpirvModuleBundle spirv = pass.program().orElse(null);
+            boolean fragCoordScaled = false;
+            if (usesFragCoord && spirv != null) {
+                PackSpirvCompiler.CompiledProgram recompiled = trimToLimits(pass.name(),
+                        spirvCompiler.compileGraphicsHalfResPass(
+                                pass.name(), patched.vertex(), patched.fragment(),
+                                patched.geometry(), uniformLayout),
+                        caps);
+                spirv = recompiled.spirv();
+                namedBindings.put(pass.name(), recompiled.namedBindings());
+                fragCoordScaled = true;
+            }
+            PackExecutionPlan.HalfResPassPlan finalPlan = new PackExecutionPlan.HalfResPassPlan(
+                    basePlan.scale(), basePlan.outputUpsamples(), fragCoordScaled,
+                    basePlan.tier(), basePlan.reason());
+            if (pass instanceof OrderedPass.DeferredPass d) {
+                passes.set(i, new OrderedPass.DeferredPass(
+                        d.name(), spirv, d.inputTargets(), d.outputTargets(), d.barrier(),
+                        d.flipTargets(), d.viewport(), d.blendSpec(), d.mipmappedInputs(),
+                        finalPlan, d.deadOutputs()));
+            } else if (pass instanceof OrderedPass.CompositePass c) {
+                passes.set(i, new OrderedPass.CompositePass(
+                        c.name(), spirv, c.inputTargets(), c.outputTargets(), c.barrier(),
+                        c.flipTargets(), c.viewport(), c.blendSpec(), c.mipmappedInputs(),
+                        finalPlan, c.deadOutputs()));
+            }
+            if (logSummary.length() > 0) {
+                logSummary.append(", ");
+            }
+            logSummary.append(pass.name()).append("[t").append(finalPlan.tier())
+                    .append('/').append(finalPlan.reason())
+                    .append(",fc=").append(fragCoordScaled)
+                    .append(",out=").append(finalPlan.outputUpsamples()).append(']');
+        }
+        if (logSummary.length() > 0) {
+            ShaderLogger.LOGGER.info("FACET_HALFRES_PLAN {}", logSummary);
+        }
     }
 
     /** The plan name of the synthesized present final: the pack final's own name. */

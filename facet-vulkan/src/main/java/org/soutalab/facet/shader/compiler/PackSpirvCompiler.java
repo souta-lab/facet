@@ -138,6 +138,22 @@ public interface PackSpirvCompiler {
         return compileGraphics(programName, vertexGlsl, fragmentGlsl, geometryGlsl, uniformLayout);
     }
 
+    /**
+     * As {@link #compileGraphics(String, String, String, String, PackUniformLayout)}, for a
+     * RenderGraph-selected half-resolution fullscreen pass whose fragment stage reads
+     * {@code gl_FragCoord}: injects the branchless 8-byte {@code facet_fragCoordScaleBias} push
+     * constant at offset 0 so half-res execution maps {@code gl_FragCoord.xy} to full-res texels
+     * ({@code (2.0, 0.5)}) while full-res execution stays bit-identical ({@code (1.0, 0.0)}).
+     */
+    default CompiledProgram compileGraphicsHalfResPass(
+            String programName,
+            String vertexGlsl,
+            String fragmentGlsl,
+            @Nullable String geometryGlsl,
+            @Nullable PackUniformLayout uniformLayout) {
+        return compileGraphics(programName, vertexGlsl, fragmentGlsl, geometryGlsl, uniformLayout);
+    }
+
     @Nullable
     default CompiledProgram compileCompute(String programName, String computeGlsl) {
         return null;
@@ -400,6 +416,18 @@ public interface PackSpirvCompiler {
             // (the injection rides the pipeline layout's push range, not the uniform
             // layout, so it applies with or without one).
             ModGlslTranslator.Result lowered = ModGlslTranslator.translatePackFinalPass(
+                    vertexGlsl, fragmentGlsl, geometryGlsl, uniformLayout);
+            return compileLowered(programName, lowered, geometryGlsl, false, false);
+        }
+
+        @Override
+        public CompiledProgram compileGraphicsHalfResPass(
+                String programName,
+                String vertexGlsl,
+                String fragmentGlsl,
+                @Nullable String geometryGlsl,
+                @Nullable PackUniformLayout uniformLayout) {
+            ModGlslTranslator.Result lowered = ModGlslTranslator.translatePackHalfResPass(
                     vertexGlsl, fragmentGlsl, geometryGlsl, uniformLayout);
             return compileLowered(programName, lowered, geometryGlsl, false, false);
         }

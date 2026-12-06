@@ -1733,6 +1733,146 @@ final class PackAttachments implements AutoCloseable {
         return new int[]{x0, y0, x1 - x0, y1 - y0};
     }
 
+    /**
+     * One pooled half-resolution scratch attachment used by RenderGraph-selected half-res
+     * fullscreen passes before {@link PackBilateralUpsampler} reconstructs the full-res target.
+     * Deliberately created without {@code VK_IMAGE_USAGE_STORAGE_BIT} to keep CCS_E / DCC intact.
+     */
+    static final class HalfResScratch {
+        final int format;
+        final int width;
+        final int height;
+        long image;
+        long view;
+        TransientAttachmentSlab.Allocation allocation;
+        int layout = VK_IMAGE_LAYOUT_UNDEFINED;
+
+        HalfResScratch(int format, int width, int height) {
+            this.format = format;
+            this.width = width;
+            this.height = height;
+        }
+    }
+
+    private final Map<Long, HalfResScratch> halfResPool = new LinkedHashMap<>();
+
+    /**
+     * Returns (creating lazily at half the current view extent) a scratch colour image with
+     * {@code format} for output index {@code slotIndex} of a half-res fullscreen pass.
+     */
+    HalfResScratch acquireHalfResScratch(int format, int slotIndex) {
+        int halfW = Math.max(1, viewWidth / 2);
+        int halfH = Math.max(1, viewHeight / 2);
+        long key = (((long) format) << 8) | (slotIndex & 0xFFL);
+        HalfResScratch existing = halfResPool.get(key);
+        if (existing != null && existing.width == halfW && existing.height == halfH && existing.image != 0L) {
+            return existing;
+        }
+        HalfResScratch scratch = new HalfResScratch(format, halfW, halfH);
+        org.lwjgl.vulkan.VkDevice device = context.device();
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            VkImageCreateInfo imageInfo = VkImageCreateInfo.calloc(stack)
+                    .sType(org.lwjgl.vulkan.VK13.VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO)
+                    .imageType(VK_IMAGE_TYPE_2D)
+                    .format(format)
+                    .mipLevels(1)
+                    .arrayLayers(1)
+                    .samples(VK_SAMPLE_COUNT_1_BIT)
+                    .tiling(VK_IMAGE_TILING_OPTIMAL)
+                    .usage(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT)
+                    .sharingMode(VK_SHARING_MODE_EXCLUSIVE)
+                    .initialLayout(VK_IMAGE_LAYOUT_UNDEFINED);
+            imageInfo.extent().width(halfW).height(halfH).depth(1);
+            LongBuffer handle = stack.mallocLong(1);
+            int res = vkCreateImage(device, imageInfo, null, handle);
+            if (res != VK_SUCCESS) {
+                throw new IllegalStateException("vkCreateImage(halfResScratch) failed: " + res);
+            }
+            scratch.image = handle.get(0);
+
+            VkMemoryRequirements req = VkMemoryRequirements.calloc(stack);
+            vkGetImageMemoryRequirements(device, scratch.image, req);
+            scratch.allocation = slab.acquire(req.size(), req.alignment());
+            res = vkBindImageMemory(device, scratch.image,
+                    scratch.allocation.memory(), scratch.allocation.offset());
+            if (res != VK_SUCCESS) {
+                throw new IllegalStateException("vkBindImageMemory(halfResScratch) failed: " + res);
+            }
+
+            VkImageViewCreateInfo viewInfo = VkImageViewCreateInfo.calloc(stack)
+                    .sType(org.lwjgl.vulkan.VK13.VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO)
+                    .image(scratch.image)
+                    .viewType(VK_IMAGE_VIEW_TYPE_2D)
+                    .format(format);
+            viewInfo.subresourceRange()
+                    .aspectMask(VK_IMAGE_ASPECT_COLOR_BIT)
+                    .baseMipLevel(0).levelCount(1).baseArrayLayer(0).layerCount(1);
+            res = vkCreateImageView(device, viewInfo, null, handle);
+            if (res != VK_SUCCESS) {
+                throw new IllegalStateException("vkCreateImageView(halfResScratch) failed: " + res);
+            }
+            scratch.view = handle.get(0);
+        }
+        halfResPool.put(key, scratch);
+        return scratch;
+    }
+
+    /** Queues a sync2 transition of a half-res scratch image into {@code COLOR_ATTACHMENT_OPTIMAL}. */
+    void transitionHalfResToAttachment(HalfResScratch scratch) {
+        int oldLayout = scratch.layout;
+        long srcStage = (oldLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
+                ? org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT
+                : (oldLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
+                        ? org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT
+                        : org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT);
+        int srcAccess = (oldLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
+                ? VK_ACCESS_SHADER_READ_BIT
+                : (oldLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
+                        ? VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
+                        : 0);
+        appendFolded(pendingBarriers, new PendingBarrier(
+                scratch.image, VK_IMAGE_ASPECT_COLOR_BIT, 0, 1,
+                oldLayout, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                srcStage, srcAccess,
+                org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT));
+        scratch.layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    }
+
+    /** Queues a sync2 transition of a half-res scratch image into {@code SHADER_READ_ONLY_OPTIMAL}. */
+    void transitionHalfResToSampled(HalfResScratch scratch) {
+        int oldLayout = scratch.layout;
+        long srcStage = (oldLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
+                ? org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT
+                : org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT;
+        int srcAccess = (oldLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
+                ? VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
+                : 0;
+        appendFolded(pendingBarriers, new PendingBarrier(
+                scratch.image, VK_IMAGE_ASPECT_COLOR_BIT, 0, 1,
+                oldLayout, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                srcStage, srcAccess,
+                org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+                VK_ACCESS_SHADER_READ_BIT));
+        scratch.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    }
+
+    /** Builds an {@link ActiveRenderTargets} scope targeting the given half-res scratch images. */
+    ActiveRenderTargets halfResActiveTargets(List<HalfResScratch> scratches) {
+        List<ActiveRenderTargets.RenderTargetView> colors = new ArrayList<>(scratches.size());
+        int w = Math.max(1, viewWidth / 2);
+        int h = Math.max(1, viewHeight / 2);
+        for (HalfResScratch s : scratches) {
+            colors.add(new ActiveRenderTargets.RenderTargetView(
+                    s.view, s.format,
+                    ActiveRenderTargets.LoadOp.DONT_CARE,
+                    ActiveRenderTargets.StoreOp.STORE));
+            w = s.width;
+            h = s.height;
+        }
+        return new ActiveRenderTargets(colors, null, w, h);
+    }
+
     private void destroyImages() {
         // Accumulated transitions name the images about to be destroyed:
         // they must never reach a command buffer. Dropping them is safe -
@@ -1778,6 +1918,22 @@ final class PackAttachments implements AutoCloseable {
             }
             target.readIndex = 0;
         }
+        for (HalfResScratch scratch : halfResPool.values()) {
+            if (scratch.view != 0L) {
+                vkDestroyImageView(device, scratch.view, null);
+                scratch.view = 0L;
+            }
+            if (scratch.image != 0L) {
+                vkDestroyImage(device, scratch.image, null);
+                scratch.image = 0L;
+            }
+            if (scratch.allocation != null) {
+                slab.release(scratch.allocation);
+                scratch.allocation = null;
+            }
+            scratch.layout = VK_IMAGE_LAYOUT_UNDEFINED;
+        }
+        halfResPool.clear();
         pingPongState.reset();
         context.noteImageViewRetired();
         mipSpd.resetDescriptorSets();

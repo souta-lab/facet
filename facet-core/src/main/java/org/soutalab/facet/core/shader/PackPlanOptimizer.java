@@ -1135,11 +1135,11 @@ public final class PackPlanOptimizer {
             case OrderedPass.DeferredPass deferred -> new OrderedPass.DeferredPass(deferred.name(),
                     deferred.spirv(), deferred.inputTargets(), deferred.outputTargets(),
                     deferred.barrier(), flipTargets, deferred.viewport(), deferred.blendSpec(),
-                    deferred.mipmappedInputs(), deadOutputs);
+                    deferred.mipmappedInputs(), deferred.halfResPlan(), deadOutputs);
             case OrderedPass.CompositePass composite -> new OrderedPass.CompositePass(composite.name(),
                     composite.spirv(), composite.inputTargets(), composite.outputTargets(),
                     composite.barrier(), flipTargets, composite.viewport(), composite.blendSpec(),
-                    composite.mipmappedInputs(), deadOutputs);
+                    composite.mipmappedInputs(), composite.halfResPlan(), deadOutputs);
             default -> pass;
         };
     }
@@ -1160,11 +1160,11 @@ public final class PackPlanOptimizer {
             case OrderedPass.DeferredPass deferred -> new OrderedPass.DeferredPass(deferred.name(),
                     deferred.spirv(), deferred.inputTargets(), deferred.outputTargets(), barrier,
                     deferred.flipTargets(), deferred.viewport(), deferred.blendSpec(),
-                    deferred.mipmappedInputs(), deferred.deadOutputs());
+                    deferred.mipmappedInputs(), deferred.halfResPlan(), deferred.deadOutputs());
             case OrderedPass.CompositePass composite -> new OrderedPass.CompositePass(composite.name(),
                     composite.spirv(), composite.inputTargets(), composite.outputTargets(), barrier,
                     composite.flipTargets(), composite.viewport(), composite.blendSpec(),
-                    composite.mipmappedInputs(), composite.deadOutputs());
+                    composite.mipmappedInputs(), composite.halfResPlan(), composite.deadOutputs());
             case OrderedPass.FinalPass fin -> new OrderedPass.FinalPass(fin.name(), fin.spirv(),
                     fin.inputTargets(), barrier, fin.viewport(), fin.blendSpec(),
                     fin.mipmappedInputs());
