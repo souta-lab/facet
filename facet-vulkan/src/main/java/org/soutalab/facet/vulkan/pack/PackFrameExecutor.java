@@ -1307,8 +1307,12 @@ public final class PackFrameExecutor implements AutoCloseable {
         // stages unique raw captured buffers and dispatches pack_vertex_repack.comp
         // once per frame with a single COMPUTE -> VERTEX_INPUT barrier.
         if (env.lane2() instanceof PackLane2Windows windows) {
-            ensureGpuVertexRepack().prepareAndDispatch(cmd, slot, windows.session(),
+            ensureGpuVertexRepack().prepareAndDispatch(cmd, slot, ctx.frameId(), windows.session(),
                     this::windowAttributes, hasShadow && !reuseShadowThisFrame);
+        }
+        // Flush any deferred DEVICE_LOCAL persistent repack-cache uploads outside any render pass.
+        if (repackCache != null) {
+            repackCache.flushPendingUploads(cmd);
         }
 
         // The executor census' started half (diagnosis section 7.3): past the

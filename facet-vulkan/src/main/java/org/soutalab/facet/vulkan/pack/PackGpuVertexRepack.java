@@ -22,6 +22,8 @@ import org.lwjgl.vulkan.VkPushConstantRange;
 import org.lwjgl.vulkan.VkQueueFamilyProperties;
 import org.lwjgl.vulkan.VkShaderModuleCreateInfo;
 import org.lwjgl.vulkan.VkWriteDescriptorSet;
+import org.soutalab.facet.core.DebugProps;
+import org.soutalab.facet.core.FacetDebugFlags;
 import org.soutalab.facet.core.shader.GlVertexLayout;
 import org.soutalab.facet.core.shader.Lane2CaptureLedger;
 import org.soutalab.facet.core.shader.PackVertexRepack;
@@ -65,6 +67,9 @@ final class PackGpuVertexRepack implements AutoCloseable {
     static final int MAX_ATTRIBUTES = 12;
     static final int JOB_STRIDE_BYTES = 144;
     static final int DEFAULT_MIN_EXPANDED_VERTICES = 64;
+    /** Opt-in growth and descriptor-update trace switch for tail spike correlation (q-0417 / q-0482). */
+    public static final String GROWTH_LOG_PROPERTY = "facet.debug.packRepackGrowthLog";
+    private static final int MAX_RECENT_GROWTH_EVENTS = 256;
     private static final long INITIAL_RAW_BYTES = 4L * 1024L * 1024L;
     private static final long INITIAL_OUT_BYTES = 16L * 1024L * 1024L;
     private static final int INITIAL_MAX_JOBS = 256;
@@ -86,6 +91,11 @@ final class PackGpuVertexRepack implements AutoCloseable {
     static final int SCALAR_SINT  = 2;
 
     record PreparedDraw(long buffer, long offset, int expandedVertexCount) {
+    }
+
+    /** Recorded slot buffer capacity growth event for tail-spike correlation. */
+    record GrowthEvent(long frameId, long frameSerial, int slot, String kind,
+                       long oldBytes, long newBytes, long needBytes, long allocNanos) {
     }
 
     private record DedupKey(int fastHash, int byteLength, int formatId, int drawMode,
@@ -131,6 +141,7 @@ final class PackGpuVertexRepack implements AutoCloseable {
     private final int framesInFlight;
     private final int minExpandedVertices;
     private final boolean hostVisibleOutput;
+    private final boolean growthLogEnabled;
     private final boolean available;
 
     private long setLayout;
@@ -152,22 +163,42 @@ final class PackGpuVertexRepack implements AutoCloseable {
     private long dispatchedJobs;
     private long deduplicatedDraws;
     private long dispatchedVertices;
+    private long growthEvents;
+    private long rawGrowths;
+    private long jobGrowths;
+    private long outGrowths;
+    private long descriptorUpdates;
+    private final List<GrowthEvent> recentGrowthEvents = new ArrayList<>();
 
     static boolean isEnabledByProperty() {
         String prop = System.getProperty("facet.pack.gpuVertexRepack", "true");
         return !"false".equalsIgnoreCase(prop);
     }
 
+    static boolean isGrowthLogEnabledByProperty() {
+        return DebugProps.bool(GROWTH_LOG_PROPERTY)
+                || FacetDebugFlags.probeBool(GROWTH_LOG_PROPERTY);
+    }
+
     PackGpuVertexRepack(VulkanContext context, int framesInFlight) {
-        this(context, framesInFlight, DEFAULT_MIN_EXPANDED_VERTICES, false);
+        this(context, framesInFlight, DEFAULT_MIN_EXPANDED_VERTICES, false,
+                isGrowthLogEnabledByProperty());
     }
 
     PackGpuVertexRepack(VulkanContext context, int framesInFlight,
                         int minExpandedVertices, boolean hostVisibleOutput) {
+        this(context, framesInFlight, minExpandedVertices, hostVisibleOutput,
+                isGrowthLogEnabledByProperty());
+    }
+
+    PackGpuVertexRepack(VulkanContext context, int framesInFlight,
+                        int minExpandedVertices, boolean hostVisibleOutput,
+                        boolean growthLogEnabled) {
         this.context = context;
         this.framesInFlight = Math.max(1, framesInFlight);
         this.minExpandedVertices = Math.max(1, minExpandedVertices);
         this.hostVisibleOutput = hostVisibleOutput;
+        this.growthLogEnabled = growthLogEnabled;
         boolean ok = false;
         if (context != null && isEnabledByProperty() && supportsCompute(context)) {
             try {
@@ -179,6 +210,9 @@ final class PackGpuVertexRepack implements AutoCloseable {
             }
         }
         this.available = ok;
+        if (this.growthLogEnabled) {
+            System.out.println(formatGrowthLogArmedLine(this.available, this.framesInFlight));
+        }
     }
 
     boolean isAvailable() {
@@ -332,6 +366,17 @@ final class PackGpuVertexRepack implements AutoCloseable {
                             Lane2CaptureSession session,
                             Function<String, List<PackVertexRepack.Attribute>> attributeLookup,
                             boolean includeShadow) {
+        prepareAndDispatch(cmd, slot, frameSerial + 1L, session, attributeLookup, includeShadow);
+    }
+
+    /**
+     * Scans the sealed capture session, stages eligible raw vertices, dispatches the compute
+     * repacker for all unique jobs in one batch, and issues one COMPUTE -> VERTEX_INPUT barrier.
+     */
+    void prepareAndDispatch(VkCommandBuffer cmd, int slot, long frameId,
+                            Lane2CaptureSession session,
+                            Function<String, List<PackVertexRepack.Attribute>> attributeLookup,
+                            boolean includeShadow) {
         beginFrame();
         if (!available || session == null) {
             return;
@@ -347,7 +392,8 @@ final class PackGpuVertexRepack implements AutoCloseable {
         int jobCount = 0;
 
         // Temporary per-frame plan lists (avoid allocating objects per draw where possible)
-        SlotResources sr = slots[Math.floorMod(slot, framesInFlight)];
+        int slotIndex = Math.floorMod(slot, framesInFlight);
+        SlotResources sr = slots[slotIndex];
 
         // First measure total required buffer capacities so we can grow before writing.
         // We track unique jobs using frameDedup in a second pass after ensuring capacity.
@@ -385,10 +431,17 @@ final class PackGpuVertexRepack implements AutoCloseable {
             return;
         }
 
-        ensureSlotCapacity(sr, totalRawBytes, jobCount, totalOutBytes);
+        ensureSlotCapacity(sr, slotIndex, frameId, totalRawBytes, jobCount, totalOutBytes);
         if (sr.descriptorDirty) {
+            long t0 = growthLogEnabled ? System.nanoTime() : 0L;
             updateSlotDescriptors(sr);
             sr.descriptorDirty = false;
+            descriptorUpdates++;
+            if (growthLogEnabled) {
+                long updateUs = (System.nanoTime() - t0) / 1_000L;
+                System.out.println(formatDescriptorUpdateLine(
+                        frameId, frameSerial, slotIndex, updateUs, descriptorUpdates));
+            }
         }
 
         // Pass 2: deduplicate, copy raw bytes, write RepackJob structs.
@@ -549,11 +602,13 @@ final class PackGpuVertexRepack implements AutoCloseable {
         if (expanded <= 0 || outStrideBytes <= 0) {
             return new byte[0];
         }
-        SlotResources sr = slots[Math.floorMod(slot, framesInFlight)];
-        ensureSlotCapacity(sr, align4(source.length), 1, align16(outByteSize));
+        int slotIndex = Math.floorMod(slot, framesInFlight);
+        SlotResources sr = slots[slotIndex];
+        ensureSlotCapacity(sr, slotIndex, frameSerial, align4(source.length), 1, align16(outByteSize));
         if (sr.descriptorDirty) {
             updateSlotDescriptors(sr);
             sr.descriptorDirty = false;
+            descriptorUpdates++;
         }
         MemorySegment.copy(MemorySegment.ofArray(source), 0L, sr.rawBuffer.mapped(), 0L, source.length);
         writeJob(sr.jobBuffer.mapped(), 0L, 0, 0, vertexCount, expanded,
@@ -721,28 +776,91 @@ final class PackGpuVertexRepack implements AutoCloseable {
         };
     }
 
-    private void ensureSlotCapacity(SlotResources sr, long needRaw, int needJobs, long needOut) {
+    private void ensureSlotCapacity(SlotResources sr, int slotIndex, long frameId,
+                                    long needRaw, int needJobs, long needOut) {
         VkPhysicalDevice phys = context.physicalDevice();
         VkDevice device = context.device();
         if (needRaw > sr.rawBuffer.sizeBytes()) {
+            long oldSize = sr.rawBuffer.sizeBytes();
+            long t0 = growthLogEnabled ? System.nanoTime() : 0L;
             retired.add(new RetiredBuffer(sr.rawBuffer, frameSerial));
-            long nextSize = nextPow2(Math.max(needRaw, sr.rawBuffer.sizeBytes() * 2L));
+            long nextSize = nextPow2(Math.max(needRaw, oldSize * 2L));
             sr.rawBuffer = new PackGpuBuffer(phys, device, nextSize, PackGpuBuffer.USAGE_STORAGE);
             sr.descriptorDirty = true;
+            long allocNanos = growthLogEnabled ? (System.nanoTime() - t0) : 0L;
+            recordGrowthEvent(frameId, slotIndex, "raw", oldSize, nextSize, needRaw, allocNanos);
         }
         long needJobBytes = (long) Math.max(1, needJobs) * JOB_STRIDE_BYTES;
         if (needJobBytes > sr.jobBuffer.sizeBytes()) {
+            long oldSize = sr.jobBuffer.sizeBytes();
+            long t0 = growthLogEnabled ? System.nanoTime() : 0L;
             retired.add(new RetiredBuffer(sr.jobBuffer, frameSerial));
-            long nextSize = nextPow2(Math.max(needJobBytes, sr.jobBuffer.sizeBytes() * 2L));
+            long nextSize = nextPow2(Math.max(needJobBytes, oldSize * 2L));
             sr.jobBuffer = new PackGpuBuffer(phys, device, nextSize, PackGpuBuffer.USAGE_STORAGE);
             sr.descriptorDirty = true;
+            long allocNanos = growthLogEnabled ? (System.nanoTime() - t0) : 0L;
+            recordGrowthEvent(frameId, slotIndex, "job", oldSize, nextSize, needJobBytes, allocNanos);
         }
         if (needOut > sr.outBuffer.sizeBytes()) {
+            long oldSize = sr.outBuffer.sizeBytes();
+            long t0 = growthLogEnabled ? System.nanoTime() : 0L;
             retired.add(new RetiredBuffer(sr.outBuffer, frameSerial));
-            long nextSize = nextPow2(Math.max(needOut, sr.outBuffer.sizeBytes() * 2L));
+            long nextSize = nextPow2(Math.max(needOut, oldSize * 2L));
             sr.outBuffer = allocateOutBuffer(nextSize);
             sr.descriptorDirty = true;
+            long allocNanos = growthLogEnabled ? (System.nanoTime() - t0) : 0L;
+            recordGrowthEvent(frameId, slotIndex, "out", oldSize, nextSize, needOut, allocNanos);
         }
+    }
+
+    void recordGrowthEvent(long frameId, int slotIndex, String kind,
+                           long oldBytes, long newBytes, long needBytes, long allocNanos) {
+        growthEvents++;
+        switch (kind) {
+            case "raw" -> rawGrowths++;
+            case "job" -> jobGrowths++;
+            case "out" -> outGrowths++;
+            default -> {
+            }
+        }
+        GrowthEvent event = new GrowthEvent(
+                frameId, frameSerial, slotIndex, kind, oldBytes, newBytes, needBytes, allocNanos);
+        if (recentGrowthEvents.size() >= MAX_RECENT_GROWTH_EVENTS) {
+            recentGrowthEvents.remove(0);
+        }
+        recentGrowthEvents.add(event);
+        if (growthLogEnabled) {
+            System.out.println(formatGrowthEventLine(event, growthEvents));
+        }
+    }
+
+    static String formatGrowthLogArmedLine(boolean available, int framesInFlight) {
+        return "[Facet] FACET_PACK_REPACK_GROWTH_ARMED available=" + available
+                + " framesInFlight=" + framesInFlight
+                + " initialRawBytes=" + INITIAL_RAW_BYTES
+                + " initialJobBytes=" + ((long) INITIAL_MAX_JOBS * JOB_STRIDE_BYTES)
+                + " initialOutBytes=" + INITIAL_OUT_BYTES;
+    }
+
+    static String formatGrowthEventLine(GrowthEvent event, long totalGrowths) {
+        return "[Facet] FACET_PACK_REPACK_GROWTH frame=" + event.frameId()
+                + " serial=" + event.frameSerial()
+                + " slot=" + event.slot()
+                + " kind=" + event.kind()
+                + " oldBytes=" + event.oldBytes()
+                + " newBytes=" + event.newBytes()
+                + " needBytes=" + event.needBytes()
+                + " allocUs=" + (event.allocNanos() / 1_000L)
+                + " totalGrowths=" + totalGrowths;
+    }
+
+    static String formatDescriptorUpdateLine(long frameId, long frameSerial, int slotIndex,
+                                             long updateUs, long totalUpdates) {
+        return "[Facet] FACET_PACK_REPACK_DESC_UPDATE frame=" + frameId
+                + " serial=" + frameSerial
+                + " slot=" + slotIndex
+                + " updateUs=" + updateUs
+                + " totalUpdates=" + totalUpdates;
     }
 
     private void updateSlotDescriptors(SlotResources sr) {
@@ -776,6 +894,34 @@ final class PackGpuVertexRepack implements AutoCloseable {
 
     long dispatchedVertices() {
         return dispatchedVertices;
+    }
+
+    long growthEvents() {
+        return growthEvents;
+    }
+
+    long rawGrowths() {
+        return rawGrowths;
+    }
+
+    long jobGrowths() {
+        return jobGrowths;
+    }
+
+    long outGrowths() {
+        return outGrowths;
+    }
+
+    long descriptorUpdates() {
+        return descriptorUpdates;
+    }
+
+    boolean isGrowthLogEnabled() {
+        return growthLogEnabled;
+    }
+
+    List<GrowthEvent> recentGrowthEvents() {
+        return List.copyOf(recentGrowthEvents);
     }
 
     @Override

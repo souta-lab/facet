@@ -121,4 +121,83 @@ class PackGpuVertexRepackTest {
             }
         }
     }
+
+    @Test
+    void growthLogPropertyDefaultsOffAndAcceptsDirectOrProbeFlag() {
+        String prevDirect = System.getProperty(PackGpuVertexRepack.GROWTH_LOG_PROPERTY);
+        String prevProbes = System.getProperty(org.soutalab.facet.core.FacetDebugFlags.PROBES_PROPERTY);
+        try {
+            System.clearProperty(PackGpuVertexRepack.GROWTH_LOG_PROPERTY);
+            System.clearProperty(org.soutalab.facet.core.FacetDebugFlags.PROBES_PROPERTY);
+            assertFalse(PackGpuVertexRepack.isGrowthLogEnabledByProperty());
+
+            System.setProperty(PackGpuVertexRepack.GROWTH_LOG_PROPERTY, "true");
+            assertTrue(PackGpuVertexRepack.isGrowthLogEnabledByProperty());
+
+            System.clearProperty(PackGpuVertexRepack.GROWTH_LOG_PROPERTY);
+            System.setProperty(org.soutalab.facet.core.FacetDebugFlags.PROBES_PROPERTY,
+                    PackGpuVertexRepack.GROWTH_LOG_PROPERTY);
+            assertTrue(PackGpuVertexRepack.isGrowthLogEnabledByProperty());
+        } finally {
+            restoreProperty(PackGpuVertexRepack.GROWTH_LOG_PROPERTY, prevDirect);
+            restoreProperty(org.soutalab.facet.core.FacetDebugFlags.PROBES_PROPERTY, prevProbes);
+        }
+    }
+
+    @Test
+    void growthEventRecordingTracksCountersAndFormatsLine() {
+        try (PackGpuVertexRepack repack = new PackGpuVertexRepack(null, 2, 64, false, false)) {
+            assertFalse(repack.isGrowthLogEnabled());
+            repack.beginFrame(); // serial = 1
+            repack.beginFrame(); // serial = 2
+            repack.recordGrowthEvent(417L, 1, "out", 16L * 1024 * 1024, 32L * 1024 * 1024,
+                    20L * 1024 * 1024, 14_500_000L);
+            repack.recordGrowthEvent(417L, 1, "raw", 4L * 1024 * 1024, 8L * 1024 * 1024,
+                    5L * 1024 * 1024, 250_000L);
+            repack.recordGrowthEvent(418L, 0, "job", 36_864L, 73_728L, 40_000L, 100_000L);
+
+            assertEquals(3L, repack.growthEvents());
+            assertEquals(1L, repack.rawGrowths());
+            assertEquals(1L, repack.jobGrowths());
+            assertEquals(1L, repack.outGrowths());
+
+            List<PackGpuVertexRepack.GrowthEvent> events = repack.recentGrowthEvents();
+            assertEquals(3, events.size());
+            PackGpuVertexRepack.GrowthEvent first = events.get(0);
+            assertEquals(417L, first.frameId());
+            assertEquals(2L, first.frameSerial());
+            assertEquals(1, first.slot());
+            assertEquals("out", first.kind());
+            assertEquals(16L * 1024 * 1024, first.oldBytes());
+            assertEquals(32L * 1024 * 1024, first.newBytes());
+            assertEquals(20L * 1024 * 1024, first.needBytes());
+
+            String line = PackGpuVertexRepack.formatGrowthEventLine(first, 1L);
+            assertTrue(line.contains("FACET_PACK_REPACK_GROWTH"));
+            assertTrue(line.contains("frame=417"));
+            assertTrue(line.contains("serial=2"));
+            assertTrue(line.contains("slot=1"));
+            assertTrue(line.contains("kind=out"));
+            assertTrue(line.contains("oldBytes=16777216"));
+            assertTrue(line.contains("newBytes=33554432"));
+            assertTrue(line.contains("allocUs=14500"));
+
+            String descLine = PackGpuVertexRepack.formatDescriptorUpdateLine(417L, 2L, 1, 85L, 3L);
+            assertTrue(descLine.contains("FACET_PACK_REPACK_DESC_UPDATE"));
+            assertTrue(descLine.contains("frame=417"));
+            assertTrue(descLine.contains("updateUs=85"));
+
+            String armedLine = PackGpuVertexRepack.formatGrowthLogArmedLine(true, 2);
+            assertTrue(armedLine.contains("FACET_PACK_REPACK_GROWTH_ARMED"));
+            assertTrue(armedLine.contains("available=true"));
+        }
+    }
+
+    private static void restoreProperty(String key, String prev) {
+        if (prev == null) {
+            System.clearProperty(key);
+        } else {
+            System.setProperty(key, prev);
+        }
+    }
 }

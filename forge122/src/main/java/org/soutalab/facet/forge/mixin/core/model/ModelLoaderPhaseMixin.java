@@ -49,8 +49,12 @@ public class ModelLoaderPhaseMixin {
     @Unique
     private int facet$exceptionsAtItemsStart;
 
+    @Unique
+    private boolean facet$distinctModelsNoted;
+
     @Inject(method = "func_177570_a", at = @At("HEAD"), require = 0)
     private void facet$setupBegin(CallbackInfoReturnable<?> ci) {
+        this.facet$distinctModelsNoted = false;
         ModelPhaseTrace.setupBegin();
     }
 
@@ -133,7 +137,10 @@ public class ModelLoaderPhaseMixin {
         if (!ModelPhaseTrace.ENABLED) {
             return;
         }
-        ModelPhaseTrace.noteDistinctModels(new HashSet<>(this.stateModels.values()).size());
+        if (!this.facet$distinctModelsNoted) {
+            this.facet$distinctModelsNoted = true;
+            ModelPhaseTrace.noteDistinctModels(new HashSet<>(this.stateModels.values()).size());
+        }
         ModelPhaseTrace.bakeCallBegin();
     }
 

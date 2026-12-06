@@ -92,4 +92,89 @@ class PackRepackCacheTest {
             assertNotNull(cache.lookup(cache.buildKey(src.clone(), 8, PackVertexRepack.GL_QUADS, -1, c1, attrs)));
         }
     }
+
+    @Test
+    void persistentModeParsingAndPropertyResolutionDefaultsToHostVisible() {
+        assertEquals(PackRepackCache.PersistentMode.HOST_VISIBLE, PackRepackCache.PersistentMode.parse(null));
+        assertEquals(PackRepackCache.PersistentMode.HOST_VISIBLE, PackRepackCache.PersistentMode.parse(""));
+        assertEquals(PackRepackCache.PersistentMode.HOST_VISIBLE, PackRepackCache.PersistentMode.parse("host"));
+        assertEquals(PackRepackCache.PersistentMode.HOST_VISIBLE, PackRepackCache.PersistentMode.parse("unknown"));
+        assertEquals(PackRepackCache.PersistentMode.DISABLED, PackRepackCache.PersistentMode.parse("off"));
+        assertEquals(PackRepackCache.PersistentMode.DISABLED, PackRepackCache.PersistentMode.parse("false"));
+        assertEquals(PackRepackCache.PersistentMode.DISABLED, PackRepackCache.PersistentMode.parse("intra_only"));
+        assertEquals(PackRepackCache.PersistentMode.DEVICE_LOCAL, PackRepackCache.PersistentMode.parse("device_local"));
+        assertEquals(PackRepackCache.PersistentMode.DEVICE_LOCAL, PackRepackCache.PersistentMode.parse("device-local"));
+        assertEquals(PackRepackCache.PersistentMode.DEVICE_LOCAL, PackRepackCache.PersistentMode.parse("vram"));
+
+        String prevDirect = System.getProperty(PackRepackCache.PERSISTENT_MODE_PROPERTY);
+        String prevProbes = System.getProperty(org.soutalab.facet.core.FacetDebugFlags.PROBES_PROPERTY);
+        try {
+            System.clearProperty(PackRepackCache.PERSISTENT_MODE_PROPERTY);
+            System.clearProperty(org.soutalab.facet.core.FacetDebugFlags.PROBES_PROPERTY);
+            assertEquals(PackRepackCache.PersistentMode.HOST_VISIBLE, PackRepackCache.resolvePersistentMode());
+
+            System.setProperty(PackRepackCache.PERSISTENT_MODE_PROPERTY, "off");
+            assertEquals(PackRepackCache.PersistentMode.DISABLED, PackRepackCache.resolvePersistentMode());
+
+            System.setProperty(PackRepackCache.PERSISTENT_MODE_PROPERTY, "device_local");
+            assertEquals(PackRepackCache.PersistentMode.DEVICE_LOCAL, PackRepackCache.resolvePersistentMode());
+
+            System.clearProperty(PackRepackCache.PERSISTENT_MODE_PROPERTY);
+            System.setProperty(org.soutalab.facet.core.FacetDebugFlags.PROBES_PROPERTY,
+                    PackRepackCache.PERSISTENT_MODE_PROPERTY + "=device_local");
+            assertEquals(PackRepackCache.PersistentMode.DEVICE_LOCAL, PackRepackCache.resolvePersistentMode());
+        } finally {
+            if (prevDirect == null) {
+                System.clearProperty(PackRepackCache.PERSISTENT_MODE_PROPERTY);
+            } else {
+                System.setProperty(PackRepackCache.PERSISTENT_MODE_PROPERTY, prevDirect);
+            }
+            if (prevProbes == null) {
+                System.clearProperty(org.soutalab.facet.core.FacetDebugFlags.PROBES_PROPERTY);
+            } else {
+                System.setProperty(org.soutalab.facet.core.FacetDebugFlags.PROBES_PROPERTY, prevProbes);
+            }
+        }
+    }
+
+    @Test
+    void disabledPersistentModeKeepsIntraFrameDeduplicationOnly() {
+        try (PackRepackCache cache = new PackRepackCache(null, null, 2,
+                PackRepackCache.DEFAULT_MIN_PERSISTENT_VERTICES,
+                PackRepackCache.DEFAULT_MAX_PERSISTENT_BYTES,
+                PackRepackCache.DEFAULT_MAX_PERSISTENT_ENTRIES,
+                PackRepackCache.PersistentMode.DISABLED)) {
+            assertEquals(PackRepackCache.PersistentMode.DISABLED, cache.persistentMode());
+            assertTrue(PackRepackCache.formatModeLine(cache.persistentMode())
+                    .contains("FACET_PACK_REPACK_CACHE_MODE mode=off"));
+
+            byte[] src = new byte[28 * 64];
+            for (int i = 0; i < src.length; i++) src[i] = (byte) (i * 17 + 3);
+            var attrs = cloudsAttrs();
+
+            cache.beginFrame();
+            var k1 = cache.buildKey(src, 8, PackVertexRepack.GL_QUADS, -1, PackVertexRepack.DrawConstants.NONE, attrs);
+            assertNull(cache.lookup(k1));
+            assertNull(cache.storePersistentIfAdmitted(k1, 96, 1024L, null));
+            cache.recordIntraFrame(k1, 0x4000L, 128L, 96);
+
+            var hit = cache.lookup(cache.buildKey(src.clone(), 8, PackVertexRepack.GL_QUADS, -1,
+                    PackVertexRepack.DrawConstants.NONE, attrs));
+            assertNotNull(hit);
+            assertFalse(hit.persistent());
+            assertEquals(0x4000L, hit.buffer());
+            assertEquals(1L, cache.intraFrameHits());
+
+            // Second frame: still never promotes to persistent, and flushPendingUploads is a safe no-op.
+            cache.beginFrame();
+            cache.flushPendingUploads(null);
+            var k2 = cache.buildKey(src.clone(), 8, PackVertexRepack.GL_QUADS, -1,
+                    PackVertexRepack.DrawConstants.NONE, attrs);
+            assertNull(cache.lookup(k2));
+            assertNull(cache.storePersistentIfAdmitted(k2, 96, 1024L, null));
+            assertEquals(0L, cache.persistentHits());
+            assertEquals(0, cache.pendingUploadCount());
+            assertEquals(0L, cache.deviceLocalUploads());
+        }
+    }
 }
