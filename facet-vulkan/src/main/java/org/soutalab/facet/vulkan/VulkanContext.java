@@ -4796,6 +4796,8 @@ public final class VulkanContext {
     private boolean dynamicRenderingSupported;
     /** Whether synchronization2 (Vulkan 1.3 core) was enabled on the device: the barrier2 surface the frame executor is built on. */
     private boolean synchronization2Supported;
+    /** Whether this device is an Intel GPU ({@code vendorID == 0x8086}). */
+    private boolean intelGpu;
     /** Whether subgroupSizeControl (Vulkan 1.3 core) was reported and enabled on the device. */
     private boolean subgroupSizeControlSupported;
     private int minSubgroupSize;
@@ -4803,6 +4805,8 @@ public final class VulkanContext {
     private int requiredSubgroupSizeStages;
     /** Whether depthBounds (core VkPhysicalDeviceFeatures) was reported and enabled on the device. */
     private boolean depthBoundsSupported;
+    /** Whether this Intel GPU supports fragment-stage {@code requiredSubgroupSize = 16}. */
+    private boolean intelFragmentSimd16Preferred;
     /** The memory profile the frame's upload path is built against (UMA zero-copy / ReBAR / staged). */
     private org.soutalab.facet.vulkan.hal.VulkanMemoryProfile memoryProfile;
     /** {@code VkPhysicalDeviceVulkan11Features.shaderDrawParameters}: gl_DrawID in shaders, Vulkan 1.1. */
@@ -4832,6 +4836,16 @@ public final class VulkanContext {
         return synchronization2Supported;
     }
 
+    /** {@return whether this device is an Intel GPU ({@code vendorID == 0x8086})}. */
+    public boolean isIntelGpu() {
+        return intelGpu;
+    }
+
+    /** {@return whether Vulkan 1.3 subgroupSizeControl is enabled on this device}. */
+    public boolean subgroupSizeControlSupported() {
+        return subgroupSizeControlSupported;
+    }
+
     /** {@return whether Vulkan 1.3 subgroupSizeControl is enabled on this device}. */
     public boolean subgroupSizeControlEnabled() {
         return subgroupSizeControlSupported;
@@ -4855,6 +4869,23 @@ public final class VulkanContext {
     /** {@return whether VkPhysicalDeviceFeatures.depthBounds is enabled on this device}. */
     public boolean depthBoundsEnabled() {
         return depthBoundsSupported;
+    }
+
+    /**
+     * {@return whether this device is an Intel GPU supporting Vulkan 1.3 {@code subgroupSizeControl}
+     * with {@code requiredSubgroupSize = 16} on fragment stages}.
+     */
+    public boolean intelFragmentSimd16Preferred() {
+        return intelFragmentSimd16Preferred;
+    }
+
+    private boolean probeIntelFragmentSimd16() {
+        if (!this.subgroupSizeControlSupported || !this.intelGpu) {
+            return false;
+        }
+        boolean fragAllowed = (this.requiredSubgroupSizeStages
+                & org.lwjgl.vulkan.VK10.VK_SHADER_STAGE_FRAGMENT_BIT) != 0;
+        return fragAllowed && this.minSubgroupSize <= 16 && this.maxSubgroupSize >= 16;
     }
 
     /** {@return the memory profile selected for this device at creation}. */
@@ -5864,6 +5895,8 @@ public final class VulkanContext {
                     throw new IllegalStateException("The selected Vulkan device (" + this.deviceName
                             + ") does not support Vulkan 1.3 dynamicRendering, which Facet requires.");
                 }
+                this.intelGpu = deviceProperties.vendorID() == 0x8086;
+                this.intelFragmentSimd16Preferred = probeIntelFragmentSimd16();
                 if (this.dynamicRenderingSupported || this.synchronization2Supported
                         || this.subgroupSizeControlSupported) {
                     vulkan13Features = org.lwjgl.vulkan.VkPhysicalDeviceVulkan13Features.calloc(stack)

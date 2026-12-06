@@ -30,6 +30,7 @@ import org.soutalab.facet.core.shader.BlendFactor;
 import org.soutalab.facet.core.shader.BlendOp;
 import org.soutalab.facet.core.shader.BlendStateSpec;
 import org.soutalab.facet.core.shader.DepthCompareOp;
+import org.soutalab.facet.shader.compiler.SpirvAnvOptimizer;
 import org.soutalab.facet.vulkan.VulkanContext;
 
 import java.nio.LongBuffer;
@@ -432,7 +433,15 @@ final class PackPipelineFactory implements AutoCloseable {
         long vertexModule = shaderModule(request.vertexWords());
         boolean hasFragment = request.fragmentWords() != null;
         boolean hasGeometry = request.geometryWords() != null;
-        long fragmentModule = hasFragment ? shaderModule(request.fragmentWords()) : 0L;
+        boolean anvOptAllowed = hasFragment && !FacetDebugFlags.probeBool("facet.pack.noAnvOpt", false);
+        int[] effectiveFragmentWords = request.fragmentWords();
+        if (anvOptAllowed && context.isIntelGpu()) {
+            effectiveFragmentWords = SpirvAnvOptimizer.applyDontUnrollForHeavyLoops(
+                    effectiveFragmentWords, SpirvAnvOptimizer.HEAVY_LOOP_THRESHOLD);
+        }
+        long fragmentModule = hasFragment ? shaderModule(effectiveFragmentWords) : 0L;
+        boolean requestFragSimd16 = anvOptAllowed && context.intelFragmentSimd16Preferred()
+                && SpirvAnvOptimizer.shouldRequestSimd16(effectiveFragmentWords);
         SpirvReflection.ModuleInfo vertexInfo = SpirvReflection.reflect(request.vertexWords());
 
         try (MemoryStack stack = MemoryStack.stackPush()) {
@@ -451,7 +460,13 @@ final class PackPipelineFactory implements AutoCloseable {
                         .stage(VK_SHADER_STAGE_FRAGMENT_BIT)
                         .module(fragmentModule)
                         .pName(stack.UTF8("main"));
-                if (shouldRequestRadvFragmentWave32(
+                if (requestFragSimd16) {
+                    VkPipelineShaderStageRequiredSubgroupSizeCreateInfo reqSubgroup =
+                            VkPipelineShaderStageRequiredSubgroupSizeCreateInfo.calloc(stack)
+                                    .sType(VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_REQUIRED_SUBGROUP_SIZE_CREATE_INFO)
+                                    .requiredSubgroupSize(16);
+                    fragStage.pNext(reqSubgroup.address());
+                } else if (shouldRequestRadvFragmentWave32(
                         VulkanContext.driverId(),
                         context.subgroupSizeControlEnabled(),
                         context.requiredSubgroupSizeStages(),

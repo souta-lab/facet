@@ -2328,6 +2328,11 @@ public final class PackFrameExecutor implements AutoCloseable {
             effectiveBlendSpec = noWriteBlendSpec(program.targetFormats().colorAttachmentCount());
         } else {
             effectiveFragmentWords = program.spirv().fragmentWords();
+            if (equalColor && effectiveFragmentWords != null
+                    && !org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.pack.noAnvOpt", false)) {
+                effectiveFragmentWords = org.soutalab.facet.shader.compiler.SpirvAnvOptimizer
+                        .injectEarlyFragmentTests(effectiveFragmentWords);
+            }
             effectiveBlendSpec = program.blendSpec();
         }
 
