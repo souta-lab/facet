@@ -53,6 +53,7 @@ public final class FacetDebugFlags {
             "facet.vulkan.shadowUpdateInterval",
             "facet.lane1.gpuCull",
             "facet.lane1.hiZ",
+            "facet.pack.noFp16",
             "facet.terrain.greedy",
             "facet.shaderc.timeoutMs",
             "facet.spirvCache.dir",
