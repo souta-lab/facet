@@ -183,6 +183,47 @@ class TerrainDrawStageTest {
     }
 
     /**
+     * q-facet-v040-0741 (PR #778 regression, main tip 484d9ad2b): a layer
+     * whose plan builds with zero commands - here the SOLID layer's only
+     * quad sits on the +Y face of a section above the camera, so the
+     * per-section vis mask culls it and planEmit never runs for that layer -
+     * must still record as a zero-command pass. Before the fix the layer's
+     * plan buffer stayed null while the plan was marked built, and the
+     * record path's unconditional System.arraycopy threw
+     * NullPointerException on the null source (arraycopy throws even at
+     * length 0), crashing every terrain pass shortly after world entry.
+     * The CUTOUT layer of the same section carries a -Y quad facing the
+     * camera, so its plan holds a real command: recording it in the same
+     * scope pins the other half of the invariant, that a built plan with
+     * planCommands > 0 always has the buffer to copy from.
+     */
+    @Test
+    void zeroCommandLayerPlanRecordsWithoutNpe() {
+        PackedAxisQuad topFace = PackedAxisQuad.of(0, 0, 0, 1, false, 1, 1, 0, 0, 0,
+                15, 15, 255, 0, 0, 0, 0);
+        PackedAxisQuad bottomFace = PackedAxisQuad.of(0, 0, 0, 1, true, 1, 1, 0, 0, 0,
+                15, 15, 255, 0, 0, 0, 0);
+        SectionGeometry geometry = new SectionGeometry(List.of(topFace), List.of(bottomFace),
+                List.of(), List.of(), List.of(), List.of(), new short[0]);
+        TerrainSectionStore store = new TerrainSectionStore(new HostSlabSpace(1 << 20),
+                new HostSlabSpace(1 << 20), new HostSlabSpace(1 << 16));
+        store.upload(0, 4, 0, geometry, 1L);
+        TerrainWorld world = new TerrainWorld(store);
+        PackedDraws drawn = new PackedDraws();
+        TerrainDrawStage stage = new TerrainDrawStage(world, new TerrainCullStage(world), drawn);
+        stage.setFaceBucketCulling(true);
+        stage.prepareMainView(new CameraPose(8, 8, 8, 0, 0), allInside(), 1L);
+
+        stage.recordTerrainDrawsInScope(new FakeStream(), TerrainPassKind.MAIN_SOLID, program());
+        assertEquals(0, drawn.count, "a fully face-culled layer must emit no draws");
+        assertTrue(drawn.groups.isEmpty(), "a zero-command plan must not reach the sink");
+
+        stage.recordTerrainDrawsInScope(new FakeStream(), TerrainPassKind.MAIN_CUTOUT, program());
+        assertEquals(1, drawn.count, "the visible cutout quad must emit exactly one command");
+        assertArrayEquals(new int[]{6, 0, 0, 0}, drawn.copy);
+    }
+
+    /**
      * Method A (diagnosis T0-2): a program pair binds the axis program for the axis
      * run group and the general variant for the general group, and the sink draws
      * each group at its own offset - the two streams' fetch programs never share a
