@@ -255,6 +255,10 @@ final class ImmediateRecordsPipelines {
                     : format == VulkanImmediateFormats.POSITION_TEX
                     ? VulkanImmediateTextureRecordsPipeline.createForPositionTex(b.context, colorFormat, depthFormat,
                     colorBlend, state[3] != 0, state[4] != 0, state[5], compareOp, recordsLayout, targetColors)
+                    : format == VulkanImmediateFormats.POSITION_TEX_COLOR
+                            && (key & Lane2ImmediateRecorder.UNIT1_KEY_BIT) != 0
+                    ? VulkanImmediateTextureRecordsPipeline.createForUnit1(b.context, colorFormat, depthFormat,
+                    colorBlend, state[3] != 0, state[4] != 0, state[5], compareOp, recordsLayout, targetColors)
                     : VulkanImmediateTextureRecordsPipeline.create(b.context, colorFormat, depthFormat,
                     colorBlend, state[3] != 0, state[4] != 0, state[5], compareOp, recordsLayout, targetColors);
         }

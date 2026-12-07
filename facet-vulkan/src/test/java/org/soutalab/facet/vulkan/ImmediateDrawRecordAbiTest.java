@@ -51,6 +51,27 @@ class ImmediateDrawRecordAbiTest {
     }
 
     @Test
+    void theUnit1RecordKeepsTheStrideAndSamplesUnit1() throws IOException {
+        // q-facet-v040-0721: the unit-1 variant reads the same record (its coordinate pair rides the
+        // unlit struct's pad vec4 at offset 208), so its struct must sum to the shared stride, and the
+        // unit-1 sample must be declared at set 0 binding 1 with the texel-centre conversion.
+        String source = Files.readString(findShader("immediate_tex_color_unit1_records.vert"));
+        assertTrue(source.contains("std430"), "the unit-1 records binding is std430");
+        assertTrue(source.contains("records[gl_InstanceIndex]"), "the unit-1 variant indexes by the instance index");
+        assertTrue(source.contains("binding = 1) uniform sampler2D u_Unit1Texture"),
+                "the unit-1 texture is declared at set 0 binding 1, the pair-descriptor seat");
+        assertTrue(source.contains("(record.u_RecordPad.xy + 8.0) / 256.0"),
+                "the unit-1 sample uses the record's offset-208 pair with the (coord + 8) / 256 conversion");
+        int structStart = source.indexOf("struct DrawRecord {");
+        assertTrue(structStart >= 0, "the unit-1 record struct is declared");
+        int structEnd = source.indexOf("};", structStart);
+        String body = source.substring(structStart, structEnd);
+        long bytes = 64L * count(body, "mat4 ") + 16L * count(body, "vec4 ") + 16L * count(body, "vec2 ");
+        assertEquals(InstanceDataStore.RECORD_BYTES, bytes,
+                "the unit-1 struct must be one record long, padded to the shared stride");
+    }
+
+    @Test
     void theLitRecordUsesTheSameStride() throws IOException {
         String source = Files.readString(findShader("immediate_tex_color_lit_records.vert"));
         assertTrue(source.contains("std430"), "the lit records binding is std430");

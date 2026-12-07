@@ -127,6 +127,18 @@ public final class ImmediateGroup {
      */
     public float[] lightmapCoords;
     /**
+     * The GL name bound on texture unit 1 when this group was offered, or 0 for a plain group
+     * (q-facet-v040-0721). The prepare resolved this group's descriptor against the name's mirror;
+     * the field keeps the fact with the group the way {@link #textureImage} keeps unit 0's.
+     */
+    public int unit1Texture;
+    /**
+     * The raw coordinate pair the unit-1 vertex stage samples at record offset 208, or {@code null}
+     * when no coordinate had been captured - the writer then leaves the offset at its default and
+     * the sample reads the texture's first texel column, the same fallback the lit coordinate uses.
+     */
+    public float[] unit1Coords;
+    /**
      * The fixed-function fog this batch was offered under: eight floats {@code {selector, density, start, end, r, g, b,
      * weight}} in the push block's own layout, or {@code null} when fog was off. Captured per group rather than read at
      * flush time because {@code RenderGlobal.renderSky} enables fog for the sky dome and disables it again for the sun

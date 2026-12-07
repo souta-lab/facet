@@ -100,6 +100,13 @@ public final class SpirvShaders {
      * arrive per record through the vertex stage's flat outputs, so a run may merge groups that differ in them.
      */
     public static final String IMMEDIATE_TEX_COLOR_RECORDS_FRAGMENT = "immediate_tex_color_records.frag";
+    /**
+     * The unit-1 sampling form of {@link #IMMEDIATE_TEX_COLOR_RECORDS_VERTEX} (q-facet-v040-0721): the same
+     * record reading, plus a vertex-stage sample of the texture bound on GL unit 1 (set 0 binding 1, the
+     * pair-descriptor seat) at the record's offset-208 coordinate, multiplied into the vertex colour.
+     */
+    public static final String IMMEDIATE_TEX_COLOR_UNIT1_RECORDS_VERTEX =
+            "immediate_tex_color_unit1_records.vert";
     /** The bindless form of {@link #IMMEDIATE_TEX_COLOR_RECORDS_VERTEX}: the texture index comes from the record. */
     public static final String IMMEDIATE_TEX_COLOR_ARRAY_VERTEX = "immediate_tex_color_array.vert";
     /** The bindless fragment: samples {@code u_Textures[v_TextureIndex]} instead of one bound texture. */

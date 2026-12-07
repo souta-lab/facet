@@ -157,6 +157,21 @@ public final class VulkanImmediateTextureRecordsPipeline {
      * to read a record that lacks one, nor an unlit one a record that carries one.
      */
     private boolean lit;
+    /**
+     * Whether this variant is the unit-1 sampling form of the base {@code POSITION_TEX_COLOR} layout
+     * (q-facet-v040-0721): set 0 carries the texture bound on GL unit 1 at binding 1 beside the unit-0
+     * texture (the lit family's pair-descriptor discipline, without its normal attribute or lighting
+     * payload), and the vertex stage is the unit-1 records shader, which multiplies the sampled texel
+     * into the vertex colour. Only a group offered while unit 1 held a bound, enabled texture builds
+     * this form - the recorder stamps that fact into the group's key - so a plain group never reads a
+     * unit-1 record and a unit-1 group never shares a plain group's pipeline or descriptor.
+     */
+    private boolean unit1;
+
+    /** {@return whether set 0 is the pair layout (binding 1 beside binding 0)}: the lit and unit-1 forms. */
+    private boolean pairSampled() {
+        return this.lit || this.unit1;
+    }
 
     /**
      * Every descriptor pool this pipeline has allocated sets from, oldest first, all destroyed in {@link #delete()}.
@@ -275,6 +290,25 @@ public final class VulkanImmediateTextureRecordsPipeline {
     }
 
     /**
+     * Creates the unit-1 sampling form of the base variant (q-facet-v040-0721): the same drawing state
+     * and layout as {@link #create}, with the pair descriptor layout and the unit-1 records vertex stage.
+     */
+    public static VulkanImmediateTextureRecordsPipeline createForUnit1(VulkanContext context, int colorFormat, int depthFormat,
+            VulkanColorBlendState colorBlend, boolean depthTest, boolean depthWrite, int cull, int depthCompareOp,
+            long recordsSetLayout, int colorAttachments) {
+        VulkanImmediateTextureRecordsPipeline pipeline = allocate(context, colorFormat, depthFormat, colorBlend, depthTest,
+                depthWrite, cull, depthCompareOp, recordsSetLayout);
+        pipeline.colorAttachments = Math.max(1, colorAttachments);
+        pipeline.unit1 = true;
+        return pipeline.build();
+    }
+
+    /** {@return whether this is the unit-1 sampling variant of the base layout} (q-facet-v040-0721). */
+    public boolean unit1() {
+        return this.unit1;
+    }
+
+    /**
      * Creates the bindless variant: the record buffer at set 1 as in {@link #create}, but set 0 is
      * the texture array rather than one texture pair, and the fragment stage samples {@code u_Textures[v_TextureIndex]}.
      * A run of this pipeline does not stop when the texture changes, which is the point of the array.
@@ -309,6 +343,7 @@ public final class VulkanImmediateTextureRecordsPipeline {
                 like.recordsLayout);
         pipeline.colorAttachments = like.colorAttachments;
         pipeline.lit = like.lit;
+        pipeline.unit1 = like.unit1;
         pipeline.texGen = like.texGen;
         pipeline.combine4 = like.combine4;
         pipeline.positionOnly = like.positionOnly;
@@ -326,7 +361,9 @@ public final class VulkanImmediateTextureRecordsPipeline {
      * only an array twin itself is refused.
      */
     public boolean facet$bindlessArrayEligible() {
-        return !this.arrayRecords;
+        // The unit-1 form has no bindless vertex stage: an array twin would drop the unit-1 sample
+        // silently, so it is refused beside the array twins themselves (q-facet-v040-0721).
+        return !this.arrayRecords && !this.unit1;
     }
 
     /** {@return whether this variant has no texture attribute (POSITION / POSITION_NORMAL)}. */
@@ -1190,7 +1227,7 @@ public final class VulkanImmediateTextureRecordsPipeline {
             poolSize.get(0).type(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
                     // The lit form's sets carry two samplers (texture and light map), so a pool of the same
                     // set count holds twice the descriptors (BH-29) - the ITEM lit family's own sizing.
-                    .descriptorCount(DESCRIPTOR_SETS_PER_POOL * (this.lit ? 2 : 1));
+                    .descriptorCount(DESCRIPTOR_SETS_PER_POOL * (this.pairSampled() ? 2 : 1));
             org.lwjgl.vulkan.VkDescriptorPoolCreateInfo poolInfo =
                     org.lwjgl.vulkan.VkDescriptorPoolCreateInfo.calloc(stack).sType$Default()
                             // FREE so a retired set can be handed back individually once its last use has
@@ -1435,14 +1472,14 @@ public final class VulkanImmediateTextureRecordsPipeline {
         try (MemoryStack stack = MemoryStack.stackPush()) {
             if (!this.arrayRecords) {
                 org.lwjgl.vulkan.VkDescriptorSetLayoutBinding.Buffer binding =
-                        org.lwjgl.vulkan.VkDescriptorSetLayoutBinding.calloc(this.lit ? 2 : 1, stack);
+                        org.lwjgl.vulkan.VkDescriptorSetLayoutBinding.calloc(this.pairSampled() ? 2 : 1, stack);
                 binding.get(0).binding(0)
                         .descriptorType(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
                         .descriptorCount(1)
-                        .stageFlags(this.lit
+                        .stageFlags(this.pairSampled()
                                 ? VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT
                                 : VK_SHADER_STAGE_FRAGMENT_BIT);
-                if (this.lit) {
+                if (this.pairSampled()) {
                     // BH-29: the light map the lit vertex stage samples, at the ITEM lit family's seat - set 0
                     // binding 1, vertex stage only. The sets are written by descriptorSetFor(texture, lightmap).
                     binding.get(1).binding(1)
@@ -1571,6 +1608,9 @@ public final class VulkanImmediateTextureRecordsPipeline {
             } else {
                 vertexName = this.combine4 ? SpirvShaders.IMMEDIATE_COMBINE4_RECORDS_VERTEX
                         : this.texGen ? SpirvShaders.IMMEDIATE_TEXGEN_RECORDS_VERTEX
+                        // q-facet-v040-0721: the unit-1 form swaps only the vertex stage, like the lit
+                        // form below - the fragment stage and varying contract are the base pair's.
+                        : this.unit1 ? SpirvShaders.IMMEDIATE_TEX_COLOR_UNIT1_RECORDS_VERTEX
                         // BH-29: the lit form swaps only the vertex stage - each layout keeps its own fragment
                         // stage and varying contract, and gains the lighting its normal element carries.
                         : this.lit ? (this.positionNoTexture

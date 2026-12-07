@@ -3435,6 +3435,23 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
      */
     float[] currentGroupLightmapCoords;
 
+    /**
+     * The GL name bound on texture unit 1 when the open group was offered, or 0 when the group is not
+     * a unit-1 group (q-facet-v040-0721). Captured at group open beside
+     * {@link #currentGroupLightmapCoords}, for the same reason: by close time the live unit-1 binding
+     * belongs to a later draw.
+     */
+    int currentGroupUnit1Texture;
+
+    /**
+     * The raw texture coordinate pair the game had set when the open group was offered, for the
+     * unit-1 sample (q-facet-v040-0721): {@code facet$lightmapForCapture()}'s raw pair, deliberately
+     * not {@code facet$lightmapForGroup()}'s full-bright-adjusted one - the unit-1 stage samples the
+     * texture bound there (a 1x1 colour texture for the clouds, where any coordinate is the same
+     * texel), not the light map, so the light map's full-bright rule must not rewrite the coordinate.
+     */
+    float[] currentGroupUnit1Coords;
+
     /** {@code -Dfacet.vulkan.alphaTest=false} turns the immediate path's alpha test off, for measurements. */
     static final boolean ALPHA_TEST_ENABLED = !"false".equalsIgnoreCase(
             org.soutalab.facet.core.FacetDebugFlags.probeString("facet.vulkan.alphaTest", "true"));
@@ -10626,6 +10643,16 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
                 // pipeline from it, and the hash never sets it (facet$stateKey masks both).
                 stateKey |= POINT_KEY_BIT;
             }
+            if (formatId == VulkanImmediateFormats.POSITION_TEX_COLOR
+                    && this.immediateState.texture2dEnabled(1)
+                    && this.immediateState.boundTextureName(1) != 0) {
+                // q-facet-v040-0721: unit 1 carries a texture this batch's GL pipeline would sample
+                // (the cloud colour texture is the measured case) and the plain records vertex never
+                // does, so the batch is keyed apart and prepared against the unit-1 pipeline form.
+                // Read live here, at the offer, like the topology bits: the key cache above caches
+                // only the hashed base, so a unit-1 change cannot be served a stale key.
+                stateKey = (stateKey * 31L + this.immediateState.boundTextureName(1)) | UNIT1_KEY_BIT;
+            }
             // A batch drawn by a shader cannot be reproduced by this renderer's immediate pipeline, and taking it was
             // expensive in a way the frame showed: Minecraft's post-process chain (ShaderGroup) draws several
             // full-screen passes with real programs, each of which mirrored its source texture - measured at 898
@@ -11193,6 +11220,15 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
                 // for the same reason and one more: this is the only moment at which `worldPassActive` still describes
                 // the pass the batch was offered in (see currentGroupLightmapCoords).
                 this.currentGroupLightmapCoords = this.owner.facet$lightmapForGroup();
+                // q-facet-v040-0721: the unit-1 binding and the raw coordinate pair, captured with the
+                // group on the key bit's terms - the bit was stamped from this same live state at the
+                // offer, so the name read here is the name the key folded.
+                this.currentGroupUnit1Texture = (stateKey & UNIT1_KEY_BIT) != 0
+                        ? this.immediateState.boundTextureName(1) : 0;
+                float[] unit1Raw = this.currentGroupUnit1Texture != 0
+                        ? this.owner.facet$lightmapForCapture() : null;
+                this.currentGroupUnit1Coords = unit1Raw != null && unit1Raw.length >= 2
+                        ? new float[] {unit1Raw[0], unit1Raw[1]} : null;
                 // Translucency is a state rather than a layout, so the per-format counters cannot see it. This pair can, and it
                 // has to be counted here rather than where the flag is read for pipeline selection: at flush time the state
                 // belongs to the group being flushed and blending is on for the whole family, which made the first version of
@@ -13506,12 +13542,26 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
 
 
     /**
+     * The bit of a group's state key that marks a {@code POSITION_TEX_COLOR} batch offered while GL
+     * texture unit 1 held a bound, enabled texture (q-facet-v040-0721).
+     * <p>
+     * Set by the accept path beside the topology bits and read by the pipeline creation dispatch and
+     * the prepare branch, so it rides the same fold mask ({@link #TOPOLOGY_KEY_BITS}): the state hash
+     * never sets it, and every fold of the key preserves it. The unit-1 texture's GL name is folded
+     * into the key beside the bit, so two groups whose unit-1 textures differ never share a group, a
+     * pipeline or a prepared descriptor - the same separation the unit-0 texture gets from the merge
+     * predicate's own comparison.
+     */
+    static final long UNIT1_KEY_BIT = 1L << 59;
+
+
+    /**
      * The key bits the accept path stamps and the prepare path reads - the topology flags, as
      * one mask. Every fold of the key (the state hash itself, the pipeline key, the colour-count
      * key, the branch key) clears these bits before it runs and restores them after, so a fold
      * can neither set a topology flag on a batch that lacks it nor clear one a batch carries.
      */
-    static final long TOPOLOGY_KEY_BITS = LINE_KEY_BIT | POINT_KEY_BIT;
+    static final long TOPOLOGY_KEY_BITS = LINE_KEY_BIT | POINT_KEY_BIT | UNIT1_KEY_BIT;
 
 
     /**
@@ -15879,8 +15929,22 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
             // ITEM family's is. A lit batch whose pair cannot be built gets descriptor 0 and is refused by name
             // below rather than drawn sampling a zero view - POSITION_NORMAL is the one lit format the
             // samplesTexture check does not cover, so the refusal names the lit form explicitly there.
+            // q-facet-v040-0721: the unit-1 form declares the unit-1 texture at binding 1, so its set
+            // is the pair set against that texture's own mirror - not the light map's. The name is the
+            // one the offer folded into the key (the live binding at prepare time is the offering
+            // batch's own, as it is for unit 0); a name with no mirror yields descriptor 0 and the
+            // batch is refused by name below, the lit form's discipline.
+            VulkanGlTexture unit1Mirror = null;
+            if (value.unit1() && this.textureRegistry != null) {
+                int unit1Name = this.immediateState.boundTextureName(1);
+                if (unit1Name != 0) {
+                    unit1Mirror = this.textureRegistry.get(unit1Name);
+                }
+            }
             descriptor = facet$descriptorSet(value.lit()
                     ? value.descriptorSetFor(texture, this.lightmapTexture)
+                    : value.unit1()
+                    ? value.descriptorSetFor(texture, unit1Mirror)
                     : value.descriptorSetFor(texture), "prepare"); pipeline = value;
         } else {
             boolean lineBatch = (key & LINE_KEY_BIT) != 0;
@@ -17486,6 +17550,9 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
             // is flushed by endWorldPass after that method has already cleared worldPassActive, so the live value here
             // would say "GUI stage" about the hand and the entities. See currentGroupLightmapCoords.
             group.lightmapCoords = this.currentGroupLightmapCoords;
+            // q-facet-v040-0721: the unit-1 binding and coordinate captured when the group opened.
+            group.unit1Texture = this.currentGroupUnit1Texture;
+            group.unit1Coords = this.currentGroupUnit1Coords;
             // The state captured when the group was opened, not the live state: see currentGroupFog.
             group.fog = this.currentGroupFog;
             // BH-09's late capture, removed (2026-11-29 ruling, slice v040/bh09-rule-removal). The clip a group
@@ -22549,6 +22616,14 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
                     // group's raw size is clamped here, at the supply seat, to the device's effective
                     // range - the same clamp the direct route applies to its push constant.
                     push.putFloat(208, facet$recordPointSize(group));
+                    // q-facet-v040-0721: a unit-1 group's coordinate pair lives at the same offset -
+                    // the slot the unlit layout leaves as padding and this group's vertex stage reads
+                    // as its unit-1 coordinate. The point size is the colour family's own read of the
+                    // slot and a unit-1 group is never a colour-family group, so the two never meet.
+                    if (group.unit1Coords != null) {
+                        push.putFloat(208, group.unit1Coords[0]);
+                        push.putFloat(212, group.unit1Coords[1]);
+                    }
                 } else {
                     facet$writeLitFogPush(group, push);
                 }
