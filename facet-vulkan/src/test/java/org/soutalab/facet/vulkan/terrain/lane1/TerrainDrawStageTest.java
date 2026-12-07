@@ -163,6 +163,70 @@ class TerrainDrawStageTest {
         assertArrayEquals(new int[]{36, 0, 0, 0}, drawn.copy);
     }
 
+    /** A frustum that only keeps camera-relative x >= 8. */
+    private static FrustumPlanes xAtLeast8() {
+        float[] coefficients = new float[FrustumPlanes.FLOAT_COUNT];
+        for (int plane = 0; plane < FrustumPlanes.PLANE_COUNT; plane++) {
+            coefficients[plane * 4 + 3] = 1f;
+        }
+        coefficients[0] = 1f;      // left plane: x >= 8
+        coefficients[3] = -8f;
+        return FrustumPlanes.of(coefficients);
+    }
+
+    private static TerrainWorld worldWithNeighbourSections() {
+        TerrainSectionStore store = new TerrainSectionStore(new HostSlabSpace(1 << 20),
+                new HostSlabSpace(1 << 20), new HostSlabSpace(1 << 16));
+        List<PackedAxisQuad> quads = List.of(
+                PackedAxisQuad.of(0, 0, 0, 1, false, 1, 1, 0, 0, 0, 15, 15, 255, 0, 0, 0, 0),
+                PackedAxisQuad.of(1, 0, 0, 1, false, 1, 1, 0, 0, 0, 15, 15, 255, 0, 0, 0, 0));
+        SectionGeometry geometry = new SectionGeometry(quads, List.of(), List.of(),
+                List.of(), List.of(), List.of(), new short[0]);
+        store.upload(0, 0, 0, geometry, 1L);
+        store.upload(-1, 0, 0, geometry, 1L);
+        return new TerrainWorld(store);
+    }
+
+    /**
+     * C-1 (PRODVANSCOUT-2026-12-07): the main path's retest is the only filter
+     * for the camera section's 3x3x3 neighbourhood, which the visibility BFS
+     * admits untested. With the probe off, the frustum-outside neighbour
+     * section (-1,0,0) is rejected by the retest and counted; with
+     * {@code facet.terrain.c1SkipMainRetest} on, it is admitted (the presented
+     * pixels are unchanged - the GPU clips it - but the visible cache grows)
+     * and the admitted neighbourhood sections are counted instead.
+     */
+    @Test
+    void c1RetestFiltersCameraNeighbourhoodAndSkipAdmitsIt() {
+        TerrainWorld world = worldWithNeighbourSections();
+        PackedDraws drawn = new PackedDraws();
+        TerrainDrawStage stage = new TerrainDrawStage(world, new TerrainCullStage(world), drawn);
+        assertEquals(false, stage.c1SkipMainRetest());
+        stage.prepareMainView(new CameraPose(8, 8, 8, 0, 0), xAtLeast8(), 1L);
+        stage.recordTerrainDrawsInScope(new FakeStream(), TerrainPassKind.MAIN_SOLID, program());
+        assertEquals(1, drawn.count, "retest rejects the frustum-outside neighbour section");
+        assertEquals(1, stage.lastC1RetestRejected());
+        assertEquals(0, stage.lastC1NearAdmitted());
+
+        System.setProperty("facet.debug.probes",
+                TerrainDrawStage.C1_SKIP_MAIN_RETEST_PROBE);
+        try {
+            TerrainWorld world2 = worldWithNeighbourSections();
+            PackedDraws drawn2 = new PackedDraws();
+            TerrainDrawStage stage2 = new TerrainDrawStage(world2,
+                    new TerrainCullStage(world2), drawn2);
+            assertEquals(true, stage2.c1SkipMainRetest());
+            stage2.prepareMainView(new CameraPose(8, 8, 8, 0, 0), xAtLeast8(), 1L);
+            stage2.recordTerrainDrawsInScope(new FakeStream(), TerrainPassKind.MAIN_SOLID,
+                    program());
+            assertEquals(2, drawn2.count, "skip admits the untested neighbour section");
+            assertEquals(0, stage2.lastC1RetestRejected());
+            assertEquals(2, stage2.lastC1NearAdmitted());
+        } finally {
+            System.clearProperty("facet.debug.probes");
+        }
+    }
+
     @Test
     void recordEmitsOneDrawPerVisibleSectionLayer() {
         TerrainWorld world = worldWithTwoSections();

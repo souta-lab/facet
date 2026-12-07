@@ -1,5 +1,6 @@
 package org.soutalab.facet.vulkan.terrain.lane1;
 
+import org.soutalab.facet.core.FacetDebugFlags;
 import org.soutalab.facet.core.frame.ActiveRenderTargets;
 import org.soutalab.facet.core.frame.BlockEntitySink;
 import org.soutalab.facet.core.frame.CameraPose;
@@ -320,9 +321,52 @@ public final class TerrainDrawStage implements PackTerrainDriver {
     private long indirectFrame;
     private boolean armed;
 
+    /**
+     * C-1 experiment (PRODVANSCOUT-2026-12-07): probe name under
+     * {@code -Dfacet.debug.probes} that skips the main path's second frustum AABB
+     * test in {@link #recordTerrainDrawsInScope}. Default off. NOT semantically
+     * neutral: {@code SectionVisibilityGraph.runMainBfs} already tests every
+     * reached cell except the camera section's 3x3x3 neighbourhood (Chebyshev
+     * distance &le; 1, seed included), so the retest's only filtering effect is
+     * on that neighbourhood. Skipping it admits up to 27 frustum-outside
+     * near-camera sections into the visible cache: presented pixels are
+     * unchanged (the GPU clips them), but the visible-cache instruments
+     * (visible count, translucentVisibleHash, lastVisibleSections) change.
+     * The delta is measured, not hidden: with the probe off,
+     * {@code lastC1RetestRejected} counts exactly the sections the retest
+     * filtered out of the last cache build; with it on,
+     * {@code lastC1NearAdmitted} counts the admitted neighbourhood sections
+     * (the superset the delta is drawn from). Both surface in
+     * {@link #diagnosticsSummary()}.
+     */
+    static final String C1_SKIP_MAIN_RETEST_PROBE = "facet.terrain.c1SkipMainRetest";
+
+    private final boolean c1SkipMainRetest;
+    private int lastC1RetestRejected;
+    private int lastC1NearAdmitted;
+
     public TerrainDrawStage(TerrainWorld world, TerrainCullStage cullStage, DrawSink drawSink) {
         this.world = world;
         this.drawSink = drawSink;
+        // Resolved once at construction (probeBool re-scans the probes property
+        // on every call; the stage is rebuilt with its frontend, so a changed
+        // -D value still takes effect then).
+        this.c1SkipMainRetest = FacetDebugFlags.probeBool(C1_SKIP_MAIN_RETEST_PROBE);
+    }
+
+    /** Whether the C-1 skip-retest experiment is armed on this stage. */
+    public boolean c1SkipMainRetest() {
+        return c1SkipMainRetest;
+    }
+
+    /** Sections the main-path retest rejected in the last cache build (probe off). */
+    public int lastC1RetestRejected() {
+        return lastC1RetestRejected;
+    }
+
+    /** Neighbourhood sections admitted without a retest in the last build (probe on). */
+    public int lastC1NearAdmitted() {
+        return lastC1NearAdmitted;
     }
 
     public SectionVisibilityGraph visibilityGraph() {
@@ -733,6 +777,14 @@ public final class TerrainDrawStage implements PackTerrainDriver {
             int[] visBits = shadowPass
                     ? visibilityGraph.computeShadowVisibility(view)
                     : visibilityGraph.computeMainVisibility(view, pose, frustum);
+            // C-1 delta counters for this build (see C1_SKIP_MAIN_RETEST_PROBE).
+            // The camera section uses the same floorDiv/floor derivation as
+            // SectionVisibilityGraph.runMainBfs.
+            int c1CamSX = Math.floorDiv((int) Math.floor(poseX), 16);
+            int c1CamSY = Math.floorDiv((int) Math.floor(poseY), 16);
+            int c1CamSZ = Math.floorDiv((int) Math.floor(poseZ), 16);
+            int c1Rejected = 0;
+            int c1Near = 0;
             for (int idx = 0; idx < candidateCount; idx++) {
                 int slot = candidateSlots[idx];
                 if ((visBits[slot >>> 5] & (1 << (slot & 31))) == 0) {
@@ -740,10 +792,23 @@ public final class TerrainDrawStage implements PackTerrainDriver {
                 }
                 int cBase = slot * 3;
                 if (!shadowPass && gate < 0.0f) {
-                    if (!frustum.intersectsSectionAabb(
+                    if (c1SkipMainRetest) {
+                        // C-1 experiment: trust the BFS bit. Only the camera
+                        // section's 3x3x3 neighbourhood can differ from the
+                        // retested set (the BFS tested every other reached
+                        // cell with this same frustum and pose), so count the
+                        // admitted neighbourhood sections as the delta's
+                        // superset for the A/B leg to compare against.
+                        if (Math.abs(coords[cBase] - c1CamSX) <= 1
+                                && Math.abs(coords[cBase + 1] - c1CamSY) <= 1
+                                && Math.abs(coords[cBase + 2] - c1CamSZ) <= 1) {
+                            c1Near++;
+                        }
+                    } else if (!frustum.intersectsSectionAabb(
                             coords[cBase] * 16.0 - poseX,
                             coords[cBase + 1] * 16.0 - poseY,
                             coords[cBase + 2] * 16.0 - poseZ)) {
+                        c1Rejected++;
                         continue;
                     }
                     SectionDesc desc = descriptors[slot];
@@ -797,6 +862,8 @@ public final class TerrainDrawStage implements PackTerrainDriver {
                 Arrays.fill(cacheCentroids, count, cacheCount, null);
             }
             cacheCount = count;
+            lastC1RetestRejected = c1Rejected;
+            lastC1NearAdmitted = c1Near;
             if (!translucentOnly && pose != null && count > 1) {
                 // Shadow scopes rebuild with the shadow camera's pose too (PR #571
                 // seat 3, shadow side): SHADOW_SOLID / SHADOW_CUTOUT are depth-only,
@@ -1418,6 +1485,9 @@ public final class TerrainDrawStage implements PackTerrainDriver {
     public String diagnosticsSummary() {
         return "lane1 terrain: sections=" + world.store().sectionCount()
                 + " visible=" + lastVisibleSections
+                + " c1SkipRetest=" + c1SkipMainRetest
+                + " c1RetestRejected=" + lastC1RetestRejected
+                + " c1NearAdmitted=" + lastC1NearAdmitted
                 + " lastPassQuads=" + lastDrawnQuads
                 + " axisBytes=" + world.store().axisUsedBytes()
                 + " generalBytes=" + world.store().generalUsedBytes()
