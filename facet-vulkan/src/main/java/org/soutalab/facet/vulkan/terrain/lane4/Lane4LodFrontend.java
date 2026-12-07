@@ -628,6 +628,8 @@ public final class Lane4LodFrontend implements PackLodDriver, AutoCloseable {
         long call = ++this.censusCalls;
         if (censusDue(call)) {
             System.out.println(censusLine(enabled, framesDrawn, store.tileCount(),
+                    store.tileCountForLevel(1), store.tileCountForLevel(2),
+                    store.tileCountForLevel(3),
                     lastVisibleTiles, lastVisibleTilesL1, lastVisibleTilesL2, lastVisibleTilesL3,
                     lastOpaqueQuads, lastTranslucentQuads, lastTestedTiles, lastCulledByFarPlane,
                     lastBoundLightmapIsReal));
@@ -655,16 +657,19 @@ public final class Lane4LodFrontend implements PackLodDriver, AutoCloseable {
      * (LEG-LANE4-HOLEFIX-ACCEPT-2026-12-04 section 5 reservation).
      */
     static String censusLine(boolean enabled, long framesDrawn, int tiles,
+                             int tilesL1, int tilesL2, int tilesL3,
                              long visibleTiles, long visibleTilesL1, long visibleTilesL2,
                              long visibleTilesL3, long opaqueQuads, long translucentQuads,
                              long testedTiles, long culledByFarPlane,
                              boolean boundLightmapIsReal) {
         return String.format(java.util.Locale.ROOT,
-                "[Facet] FACET_LANE4_CENSUS enabled=%b frames=%d tiles=%d visibleTiles=%d"
+                "[Facet] FACET_LANE4_CENSUS enabled=%b frames=%d tiles=%d"
+                        + " tilesL1=%d tilesL2=%d tilesL3=%d visibleTiles=%d"
                         + " visibleTilesL1=%d visibleTilesL2=%d visibleTilesL3=%d"
                         + " opaqueQuads=%d translucentQuads=%d testedTiles=%d"
                         + " culledByFarPlane=%d boundLightmapIsReal=%b",
-                enabled, framesDrawn, tiles, visibleTiles, visibleTilesL1, visibleTilesL2,
+                enabled, framesDrawn, tiles, tilesL1, tilesL2, tilesL3,
+                visibleTiles, visibleTilesL1, visibleTilesL2,
                 visibleTilesL3, opaqueQuads, translucentQuads, testedTiles, culledByFarPlane,
                 boundLightmapIsReal);
     }

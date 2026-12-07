@@ -200,6 +200,22 @@ public final class LodTileStore {
         return count;
     }
 
+    /**
+     * Resident tiles at one LOD level (q-facet-v040-0627): the level lives in bits 56..58
+     * of the tile key ({@link LodTileGeometryRaw#tileKey}). The census previously carried
+     * only the all-level total, so a leg could not tell which level's inventory was
+     * growing or starving when visibleTiles collapsed (VISSEAT-2026-12-07 section 4).
+     */
+    public synchronized int tileCountForLevel(int lodLevel) {
+        int n = 0;
+        for (int i = 0; i < count; i++) {
+            if (((sortedKeys[i] >>> 56) & 0x7L) == (lodLevel & 0x7)) {
+                n++;
+            }
+        }
+        return n;
+    }
+
     public synchronized long generation() {
         return generation;
     }

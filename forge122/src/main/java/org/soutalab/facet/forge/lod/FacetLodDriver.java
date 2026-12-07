@@ -64,6 +64,15 @@ public final class FacetLodDriver implements AutoCloseable {
     private final int[] ringCenterZ = new int[MAX_LOD_LEVEL + 1];
     private final boolean[] ringInitialized = new boolean[MAX_LOD_LEVEL + 1];
 
+    // Supply-side discrimination counters (q-facet-v040-0627, VISSEAT-2026-12-07 section 4):
+    // ring tiles that were never scheduled because no cached chunk exists for them
+    // (supply stop), and ring tiles skipped by the inner-hole exclusion. Cumulative per
+    // level; printed by the FACET_LOD_RING_CENSUS line so a leg can separate "the far
+    // inventory starved" from "the cull dropped everything".
+    private final long[] supplyMissByLevel = new long[MAX_LOD_LEVEL + 1];
+    private final long[] innerHoleSkipByLevel = new long[MAX_LOD_LEVEL + 1];
+    private long ringCensusFrames;
+
     private int currentDimension = Integer.MIN_VALUE;
     private int lastNearRenderDistance = 12;
 
@@ -277,6 +286,42 @@ public final class FacetLodDriver implements AutoCloseable {
         for (int level = 1; level <= maxActiveLevel; level++) {
             updateClipmapRing(dim, level, camX, camZ, backend);
         }
+
+        long frame = ++ringCensusFrames;
+        if (frame == 1L || frame % RING_CENSUS_INTERVAL_FRAMES == 0L) {
+            System.out.println(ringCensusLine(camX, camZ));
+        }
+    }
+
+    /** Frames between FACET_LOD_RING_CENSUS prints after the first one. */
+    static final long RING_CENSUS_INTERVAL_FRAMES = 600L;
+
+    /**
+     * The supply-side census line (q-facet-v040-0627): per-level ring centers next to the
+     * camera chunk, resident/queued inventory per level, and the cumulative supply-miss /
+     * inner-hole skip counters. Static-format helper so the shape is pinnable without a
+     * device; the per-level resident counts are recomputed only on print frames.
+     */
+    String ringCensusLine(double camX, double camZ) {
+        int[] resident = new int[MAX_LOD_LEVEL + 1];
+        for (long key : residentOrQueuedTiles.toLongArray()) {
+            int lvl = (int) ((key >>> 56) & 0x7L);
+            if (lvl >= 1 && lvl <= MAX_LOD_LEVEL) {
+                resident[lvl]++;
+            }
+        }
+        return String.format(java.util.Locale.ROOT,
+                "[Facet] FACET_LOD_RING_CENSUS camChunkX=%d camChunkZ=%d"
+                        + " ringL1=%d,%d ringL2=%d,%d ringL3=%d,%d"
+                        + " residentL1=%d residentL2=%d residentL3=%d"
+                        + " supplyMissL1=%d supplyMissL2=%d supplyMissL3=%d"
+                        + " innerHoleSkipL2=%d innerHoleSkipL3=%d",
+                (int) Math.floor(camX / 16.0), (int) Math.floor(camZ / 16.0),
+                ringCenterX[1], ringCenterZ[1], ringCenterX[2], ringCenterZ[2],
+                ringCenterX[3], ringCenterZ[3],
+                resident[1], resident[2], resident[3],
+                supplyMissByLevel[1], supplyMissByLevel[2], supplyMissByLevel[3],
+                innerHoleSkipByLevel[2], innerHoleSkipByLevel[3]);
     }
 
     void updateClipmapRing(int dim, int level, double camX, double camZ, FacetBackend backend) {
@@ -316,6 +361,7 @@ public final class FacetLodDriver implements AutoCloseable {
                 // Inner-hole exclusion (seat #3a): tiles fully covered by the inner level's
                 // ring are not generated or drawn again at this coarser level.
                 if (level >= 2 && isCoveredByInnerRing(level, dx, dz)) {
+                    innerHoleSkipByLevel[level]++;
                     continue;
                 }
                 int tx = cx + dx;
@@ -331,6 +377,8 @@ public final class FacetLodDriver implements AutoCloseable {
                     if (hasAnyCachedChunkForTile(dim, level, tx, tz)) {
                         residentOrQueuedTiles.add(key);
                         scheduleTileBuild(dim, level, tx, tz, camX, camZ, backend);
+                    } else {
+                        supplyMissByLevel[level]++;
                     }
                 }
             }
