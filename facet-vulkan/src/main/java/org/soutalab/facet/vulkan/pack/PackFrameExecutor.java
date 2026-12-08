@@ -4227,27 +4227,86 @@ public final class PackFrameExecutor implements AutoCloseable {
         transitionProgramInputs(cmd, programKey, null);
     }
 
-    private void transitionProgramInputs(VkCommandBuffer cmd, String programKey,
-                                         String readOnlyDepthTarget) {
-        ProgramInfo info = programs.get(programKey);
-        if (info == null) {
-            return;
+    /**
+     * One resolved entry of a program's input-transition walk (q-facet-v040-0807):
+     * the walk's static half - which bindings resolve to live targets, of which
+     * kind, with which consumer stage mask and mip request - is a pure function
+     * of the registered {@link ProgramInfo} (fixed at registration), the
+     * attachments registry and the pack's mip directives, so it is computed once
+     * per (program, resize generation) instead of re-walking three hash maps
+     * and a linear {@code contains} scan for every binding at every pass head
+     * of every frame. The dynamic half - the layout-state check and the pending
+     * barrier record inside each transition call - still runs per frame,
+     * in the same order, with the same arguments.
+     */
+    private static final class ResolvedProgramInput {
+        final String name;
+        final PackDescriptorManager.LayoutBinding.Kind kind;
+        final long consumerStages;
+        final boolean mipRequested;
+
+        ResolvedProgramInput(String name, PackDescriptorManager.LayoutBinding.Kind kind,
+                             long consumerStages, boolean mipRequested) {
+            this.name = name;
+            this.kind = kind;
+            this.consumerStages = consumerStages;
+            this.mipRequested = mipRequested;
         }
+    }
+
+    private final java.util.IdentityHashMap<ProgramInfo, ResolvedProgramInput[]>
+            inputWalkCache = new java.util.IdentityHashMap<>();
+    private PackAttachments inputWalkCacheAttachments;
+    private long inputWalkCacheGeneration = -1L;
+
+    private ResolvedProgramInput[] resolvedInputs(ProgramInfo info, String programKey) {
+        long generation = attachments.resizeGeneration();
+        if (inputWalkCacheAttachments != attachments || inputWalkCacheGeneration != generation) {
+            inputWalkCache.clear();
+            inputWalkCacheAttachments = attachments;
+            inputWalkCacheGeneration = generation;
+        }
+        ResolvedProgramInput[] cached = inputWalkCache.get(info);
+        if (cached != null) {
+            return cached;
+        }
+        java.util.ArrayList<ResolvedProgramInput> resolved = new java.util.ArrayList<>();
         for (PackDescriptorManager.LayoutBinding binding : info.layoutBindings) {
             String name = info.nameByBinding.get(binding.binding());
             if (name == null || !attachments.has(name)) {
                 continue;
             }
             switch (binding.kind()) {
-                case STORAGE_IMAGE -> attachments.transitionReadToGeneral(cmd, name);
+                case STORAGE_IMAGE -> resolved.add(new ResolvedProgramInput(
+                        name, binding.kind(), 0L, false));
+                case SAMPLED_IMAGE, COMBINED_IMAGE_SAMPLER -> resolved.add(new ResolvedProgramInput(
+                        name, binding.kind(),
+                        PackAttachments.pipelineStageMaskForShaderStages(binding.stageMask()),
+                        mipRequested(programKey, name)));
+                default -> {
+                }
+            }
+        }
+        ResolvedProgramInput[] walk = resolved.toArray(new ResolvedProgramInput[0]);
+        inputWalkCache.put(info, walk);
+        return walk;
+    }
+
+    private void transitionProgramInputs(VkCommandBuffer cmd, String programKey,
+                                         String readOnlyDepthTarget) {
+        ProgramInfo info = programs.get(programKey);
+        if (info == null) {
+            return;
+        }
+        for (ResolvedProgramInput input : resolvedInputs(info, programKey)) {
+            switch (input.kind) {
+                case STORAGE_IMAGE -> attachments.transitionReadToGeneral(cmd, input.name);
                 case SAMPLED_IMAGE, COMBINED_IMAGE_SAMPLER -> {
-                    if (readOnlyDepthTarget != null && readOnlyDepthTarget.equals(name)) {
-                        attachments.transitionReadToDepthReadOnly(cmd, name);
+                    if (readOnlyDepthTarget != null && readOnlyDepthTarget.equals(input.name)) {
+                        attachments.transitionReadToDepthReadOnly(cmd, input.name);
                     } else {
-                        long consumerStages =
-                                PackAttachments.pipelineStageMaskForShaderStages(binding.stageMask());
-                        attachments.transitionReadToSampled(cmd, name,
-                                mipRequested(programKey, name), consumerStages);
+                        attachments.transitionReadToSampled(cmd, input.name,
+                                input.mipRequested, input.consumerStages);
                     }
                 }
                 default -> {
