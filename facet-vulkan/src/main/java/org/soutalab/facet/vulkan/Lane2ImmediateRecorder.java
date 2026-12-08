@@ -21163,8 +21163,22 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
         }
         this.modelRunsDrawn++;
         facet$issueFrontFace(run.pipeline.frontFace);
-        this.modelInstances.draw(this.frame.commandBuffer, run, this.pendingModelTextureSet,
-                this.context.multiDrawIndirectEnabled(), this.pendingModelProjection, this.pendingModelFog);
+        // The cached form is only sound while the immediately preceding draw in this command buffer was a
+        // model run that bound this pipeline and this texture set: modelBindValid is cleared at the window
+        // head, before every non-model group and when a batch segment executes, so a valid flag here means
+        // nothing else has bound since. drawCached still re-issues the push block and any changed pool
+        // buffers itself; what it saves is the pipeline bind and the two descriptor-set binds per run.
+        if (this.modelBindValid && this.modelBoundPipeline == run.pipeline.handle
+                && this.modelBoundTextureSet == this.pendingModelTextureSet) {
+            this.modelInstances.drawCached(this.frame.commandBuffer, run,
+                    this.context.multiDrawIndirectEnabled(), this.pendingModelProjection, this.pendingModelFog);
+        } else {
+            this.modelInstances.draw(this.frame.commandBuffer, run, this.pendingModelTextureSet,
+                    this.context.multiDrawIndirectEnabled(), this.pendingModelProjection, this.pendingModelFog);
+        }
+        this.modelBindValid = true;
+        this.modelBoundPipeline = run.pipeline.handle;
+        this.modelBoundTextureSet = this.pendingModelTextureSet;
     }
 
 
@@ -21314,6 +21328,9 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
         org.soutalab.facet.vulkan.batch.BatchPlan plan = this.batchBatcher.endFrame();
         boolean executed = captures > 0;
         if (executed) {
+            // The segment binds its own pipelines and sets below: a model run drawn before it no longer
+            // owns the bound state, so the model bind cache must not be trusted across it.
+            this.modelBindValid = false;
             long vertexBuffer = this.context.facet$frameLinearRing().buffer(this.frame.frameSlot);
             long indexBuffer = this.context.sharedQuadIndexBuffer().buffer();
             try (MemoryStack stack = MemoryStack.stackPush()) {

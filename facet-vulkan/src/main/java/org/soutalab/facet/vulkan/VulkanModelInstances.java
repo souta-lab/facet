@@ -514,10 +514,47 @@ final class VulkanModelInstances {
         return this.poolEntries.containsKey(listId);
     }
 
+    /**
+     * The pipeline identity of one captured model state: the fixed-function fields a pipeline actually bakes,
+     * plus one noDiscard bit - and nothing else.
+     * <p>
+     * The slots this leaves out are the per-instance ones: {@code state[6]} (alpha reference), {@code state[8]}
+     * (lighting), {@code state[14]} (alpha function) and {@code state[15]} (combine) all ride in the instance
+     * record and are read by the shaders from there ({@code model_instance.vert} evaluates the lit payload the
+     * record carries; {@code model_instance.frag} takes {@code v_AlphaRef}, {@code v_AlphaFunction} and
+     * {@code v_Combine} as per-instance varyings), so two replays that differ only in them bake the identical
+     * pipeline. Keying pipelines on the full offer key instead split a pipeline - and, through the caller's
+     * run-extend predicate, a run - for every alpha reference or lighting change in the stream. What survives
+     * of the alpha test in the key is the single bit that decides whether the fragment stage can discard at
+     * all ({@code state[14] != 0}): the Early-Z split that bit exists for is a separate, later step, gated on
+     * a measured noDiscard ratio; this normalisation only stops paying pipelines for it in advance.
+     * <p>
+     * Pure and static so the normalisation is pinnable without a device. The mix is the offer key's own
+     * ({@code facet$stateKey}: a 31-multiply chain), taken over exactly the slots the pipeline consumes -
+     * blend flag and factors, colour mask and ops (which {@code facet$blendState} rebuilds from the same
+     * slots), depth test/write/func and the encoded cull.
+     */
+    static long facet$pipelineStateKey(int[] state) {
+        long key = state[14] == 0 ? 1L : 0L;
+        key = key * 31 + state[0];
+        key = key * 31 + state[1];
+        key = key * 31 + state[2];
+        key = key * 31 + state[9];
+        key = key * 31 + state[10];
+        key = key * 31 + state[11];
+        key = key * 31 + state[12];
+        key = key * 31 + state[13];
+        key = key * 31 + state[3];
+        key = key * 31 + state[4];
+        key = key * 31 + state[5];
+        key = key * 31 + state[7];
+        return key;
+    }
+
     /** {@return the pipeline for these attachments and state}, creating it on first use. */
-    Pipeline pipelineFor(long targetKey, long stateKey, VulkanColorBlendState blend, boolean depthTest,
+    Pipeline pipelineFor(long targetKey, int[] state, VulkanColorBlendState blend, boolean depthTest,
             boolean depthWrite, int cull, int depthCompareOp) {
-        PipelineKey key = new PipelineKey(stateKey, targetKey);
+        PipelineKey key = new PipelineKey(facet$pipelineStateKey(state), targetKey);
         Pipeline pipeline = this.pipelines.get(key);
         if (pipeline == null) {
             pipeline = new Pipeline(createPipeline(targetKey, blend, depthTest, depthWrite, cull, depthCompareOp),

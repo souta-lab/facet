@@ -794,7 +794,7 @@ final class ModelReplay {
         if (!extend) {
             VulkanModelInstances.Pipeline pipeline;
             try {
-                pipeline = instances.pipelineFor(targetKey, key, b.facet$blendState(state), state[3] != 0, state[4] != 0,
+                pipeline = instances.pipelineFor(targetKey, state, b.facet$blendState(state), state[3] != 0, state[4] != 0,
                         state[5], b.facet$vkCompareOp(state[7]));
             } catch (RuntimeException | LinkageError error) {
                 System.out.println("[Facet] FACET_MODEL_INSTANCES pipeline failed: " + error);
