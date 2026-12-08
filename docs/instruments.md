@@ -2,7 +2,7 @@
 
 生成: `python3 scripts/instrument-index.py`。手で編集しない。
 
-システムプロパティの読み取りキー **80 個**／文字列内マーカー **654 個**。
+システムプロパティの読み取りキー **80 個**／文字列内マーカー **655 個**。
 機能設定・故障注入も含む。すべてが計測用スイッチという意味ではない。
 
 名前を検索してリンク先の実装を読む。既定値・有効条件・出力上限は推測で掲載しない。
@@ -235,6 +235,7 @@
 | `FACET_BATCH_SITE` | [Lane2ImmediateRecorder.java:10989](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2ImmediateRecorder.java#L10989>) |
 | `FACET_BELT_RESCUE_CENSUS` | [ForgeBlockFaceData.java:1069](<../forge122/src/main/java/org/soutalab/facet/forge/terrain/ForgeBlockFaceData.java#L1069>) |
 | `FACET_BE_BAKE_CENSUS` | [StaticBlockEntityBake.java:214](<../facet-core/src/main/java/org/soutalab/facet/core/frame/StaticBlockEntityBake.java#L214>) |
+| `FACET_BINDING7_READBACK` | [LightmapDeviceReadback.java:65](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/LightmapDeviceReadback.java#L65>), [LightmapDeviceReadback.java:75](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/LightmapDeviceReadback.java#L75>), [LightmapDeviceReadback.java:83](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/LightmapDeviceReadback.java#L83>), [LightmapDeviceReadback.java:112](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/LightmapDeviceReadback.java#L112>) |
 | `FACET_BINDLESS_CAPABILITIES` | [VulkanContext.java:6171](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanContext.java#L6171>) |
 | `FACET_BIND_ENTRY` | [Lane2ImmediateRecorder.java:9516](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2ImmediateRecorder.java#L9516>) |
 | `FACET_BIND_PENDING` | [Lane2ImmediateRecorder.java:9529](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2ImmediateRecorder.java#L9529>) |
