@@ -4241,11 +4241,11 @@ public final class PackFrameExecutor implements AutoCloseable {
      */
     private static final class ResolvedProgramInput {
         final String name;
-        final PackDescriptorManager.LayoutBinding.Kind kind;
+        final DescriptorBindingPlan.Kind kind;
         final long consumerStages;
         final boolean mipRequested;
 
-        ResolvedProgramInput(String name, PackDescriptorManager.LayoutBinding.Kind kind,
+        ResolvedProgramInput(String name, DescriptorBindingPlan.Kind kind,
                              long consumerStages, boolean mipRequested) {
             this.name = name;
             this.kind = kind;
