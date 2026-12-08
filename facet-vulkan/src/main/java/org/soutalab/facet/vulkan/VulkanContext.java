@@ -2378,6 +2378,18 @@ public final class VulkanContext {
      * caller's own making.
      */
     public void facet$flushBatchedSubmits() {
+        // U1: an empty flush submits nothing, so it does not drain the async present
+        // worker either. The drain exists to give a synchronous submission exclusive
+        // VkQueue ownership (AsyncPresentSubmitter's rule), and a caller that goes on
+        // to submit synchronously itself drains explicitly at its own submit - the
+        // shape submitWithSemaphores and endCommands already use, and the two callers
+        // that composed with this flush's drain (submitPreRecorded,
+        // drainUnconsumedAcquire) now carry their own. A caller that only needed the
+        // batch submitted otherwise paid the previous frame's present completion
+        // here for nothing.
+        if (this.pendingBatchedSubmits.isEmpty() && this.pendingHiZReduction == null) {
+            return;
+        }
         facet$awaitAsyncPresentIdle();
         if (this.pendingBatchedSubmits.isEmpty()) {
             return;

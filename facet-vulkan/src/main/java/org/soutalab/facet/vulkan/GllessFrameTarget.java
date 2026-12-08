@@ -861,6 +861,11 @@ public final class GllessFrameTarget implements FrameImageTarget {
         try (MemoryStack stack = stackPush()) {
             LongBuffer wait = stack.mallocLong(1);
             wait.put(0, semaphore);
+            // This submit is synchronous, so it drains the async present worker
+            // itself: the flush no longer drains on an empty batch (U1), and
+            // exclusive VkQueue ownership ahead of a vkQueueSubmit is the
+            // submitting caller's own obligation (AsyncPresentSubmitter's rule).
+            this.context.facet$awaitAsyncPresentIdle();
             this.context.facet$flushBatchedSubmits();
             VkSubmitInfo submit = VkSubmitInfo.calloc(stack).sType$Default()
                     .waitSemaphoreCount(wait.remaining()).pWaitSemaphores(wait)

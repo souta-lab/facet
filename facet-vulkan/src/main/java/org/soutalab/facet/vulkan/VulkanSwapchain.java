@@ -3387,6 +3387,11 @@ public final class VulkanSwapchain {
             }
             submit.pSignalSemaphores(signals);
         }
+        // This submit is synchronous, so it drains the async present worker itself:
+        // the flush no longer drains on an empty batch (U1), and exclusive VkQueue
+        // ownership ahead of a vkQueueSubmit is the submitting caller's own
+        // obligation (AsyncPresentSubmitter's rule).
+        this.context.facet$awaitAsyncPresentIdle();
         this.context.facet$flushBatchedSubmits();
         int result = vkQueueSubmit(this.context.queue(), submit, VK_NULL_HANDLE);
         return result == VK_SUCCESS ? null : "present image: vkQueueSubmit failed with " + result;
