@@ -243,6 +243,20 @@ final class VulkanModelInstances {
     private long censusAppendedMark;
     private long censusDeclinedMark;
     private long censusRunsMark;
+    /**
+     * Alpha-function split of the same census: pipeline requests (runs) and appended instances whose state
+     * carries no alpha function ({@code state[14] == 0}, so {@code model_instance.frag} can never discard)
+     * versus the discard-capable rest. The Early-Z split gate (q-facet-v040-0785) reads the noDiscard share
+     * from these counters; they cost two increments on paths that already count unconditionally.
+     */
+    private long censusNoDiscardRuns;
+    private long censusDiscardRuns;
+    private long censusNoDiscardAppended;
+    private long censusDiscardAppended;
+    private long censusNoDiscardRunsMark;
+    private long censusDiscardRunsMark;
+    private long censusNoDiscardAppendedMark;
+    private long censusDiscardAppendedMark;
     private long worstFrameAttempts;
     private long framesOverCapacity;
     private int censusLines;
@@ -401,6 +415,10 @@ final class VulkanModelInstances {
         this.lastFrameAttempts = attemptsThisFrame;
         if (RECORD_CENSUS_LINES > 0 && this.censusLines < RECORD_CENSUS_LINES && attemptsThisFrame > 0) {
             this.censusLines++;
+            long noDiscardRunsThisFrame = this.censusNoDiscardRuns - this.censusNoDiscardRunsMark;
+            long discardRunsThisFrame = this.censusDiscardRuns - this.censusDiscardRunsMark;
+            long noDiscardAppendedThisFrame = this.censusNoDiscardAppended - this.censusNoDiscardAppendedMark;
+            long discardAppendedThisFrame = this.censusDiscardAppended - this.censusDiscardAppendedMark;
             System.out.println("[Facet] FACET_MODEL_RECORDS frame=" + this.frameId
                     + " attempts=" + attemptsThisFrame
                     + " appended=" + appendedThisFrame
@@ -409,7 +427,15 @@ final class VulkanModelInstances {
                     + " usedAtEnd=" + this.used + "/" + this.segmentRecords
                     + " segment=" + this.segment
                     + " worstFrameAttempts=" + this.worstFrameAttempts
-                    + " framesOverCapacity=" + this.framesOverCapacity);
+                    + " framesOverCapacity=" + this.framesOverCapacity
+                    + " noDiscardRuns=" + noDiscardRunsThisFrame
+                    + " discardRuns=" + discardRunsThisFrame
+                    + " noDiscardRunPermille=" + censusPermille(noDiscardRunsThisFrame,
+                            noDiscardRunsThisFrame + discardRunsThisFrame)
+                    + " noDiscardAppended=" + noDiscardAppendedThisFrame
+                    + " discardAppended=" + discardAppendedThisFrame
+                    + " noDiscardAppendedPermille=" + censusPermille(noDiscardAppendedThisFrame,
+                            noDiscardAppendedThisFrame + discardAppendedThisFrame));
         }
         // Sized by what the pack asked for, not by what a previous leg guessed: a frame that overflowed its segment is
         // the measurement, and the only frame that pays the per-group fallback is the one that produced it. Growth
@@ -422,6 +448,10 @@ final class VulkanModelInstances {
         this.censusAppendedMark = this.appended;
         this.censusDeclinedMark = this.declinedFull;
         this.censusRunsMark = this.runs;
+        this.censusNoDiscardRunsMark = this.censusNoDiscardRuns;
+        this.censusDiscardRunsMark = this.censusDiscardRuns;
+        this.censusNoDiscardAppendedMark = this.censusNoDiscardAppended;
+        this.censusDiscardAppendedMark = this.censusDiscardAppended;
         this.frameId = frameId;
         this.segment = (this.segment + 1) % SEGMENTS;
         this.used = 0;
@@ -551,6 +581,11 @@ final class VulkanModelInstances {
         return key;
     }
 
+    /** {@return the integer permille of {@code part} in {@code total}; 0 when the total is 0 (an empty frame has no split to report)}. */
+    static int censusPermille(long part, long total) {
+        return total <= 0 ? 0 : (int) (part * 1000L / total);
+    }
+
     /** {@return the pipeline for these attachments and state}, creating it on first use. */
     Pipeline pipelineFor(long targetKey, int[] state, VulkanColorBlendState blend, boolean depthTest,
             boolean depthWrite, int cull, int depthCompareOp) {
@@ -560,6 +595,13 @@ final class VulkanModelInstances {
             pipeline = new Pipeline(createPipeline(targetKey, blend, depthTest, depthWrite, cull, depthCompareOp),
                     targetKey, VulkanCullState.vkFrontFace(cull));
             this.pipelines.put(key, pipeline);
+        }
+        // One call opens one run (the extend path reuses the open run without calling here), so this is the
+        // run-weighted half of the alpha census; writeInstance keeps the instance-weighted half.
+        if (state[14] == 0) {
+            this.censusNoDiscardRuns++;
+        } else {
+            this.censusDiscardRuns++;
         }
         return pipeline;
     }
@@ -655,6 +697,11 @@ final class VulkanModelInstances {
         run.count++;
         run.noteTexture(glTexture);
         this.appended++;
+        if (alphaFunction == 0) {
+            this.censusNoDiscardAppended++;
+        } else {
+            this.censusDiscardAppended++;
+        }
     }
 
     /** Defined for every reused slot, including lit -> unlit and disabled -> zero-reference alpha changes. */
