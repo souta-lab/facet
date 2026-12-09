@@ -2,7 +2,7 @@
 
 生成: `python3 scripts/instrument-index.py`。手で編集しない。
 
-システムプロパティの読み取りキー **80 個**／文字列内マーカー **652 個**。
+システムプロパティの読み取りキー **80 個**／文字列内マーカー **653 個**。
 機能設定・故障注入も含む。すべてが計測用スイッチという意味ではない。
 
 名前を検索してリンク先の実装を読む。既定値・有効条件・出力上限は推測で掲載しない。
@@ -330,9 +330,10 @@
 | `FACET_DISPLAY_LIST_REPLAY` | [VulkanDisplayListCensus.java:503](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanDisplayListCensus.java#L503>) |
 | `FACET_DISPLAY_LIST_TEXTURE_UNKNOWN` | [VulkanDisplayListCensus.java:475](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanDisplayListCensus.java#L475>) |
 | `FACET_DISPLAY_LIST_UNKNOWN` | [VulkanDisplayListCensus.java:421](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanDisplayListCensus.java#L421>) |
-| `FACET_DLREC_BRIGHT` | [DisplayListManager.java:1250](<../facet-vulkan/src/main/java/org/soutalab/facet/glcompat/DisplayListManager.java#L1250>) |
-| `FACET_DLREC_EMPTY` | [DisplayListManager.java:1001](<../facet-vulkan/src/main/java/org/soutalab/facet/glcompat/DisplayListManager.java#L1001>) |
-| `FACET_DLREC_FORMAT` | [DisplayListManager.java:1024](<../facet-vulkan/src/main/java/org/soutalab/facet/glcompat/DisplayListManager.java#L1024>) |
+| `FACET_DLREC_BRIGHT` | [DisplayListManager.java:1277](<../facet-vulkan/src/main/java/org/soutalab/facet/glcompat/DisplayListManager.java#L1277>) |
+| `FACET_DLREC_DRAWCMDS` | [DisplayListManager.java:1099](<../facet-vulkan/src/main/java/org/soutalab/facet/glcompat/DisplayListManager.java#L1099>) |
+| `FACET_DLREC_EMPTY` | [DisplayListManager.java:1003](<../facet-vulkan/src/main/java/org/soutalab/facet/glcompat/DisplayListManager.java#L1003>) |
+| `FACET_DLREC_FORMAT` | [DisplayListManager.java:1026](<../facet-vulkan/src/main/java/org/soutalab/facet/glcompat/DisplayListManager.java#L1026>) |
 | `FACET_DRAWS` | [DrawCounters.java:103](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/DrawCounters.java#L103>) |
 | `FACET_DRAW_BENCH` | [Lane2ImmediateRecorder.java:21465](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2ImmediateRecorder.java#L21465>) |
 | `FACET_DRAW_KEY_CENSUS` | [FrameStatsReport.java:179](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/FrameStatsReport.java#L179>) |

@@ -124,6 +124,8 @@ public final class DisplayListManager {
     private static final int DLREC_EMPTY_PRINT_LIMIT = 16;
     private static int dlrecFormatPrints;
     private static final int DLREC_FORMAT_PRINT_LIMIT = 256;
+    private static int dlrecDrawCmdsPrints;
+    private static final int DLREC_DRAWCMDS_PRINT_LIMIT = 256;
 
     // FACET_DLREC_BRIGHT: last packedLastBrightness() value printed per list id at playback,
     // so the line repeats only when the value a list is about to replay under changes.
@@ -1078,6 +1080,31 @@ public final class DisplayListManager {
         }
         if (previous != null && previous != CompiledDisplayList.EMPTY && previous != compiled) {
             previous.delete();
+        }
+
+        // FACET_DLREC_DRAWCMDS: for every list whose compilation handed client-array draws
+        // to the recorder, report what the compiled list actually stored, read from the
+        // finished CompiledDisplayList at glEndList: baked draw commands (DRAW_RANGE),
+        // immediate draw commands (DRAW_ARRAYS) and indexed batches, alongside the
+        // recorder's conversion account (calls in, null returns by reason). This is the
+        // per-list reading the GVCR2/Flan's discrimination leg (GVCR2-GUN-2026-12-07 §6)
+        // pairs with the presented dump: drawCmds=0 with nullNoPosition>0 convicts the
+        // record side (B1); drawCmds>0 with a background-only presentation convicts
+        // playback (B2). FACET_DLREC_EMPTY covers only the stored-nothing case and
+        // FACET_DLREC_FORMAT only the accumulated-draw formats, so neither gives the
+        // compiled buffer's own draw-command count for the recorded case.
+        if (dlrecCalls > 0 && dlrecDrawCmdsPrints < DLREC_DRAWCMDS_PRINT_LIMIT) {
+            dlrecDrawCmdsPrints++;
+            final Int2IntMap counts = compiled.getCommandCounts();
+            System.out.println("[Facet] FACET_DLREC_DRAWCMDS list=" + glListId
+                + " drawCalls=" + dlrecCalls
+                + " nullNoPosition=" + (ImmediateModeRecorder.dlrecNullNoPosition() - dlrecBaselineNoPosition)
+                + " nullEmpty=" + (ImmediateModeRecorder.dlrecNullEmpty() - dlrecBaselineEmpty)
+                + " addressAttribs=" + (ImmediateModeRecorder.dlrecAddressAttribsRead() - dlrecBaselineAddress)
+                + " draws=" + (accumulatedDraws == null ? 0 : accumulatedDraws.size())
+                + " drawRange=" + counts.get(GLCommand.DRAW_RANGE)
+                + " drawArrays=" + counts.get(GLCommand.DRAW_ARRAYS)
+                + " indexedBatches=" + compiled.getIndexedBatches().size());
         }
 
         // Log compilation details if enabled (before context restoration changes glListId)
