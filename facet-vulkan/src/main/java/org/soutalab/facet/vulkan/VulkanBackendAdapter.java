@@ -1130,6 +1130,14 @@ public final class VulkanBackendAdapter implements VulkanRenderer {
         if (!fogEnabled) {
             return 0;
         }
+        // q-facet-v040-0920: an enabled latch whose parameters were never supplied is this
+        // renderer's own initial tuple (start 0, end 1, density 1, black), not a fog the game
+        // set - feeding it saturates the fragment fog factor and blacks out the terrain
+        // (q-facet-v040-0919 capture). Reflect "no fog in force" as mode 0, the same value a
+        // disabled latch produces, until a real parameter feed arrives.
+        if (!this.funnel.fog.parametersFed()) {
+            return 0;
+        }
         return switch (this.funnel.fog.glMode()) {
             case 0x0800 -> 2;
             case 0x0801 -> 3;

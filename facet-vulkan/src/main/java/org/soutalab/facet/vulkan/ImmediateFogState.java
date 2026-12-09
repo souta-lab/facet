@@ -23,6 +23,7 @@ public final class ImmediateFogState {
         syncTable();
     }
     public void parameter(int pname, float value) {
+        this.parametersFed = true;
         float old;
         switch (pname) {
             case 0x0B65: old = this.glMode; value = (int) value; break;
@@ -47,6 +48,7 @@ public final class ImmediateFogState {
     private final float[] cachedFogColor = new float[] {0.0f, 0.0f, 0.0f, 1.0f};
     public void color(float r, float g, float b) { color(r, g, b, 1.0f); }
     public void color(float r, float g, float b, float a) {
+        this.parametersFed = true;
         if (this.red != r || this.green != g || this.blue != b) this.boundaries.flushBeforeChange();
         this.red = r; this.green = g; this.blue = b; this.alpha = a; this.mirrored = true;
         this.cachedFogColor[0] = r;
@@ -80,6 +82,18 @@ public final class ImmediateFogState {
     }
     public float colorAlpha() { return this.alpha; }
     public boolean enabled() { return this.enabled; }
+    /**
+     * Whether any fog parameter (mode, density, start, end or colour) has ever been supplied to
+     * this owner, by any route. The enable toggle alone does not set it: a frame can latch
+     * {@code enabled == true} while every parameter still holds this class's initial values
+     * (start 0, end 1, density 1, black colour, EXP mode) because the game's {@code setupFog}
+     * parameter calls never arrived - the q-facet-v040-0919 capture measured exactly that tuple
+     * applied to the terrain FogBlock, where it saturates the fragment fog factor to 1.0 and
+     * mixes every fragment to black. Such a tuple is not a fog the game asked for, and the
+     * terrain feed treats it as no fog (mode 0). A real {@code setupFog} always supplies
+     * parameters before terrain draws, so a genuine fog is never suppressed by this check.
+     */
+    public boolean parametersFed() { return this.parametersFed; }
     /** Whether radial fog distance was requested (GL_FOG_DISTANCE_MODE 0x855A); read by the state table's household sync. */
     public boolean radialRequested() { return this.radialRequested; }
     public int glMode() { return this.glMode; }
@@ -113,6 +127,8 @@ public final class ImmediateFogState {
     private static final int LOG_LIMIT = org.soutalab.facet.core.FacetDebugFlags.probeInt("facet.vulkan.immediateFogLog", 8).intValue();
 
     boolean enabled;
+    /** Set the first time a fog parameter or colour arrives; see {@link #parametersFed()}. */
+    boolean parametersFed;
     /** The GL fog mode: 9729 LINEAR, 2048 EXP, 2049 EXP2 - the values {@code GlStateManager.FogState} carries. */
     int glMode = 2048;
     float density = 1.0f;
