@@ -9,18 +9,21 @@ import java.util.Map;
 import org.soutalab.facet.core.FacetDebugFlags;
 
 /**
- * Fragment-stage varying capture for q-facet-v040-0919 (successor to q-0909):
- * q-0909 proved the VERTEX textureLod(lightMap, lightUv) returns live values
- * (zeroTexel=0, modal #FFFAFAFA) while presented terrain stays black, so the
- * seat moved downstream of the vertex fold. This instrument records, per
- * fragment (keyed by gl_FragCoord, same geometry as SampledTexelCapture), the
- * INTERPOLATED fragColor varying exactly as the fragment stage receives it -
- * i.e. tint*shade*ao*(sampledLight+dynamicLights) after raster interpolation -
- * plus fragFogFactor. Entry = (packUnorm4x8(fragColor), fogFactorBits, stream, 1).
- * A zero/near-black fragColor aggregate pins interpolation/delivery of the
- * varying; live fragColor with a black presentation moves the seat to the
- * fragment multiply / fog / blend / present path below this read point.
- * Diagnostic-only; when off, no variant machinery exists.
+ * Fragment-stage OUTPUT capture for q-facet-v040-0928 (successor to q-0919):
+ * q-0919's arm of this instrument recorded the INTERPOLATED fragColor varying at
+ * fragment-stage entry and found it live (bright) while the presentation stayed
+ * black; the fog feed root fix (q-0923) then normalised fragFogFactor, and the
+ * presentation STILL stayed byte-identical black (fogaccept3 verdict). The read
+ * point therefore moves to the fragment stage's final output: this arm records,
+ * per fragment (keyed by gl_FragCoord, same geometry as SampledTexelCapture),
+ * the post-multiply, post-fog-mix rgb exactly as assigned to outColor, plus
+ * fragFogFactor. Entry = (packUnorm4x8(vec4(rgb, 1.0)), fogFactorBits, stream, 1).
+ * A zero/near-black output aggregate pins the seat at or above the FS output
+ * (atlas texel / multiply / mix); live output with a black presented readback in
+ * the same run pins it to the attachment / blend / present path below this
+ * read point. Markers are FACET_FRAGMENT_OUTPUT[_AGG] (the value field keeps
+ * the historical name fragColor=). Diagnostic-only; when off, no variant
+ * machinery exists.
  */
 public final class FragmentLightCapture {
     public static final String PROBE = "facet.debug.fragmentLightCapture";
@@ -58,13 +61,13 @@ public final class FragmentLightCapture {
         List<Map.Entry<Long,long[]>> sorted=new ArrayList<>(aggs.entrySet());
         sorted.sort((a,b)->{int c=Long.compare(b.getValue()[0],a.getValue()[0]); return c!=0?c:Long.compare(a.getKey(),b.getKey());});
         List<String> lines=new ArrayList<>();
-        lines.add("FACET_FRAGMENT_LIGHT captured="+captured+" distinct="+aggs.size()+" zeroRgb="+zeroRgb+" nearBlack="+nearBlack+" stride="+STRIDE+" rows="+ROWS);
+        lines.add("FACET_FRAGMENT_OUTPUT captured="+captured+" distinct="+aggs.size()+" zeroRgb="+zeroRgb+" nearBlack="+nearBlack+" stride="+STRIDE+" rows="+ROWS);
         int shown=Math.min(sorted.size(),TOP_AGGREGATES);
         for(int i=0;i<shown;i++){
             Map.Entry<Long,long[]> e=sorted.get(i);
             int packed=(int)(e.getKey()&0xFFFFFFFFL); int stream=(int)(e.getKey()>>>32);
             float[] fr=fog.get(e.getKey());
-            lines.add(String.format(Locale.ROOT,"FACET_FRAGMENT_LIGHT_AGG fragColor=%s count=%d fog=[%.3f,%.3f] stream=%s",
+            lines.add(String.format(Locale.ROOT,"FACET_FRAGMENT_OUTPUT_AGG fragColor=%s count=%d fog=[%.3f,%.3f] stream=%s",
                 SampledTexelCapture.texelHex(packed), e.getValue()[0], fr[0], fr[1], stream==STREAM_AXIS?"axis":stream==STREAM_GENERAL?"general":"stream"+stream));
         }
         return lines;

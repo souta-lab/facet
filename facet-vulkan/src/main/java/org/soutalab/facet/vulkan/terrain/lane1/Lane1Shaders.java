@@ -1158,7 +1158,13 @@ public final class Lane1Shaders {
             GENERAL_FRAGMENT, "fragAtlasUv", "vec2 cell = floor(fragAtlasUv * fog.atlasCells);",
             SampledTexelCapture.STREAM_GENERAL);
 
-    /** q-0919 fragment varying capture variants (see FragmentLightCapture). */
+    /** q-0928 fragment OUTPUT capture variants (see FragmentLightCapture): same capture
+     * machinery as q-0919, but the write point is the FS final output - the entry packs
+     * vec4(rgb, 1.0) AFTER the texel multiply and the fog mix, immediately before the
+     * outColor assignment. q-0919 captured the fragColor varying at FS entry; this arm
+     * captures what the fragment stage actually emits, so a leg can split "FS output
+     * already black" (texel/multiply/mix seat) from "FS output live, presentation black"
+     * (attachment/blend/present seat) in the same run as the presented readback. */
     public static final String TERRAIN_FRAGMENT_FRAGLIGHT = fragmentLightFragment(TERRAIN_FRAGMENT, FragmentLightCapture.STREAM_AXIS);
     public static final String GENERAL_FRAGMENT_FRAGLIGHT = fragmentLightFragment(GENERAL_FRAGMENT, FragmentLightCapture.STREAM_GENERAL);
 
@@ -1169,17 +1175,17 @@ public final class Lane1Shaders {
                 };
                 void main() {
                 """.formatted(FragmentLightCapture.CAPTURE_BINDING).stripTrailing())
-                .replace("vec3 rgb = texel.rgb * fragColor.rgb;", """
+                .replace("outColor = vec4(rgb, texel.a * fragColor.a);", """
                             {
                                 ivec2 px = ivec2(gl_FragCoord.xy);
                                 if (px.x >= 0 && px.y >= 0 && px.x < 2048 && px.y < 2048) {
                                     fragmentLightEntries[px.y * 2048 + px.x] = uvec4(
-                                            packUnorm4x8(fragColor),
+                                            packUnorm4x8(vec4(rgb, 1.0)),
                                             floatBitsToUint(fragFogFactor),
                                             %du, 1u);
                                 }
                             }
-                            vec3 rgb = texel.rgb * fragColor.rgb;
+                            outColor = vec4(rgb, texel.a * fragColor.a);
                         """.formatted(stream).stripTrailing());
     }
 
