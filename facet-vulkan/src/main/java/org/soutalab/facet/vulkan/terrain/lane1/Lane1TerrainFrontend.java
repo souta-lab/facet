@@ -1330,7 +1330,7 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
     public synchronized void recordPass(TerrainPassKind kind, VkCommandBuffer commandBuffer,
                                         int colorFormat, int depthFormat, int frameSlot, long atlasView,
                                         long lightmapView, int atlasWidth, int atlasHeight, int atlasMaxLod,
-                                        long atlasKey, float atlasAnisotropy) {
+                                        long atlasKey, float atlasAnisotropy, long lightmapKey) {
         this.atlasCellsU = atlasWidth / 16.0f;
         this.atlasCellsV = atlasHeight / 16.0f;
         // R-125 discriminator instrument 3: the (view, key) pair this pass was handed,
@@ -1348,8 +1348,9 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
         uploadFrameDescriptors(slot);
         if (PERSISTENT_DESCRIPTORS) {
             int families = sampleCaptureArmed ? 2 : 1;
-            if (imageDescriptorRewriteNeeded(imageTupleWritten[slot], writtenImageTuples[slot],
-                    atlasView, lightmapView, atlasSampler, lightmapSampler, families)) {
+            boolean rewritten = imageDescriptorRewriteNeeded(imageTupleWritten[slot], writtenImageTuples[slot],
+                    atlasView, lightmapView, atlasSampler, lightmapSampler, families);
+            if (rewritten) {
                 writeImageDescriptors(slot, atlasView, lightmapView);
                 long[] tuple = writtenImageTuples[slot];
                 tuple[0] = atlasView;
@@ -1359,12 +1360,23 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
                 tuple[4] = families;
                 imageTupleWritten[slot] = true;
             }
+            // q-facet-v040-0906: the rewrite check above is view-keyed only - the audit
+            // shadows the written tuple with the generation-inclusive keys so a light
+            // map generation moving behind a standing view handle is measured, not
+            // assumed away. No-op unless facet.debug.drawSampleAudit is armed.
+            org.soutalab.facet.vulkan.DrawSampleAudit.notePass(slot, atlasView, atlasKey,
+                    lightmapView, lightmapKey, lightmapSampler, rewritten);
             boundViews[slot][0] = atlasView;
             boundViews[slot][1] = lightmapView;
         } else if (boundViews[slot][0] != atlasView || boundViews[slot][1] != lightmapView) {
             writeImageDescriptors(slot, atlasView, lightmapView);
+            org.soutalab.facet.vulkan.DrawSampleAudit.notePass(slot, atlasView, atlasKey,
+                    lightmapView, lightmapKey, lightmapSampler, true);
             boundViews[slot][0] = atlasView;
             boundViews[slot][1] = lightmapView;
+        } else {
+            org.soutalab.facet.vulkan.DrawSampleAudit.notePass(slot, atlasView, atlasKey,
+                    lightmapView, lightmapKey, lightmapSampler, false);
         }
         if (sampleCaptureArmed && this.frameId != sampleCaptureFillFrame) {
             // R-125 sampling instrument Part A: the capture buffer is zero-filled once

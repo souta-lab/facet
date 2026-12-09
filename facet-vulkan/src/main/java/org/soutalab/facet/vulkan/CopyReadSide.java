@@ -1665,6 +1665,7 @@ final class CopyReadSide {
                 funnel.facet$refreshLightmapContent();
                 if (LightmapDeviceReadback.enabled()) {
                     LightmapDeviceReadback.noteRefresh(funnel.lightmapTexture);
+                    DrawSampleAudit.noteMirror(funnel.lightmapTexture);
                 }
                 funnel.lightmapSourceGlId = lightmapId;
                 int[] lightmapSize = textureSize(lightmapId);

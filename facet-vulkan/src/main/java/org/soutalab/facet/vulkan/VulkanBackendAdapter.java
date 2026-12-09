@@ -929,7 +929,8 @@ public final class VulkanBackendAdapter implements VulkanRenderer {
                             this.frameCoordinator.frameSlot,
                             this.atlasTexture.view(), this.funnel.lightmapTexture.view(),
                             this.atlasTexture.width(), this.atlasTexture.height(), this.atlasTexture.samplerMaxLod(),
-                            this.atlasTexture.key(), this.atlasTexture.effectiveAnisotropy());
+                            this.atlasTexture.key(), this.atlasTexture.effectiveAnisotropy(),
+                            this.funnel.lightmapTexture.key());
                     if (this.funnel.selectionMatrixDump != null
                             && kind == org.soutalab.facet.core.shader.TerrainPassKind.MAIN_SOLID) {
                         this.funnel.selectionMatrixDump.noteTerrain(this.frameCoordinator.frameId,
