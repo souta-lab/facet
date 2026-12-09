@@ -45,6 +45,16 @@ final class PresentBisectCapture {
     private static final int BAND_HEIGHT = 128;
     private static final int BANDS = 3;
     private static final int MAX_PAIRS = 4;
+
+    // The first frames of a run are the loading phase, whose picture is not the scene under test:
+    // captures start at FIRST_FRAME and stride, so the four pairs spread across the run and the
+    // later pairs land in the world the leg staged. Both numbers are probe-tunable for a leg whose
+    // loading phase runs longer than this one's did (frames 1-4 filed menu colours on bisect929).
+    private static final long FIRST_FRAME =
+            org.soutalab.facet.core.FacetDebugFlags.probeLong("facet.vulkan.presentBisectFirstFrame", 240L);
+    private static final long STRIDE =
+            org.soutalab.facet.core.FacetDebugFlags.probeLong("facet.vulkan.presentBisectStride", 240L);
+    private static long nextCaptureFrame = FIRST_FRAME;
     private static final long STAGING_BYTES = (long) BAND_WIDTH * BAND_HEIGHT * 4L * BANDS;
 
     // Staging allocation, created on the first armed frame and kept for the process lifetime: this is
@@ -74,7 +84,7 @@ final class PresentBisectCapture {
     /** Point A: record the band copies into {@code commands}, right after Lane 1's endRendering. */
     static void facet$captureAfterLane1(VulkanContext context, VkCommandBuffer commands,
                                         FrameImageTarget target, int width, int height, long frameId) {
-        if (!ENABLED || pendingFrame >= 0L || pairsFiled >= MAX_PAIRS
+        if (!ENABLED || pendingFrame >= 0L || pairsFiled >= MAX_PAIRS || frameId < nextCaptureFrame
                 || width < 64 || height < 64 || target == null) {
             return;
         }
@@ -167,6 +177,7 @@ final class PresentBisectCapture {
         long aFrame = pendingFrame;
         pendingFrame = -1L;
         pairsFiled++;
+        nextCaptureFrame = aFrame + STRIDE;
         // The point-A copies rode frame aFrame's own command buffer; that frame has been submitted
         // (this present is serving it or a later one), and one queue wait is what makes the staging
         // buffer's contents a fact rather than a race.
