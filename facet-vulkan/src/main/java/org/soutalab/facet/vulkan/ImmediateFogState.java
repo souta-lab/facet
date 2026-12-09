@@ -102,7 +102,27 @@ public final class ImmediateFogState {
      * cannot recurse. With the probe off nothing is written and this owner stays the only
      * fog store, exactly as before the cutover.
      */
+    /** Depth of {@code RenderStateTable.writeFogToOwner} write-throughs currently in flight. */
+    private int tableMirrorSyncDepth;
+
+    /**
+     * Marks the start of the table's write-through into this owner: writes inside it are the
+     * table's record arriving, so the owner's own mirror sync back into the table must not run -
+     * it republishes this owner's whole record, and during a write-through that record is still
+     * the pre-write one, so the echo rolled the table's just-written genuine values back to the
+     * stale tuple on every fog call (q-facet-v040-0923: 16,218 genuine table arrivals in the
+     * q-0926 leg, tuple never moved). The table is the origin of the write; there is nothing
+     * for the echo to add.
+     */
+    public void beginTableMirrorSync() { this.tableMirrorSyncDepth++; }
+
+    /** Marks the end of the table's write-through into this owner. */
+    public void endTableMirrorSync() { this.tableMirrorSyncDepth--; }
+
     private void syncTable() {
+        if (this.tableMirrorSyncDepth > 0) {
+            return;
+        }
         if (!org.soutalab.facet.vulkan.lane2.RenderStateTable.SINGLE_TABLE) {
             return;
         }

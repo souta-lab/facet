@@ -972,15 +972,24 @@ public final class RenderStateTable {
             return;
         }
         ImmediateFogState fog = ImmediateFogState.current();
-        fog.enabled(this.fogEnabled);
-        // Mirrored entries: this write-through republishes the table's whole record on any fog
-        // change, so it must not by itself mark the owner parameter-fed (q-facet-v040-0924).
-        fog.parameterMirrored(0x0B65, this.fogGlMode);
-        fog.parameterMirrored(0x0B62, this.fogDensity);
-        fog.parameterMirrored(0x0B63, this.fogStart);
-        fog.parameterMirrored(0x0B64, this.fogEnd);
-        fog.parameterMirrored(0x855A, this.fogRadialRequested ? 0x855B : 0x855C);
-        fog.colorMirrored(this.fogRed, this.fogGreen, this.fogBlue, this.fogAlpha);
+        // The write-through runs under the owner's mirror-sync guard: each mirrored entry would
+        // otherwise fire the owner's syncTable echo, which republishes the owner's pre-write
+        // record into this table and rolls the genuine values being written through back to the
+        // stale tuple (q-facet-v040-0923).
+        fog.beginTableMirrorSync();
+        try {
+            fog.enabled(this.fogEnabled);
+            // Mirrored entries: this write-through republishes the table's whole record on any fog
+            // change, so it must not by itself mark the owner parameter-fed (q-facet-v040-0924).
+            fog.parameterMirrored(0x0B65, this.fogGlMode);
+            fog.parameterMirrored(0x0B62, this.fogDensity);
+            fog.parameterMirrored(0x0B63, this.fogStart);
+            fog.parameterMirrored(0x0B64, this.fogEnd);
+            fog.parameterMirrored(0x855A, this.fogRadialRequested ? 0x855B : 0x855C);
+            fog.colorMirrored(this.fogRed, this.fogGreen, this.fogBlue, this.fogAlpha);
+        } finally {
+            fog.endTableMirrorSync();
+        }
     }
 
     public int fogGlMode() {
