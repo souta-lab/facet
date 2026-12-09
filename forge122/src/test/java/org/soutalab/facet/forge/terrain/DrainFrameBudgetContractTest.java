@@ -4,6 +4,7 @@ import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.soutalab.facet.vulkan.terrain.lane1.SectionGeometryRaw;
 
@@ -37,6 +38,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *   <li>builds the budget leaves behind stay in pending whole and are
  *       processed by later frames' drains - deferred, never dropped.</li>
  * </ul>
+ *
+ * <p>The two bounds are alternatives, not a promise that the count cap is
+ * the one that binds: on a cold or loaded JVM the 400us wall budget can
+ * legitimately stop a drain after a handful of builds (measured: the first
+ * drain in a fresh test JVM spent 1.1ms before its first budget check, on
+ * class loading alone). The integration tests below therefore pin the
+ * invariant form - one drain processes at least one build (after warm-up)
+ * and never more than the cap, and repeated drains process everything,
+ * dropping nothing - while the predicate test pins the exact caps.
  */
 class DrainFrameBudgetContractTest {
 
@@ -77,6 +87,61 @@ class DrainFrameBudgetContractTest {
         }
     }
 
+    /**
+     * Absorbs the one-time class-loading cost of every drain path (accept,
+     * refuse, cancelled) into a throwaway driver, so the measured drains in
+     * the tests start from a warm JVM: cold, the first budget check of a
+     * drain was measured at 1.1ms elapsed - past the whole 400us wall
+     * budget - which would stop a drain before it processed anything and
+     * says nothing about the contract.
+     */
+    @BeforeAll
+    static void warmUpDrainPaths() throws Exception {
+        for (boolean accept : new boolean[] {true, false}) {
+            FacetTerrainDriver driver = new FacetTerrainDriver();
+            TerrainBuildScheduler scheduler = new TerrainBuildScheduler(2);
+            org.soutalab.facet.vulkan.FacetBackend previous =
+                    org.soutalab.facet.vulkan.FacetBackends.current();
+            org.soutalab.facet.vulkan.FacetBackends.install(new BudgetBackend(accept));
+            try {
+                setFieldValue(driver, "scheduler", scheduler);
+                setFieldValue(driver, "faceDataGeneration", Integer.valueOf(2));
+                for (int i = 0; i < 4; i++) {
+                    long k = key(i, 0, i);
+                    longSet(driver, "present").add(k);
+                    queueCompleted(driver, k, new MeshBuffers());
+                }
+                drain(driver);
+            } finally {
+                org.soutalab.facet.vulkan.FacetBackends.install(previous);
+                scheduler.close();
+            }
+        }
+        FacetTerrainDriver driver = new FacetTerrainDriver();
+        TerrainBuildScheduler scheduler = new TerrainBuildScheduler(2);
+        try {
+            setFieldValue(driver, "scheduler", scheduler);
+            setFieldValue(driver, "faceDataGeneration", Integer.valueOf(2));
+            @SuppressWarnings("unchecked")
+            Map<Long, CompletableFuture<MeshBuffers>> pending =
+                    (Map<Long, CompletableFuture<MeshBuffers>>) field(driver, "pending");
+            Long2LongOpenHashMap stamps = (Long2LongOpenHashMap) field(driver, "pendingSinceMillis");
+            Long2IntOpenHashMap generations =
+                    (Long2IntOpenHashMap) field(driver, "pendingBuildGenerations");
+            for (int i = 0; i < 4; i++) {
+                long k = key(i, 0, i);
+                CompletableFuture<MeshBuffers> cancelled = new CompletableFuture<>();
+                cancelled.cancel(false);
+                pending.put(k, cancelled);
+                stamps.put(k, System.currentTimeMillis());
+                generations.put(k, 2);
+            }
+            drain(driver);
+        } finally {
+            scheduler.close();
+        }
+    }
+
     @Test
     void frameBudgetCountsProcessedBuildsAgainstCountAndWallCaps() {
         assertTrue(FacetTerrainDriver.drainWithinFrameBudget(0, 0L));
@@ -108,15 +173,17 @@ class DrainFrameBudgetContractTest {
                 queueCompleted(driver, k, new MeshBuffers());
             }
             drain(driver);
-            assertEquals(24, intField(driver, "frameUploads"),
-                    "one frame's drain lands at most the per-frame cap");
-            assertEquals(24, longSet(driver, "resident").size());
-            assertEquals(6, pending(driver).size(),
+            int landed = intField(driver, "frameUploads");
+            assertTrue(landed >= 1 && landed <= 24,
+                    "one frame's drain lands at least one and at most the per-frame cap, was "
+                            + landed);
+            assertEquals(landed, longSet(driver, "resident").size());
+            assertEquals(30 - landed, pending(driver).size(),
                     "the builds over the budget stay pending, neither dropped nor half-removed");
 
-            drain(driver);
-            assertEquals(6, intField(driver, "frameUploads"),
-                    "the deferred builds are the next frame's drain work");
+            for (int frame = 0; frame < 30 && !pending(driver).isEmpty(); frame++) {
+                drain(driver);
+            }
             assertEquals(30, longSet(driver, "resident").size());
             assertTrue(pending(driver).isEmpty(), "the deferred builds landed, not starved");
         } finally {
@@ -145,17 +212,21 @@ class DrainFrameBudgetContractTest {
                 queueCompleted(driver, k, new MeshBuffers());
             }
             drain(driver);
-            assertEquals(24, intField(driver, "frameRefusals"),
-                    "one frame pays at most the processed cap of refusals");
-            assertEquals(16, pending(driver).size(),
+            int refused = intField(driver, "frameRefusals");
+            assertTrue(refused >= 1 && refused <= 24,
+                    "one frame pays at least one and at most the processed cap of refusals, was "
+                            + refused);
+            assertEquals(40 - refused, pending(driver).size(),
                     "the unprocessed refusals stay pending for later frames");
 
-            drain(driver);
+            for (int frame = 0; frame < 40 && !pending(driver).isEmpty(); frame++) {
+                drain(driver);
+            }
             // frameRefusals is cumulative between setupTerrain resets (only
-            // frameUploads is reassigned per drain), so the second drain's 16
-            // refusals bring the total to the full 40 queued.
+            // frameUploads is reassigned per drain), so the later drains bring
+            // the total to the full 40 queued.
             assertEquals(40, intField(driver, "frameRefusals"),
-                    "the remaining refusals are processed by the next frame");
+                    "the remaining refusals are processed by later frames");
             assertTrue(pending(driver).isEmpty());
         } finally {
             org.soutalab.facet.vulkan.FacetBackends.install(previous);
@@ -191,14 +262,20 @@ class DrainFrameBudgetContractTest {
                 generations.put(k, 2);
             }
             drain(driver);
-            assertEquals(16, pending.size(),
-                    "cancelled drops are processed builds: the cap leaves the rest pending");
-            assertTrue(driver.censusLine().contains("buildFailuresCancelled=24"),
+            int remaining = pending.size();
+            assertTrue(remaining >= 16 && remaining <= 39,
+                    "cancelled drops are processed builds: one drain drops at least one and "
+                            + "never more than the cap, leaving " + remaining + " pending");
+            assertTrue(driver.censusLine().contains("buildFailuresCancelled=" + (40 - remaining)),
                     driver.censusLine());
 
-            drain(driver);
+            for (int frame = 0; frame < 40 && !pending.isEmpty(); frame++) {
+                drain(driver);
+            }
             assertTrue(pending.isEmpty(),
-                    "the remaining cancelled builds are dropped by the next frame");
+                    "the remaining cancelled builds are dropped by later frames");
+            assertTrue(driver.censusLine().contains("buildFailuresCancelled=40"),
+                    driver.censusLine());
         } finally {
             org.soutalab.facet.vulkan.FacetBackends.install(previous);
             scheduler.close();
