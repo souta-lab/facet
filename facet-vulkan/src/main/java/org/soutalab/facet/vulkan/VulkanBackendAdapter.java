@@ -953,6 +953,12 @@ public final class VulkanBackendAdapter implements VulkanRenderer {
                                 this.frameCoordinator.commandBuffer, this.funnel.frameTarget,
                                 this.funnel.targetWidth, this.funnel.targetHeight,
                                 this.frameCoordinator.frameId);
+                        // q-0931 point A: the attach readback copies the whole colour image at
+                        // the same seat (see Lane1AttachReadback); the two probes arm separately.
+                        Lane1AttachReadback.facet$captureAfterLane1(this.context,
+                                this.frameCoordinator.commandBuffer, this.funnel.frameTarget,
+                                this.funnel.targetWidth, this.funnel.targetHeight,
+                                this.frameCoordinator.frameId);
                     }
                 } finally {
                     FramePassTimings.end("terrainEnd");

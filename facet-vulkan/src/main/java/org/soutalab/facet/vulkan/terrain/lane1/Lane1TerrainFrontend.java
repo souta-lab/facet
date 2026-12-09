@@ -4169,6 +4169,11 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
                 : VK10.VK_CULL_MODE_NONE;
     }
 
+    // q-0931: pipeline keys whose effective blend spec has already been filed to the log
+    // (see the FACET_LANE1_BLEND_SPEC line in pipelineFor).
+    private static final java.util.Set<String> BLEND_SPEC_LOGGED =
+            java.util.concurrent.ConcurrentHashMap.newKeySet();
+
     private long pipelineFor(int colorFormat, int depthFormat, int kindOrdinal, boolean general,
                              TerrainStageProgram program) {
         // R-287 residual seat 1: under a live GL_ZERO_TO_ONE clip control (FP2
@@ -4258,6 +4263,18 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
                     .depthBoundsTestEnable(false)
                     .stencilTestEnable(false);
             AttachmentBlendSpec blendSpec = program.blendSpec().forAttachment(0);
+            // q-0931: file the effective blend state once per pipeline key while the attach
+            // readback probe is armed, so a leg log can confirm no terrain program was built
+            // with a zero colour write mask (AUDIT-DESIGN-2026-12-09: the spec's provenance is
+            // static, but its per-program effect was never recorded).
+            if (org.soutalab.facet.vulkan.Lane1AttachReadback.ENABLED
+                    && BLEND_SPEC_LOGGED.add(kindOrdinal + "/" + general + "/" + colorFormat)) {
+                System.out.println("[Facet] FACET_LANE1_BLEND_SPEC kind=" + kindOrdinal
+                        + " passKind=" + program.passKind() + " general=" + general
+                        + " colorFormat=" + colorFormat
+                        + " mask=0x" + Integer.toHexString(blendSpec.colorWriteMask())
+                        + " blendEnable=" + blendSpec.blendEnabled());
+            }
             VkPipelineColorBlendAttachmentState.Buffer attachment =
                     VkPipelineColorBlendAttachmentState.calloc(1, stack);
             attachment.get(0)

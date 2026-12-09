@@ -937,6 +937,10 @@ final class PresentSwapchain {
             // PresentBisectCapture). Disarmed, this is one boolean read.
             PresentBisectCapture.facet$captureBeforePresent(frame.context, seatOwner,
                     funnel.frameTarget, frame.frameId, frame.queuedFrameId);
+            // q-0931 point B: file the attach readback for the same frame (see
+            // Lane1AttachReadback). Disarmed, this is one boolean read.
+            Lane1AttachReadback.facet$captureBeforePresent(frame.context,
+                    frame.frameId, frame.queuedFrameId);
             long presentImageStartedNanos = System.nanoTime();
             // The frame image as the blit is about to read it, in the present that serves it: the boundary probe reads
             // the same image one frame later, and a difference between the two is the frame's own draws landing after
