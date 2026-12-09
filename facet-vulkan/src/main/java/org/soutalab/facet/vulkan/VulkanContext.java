@@ -3067,6 +3067,35 @@ public final class VulkanContext {
     }
 
     /**
+     * Diagnostic wait for the present bisect's fence variant (q-facet-v040-0937): flushes the pending
+     * batch, then waits ONLY on the newest deferred submission's completion signal - its batch fence,
+     * or its timeline value on a timeline device - and reclaims nothing; the normal poll keeps the
+     * bookkeeping. The queue-wide idle the original bisect point B paid also drains every unrelated
+     * submission the queue happens to hold; this wait names only the submission the flush just made,
+     * which is the batch that carried the current frame's own entries. That is the fence-grade
+     * ordering the variant leg A/Bs against the idle: if the presented frame stays clean under this
+     * wait alone, the mask was never the drain - it was this frame's own completion order.
+     *
+     * @return false when nothing was outstanding, or the wait did not confirm completion
+     */
+    public boolean facet$waitNewestDeferredSubmit(String reason) {
+        facet$flushBatchedSubmits();
+        DeferredSubmit newest = this.deferredSubmits.peekLast();
+        if (newest == null) {
+            return false;
+        }
+        if (newest.batch != null && newest.batch.timelineValue > 0L && this.frameTimeline != null) {
+            return this.frameTimeline.awaitValueResult(newest.batch.timelineValue, SUBMIT_TIMEOUT_NANOS)
+                    == org.lwjgl.vulkan.VK10.VK_SUCCESS;
+        }
+        if (newest.fence == VK_NULL_HANDLE) {
+            return false;
+        }
+        int waited = vkWaitForFences(this.device, newest.fence, true, SUBMIT_TIMEOUT_NANOS);
+        return waited == org.lwjgl.vulkan.VK10.VK_SUCCESS;
+    }
+
+    /**
      * Boundedly waits on the deferred submission identified by {@code token} - the batch serial
      * {@link #facet$submitDeferred} returned. {@return false when the token is no longer tracked because a
      * poll or settle already confirmed it}. Used by owners whose next write would overwrite memory the

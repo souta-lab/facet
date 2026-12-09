@@ -25,11 +25,15 @@ import java.util.HashSet;
  * the frame's command buffer is still open, so a separate submission would read the image before
  * Lane 1's draws execute. Instead point A records three {@code vkCmdCopyImageToBuffer} regions (the
  * fixed centre-column bands: lower / centre / top) into a host-visible staging buffer inside the
- * frame's own command buffer, bracketed by the minimal layout barriers, and point B - which runs
- * after that frame's submission has reached the queue - waits the queue idle once, maps the staging
- * buffer, and reads point B's bands through the ordinary synchronous readback. One pair therefore
- * costs one queue wait and four small copies, on at most {@link #MAX_PAIRS} frames, and only while
- * the probe is armed; the steady-state cost when disarmed is one boolean read per Lane 1 pass.
+ * frame's own command buffer, bracketed by the minimal layout barriers, and point B maps the
+ * staging buffer and reads point B's bands through the ordinary synchronous readback. This branch
+ * is the q-facet-v040-0937 fence variant of point B's wait: the original waited the queue idle
+ * once, which serialized the whole present funnel and - per leg attachleg-1209 - made the black
+ * presentation vanish; the variant waits only on the newest deferred submission's fence (the
+ * batch that carried the frame's own entries), so the leg can tell a fence-grade ordering mask
+ * from a full-drain mask. One pair therefore costs one fence wait and four small copies, on at
+ * most {@link #MAX_PAIRS} frames, and only while the probe is armed; the steady-state cost when
+ * disarmed is one boolean read per Lane 1 pass.
  *
  * <p>Verdict reading (NEON-PRESENT-BLACK-2026-12-09): A already black with matching handles puts the
  * seat inside Lane 1's begin/endRendering; A bright and B black puts it in the post-Lane-1 passes
@@ -167,10 +171,16 @@ final class PresentBisectCapture {
         long aFrame = pendingFrame;
         pendingFrame = -1L;
         pairsFiled++;
-        // The point-A copies rode frame aFrame's own command buffer; that frame has been submitted
-        // (this present is serving it or a later one), and one queue wait is what makes the staging
-        // buffer's contents a fact rather than a race.
-        VK10.vkQueueWaitIdle(context.queue());
+        // q-facet-v040-0937 fence variant: the original point B paid a queue-wide idle here, which
+        // drains every submission the queue holds - prior frames, uploads, anything - before the
+        // present. The variant flushes the held batch and waits only on the newest deferred
+        // submission's fence, the batch that carried frame aFrame's own entries (the point-A copies
+        // rode that frame's command buffer), so the staging buffer's contents are a fact for exactly
+        // the frame the pair names and nothing else is serialized. Whether the presented frame
+        // stays clean under this weaker wait is the A/B this variant exists to run; the pair line
+        // carries bWait so the arm is named in the evidence rather than implied by the branch.
+        boolean bWaited = context.facet$waitNewestDeferredSubmit(
+                "present bisect point B (fence variant)");
         StringBuilder line = new StringBuilder(512);
         line.append("FACET_PRESENT_BISECT pair=").append(pairsFiled)
                 .append(" aFrame=").append(aFrame)
@@ -179,7 +189,8 @@ final class PresentBisectCapture {
                 .append(" aImage=0x").append(Long.toHexString(pendingImage))
                 .append(" aView=0x").append(Long.toHexString(pendingView))
                 .append(" aBorrowed=").append(pendingBorrowed)
-                .append(" aLayout=").append(pendingLayout);
+                .append(" aLayout=").append(pendingLayout)
+                .append(" bWait=fenceNewest:").append(bWaited);
         long bImage = target.colorImage();
         line.append(" bImage=0x").append(Long.toHexString(bImage))
                 .append(" bView=0x").append(Long.toHexString(target.colorView()))
