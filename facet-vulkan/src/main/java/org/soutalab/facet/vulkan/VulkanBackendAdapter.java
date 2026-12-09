@@ -1135,7 +1135,8 @@ public final class VulkanBackendAdapter implements VulkanRenderer {
         // set - feeding it saturates the fragment fog factor and blacks out the terrain
         // (q-facet-v040-0919 capture). Reflect "no fog in force" as mode 0, the same value a
         // disabled latch produces, until a real parameter feed arrives.
-        if (!this.funnel.fog.parametersFed()) {
+        if (!this.funnel.fog.parametersFed()
+                && !org.soutalab.facet.vulkan.lane2.RenderStateTable.current().fogParametersFed()) {
             return 0;
         }
         return switch (this.funnel.fog.glMode()) {

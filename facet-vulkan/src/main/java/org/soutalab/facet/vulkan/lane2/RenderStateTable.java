@@ -164,6 +164,27 @@ public final class RenderStateTable {
     private float fogBlue;
     private float fogAlpha = 1.0f;
     private boolean fogRadialRequested;
+    /**
+     * Whether a fog parameter or colour was genuinely supplied to this table - by the GlStateManager
+     * fog mixin, the game's own setters - as opposed to mirrored in from the fog owner's syncTable
+     * (which republishes the owner's whole record, initial tuple included, on any fog write). The
+     * terrain feed's never-parameterised guard reads this beside the owner's own flag: in
+     * single-table mode the mixin's parameter writes land here, while an enable toggle alone -
+     * which still triggers the write-through of the initial tuple into the owner - must not count
+     * (q-facet-v040-0924).
+     */
+    private boolean fogParametersFed;
+    /** Depth of {@code ImmediateFogState.syncTable} mirror writes currently in flight. */
+    private int fogMirrorSyncDepth;
+
+    /** Marks the start of the fog owner's mirror sync: fog writes inside it are not genuine feeds. */
+    public void beginFogMirrorSync() { this.fogMirrorSyncDepth++; }
+
+    /** Marks the end of the fog owner's mirror sync. */
+    public void endFogMirrorSync() { this.fogMirrorSyncDepth--; }
+
+    /** {@return whether a genuine fog parameter or colour supply reached this table}. */
+    public boolean fogParametersFed() { return this.fogParametersFed; }
 
     // -- matrices ---------------------------------------------------------------------------
     private int matrixMode = GL_MODELVIEW;
@@ -822,6 +843,9 @@ public final class RenderStateTable {
 
     /** A {@code glFog} parameter by pname, the fog mixin's own routing (0x0B65 mode, 0x0B62 density, 0x0B63 start, 0x0B64 end, 0x855A fog-distance mode). */
     public void setFogParameter(int pname, float value) {
+        if (this.fogMirrorSyncDepth == 0) {
+            this.fogParametersFed = true;
+        }
         switch (pname) {
             case 0x0B65:
                 if (this.fogGlMode == (int) value) {
@@ -868,6 +892,9 @@ public final class RenderStateTable {
     }
 
     public void setFogColor(float r, float g, float b, float a) {
+        if (this.fogMirrorSyncDepth == 0) {
+            this.fogParametersFed = true;
+        }
         if (this.fogRed == r && this.fogGreen == g && this.fogBlue == b && this.fogAlpha == a) {
             return;
         }
@@ -900,12 +927,14 @@ public final class RenderStateTable {
         }
         ImmediateFogState fog = ImmediateFogState.current();
         fog.enabled(this.fogEnabled);
-        fog.parameter(0x0B65, this.fogGlMode);
-        fog.parameter(0x0B62, this.fogDensity);
-        fog.parameter(0x0B63, this.fogStart);
-        fog.parameter(0x0B64, this.fogEnd);
-        fog.parameter(0x855A, this.fogRadialRequested ? 0x855B : 0x855C);
-        fog.color(this.fogRed, this.fogGreen, this.fogBlue, this.fogAlpha);
+        // Mirrored entries: this write-through republishes the table's whole record on any fog
+        // change, so it must not by itself mark the owner parameter-fed (q-facet-v040-0924).
+        fog.parameterMirrored(0x0B65, this.fogGlMode);
+        fog.parameterMirrored(0x0B62, this.fogDensity);
+        fog.parameterMirrored(0x0B63, this.fogStart);
+        fog.parameterMirrored(0x0B64, this.fogEnd);
+        fog.parameterMirrored(0x855A, this.fogRadialRequested ? 0x855B : 0x855C);
+        fog.colorMirrored(this.fogRed, this.fogGreen, this.fogBlue, this.fogAlpha);
     }
 
     public int fogGlMode() {

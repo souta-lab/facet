@@ -38,6 +38,33 @@ class ImmediateFogStateParametersFedTest {
     }
 
     @Test
+    void mirroredTableWriteThroughIsNotAParameterFeed() {
+        // q-facet-v040-0924: the table write-through republishes its whole record - the initial
+        // tuple included - on an enable toggle alone. That must not feed the guard.
+        ImmediateFogState state = fresh();
+        state.parameterMirrored(0x0B65, 2048);
+        state.parameterMirrored(0x0B62, 1.0f);
+        state.parameterMirrored(0x0B63, 0.0f);
+        state.parameterMirrored(0x0B64, 1.0f);
+        state.colorMirrored(0.0f, 0.0f, 0.0f, 1.0f);
+        assertFalse(state.parametersFed());
+        assertTrue(state.mirrorParamArrivals() == 4 && state.mirrorColorArrivals() == 1);
+        assertTrue(state.paramArrivals() == 0 && state.colorArrivals() == 0);
+    }
+
+    @Test
+    void genuineArrivalsAreCountedWithTheirFirstCaller() {
+        ImmediateFogState state = fresh();
+        state.parameter(0x0B63, 12.0f);
+        state.color(0.5f, 0.7f, 1.0f, 1.0f);
+        assertTrue(state.paramArrivals() == 1 && state.colorArrivals() == 1);
+        assertTrue(state.firstParamCaller() != null
+                && state.firstParamCaller().contains("ImmediateFogStateParametersFedTest"));
+        assertTrue(state.firstColorCaller() != null
+                && state.firstColorCaller().contains("ImmediateFogStateParametersFedTest"));
+    }
+
+    @Test
     void colourWriteIsAParameterFeed() {
         ImmediateFogState state = fresh();
         state.color(0.5f, 0.7f, 1.0f, 1.0f);
