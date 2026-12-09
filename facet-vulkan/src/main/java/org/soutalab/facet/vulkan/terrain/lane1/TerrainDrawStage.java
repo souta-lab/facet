@@ -12,7 +12,6 @@ import org.soutalab.facet.core.shader.TerrainPassKind;
 import org.soutalab.facet.core.shader.TerrainStageProgram;
 
 import java.util.Arrays;
-import java.util.HashMap;
 
 /**
  * The Lane 1 draw stage: facet's {@link PackTerrainDriver} (design V040-FINAL-PLAN section 2.3,
@@ -127,6 +126,22 @@ public final class TerrainDrawStage implements PackTerrainDriver {
     private boolean[] cacheCoplanar = new boolean[0];
     private int[] cacheSlots = new int[0];
     private int cacheCount;
+    // Step 6 two-tier cull memo (H4): one build's region verdicts, kept in a
+    // stage-owned primitive table instead of a per-build boxed map - keys in encounter
+    // order, one verdict bit per entry, and a per-entry epoch stamped with the build
+    // generation so a new build invalidates the table with no clearing pass. The head
+    // cache holds the most recent (key, verdict): under LOGICAL_REGIONS a region's
+    // sections are consecutive in the candidate order, so most lookups end at the
+    // head comparison. The arrays grow geometrically and are reused across builds -
+    // the steady state allocates nothing.
+    private long[] regionVerdictKeys = new long[0];
+    private long[] regionVerdictBits = new long[0];
+    private int[] regionVerdictEpoch = new int[0];
+    private int regionVerdictCount;
+    private int regionBuildEpoch;
+    private long regionHeadKey;
+    private boolean regionHeadVerdict;
+    private boolean regionHeadValid;
     // Per-layer emission lists (prodscan6, q-facet-v040-0694 candidates 2+3): for the
     // SOLID and CUTOUT layers, the cache indices - in emission visit order (the opaque
     // front-to-back order when valid, cache order otherwise) - of the sections whose
@@ -766,6 +781,59 @@ public final class TerrainDrawStage implements PackTerrainDriver {
         return false;
     }
 
+    /** Opens a new build's region verdict table: O(1), no clearing pass over the arrays. */
+    private void beginRegionVerdictBuild() {
+        regionBuildEpoch++;
+        regionVerdictCount = 0;
+        regionHeadValid = false;
+    }
+
+    /**
+     * This build's verdict for one region, memoized in the stage's primitive verdict
+     * table: the head cache answers the common consecutive case with one long
+     * comparison, the encounter-order table answers repeats, and a miss computes the
+     * verdict once through {@link TerrainCullStage#regionVisible} (TP-3) and records
+     * it - key, epoch stamp and verdict bit - for the rest of the build.
+     */
+    private boolean regionVerdict(long regionKey, FrustumPlanes frustum, CameraPose pose,
+                                  int sectionX, int sectionY, int sectionZ) {
+        if (regionHeadValid && regionHeadKey == regionKey) {
+            return regionHeadVerdict;
+        }
+        for (int i = 0; i < regionVerdictCount; i++) {
+            if (regionVerdictEpoch[i] == regionBuildEpoch
+                    && regionVerdictKeys[i] == regionKey) {
+                boolean verdict = (regionVerdictBits[i >>> 6] & (1L << (i & 63))) != 0L;
+                regionHeadKey = regionKey;
+                regionHeadVerdict = verdict;
+                regionHeadValid = true;
+                return verdict;
+            }
+        }
+        boolean verdict = TerrainCullStage.regionVisible(frustum, pose,
+                RegionSlotAllocator.regionOriginX(sectionX),
+                RegionSlotAllocator.regionOriginY(sectionY),
+                RegionSlotAllocator.regionOriginZ(sectionZ));
+        if (regionVerdictCount == regionVerdictKeys.length) {
+            int capacity = Math.max(64, regionVerdictKeys.length * 2);
+            regionVerdictKeys = Arrays.copyOf(regionVerdictKeys, capacity);
+            regionVerdictEpoch = Arrays.copyOf(regionVerdictEpoch, capacity);
+            regionVerdictBits = Arrays.copyOf(regionVerdictBits, (capacity + 63) >>> 6);
+        }
+        int at = regionVerdictCount++;
+        regionVerdictKeys[at] = regionKey;
+        regionVerdictEpoch[at] = regionBuildEpoch;
+        if (verdict) {
+            regionVerdictBits[at >>> 6] |= 1L << (at & 63);
+        } else {
+            regionVerdictBits[at >>> 6] &= ~(1L << (at & 63));
+        }
+        regionHeadKey = regionKey;
+        regionHeadVerdict = verdict;
+        regionHeadValid = true;
+        return verdict;
+    }
+
     @Override
     public void recordTerrainDrawsInScope(VulkanCommandStream cmd, TerrainPassKind kind,
                                           TerrainStageProgram program) {
@@ -886,10 +954,13 @@ public final class TerrainDrawStage implements PackTerrainDriver {
             // for this build. This is the Gen9.5 primary path (PC-5: no compute cull is
             // involved); the verdict is conservative by TerrainCullStage.regionVisible's
             // construction (TP-3), and the per-section test still runs for every section
-            // of a surviving region, so the visible set is the flat walk's set. Null while
-            // the probe is off - the walk is then the flat per-section test, unchanged.
-            HashMap<Long, Boolean> regionMemo = TerrainSectionStore.REGION_HIERARCHY
-                    ? new HashMap<>() : null;
+            // of a surviving region, so the visible set is the flat walk's set. While
+            // the probe is off the verdict table stays untouched - the walk is then
+            // the flat per-section test, unchanged.
+            boolean regionMemoActive = TerrainSectionStore.REGION_HIERARCHY;
+            if (regionMemoActive) {
+                beginRegionVerdictBuild();
+            }
             if (!shadowPass && !translucentOnly && gate < 0.0f && visibilityGraph.hasMainVisibleSlots()) {
                 // Fast path: SectionVisibilityGraph.runMainBfs already produced the dense list
                 // of visible slots and frustum-culled every section outside the 3x3x3 camera
@@ -940,18 +1011,11 @@ public final class TerrainDrawStage implements PackTerrainDriver {
                 }
                 int cBase = slot * 3;
                 if (!shadowPass && gate < 0.0f) {
-                    if (regionMemo != null) {
+                    if (regionMemoActive) {
                         long regionKey = RegionSlotAllocator.regionKey(
                                 coords[cBase], coords[cBase + 1], coords[cBase + 2]);
-                        Boolean regionVerdict = regionMemo.get(regionKey);
-                        if (regionVerdict == null) {
-                            regionVerdict = TerrainCullStage.regionVisible(frustum, pose,
-                                    RegionSlotAllocator.regionOriginX(coords[cBase]),
-                                    RegionSlotAllocator.regionOriginY(coords[cBase + 1]),
-                                    RegionSlotAllocator.regionOriginZ(coords[cBase + 2]));
-                            regionMemo.put(regionKey, regionVerdict);
-                        }
-                        if (!regionVerdict) {
+                        if (!regionVerdict(regionKey, frustum, pose,
+                                coords[cBase], coords[cBase + 1], coords[cBase + 2])) {
                             continue;
                         }
                     }

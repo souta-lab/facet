@@ -1,6 +1,5 @@
 package org.soutalab.facet.vulkan.terrain.lane1;
 
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -30,10 +29,10 @@ import java.util.Map;
 public final class RegionArena implements SlabAllocator {
 
     /** Fixed page size: the granularity at which space is pooled, evicted and re-let. */
-    public static final long PAGE_BYTES = 64L * 1024L;
+    public static final long PAGE_BYTES = 16L * 1024L;
 
     /** Size classes are powers of two from 16 B to {@link #PAGE_BYTES}. */
-    private static final int CLASS_COUNT = 13;
+    private static final int CLASS_COUNT = 11;
 
     private static final class Page {
         /** Next never-allocated in-page offset. */
@@ -66,8 +65,14 @@ public final class RegionArena implements SlabAllocator {
     private final long capacity;
     private final int pageCount;
     private final Page[] pages;
-    /** Per-size-class stacks of page indices that may serve that class (validated on pop). */
-    private final ArrayDeque<Integer>[] classPages;
+    /**
+     * Per-size-class stacks of page indices that may serve that class (validated on
+     * pop): primitive int stacks grown geometrically, so the churn path never boxes.
+     * Entries sit below {@link #classHeads}; stale entries above a head are ignored.
+     */
+    private final int[][] classStacks;
+    /** Live entry count of each class stack. */
+    private final int[] classHeads;
     /** Coalesced runs of free pages, [startPage, count] pairs ordered by start page. */
     private final List<int[]> freePageRuns = new ArrayList<>();
     /** Large allocations by start offset: [startPage, pageCountTaken]. */
@@ -75,7 +80,6 @@ public final class RegionArena implements SlabAllocator {
     private final List<long[]> pendingFrees = new ArrayList<>(); // [offset, size, timelineValue]
     private long usedBytes;
 
-    @SuppressWarnings("unchecked")
     public RegionArena(long capacityBytes) {
         if (capacityBytes <= 0L) {
             throw new IllegalArgumentException("capacity must be positive, was " + capacityBytes);
@@ -86,9 +90,10 @@ public final class RegionArena implements SlabAllocator {
         for (int i = 0; i < pageCount; i++) {
             pages[i] = new Page();
         }
-        this.classPages = new ArrayDeque[CLASS_COUNT];
+        this.classStacks = new int[CLASS_COUNT][];
+        this.classHeads = new int[CLASS_COUNT];
         for (int c = 0; c < CLASS_COUNT; c++) {
-            classPages[c] = new ArrayDeque<>();
+            classStacks[c] = new int[4];
         }
         freePageRuns.add(new int[]{0, pageCount});
     }
@@ -214,9 +219,8 @@ public final class RegionArena implements SlabAllocator {
         int[] scratch = new int[8];
         int scratchCount = 0;
         for (int c = classOf(sizeBytes); c < CLASS_COUNT; c++) {
-            ArrayDeque<Integer> stack = classPages[c];
-            while (!stack.isEmpty()) {
-                int pageIndex = stack.pollFirst().intValue();
+            while (classHeads[c] > 0) {
+                int pageIndex = classStacks[c][--classHeads[c]];
                 Page page = pages[pageIndex];
                 if (!page.active) {
                     continue; // stale entry: the page was evicted after being stacked
@@ -362,7 +366,12 @@ public final class RegionArena implements SlabAllocator {
         if (largest <= 0) {
             return;
         }
-        classPages[classOf(largest)].addFirst(Integer.valueOf(pageIndex));
+        int c = classOf(largest);
+        if (classHeads[c] == classStacks[c].length) {
+            classStacks[c] = java.util.Arrays.copyOf(
+                    classStacks[c], classStacks[c].length * 2);
+        }
+        classStacks[c][classHeads[c]++] = pageIndex;
     }
 
     private void restoreScratch(int[] scratch, int scratchCount) {
