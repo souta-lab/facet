@@ -168,9 +168,9 @@ class SampledTexelCaptureWiringTest {
                 "the axis fragment source is chosen by the gate");
         assertTrue(frontend.contains("? Lane1Shaders.GENERAL_FRAGMENT_CAPTURE : Lane1Shaders.GENERAL_FRAGMENT"),
                 "the general fragment source is chosen by the gate");
-        assertTrue(frontend.contains("sampleCaptureArmed ? captureBindingPlan() : bindingPlan()"),
+        assertTrue(frontend.contains("captureFamilyArmed() ? captureBindingPlan() : bindingPlan()"),
                 "the binding plan gains binding 10 only when armed");
-        assertTrue(frontend.contains("sampleCaptureArmed ? capturePipelineLayout : pipelineLayout"),
+        assertTrue(frontend.contains("captureFamilyArmed() ? capturePipelineLayout : pipelineLayout"),
                 "pipelines are built against the capture layout only when armed");
         assertTrue(frontend.contains("? captureSets[slot][kindOrdinal][general ? 1 : 0]"),
                 "armed draws bind the capture set family");
