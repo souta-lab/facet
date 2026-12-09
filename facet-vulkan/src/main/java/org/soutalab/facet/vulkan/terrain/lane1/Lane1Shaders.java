@@ -1158,6 +1158,31 @@ public final class Lane1Shaders {
             GENERAL_FRAGMENT, "fragAtlasUv", "vec2 cell = floor(fragAtlasUv * fog.atlasCells);",
             SampledTexelCapture.STREAM_GENERAL);
 
+    /** q-0919 fragment varying capture variants (see FragmentLightCapture). */
+    public static final String TERRAIN_FRAGMENT_FRAGLIGHT = fragmentLightFragment(TERRAIN_FRAGMENT, FragmentLightCapture.STREAM_AXIS);
+    public static final String GENERAL_FRAGMENT_FRAGLIGHT = fragmentLightFragment(GENERAL_FRAGMENT, FragmentLightCapture.STREAM_GENERAL);
+
+    private static String fragmentLightFragment(String source, int stream) {
+        return source.replace("void main() {", """
+                layout(std430, set = 0, binding = %d) buffer FragmentLightEntries {
+                    uvec4 fragmentLightEntries[];
+                };
+                void main() {
+                """.formatted(FragmentLightCapture.CAPTURE_BINDING).stripTrailing())
+                .replace("vec3 rgb = texel.rgb * fragColor.rgb;", """
+                            {
+                                ivec2 px = ivec2(gl_FragCoord.xy);
+                                if (px.x >= 0 && px.y >= 0 && px.x < 2048 && px.y < 2048) {
+                                    fragmentLightEntries[px.y * 2048 + px.x] = uvec4(
+                                            packUnorm4x8(fragColor),
+                                            floatBitsToUint(fragFogFactor),
+                                            %du, 1u);
+                                }
+                            }
+                            vec3 rgb = texel.rgb * fragColor.rgb;
+                        """.formatted(stream).stripTrailing());
+    }
+
     /** q-0909 vertex light capture variant of the axis vertex stage (see VertexLightCapture). */
     public static final String AXIS_VERTEX_CAPTURE = lightCaptureVertex(AXIS_VERTEX, VertexLightCapture.STREAM_AXIS);
 
