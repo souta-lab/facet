@@ -1158,6 +1158,31 @@ public final class Lane1Shaders {
             GENERAL_FRAGMENT, "fragAtlasUv", "vec2 cell = floor(fragAtlasUv * fog.atlasCells);",
             SampledTexelCapture.STREAM_GENERAL);
 
+    /** q-0909 vertex light capture variant of the axis vertex stage (see VertexLightCapture). */
+    public static final String AXIS_VERTEX_CAPTURE = lightCaptureVertex(AXIS_VERTEX, VertexLightCapture.STREAM_AXIS);
+
+    /** q-0909 vertex light capture variant of the general vertex stage. */
+    public static final String GENERAL_VERTEX_CAPTURE = lightCaptureVertex(GENERAL_VERTEX, VertexLightCapture.STREAM_GENERAL);
+
+    private static String lightCaptureVertex(String source, int stream) {
+        return source.replace("void main() {", """
+                layout(std430, set = 0, binding = %d) buffer VertexLightEntries {
+                    uvec4 vertexLightEntries[];
+                };
+                void main() {
+                """.formatted(VertexLightCapture.CAPTURE_BINDING).stripTrailing())
+                .replace("fragColor.rgb *= (textureLod(lightMap, lightUv, 0.0).rgb + evaluateLights(d.section, local, relative));",
+                        """
+                        vec3 sampledLight = textureLod(lightMap, lightUv, 0.0).rgb;
+                                vertexLightEntries[uint(gl_VertexIndex) & %du] = uvec4(
+                                        uint(clamp(lightUv.x, 0.0, 1.0) * 65535.0) | (uint(clamp(lightUv.y, 0.0, 1.0) * 65535.0) << 16u),
+                                        packUnorm4x8(vec4(sampledLight, 1.0)),
+                                        uint(gl_VertexIndex),
+                                        %du);
+                                fragColor.rgb *= (sampledLight + evaluateLights(d.section, local, relative));
+                        """.formatted(VertexLightCapture.CAPACITY - 1, stream).stripTrailing());
+    }
+
     private static String sampledFragment(String source, String uv, String cell, int stream) {
         // Use the production fetch, varyings and shading in both arms. Capture reports the
         // fetched texel before alpha discard, including fragments that the cutout rejects.

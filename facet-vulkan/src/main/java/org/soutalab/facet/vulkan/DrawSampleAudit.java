@@ -150,6 +150,46 @@ public final class DrawSampleAudit {
         }
     }
 
+    // q-facet-v040-0909: the bind seat's actual set identity. notePass sees the
+    // tuple the pass was handed; this sees the set object vkCmdBindDescriptorSets
+    // actually bound per (slot, kind, stream), so a family/slot mix-up at bind
+    // time is measured instead of assumed away.
+    private static final java.util.Map<String, Long> boundSets = new java.util.HashMap<>();
+    private static long binds;
+    private static String samplerParams = "unrecorded";
+
+    /** Bind seat: the descriptor set and layout actually bound for this draw family. */
+    public static void noteBind(int slot, int kind, boolean general, long set, long layout) {
+        if (!ENABLED) {
+            return;
+        }
+        binds++;
+        String key = slot + "/" + kind + "/" + (general ? "general" : "axis");
+        Long previous = boundSets.put(key, set);
+        if (previous != null && previous != set) {
+            System.out.println("[Facet] FACET_DRAWSAMPLE_AUDIT bindFlip key=" + key
+                    + " from=" + Long.toHexString(previous)
+                    + " to=" + Long.toHexString(set));
+        }
+        if (binds % PRINT_EVERY == 0) {
+            StringBuilder sb = new StringBuilder();
+            boundSets.entrySet().stream().sorted(java.util.Map.Entry.comparingByKey())
+                    .forEach(e -> sb.append(' ').append(e.getKey()).append('=')
+                            .append(Long.toHexString(e.getValue())));
+            System.out.println("[Facet] FACET_DRAWSAMPLE_AUDIT binds=" + binds
+                    + " layout=" + Long.toHexString(layout)
+                    + " samplerParams=" + samplerParams
+                    + " sets:" + sb);
+        }
+    }
+
+    /** Sampler seat: the lightmap sampler's creation parameters, verbatim. */
+    public static void noteSamplerParams(String params) {
+        if (ENABLED) {
+            samplerParams = params;
+        }
+    }
+
     /**
      * The pure verdict: WRITE when the descriptor write ran for this tuple,
      * MATCH when the standing written tuple already equals the handed tuple,
