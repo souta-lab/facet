@@ -48,7 +48,7 @@
 | `facet.debug.atlasPoisonRepeat` | `Boolean.getBoolean` | [AtlasWriteJournal.java:202](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/AtlasWriteJournal.java#L202>) |
 | `facet.debug.bindlessSlotDump` | `System.getProperty` | [Lane2ImmediateRecorder.java:22221](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2ImmediateRecorder.java#L22221>), [VulkanTextureRegistry.java:541](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanTextureRegistry.java#L541>), [BindlessTextureBinding.java:60](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/bindless/BindlessTextureBinding.java#L60>) |
 | `facet.debug.faceTableWatch` | `System.getProperty` | [FaceTableCensus.java:66](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/FaceTableCensus.java#L66>) |
-| `facet.debug.flickerArm` | `DebugProps.bool`, `System.getProperty` | [VulkanSwapchain.java:619](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanSwapchain.java#L619>), [VulkanSwapchain.java:2715](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanSwapchain.java#L2715>) |
+| `facet.debug.flickerArm` | `DebugProps.bool`, `System.getProperty` | [VulkanSwapchain.java:619](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanSwapchain.java#L619>), [VulkanSwapchain.java:2740](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanSwapchain.java#L2740>) |
 | `facet.debug.flickerDump` | `DebugProps.bool` | [VulkanSwapchain.java:555](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanSwapchain.java#L555>) |
 | `facet.debug.flickerSample` | `DebugProps.bool` | [VulkanSwapchain.java:551](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanSwapchain.java#L551>) |
 | `facet.debug.glprobeDrawUv` | `DebugProps.bool` | [GlProbeDrawUvLog.java:40](<../facet-vulkan/src/main/java/org/soutalab/facet/glcompat/backend/GlProbeDrawUvLog.java#L40>) |
@@ -366,8 +366,8 @@
 | `FACET_FENCE_TIMEOUT` | [FrameCoordinator.java:3272](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/FrameCoordinator.java#L3272>), [FrameCoordinator.java:3308](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/FrameCoordinator.java#L3308>), [FrameCoordinator.java:3385](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/FrameCoordinator.java#L3385>), [FrameCoordinator.java:3417](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/FrameCoordinator.java#L3417>) |
 | `FACET_FIXTURE_FRAME` | [ValidationClient.java:7313](<../validation/client/src/main/java/org/soutalab/facet/validation/ValidationClient.java#L7313>), [ValidationClient.java:7327](<../validation/client/src/main/java/org/soutalab/facet/validation/ValidationClient.java#L7327>) |
 | `FACET_FIXTURE_TICK` | [ValidationClient.java:4594](<../validation/client/src/main/java/org/soutalab/facet/validation/ValidationClient.java#L4594>) |
-| `FACET_FLICKER` | [VulkanSwapchain.java:2764](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanSwapchain.java#L2764>) |
-| `FACET_FLICKER_ARMED` | [VulkanSwapchain.java:2724](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanSwapchain.java#L2724>) |
+| `FACET_FLICKER` | [VulkanSwapchain.java:2789](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanSwapchain.java#L2789>) |
+| `FACET_FLICKER_ARMED` | [VulkanSwapchain.java:2749](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanSwapchain.java#L2749>) |
 | `FACET_FLUSH_REASONS` | [Lane2ImmediateRecorder.java:14283](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2ImmediateRecorder.java#L14283>) |
 | `FACET_FLUSH_SITES` | [Lane2ImmediateRecorder.java:18975](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2ImmediateRecorder.java#L18975>) |
 | `FACET_FLUSH_SOURCES` | [Lane2ImmediateRecorder.java:18987](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2ImmediateRecorder.java#L18987>) |
@@ -668,10 +668,10 @@
 | `FACET_PRESENTED_DUMP_HELD` | [PresentSwapchain.java:123](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/PresentSwapchain.java#L123>) |
 | `FACET_PRESENTED_IMAGE` | [ValidationClient.java:12507](<../validation/client/src/main/java/org/soutalab/facet/validation/ValidationClient.java#L12507>) |
 | `FACET_PRESENT_COUNTER_RESTART` | [ValidationClient.java:5302](<../validation/client/src/main/java/org/soutalab/facet/validation/ValidationClient.java#L5302>) |
-| `FACET_PRESENT_DIAGNOSTICS_FAILED` | [VulkanSwapchain.java:2621](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanSwapchain.java#L2621>) |
+| `FACET_PRESENT_DIAGNOSTICS_FAILED` | [VulkanSwapchain.java:2646](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanSwapchain.java#L2646>) |
 | `FACET_PRESENT_INTERVAL` | [FrameBudgetTimings.java:478](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/FrameBudgetTimings.java#L478>) |
 | `FACET_PRESENT_INTERVAL_SUMMARY` | [FrameBudgetTimings.java:908](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/FrameBudgetTimings.java#L908>) |
-| `FACET_PRESENT_MODE` | [VulkanSwapchain.java:3939](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanSwapchain.java#L3939>) |
+| `FACET_PRESENT_MODE` | [VulkanSwapchain.java:3964](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanSwapchain.java#L3964>) |
 | `FACET_PRESENT_MODE_REQUEST` | [VulkanSwapchain.java:256](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanSwapchain.java#L256>), [VulkanSwapchain.java:297](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanSwapchain.java#L297>), [VulkanSwapchain.java:323](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanSwapchain.java#L323>) |
 | `FACET_PRESENT_PATCH` | [PresentSwapchain.java:895](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/PresentSwapchain.java#L895>) |
 | `FACET_PRESENT_SELECTION_REFUSED` | [VulkanContext.java:4761](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanContext.java#L4761>) |
@@ -784,12 +784,12 @@
 | `FACET_SURFACE_ANDROID` | [VulkanSwapchain.java:1410](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanSwapchain.java#L1410>) |
 | `FACET_SURFACE_WAYLAND` | [VulkanSwapchain.java:1204](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanSwapchain.java#L1204>) |
 | `FACET_SURFACE_WIN32` | [VulkanSwapchain.java:1145](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanSwapchain.java#L1145>) |
-| `FACET_SWAPCHAIN` | [VulkanSwapchain.java:4064](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanSwapchain.java#L4064>) |
-| `FACET_SWAPCHAIN_ACQUIRE_ABANDONED` | [VulkanSwapchain.java:3464](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanSwapchain.java#L3464>) |
-| `FACET_SWAPCHAIN_DRAIN_UNCONFIRMED` | [VulkanSwapchain.java:3536](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanSwapchain.java#L3536>) |
+| `FACET_SWAPCHAIN` | [VulkanSwapchain.java:4089](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanSwapchain.java#L4089>) |
+| `FACET_SWAPCHAIN_ACQUIRE_ABANDONED` | [VulkanSwapchain.java:3489](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanSwapchain.java#L3489>) |
+| `FACET_SWAPCHAIN_DRAIN_UNCONFIRMED` | [VulkanSwapchain.java:3561](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanSwapchain.java#L3561>) |
 | `FACET_SWAPCHAIN_FAILED` | [PresentSwapchain.java:395](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/PresentSwapchain.java#L395>) |
-| `FACET_SWAPCHAIN_IMAGE_INIT` | [VulkanSwapchain.java:4226](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanSwapchain.java#L4226>), [VulkanSwapchain.java:4238](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanSwapchain.java#L4238>), [VulkanSwapchain.java:4250](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanSwapchain.java#L4250>) |
-| `FACET_SWAPCHAIN_INIT` | [VulkanSwapchain.java:4120](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanSwapchain.java#L4120>) |
+| `FACET_SWAPCHAIN_IMAGE_INIT` | [VulkanSwapchain.java:4251](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanSwapchain.java#L4251>), [VulkanSwapchain.java:4263](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanSwapchain.java#L4263>), [VulkanSwapchain.java:4275](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanSwapchain.java#L4275>) |
+| `FACET_SWAPCHAIN_INIT` | [VulkanSwapchain.java:4145](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanSwapchain.java#L4145>) |
 | `FACET_SWAPPOINT` | [MinecraftMixin.java:677](<../forge122/src/main/java/org/soutalab/facet/forge/mixin/core/MinecraftMixin.java#L677>) |
 | `FACET_SWAPPOINT_EXCEPTION` | [VulkanBackendAdapter.java:1327](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanBackendAdapter.java#L1327>) |
 | `FACET_TARGET_FORMAT` | [TargetFormatCensus.java:270](<../facet-vulkan/src/main/java/org/soutalab/facet/vulkan/TargetFormatCensus.java#L270>) |
