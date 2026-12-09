@@ -5,7 +5,7 @@ import java.nio.IntBuffer;
 import java.util.List;
 import static org.junit.jupiter.api.Assertions.*;
 
-/** q-0919 fragment varying capture: aggregation + wiring contracts. */
+/** q-0919 fragment capture (aggregation) + q-0928 output-capture wiring contracts. */
 class FragmentLightCaptureTest {
     @Test void aggregateCountsZeroAndLive() {
         int[] raw = new int[FragmentLightCapture.STRIDE * 4];
@@ -17,12 +17,17 @@ class FragmentLightCaptureTest {
         assertTrue(lines.get(0).contains("zeroRgb=1"), lines.get(0));
         assertTrue(lines.get(0).contains("nearBlack=1"), lines.get(0));
     }
-    @Test void variantsRecordFragColorAtBinding12() {
+    @Test void variantsRecordFinalOutputAtBinding12() {
         for (String v : new String[]{Lane1Shaders.TERRAIN_FRAGMENT_FRAGLIGHT, Lane1Shaders.GENERAL_FRAGMENT_FRAGLIGHT}) {
             assertTrue(v.contains("binding = 12"), "binding");
-            assertTrue(v.contains("packUnorm4x8(fragColor)"), "fragColor recorded");
+            assertTrue(v.contains("packUnorm4x8(vec4(rgb, 1.0))"), "final rgb recorded");
+            assertFalse(v.contains("packUnorm4x8(fragColor)"), "entry varying no longer recorded");
             assertTrue(v.contains("fragmentLightEntries[px.y * 2048 + px.x]"), "fragcoord key");
             assertTrue(v.contains("vec3 rgb = texel.rgb * fragColor.rgb;"), "production multiply kept");
+            assertTrue(v.contains("rgb = mix(rgb, fog.fogColor.rgb, clamp(fragFogFactor, 0.0, 1.0));"), "production fog mix kept");
+            int write = v.indexOf("packUnorm4x8(vec4(rgb, 1.0))");
+            int assign = v.indexOf("outColor = vec4(rgb, texel.a * fragColor.a);");
+            assertTrue(write >= 0 && assign > write, "capture write precedes the outColor assignment");
         }
         assertFalse(Lane1Shaders.TERRAIN_FRAGMENT.contains("fragmentLightEntries"));
         assertFalse(Lane1Shaders.GENERAL_FRAGMENT.contains("fragmentLightEntries"));
