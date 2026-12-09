@@ -1126,7 +1126,26 @@ public final class VulkanBackendAdapter implements VulkanRenderer {
                 fogMode, fogStart, fogEnd, fogDensity, farEnd);
     }
 
+    // q-facet-v040-0926 latch trace: bounded sample of terrainFogMode evaluations, so a leg can
+    // read the exact (fogEnabled, ownerFed, tableFed, glMode) tuple the guard saw when it chose
+    // the returned mode, instead of inferring the branch from the applied record alone.
+    private static int fogLatchTraceLines;
+
     private int terrainFogMode(boolean fogEnabled) {
+        int result = terrainFogModeTraced(fogEnabled);
+        if (fogLatchTraceLines < 16) {
+            fogLatchTraceLines++;
+            System.out.println("[Facet] FACET_FOG_LATCH n=" + fogLatchTraceLines
+                    + " fogEnabled=" + fogEnabled
+                    + " ownerFed=" + this.funnel.fog.parametersFed()
+                    + " tableFed=" + org.soutalab.facet.vulkan.lane2.RenderStateTable.current().fogParametersFed()
+                    + " glMode=" + this.funnel.fog.glMode()
+                    + " returned=" + result);
+        }
+        return result;
+    }
+
+    private int terrainFogModeTraced(boolean fogEnabled) {
         if (!fogEnabled) {
             return 0;
         }

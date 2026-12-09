@@ -465,6 +465,11 @@ public final class ImmediateFogState {
                     + " mirrorParam=" + this.mirrorParamArrivals + " mirrorColor=" + this.mirrorColorArrivals
                     + " firstParamCaller=" + this.firstParamCaller
                     + " firstColorCaller=" + this.firstColorCaller
+                    + " tableFed=" + org.soutalab.facet.vulkan.lane2.RenderStateTable.current().fogParametersFed()
+                    + " tableParamArrivals=" + org.soutalab.facet.vulkan.lane2.RenderStateTable.current().fogParamArrivals()
+                    + " tableColorArrivals=" + org.soutalab.facet.vulkan.lane2.RenderStateTable.current().fogColorArrivals()
+                    + " tableFirstParamCaller=" + org.soutalab.facet.vulkan.lane2.RenderStateTable.current().firstFogParamCaller()
+                    + " tableFirstColorCaller=" + org.soutalab.facet.vulkan.lane2.RenderStateTable.current().firstFogColorCaller()
                     + " stateId=" + Integer.toHexString(stateId()));
         }
     }

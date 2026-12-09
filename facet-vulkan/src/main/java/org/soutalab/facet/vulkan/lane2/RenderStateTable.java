@@ -186,6 +186,50 @@ public final class RenderStateTable {
     /** {@return whether a genuine fog parameter or colour supply reached this table}. */
     public boolean fogParametersFed() { return this.fogParametersFed; }
 
+    // q-facet-v040-0926 table-side fog census: genuine (non-mirror-sync) arrival counts and the
+    // first genuine caller, so a leg can tell whether this table's fed flag was set by a real
+    // supply, and by whom, instead of inferring it from the owner's census alone.
+    private long fogParamArrivals;
+    private long fogColorArrivals;
+    private String firstFogParamCaller;
+    private String firstFogColorCaller;
+
+    private void noteGenuineFogParameter() {
+        this.fogParamArrivals++;
+        if (this.firstFogParamCaller == null) this.firstFogParamCaller = fogCallerStack();
+    }
+
+    private void noteGenuineFogColor() {
+        this.fogColorArrivals++;
+        if (this.firstFogColorCaller == null) this.firstFogColorCaller = fogCallerStack();
+    }
+
+    private static String fogCallerStack() {
+        StackTraceElement[] stack = Thread.currentThread().getStackTrace();
+        StringBuilder out = new StringBuilder();
+        int taken = 0;
+        for (StackTraceElement frame : stack) {
+            String className = frame.getClassName();
+            if (className.equals(Thread.class.getName())
+                    || className.equals(RenderStateTable.class.getName())) {
+                continue;
+            }
+            if (taken > 0) {
+                out.append(" <- ");
+            }
+            out.append(className).append('.').append(frame.getMethodName());
+            if (++taken >= 6) {
+                break;
+            }
+        }
+        return out.toString();
+    }
+
+    public long fogParamArrivals() { return this.fogParamArrivals; }
+    public long fogColorArrivals() { return this.fogColorArrivals; }
+    public String firstFogParamCaller() { return this.firstFogParamCaller; }
+    public String firstFogColorCaller() { return this.firstFogColorCaller; }
+
     // -- matrices ---------------------------------------------------------------------------
     private int matrixMode = GL_MODELVIEW;
     private final float[] modelviewStack = new float[MAX_MATRIX_DEPTH * MATRIX_FLOATS];
@@ -845,6 +889,7 @@ public final class RenderStateTable {
     public void setFogParameter(int pname, float value) {
         if (this.fogMirrorSyncDepth == 0) {
             this.fogParametersFed = true;
+            noteGenuineFogParameter();
         }
         switch (pname) {
             case 0x0B65:
@@ -894,6 +939,7 @@ public final class RenderStateTable {
     public void setFogColor(float r, float g, float b, float a) {
         if (this.fogMirrorSyncDepth == 0) {
             this.fogParametersFed = true;
+            noteGenuineFogColor();
         }
         if (this.fogRed == r && this.fogGreen == g && this.fogBlue == b && this.fogAlpha == a) {
             return;
