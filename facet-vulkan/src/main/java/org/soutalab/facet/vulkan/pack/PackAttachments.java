@@ -182,31 +182,6 @@ final class PackAttachments implements AutoCloseable {
             return h;
         }
 
-        /**
-         * The flip phase of the given ping-pong targets (H3, NEON-FINALFORM
-         * 問4-H3): the targets' current read-side parities packed in array
-         * order - bit {@code j} of the result is the parity of
-         * {@code bits[j]}. A lossless compression of the masked parity
-         * pattern {@link #maskedStateHash} folds into the U-2 stamp, small
-         * enough to index a per-seat variant table directly. The caller
-         * keeps {@code bits.length} small (the executor admits at most 4).
-         */
-        int phaseOf(int[] bits) {
-            int phase = 0;
-            for (int j = 0; j < bits.length; j++) {
-                int bit = bits[j];
-                long parity;
-                if (bit < 64) {
-                    parity = (lowMask >>> bit) & 1L;
-                } else {
-                    int word = (bit - 64) >>> 6;
-                    parity = extraMasks != null && word < extraMasks.length
-                            ? (extraMasks[word] >>> (bit & 63)) & 1L : 0L;
-                }
-                phase |= (int) parity << j;
-            }
-            return phase;
-        }
     }
 
     /** A plan target: one image, or two for ping-pong. */
@@ -908,15 +883,6 @@ final class PackAttachments implements AutoCloseable {
      */
     long pingPongStateHashMasked(long wantedLow, long[] wantedExtra) {
         return pingPongState.maskedStateHash(wantedLow, wantedExtra);
-    }
-
-    /**
-     * The flip phase of the given ping-pong targets (H3): their current
-     * read-side parities packed in array order, for direct indexing of a
-     * compiled-graph variant table.
-     */
-    int pingPongPhase(int[] bits) {
-        return pingPongState.phaseOf(bits);
     }
 
     void setShadowTex1AliasedToShadowTex0(boolean aliased) {

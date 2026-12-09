@@ -117,27 +117,32 @@ class CompiledPackGraphEquivalenceTest {
     }
 
     @Test
-    void variantTableIsIndexedByExactPhase() {
-        CompiledPackGraph.Variant[] variants = new CompiledPackGraph.Variant[4];
+    void variantTableIsKeyedByExactPhaseKey() {
+        CompiledPackGraph.Variant[] variants = new CompiledPackGraph.Variant[
+                CompiledPackGraph.MAX_VARIANTS_PER_SEAT];
         for (int i = 0; i < variants.length; i++) {
             variants[i] = new CompiledPackGraph.Variant();
         }
+        variants[0].built = true;
+        variants[0].phaseKey = 0b101L;
+        variants[0].set = 111L;
         variants[1].built = true;
-        variants[1].set = 111L;
+        variants[1].phaseKey = 0b010L;
+        variants[1].set = 222L;
+        assertEquals(111L, CompiledPackGraph.findByPhaseKey(variants, 2, 0b101L).set);
+        assertEquals(222L, CompiledPackGraph.findByPhaseKey(variants, 2, 0b010L).set);
+        assertTrue(CompiledPackGraph.findByPhaseKey(variants, 2, 0b111L) == null,
+                "an unseen phase key misses, never aliases a neighbour's variant");
+        assertTrue(CompiledPackGraph.findByPhaseKey(variants, 1, 0b010L) == null,
+                "slots past the built count are not searched");
+        assertTrue(CompiledPackGraph.findByPhaseKey(variants, 0, 0b101L) == null,
+                "an empty seat misses every key");
+        // phaseKey 0 is a real key (all selected targets on their first
+        // side), distinct from an unbuilt slot.
         variants[2].built = true;
-        variants[2].set = 222L;
-        assertEquals(111L, CompiledPackGraph.atPhase(variants, 1).set);
-        assertEquals(222L, CompiledPackGraph.atPhase(variants, 2).set);
-        assertFalse(CompiledPackGraph.atPhase(variants, 0).built,
-                "an unbuilt phase slot is not a variant yet");
-        assertFalse(CompiledPackGraph.atPhase(variants, 3).built,
-                "an unbuilt phase must miss, never alias a neighbour's variant");
-        assertTrue(CompiledPackGraph.atPhase(variants, 4) == null,
-                "a phase outside the seat's table has no slot at all");
-        assertTrue(CompiledPackGraph.atPhase(variants, -1) == null);
-        assertTrue(CompiledPackGraph.MAX_PHASE_COUNT >= 2
-                        * CompiledPackGraph.MAX_VARIANTS_PER_SEAT,
-                "the phase table admits the full two-sided flip of every budgeted variant");
+        variants[2].phaseKey = 0L;
+        variants[2].set = 333L;
+        assertEquals(333L, CompiledPackGraph.findByPhaseKey(variants, 3, 0L).set);
     }
 
     @Test
@@ -162,8 +167,12 @@ class CompiledPackGraphEquivalenceTest {
         String graphBind = methodBody(executor, "private boolean tryGraphBind(");
         assertFalse(graphBind.contains("resolutionStamp(info, slot, env)"),
                 "H3: the graph path never folds the U-2 stamp - the legacy path keeps it");
-        assertTrue(graphBind.contains("attachments.pingPongPhase(info.phaseBits)"),
-                "the variant key is the seat's flip phase, a direct array index");
+        assertTrue(graphBind.contains("attachments.pingPongStateHashMasked("),
+                "the variant key is the seat's realised phase: the masked ping-pong state hash");
+        assertTrue(graphBind.contains("CompiledPackGraph.findByPhaseKey("),
+                "the seat's table is searched linearly by phase key");
+        assertFalse(graphBind.contains("structureStamp(info, slot, env) == phaseKey"),
+                "the structure stamp guards the seat; it is never part of the variant key");
         assertTrue(graphBind.contains("structureStamp(info, slot, env)"),
                 "the seat's variants are guarded by the structure stamp");
         assertTrue(graphBind.contains("descriptors.graphSet(programKey)"),

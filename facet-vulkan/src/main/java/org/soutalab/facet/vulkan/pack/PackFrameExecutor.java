@@ -97,9 +97,8 @@ public final class PackFrameExecutor implements AutoCloseable {
          * (final-form Step 7): per (slot, slice) a table of
          * {@link CompiledPackGraph.Variant} indexed directly by flip phase
          * (H3, NEON-FINALFORM 問4-H3), one per phase the seat can observe.
-         * Null when the compiled graph is off, and null for a program whose
-         * phase space exceeds {@link CompiledPackGraph#MAX_PHASE_COUNT} -
-         * those seats keep the legacy shared-set path.
+         * Null only when the compiled graph is off: every program is
+         * admitted under the realised-phase table (H3 cap revision).
          */
         CompiledPackGraph.Variant[][] graphVariantsBySlotSlice;
         /** Pool sets built per seat (the MAX_VARIANTS_PER_SEAT admission count). */
@@ -108,12 +107,12 @@ public final class PackFrameExecutor implements AutoCloseable {
         long[] graphStructureBySlotSlice;
         boolean[] graphStructureSetBySlotSlice;
         /**
-         * H3: this program's flip-phase shape - the ping-pong bit positions
-         * of the targets it can read, ascending, and the phase count they
-         * span. Built with the C-11 mask by {@link #ensurePingPongReadShape}.
+         * H3 cap revision: the number of ping-pong targets this program
+         * can read (k). The realised-phase table needs no phase shape
+         * beyond the C-11 mask; k is kept for the registration census.
+         * Built with the C-11 mask by {@link #ensurePingPongReadShape}.
          */
-        int[] phaseBits;
-        int phaseCount;
+        int pingPongReadTargetCount;
         /**
          * The fallback-census notes the snapshot's resolution recorded, per
          * (slot, slice) (K-13): a U-2 cache hit skips the resolution, so it
@@ -370,8 +369,14 @@ public final class PackFrameExecutor implements AutoCloseable {
     private long graphPoolRetires;
     private long graphRetireChecks;
     private long graphRetireHits;
-    /** Seats excluded from the graph at registration by the phase cap (H3). */
+    /**
+     * Seats excluded from the graph at registration by the phase cap.
+     * The H3 cap revision admits every seat, so this stays 0; the field
+     * is kept because FACET_GRAPH_VARIANT's field order is pinned.
+     */
     private int graphPhaseOverflowSeats;
+    /** Binds that fell back to the legacy path because a seat's variant budget was spent. */
+    private long graphBudgetMisses;
     /** The retirement-drain watermark: records at or below it are consumed. */
     private long graphRetireWatermark;
     /** The frame the retirement check last ran for (it runs once per frame). */
@@ -698,22 +703,20 @@ public final class PackFrameExecutor implements AutoCloseable {
                     info.graphBuiltCountsBySlotSlice = new int[count];
                     info.graphStructureBySlotSlice = new long[count];
                     info.graphStructureSetBySlotSlice = new boolean[count];
-                    if (info.phaseCount >= 1
-                            && info.phaseCount <= CompiledPackGraph.MAX_PHASE_COUNT) {
-                        info.graphVariantsBySlotSlice =
-                                new CompiledPackGraph.Variant[count][];
-                        for (int seat = 0; seat < count; seat++) {
-                            CompiledPackGraph.Variant[] variants =
-                                    new CompiledPackGraph.Variant[info.phaseCount];
-                            for (int v = 0; v < variants.length; v++) {
-                                variants[v] = new CompiledPackGraph.Variant();
-                            }
-                            info.graphVariantsBySlotSlice[seat] = variants;
+                    // H3 cap revision (H3CAP-NEON-RULING-2026-12-09): no
+                    // phase cap. Every program gets a fixed realised-phase
+                    // table of MAX_VARIANTS_PER_SEAT slots, keyed by the
+                    // masked ping-pong state hash.
+                    info.graphVariantsBySlotSlice =
+                            new CompiledPackGraph.Variant[count][];
+                    for (int seat = 0; seat < count; seat++) {
+                        CompiledPackGraph.Variant[] variants =
+                                new CompiledPackGraph.Variant[
+                                        CompiledPackGraph.MAX_VARIANTS_PER_SEAT];
+                        for (int v = 0; v < variants.length; v++) {
+                            variants[v] = new CompiledPackGraph.Variant();
                         }
-                    } else {
-                        // The seat's phase space is too wide for direct
-                        // indexing (H3): it keeps the legacy shared-set path.
-                        graphPhaseOverflowSeats += count;
+                        info.graphVariantsBySlotSlice[seat] = variants;
                     }
                 }
                 info.fallbackNotesBySlotSlice = new java.util.List[count];
@@ -725,6 +728,9 @@ public final class PackFrameExecutor implements AutoCloseable {
                         break;
                     }
                 }
+            }
+            if (COMPILED_PACK_GRAPH) {
+                logGraphCensus();
             }
             createTimestampPool();
         } catch (RuntimeException | Error failure) {
@@ -1891,7 +1897,8 @@ public final class PackFrameExecutor implements AutoCloseable {
                     u2StampHits, u2StampMisses, u2StampUncacheable, u2StampLogFrames));
             System.out.println(formatGraphVariantSummary(
                     graphHits, graphBuilds, graphSeatDrops, graphPoolRetires,
-                    graphRetireChecks, graphRetireHits, graphPhaseOverflowSeats));
+                    graphRetireChecks, graphRetireHits, graphPhaseOverflowSeats,
+                    graphBudgetMisses));
         }
     }
 
@@ -1911,12 +1918,52 @@ public final class PackFrameExecutor implements AutoCloseable {
      */
     static String formatGraphVariantSummary(long hits, long builds, long seatDrops,
                                             long poolRetires, long retireChecks,
-                                            long retireHits, int phaseOverflowSeats) {
+                                            long retireHits, int phaseOverflowSeats,
+                                            long budgetMisses) {
         return String.format(java.util.Locale.ROOT,
                 "[Facet] FACET_GRAPH_VARIANT hits=%d builds=%d seatDrops=%d poolRetires=%d"
-                        + " retireChecks=%d retireHits=%d phaseOverflowSeats=%d",
+                        + " retireChecks=%d retireHits=%d phaseOverflowSeats=%d budgetMisses=%d",
                 hits, builds, seatDrops, poolRetires, retireChecks, retireHits,
-                phaseOverflowSeats);
+                phaseOverflowSeats, budgetMisses);
+    }
+
+    /**
+     * The registration-time graph census (H3 cap revision, bundled per
+     * H3CAP-NEON-RULING-2026-12-09 Q5): one line per pack load naming how
+     * many programs and seats the compiled graph covers, the largest
+     * ping-pong selection k, how many programs exceed the old direct-index
+     * comfort zone (k &gt;= 5), the k distribution, and those programs by
+     * name. Registration-time only - no hot-path cost, no debug flag.
+     */
+    private void logGraphCensus() {
+        int seatsPerProgram = this.framesInFlight * SLICE_COUNT;
+        int maxK = 0;
+        int kGt4 = 0;
+        java.util.TreeMap<Integer, Integer> dist = new java.util.TreeMap<>();
+        StringBuilder gt4 = new StringBuilder();
+        for (java.util.Map.Entry<String, ProgramInfo> entry : programs.entrySet()) {
+            int k = entry.getValue().pingPongReadTargetCount;
+            maxK = Math.max(maxK, k);
+            dist.merge(k, 1, Integer::sum);
+            if (k >= 5) {
+                kGt4++;
+                if (gt4.length() > 0) {
+                    gt4.append(',');
+                }
+                gt4.append(entry.getKey()).append(':').append(k);
+            }
+        }
+        StringBuilder distText = new StringBuilder();
+        for (java.util.Map.Entry<Integer, Integer> e : dist.entrySet()) {
+            if (distText.length() > 0) {
+                distText.append(',');
+            }
+            distText.append(e.getKey()).append(':').append(e.getValue());
+        }
+        System.out.println(String.format(java.util.Locale.ROOT,
+                "[Facet] FACET_GRAPH_CENSUS programs=%d seats=%d maxK=%d kGt4=%d dist=%s kGt4Programs=%s",
+                programs.size(), programs.size() * seatsPerProgram, maxK, kGt4,
+                distText, gt4.length() == 0 ? "-" : gt4.toString()));
     }
 
     /**
@@ -4640,15 +4687,16 @@ public final class PackFrameExecutor implements AutoCloseable {
      * touches: the two mechanisms own disjoint sets, so a fallback bind and
      * a variant bind of one seat cannot contaminate each other's contents.
      *
-     * <p>H3 (NEON-FINALFORM 問4-H3): the variant key is the seat's flip
-     * phase - the read-side parities of the ping-pong targets this program
-     * can read, packed by {@link PackAttachments#pingPongPhase} into a
-     * small integer and used as a direct array index - together with the
-     * seat's structure stamp, the U-2 resolution stamp minus its ping-pong
-     * component ({@link #structureStamp}). The pair is exactly as strong
-     * as the stamp it replaces: the phase is a lossless compression of the
-     * stamp's masked parity component and the structure stamp folds every
-     * other component verbatim, so a phase hit under an unchanged
+     * <p>H3 cap revision (H3CAP-NEON-RULING-2026-12-09): the variant key
+     * is the seat's realised phase - the masked ping-pong state hash
+     * ({@link PackAttachments#pingPongStateHashMasked}) over the targets
+     * this program can read, a lossless long for selections of at most 64
+     * targets - together with the seat's structure stamp guard, the U-2
+     * resolution stamp minus its ping-pong component
+     * ({@link #structureStamp}), which is NOT part of the key. The pair is
+     * exactly as strong as the stamp it replaces: the phase key is the
+     * stamp's masked parity component verbatim and the structure stamp
+     * folds every other component, so a phase hit under an unchanged
      * structure stamp carries exactly the writes resolution would
      * reproduce. What the graph adds over the stamp cache is that a flip
      * back to a previously seen phase is served by the set pre-bound for
@@ -4674,9 +4722,11 @@ public final class PackFrameExecutor implements AutoCloseable {
             info.graphStructureBySlotSlice[flag] = structure;
             info.graphStructureSetBySlotSlice[flag] = true;
         }
-        int phase = attachments.pingPongPhase(info.phaseBits);
-        CompiledPackGraph.Variant variant = variants[phase];
-        if (variant.built) {
+        long phaseKey = attachments.pingPongStateHashMasked(
+                info.pingPongReadMaskLow, info.pingPongReadMaskExtra);
+        CompiledPackGraph.Variant variant = CompiledPackGraph.findByPhaseKey(
+                variants, info.graphBuiltCountsBySlotSlice[flag], phaseKey);
+        if (variant != null) {
             graphHits++;
             // K-13, as on a U-2 stamp hit: replay the resolution's fallback
             // notes so the census keeps its per-resolution counting.
@@ -4694,6 +4744,9 @@ public final class PackFrameExecutor implements AutoCloseable {
             return true;
         }
         if (!CompiledPackGraph.admitsVariant(info.graphBuiltCountsBySlotSlice[flag])) {
+            // Per-bind fallback only (H3 cap revision): the seat keeps its
+            // built variants and is never demoted permanently.
+            graphBudgetMisses++;
             return false;
         }
         long graphSet = descriptors.graphSet(programKey);
@@ -4711,6 +4764,8 @@ public final class PackFrameExecutor implements AutoCloseable {
         List<PackTextures.FallbackReason> notes = fallbackCaptureScratch.isEmpty()
                 ? null : new java.util.ArrayList<>(fallbackCaptureScratch);
         descriptors.writeSet(graphSet, resolved);
+        variant = variants[info.graphBuiltCountsBySlotSlice[flag]];
+        variant.phaseKey = phaseKey;
         variant.set = graphSet;
         variant.viewHandles = harvestViewHandles(resolved);
         variant.fallbackNotes = notes;
@@ -4777,6 +4832,7 @@ public final class PackFrameExecutor implements AutoCloseable {
         for (CompiledPackGraph.Variant variant : variants) {
             if (variant.built) {
                 variant.built = false;
+                variant.phaseKey = 0L;
                 variant.set = 0L;
                 variant.viewHandles = null;
                 variant.fallbackNotes = null;
@@ -4835,8 +4891,8 @@ public final class PackFrameExecutor implements AutoCloseable {
      * compiled-graph seats guard their variants with it; the legacy path
      * keeps the full {@link #resolutionStamp}. The two folds must stay
      * component-identical apart from the parity term - together with the
-     * flip phase (the parity term's lossless compression) the pair is
-     * exactly the stamp's soundness contract.
+     * phase key (the parity term itself, masked) the pair is exactly the
+     * stamp's soundness contract.
      */
     private long structureStamp(ProgramInfo info, int slot, PackFrameEnvironment env) {
         long stamp = structureBase();
@@ -4889,10 +4945,10 @@ public final class PackFrameExecutor implements AutoCloseable {
     }
 
     /**
-     * Builds (once) the C-11 ping-pong read mask and the H3 flip-phase
-     * shape of one program: the selection of ping-pong targets its
-     * bindings can name, as mask words for the U-2 stamp and as the
-     * ascending bit positions whose parities pack the flip phase.
+     * Builds (once) the C-11 ping-pong read mask of one program: the
+     * selection of ping-pong targets its bindings can name, as mask words
+     * for the U-2 stamp and the realised-phase key, plus the selection
+     * size k for the registration census.
      * Registration has fixed {@code nameByBinding} before this runs -
      * resolution can only read a target through a named binding, so flips
      * outside this selection cannot change its writes.
@@ -4908,7 +4964,7 @@ public final class PackFrameExecutor implements AutoCloseable {
         // not among their inputs).
         long low = 0L;
         long[] extra = null;
-        java.util.TreeSet<Integer> bits = new java.util.TreeSet<>();
+        java.util.HashSet<Integer> bits = new java.util.HashSet<>();
         for (String name : new java.util.HashSet<>(info.nameByBinding.values())) {
             if (name == null) {
                 continue;
@@ -4932,14 +4988,7 @@ public final class PackFrameExecutor implements AutoCloseable {
         }
         info.pingPongReadMaskLow = low;
         info.pingPongReadMaskExtra = extra;
-        int[] phaseBits = new int[bits.size()];
-        int i = 0;
-        for (int bit : bits) {
-            phaseBits[i++] = bit;
-        }
-        info.phaseBits = phaseBits;
-        info.phaseCount = phaseBits.length >= 31
-                ? Integer.MAX_VALUE : (1 << phaseBits.length);
+        info.pingPongReadTargetCount = bits.size();
         info.pingPongReadMaskComputed = true;
     }
 

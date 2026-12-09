@@ -107,6 +107,7 @@ final class CompiledPackGraph {
      * resolution, exactly as a U-2 stamp hit does).
      */
     static final class Variant {
+        long phaseKey;
         long set;
         long[] viewHandles;
         List<PackTextures.FallbackReason> fallbackNotes;
@@ -124,20 +125,22 @@ final class CompiledPackGraph {
     static final int MAX_VARIANTS_PER_SEAT = 4;
 
     /**
-     * The largest flip-phase table a seat may carry (H3): a program
-     * reading {@code k} ping-pong targets has {@code 1 << k} phases, and
-     * seats past this cap keep the legacy shared-set path - their phase
-     * space is too wide for direct indexing to pay for its table.
+     * The built variant carrying exactly {@code phaseKey} among the first
+     * {@code builtCount} slots of a seat's table, or {@code null}. The
+     * H3 cap revision (H3CAP-NEON-RULING-2026-12-09) keys every seat -
+     * whatever its ping-pong selection size k - by the realised phase:
+     * the masked ping-pong state hash, a lossless long for selections of
+     * at most 64 targets. A seat realises only a handful of distinct
+     * phase keys, so the table stays at the variant budget and the search
+     * is a short linear scan.
      */
-    static final int MAX_PHASE_COUNT = 16;
-
-    /**
-     * The variant at exactly {@code phase}, or {@code null} when the phase
-     * is outside the seat's table. An unbuilt slot is returned as-is; the
-     * caller serves only {@link Variant#built} slots.
-     */
-    static Variant atPhase(Variant[] variants, int phase) {
-        return phase >= 0 && phase < variants.length ? variants[phase] : null;
+    static Variant findByPhaseKey(Variant[] variants, int builtCount, long phaseKey) {
+        for (int i = 0; i < builtCount; i++) {
+            if (variants[i].built && variants[i].phaseKey == phaseKey) {
+                return variants[i];
+            }
+        }
+        return null;
     }
 
     /** Whether a seat holding {@code count} built variants may admit one more. */
