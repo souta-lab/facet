@@ -932,6 +932,11 @@ final class PresentSwapchain {
                 System.out.println("[Facet] " + presentLine);
                 frame.reports.record(presentLine);
             }
+            // q-0929 point B: file the present-bisect pair for the frame this present is about to
+            // serve, while the image it serves is still the one the funnel names (see
+            // PresentBisectCapture). Disarmed, this is one boolean read.
+            PresentBisectCapture.facet$captureBeforePresent(frame.context, seatOwner,
+                    funnel.frameTarget, frame.frameId, frame.queuedFrameId);
             long presentImageStartedNanos = System.nanoTime();
             // The frame image as the blit is about to read it, in the present that serves it: the boundary probe reads
             // the same image one frame later, and a difference between the two is the frame's own draws landing after

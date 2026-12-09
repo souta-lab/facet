@@ -946,6 +946,14 @@ public final class VulkanBackendAdapter implements VulkanRenderer {
                     this.frameCoordinator.commandState.endPass();
                     this.frameCoordinator.endTerrainStatistics(statsQuery, statsPass);
                     this.funnel.facet$closeNamedPassTimestamp(passSlot, Lane2ImmediateRecorder.facet$lane1PassTimingName(kind));
+                    // q-0929 point A: the present bisect samples the colour image this pass just
+                    // finished writing, inside this same command buffer (see PresentBisectCapture).
+                    if (kind == org.soutalab.facet.core.shader.TerrainPassKind.MAIN_SOLID) {
+                        PresentBisectCapture.facet$captureAfterLane1(this.context,
+                                this.frameCoordinator.commandBuffer, this.funnel.frameTarget,
+                                this.funnel.targetWidth, this.funnel.targetHeight,
+                                this.frameCoordinator.frameId);
+                    }
                 } finally {
                     FramePassTimings.end("terrainEnd");
                 }
