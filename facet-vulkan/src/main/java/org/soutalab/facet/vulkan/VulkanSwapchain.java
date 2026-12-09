@@ -2535,6 +2535,31 @@ public final class VulkanSwapchain {
                 target.releasePresentBorrow();
                 return "present image: could not create the render-finished semaphore";
             }
+            // Held-batch serialisation at the present seat (present-black, q-facet-v040-0932/0934):
+            // while S5-D1 holds the frame's batch for this present, the fold below would attach
+            // render-finished to the batch's last entry and this method's own flush would submit
+            // the frame's work from inside the present. The attachread leg (q-0932) measured the
+            // presented terrain black in exactly that configuration and normal once the batch had
+            // been flushed through the ordinary path ahead of the present (the readback's
+            // flush-first discipline, with the queue drained before the present body). Flush any
+            // pending batch here, before the fold and async decisions, so a borrowed present
+            // always takes the instrumented run's shape: ordinary flush in logical order, the
+            // pre-recorded transition entry signalling render-finished, the present waiting on
+            // it. With nothing pending this is a no-op; the fold and the async offload keep
+            // their reach for batches a later flush point already submitted.
+            try {
+                if (this.context.facet$hasPendingBatchedSubmits()) {
+                    this.context.facet$flushBatchedSubmits();
+                }
+            } catch (RuntimeException submitFailure) {
+                // The same error semantics as the submission failure path below (S5-D1 section
+                // 3.1): a batched flush failure has already latched the context, so this is
+                // teardown bookkeeping for the acquired image, not a recovery.
+                abandonAcquiredImage("the direct present's pre-present batch flush failed");
+                target.releasePresentBorrow();
+                return "present image: the direct present batch flush failed: "
+                        + submitFailure.getMessage();
+            }
             int restingLayout = target.colorImageLayout();
             // Consume-on-read: the semaphore comes back only when the frame's submissions did not already
             // wait the borrow's acquire, in which case the fallback transition submission takes the wait.
