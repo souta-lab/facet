@@ -1123,8 +1123,12 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
             // R-125 sampling instrument Part A: the capture buffer's drain, at the
             // same presentation-time seat as the slab re-reads above.
             dumpSampledTexelCapture();
-            dumpVertexLightCapture();
         }
+        // q-0909: the vertex drain rides the same seat but is gated on its own
+        // instrument only - it must NOT inherit the fragment capture's gate
+        // (the first q-0909 leg armed vertexLightCapture alone and read zero
+        // lines because the call sat inside the sampleCaptureArmed block).
+        dumpVertexLightCapture();
     }
 
     private void dumpVertexLightCapture() {
