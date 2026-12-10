@@ -24254,7 +24254,15 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
                     System.out.println("[Facet] FACET_MENU_GROUP frame=" + this.frame.frameId
                             + " texture=" + group.texture + " format=" + group.formatId
                             + " batches=" + group.batches + " verts=" + mesh.vertexCount()
-                            + " mirrorBound=" + this.immediateState.boundTextureName()
+                            // boundAtReplay is the last bind left in GL state at replay time, NOT this
+                            // group's descriptor binding (issue #955 was misread exactly that way);
+                            // mvIdentity=1 is likewise expected for a pre-transformed group, whose
+                            // rotation is baked into vertices on append, not carried in modelView.
+                            + " boundAtReplay=" + this.immediateState.boundTextureName()
+                            + " mvIdentity=" + (group.modelView != null && group.modelView.length >= 16
+                                    && group.modelView[0] == 1.0f && group.modelView[5] == 1.0f
+                                    && group.modelView[10] == 1.0f && group.modelView[12] == 0.0f
+                                    && group.modelView[13] == 0.0f && group.modelView[14] == 0.0f ? 1 : 0)
                             + " target=" + group.target
                             + " mirrorSource=" + this.owner.facet$registry().facet$mirrorSourceFor(group.texture));
                 }

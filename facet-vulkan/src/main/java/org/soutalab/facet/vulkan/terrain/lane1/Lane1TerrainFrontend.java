@@ -1147,6 +1147,33 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
         return store.contains(x, y, z);
     }
 
+    /**
+     * Whether the section was selected by the last main-view visibility query, i.e.
+     * Lane 1 actually presents it — as opposed to {@link #hasSection}, which only
+     * proves residency. The two diverge hard when the BFS selects almost nothing
+     * (leg1080/1099 scene: 422 resident sections, 14 main-visible), and consumers
+     * that suppress other geometry on residency alone punch holes there
+     * (q-facet-v040-1105, item 3). Before the first main query (or with the graph
+     * disabled, where every resident section is drawn) residency is the claim, so
+     * startup keeps the legacy behaviour until the first query lands; the per-frame
+     * mask refresh then corrects within one frame. A slot recycled since the last
+     * query can likewise misreport for one frame.
+     */
+    public boolean isSectionMainVisible(int x, int y, int z) {
+        int slot = store.slotOf(x, y, z);
+        if (slot < 0) {
+            return false;
+        }
+        if (drawStage == null || !SectionVisibilityGraph.isEnabled()) {
+            return true;
+        }
+        SectionVisibilityGraph graph = drawStage.visibilityGraph();
+        if (!graph.mainResultSlotIndexed()) {
+            return true;
+        }
+        return graph.isMainVisible(slot);
+    }
+
     public int sectionCount() {
         return store.sectionCount();
     }

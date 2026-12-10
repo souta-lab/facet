@@ -179,6 +179,31 @@ class SectionVisibilityGraphTest {
         assertFalse(graph.isMainVisible(slotOf(view, 0, 0, 0)), "sealed cave culled via SlotView");
     }
 
+    @Test
+    void mainResultSlotIndexedTracksQueryFormAndStoreSlotOf() {
+        // q-facet-v040-1105: the LOD near-overlap mask asks "presented, not resident"
+        // by stable slot, so the graph must say when its cached bits are slot-indexed
+        // and the store must resolve coordinates to that slot.
+        TerrainSectionStore store = newStore();
+        int opaqueRoofSky = SectionDesc.FLAG_VISIBILITY_BAKED | SectionDesc.FLAG_SKY_EXPOSED;
+        store.uploadRaw(0, 1, 0, emptyWithFlags(opaqueRoofSky), 1L);
+
+        SectionVisibilityGraph graph = new SectionVisibilityGraph();
+        assertFalse(graph.mainResultSlotIndexed(), "no main query yet");
+        assertEquals(-1, store.slotOf(9, 9, 9), "non-resident section has no slot");
+        int slot = store.slotOf(0, 1, 0);
+        assertTrue(slot >= 0, "resident section resolves to its stable slot");
+
+        CameraPose camAbove = new CameraPose(8.0, 40.0, 8.0, 0f, 20f);
+        graph.computeMainVisibility(store.snapshot(), camAbove, ALL_OPEN_FRUSTUM);
+        assertFalse(graph.mainResultSlotIndexed(),
+                "snapshot-form bits are snapshot-indexed, not slot-indexed");
+
+        graph.computeMainVisibility(store.slotView(), camAbove, ALL_OPEN_FRUSTUM);
+        assertTrue(graph.mainResultSlotIndexed(), "SlotView-form bits are slot-indexed");
+        assertTrue(graph.isMainVisible(slot), "roof below camera presented via its slot");
+    }
+
     private static int slotOf(TerrainSectionStore.ResidentSnapshot snap, int sx, int sy, int sz) {
         SectionDesc[] descs = snap.descs();
         for (int i = 0; i < descs.length; i++) {

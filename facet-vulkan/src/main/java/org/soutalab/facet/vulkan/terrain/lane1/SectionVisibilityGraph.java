@@ -141,6 +141,16 @@ public final class SectionVisibilityGraph {
         return shadowSectionCount;
     }
 
+    /**
+     * Whether the cached main-view result exists and its bits are indexed by stable
+     * store slot (the SlotView form production uses), so {@link #isMainVisible(int)}
+     * may be queried by slot. False before the first main query and after a
+     * snapshot-form query, whose bits are snapshot-indexed instead (q-facet-v040-1105).
+     */
+    public boolean mainResultSlotIndexed() {
+        return mainCacheGen != -1L && mainCacheSlotView;
+    }
+
     public boolean isMainVisible(int slot) {
         int word = slot >>> 5;
         return word < mainVisibleBits.length && (mainVisibleBits[word] & (1 << (slot & 31))) != 0;

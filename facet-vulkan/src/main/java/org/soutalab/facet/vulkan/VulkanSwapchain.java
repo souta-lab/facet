@@ -758,7 +758,7 @@ public final class VulkanSwapchain {
     }
 
     /** Writes the image the present just handed over, while it is still ours to read. */
-    private boolean writePresentedImage(java.nio.file.Path path, long image) {
+    private boolean writePresentedImage(java.nio.file.Path path, long image, int imageIndex) {
         // The window can be resized between the last present and this read: the fields below are written when the
         // swapchain is created, and a resize that the driver never reports as OUT_OF_DATE leaves them stale, which is
         // how a 1280x720 dump came out of a window that had already become 1024x640. Ask the surface what the size is
@@ -790,8 +790,22 @@ public final class VulkanSwapchain {
                 dumpHeight);
         presentDumpWrites++;
         if (presentDumpWrites <= 12 || presentDumpWrites % 50 == 0) {
+            // alphaZero separates an untouched swapchain image (every pixel 0x00000000, q-1104) from a
+            // frame that rendered black (alpha 255): the two need opposite fixes and the PNG alone,
+            // read as RGB, cannot tell them apart.
+            long alphaZero = -1L;
+            if (pixels != null) {
+                alphaZero = 0L;
+                for (int pixel : pixels) {
+                    if ((pixel >>> 24) == 0) {
+                        alphaZero++;
+                    }
+                }
+            }
             System.out.println("[Facet] FACET_DUMP_WRITE count=" + presentDumpWrites
                     + " path=" + path.getFileName()
+                    + " imageIndex=" + imageIndex
+                    + " alphaZero=" + alphaZero + "/" + (pixels == null ? 0 : pixels.length)
                     + " readbackMillis=" + ((System.nanoTime() - writeStartedNanos) / 1_000_000L));
         }
         if (pixels == null) {
@@ -2663,6 +2677,13 @@ public final class VulkanSwapchain {
             // Consume-on-read: the semaphore comes back only when the frame's submissions did not already
             // wait the borrow's acquire, in which case the fallback transition submission takes the wait.
             long unconsumedAcquire = target.presentAcquireSemaphore();
+            if (unconsumedAcquire != VK_NULL_HANDLE && !this.pendingDumpPaths.isEmpty()) {
+                // No frame submission waited the borrow's acquire: this present hands over an image the
+                // frame never touched, so a dump served here reads undefined (measured all-zero, q-1104)
+                // content. Named only on dump presents, where the distinction decides the verdict.
+                System.out.println("[Facet] FACET_PRESENT_UNTOUCHED imageIndex=" + imageIndex
+                        + " restingLayout=" + restingLayout);
+            }
             boolean foldedIntoFrame = restingLayout == VK_IMAGE_LAYOUT_PRESENT_SRC_KHR
                     && unconsumedAcquire == VK_NULL_HANDLE
                     && this.context.facet$attachPresentSignalToLastPending(renderFinished);
@@ -2927,7 +2948,7 @@ public final class VulkanSwapchain {
             java.util.List<java.nio.file.Path> failedPaths = new java.util.ArrayList<>();
             for (java.nio.file.Path path : pendingPaths) {
                 long writeStartedNanos = System.nanoTime();
-                boolean wrote = writePresentedImage(path, image);
+                boolean wrote = writePresentedImage(path, image, imageIndex);
                 presentDumpWriteNanos += System.nanoTime() - writeStartedNanos;
                 if (wrote) {
                     anyWritten = true;
@@ -2963,7 +2984,7 @@ public final class VulkanSwapchain {
                 java.util.List<java.nio.file.Path> failed = new java.util.ArrayList<>();
                 for (java.nio.file.Path path : paths) {
                     long writeStartedNanos = System.nanoTime();
-                    boolean wrote = writePresentedImage(path, image);
+                    boolean wrote = writePresentedImage(path, image, imageIndex);
                     presentDumpWriteNanos += System.nanoTime() - writeStartedNanos;
                     if (wrote) {
                         written = true;

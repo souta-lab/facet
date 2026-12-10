@@ -591,6 +591,11 @@ public final class VulkanBackendAdapter implements VulkanRenderer {
     }
 
     @Override
+    public boolean facet$lane1SectionPresented(int x, int y, int z) {
+        return this.lane1 != null && this.lane1.isSectionMainVisible(x, y, z);
+    }
+
+    @Override
     public int facet$lane1SectionCount() {
         return this.lane1 == null ? 0 : this.lane1.sectionCount();
     }

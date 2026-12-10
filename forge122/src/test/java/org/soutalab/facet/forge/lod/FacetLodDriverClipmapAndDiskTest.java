@@ -45,7 +45,7 @@ class FacetLodDriverClipmapAndDiskTest {
     }
 
     /** Backend whose Lane 1 residency is a fixed set of section-Y values for chunk (0,0). */
-    private static final class SectionStubBackend extends StubBackend {
+    private static class SectionStubBackend extends StubBackend {
         private final java.util.Set<Integer> residentSy = new java.util.HashSet<>();
 
         SectionStubBackend(int... syValues) {
@@ -118,6 +118,39 @@ class FacetLodDriverClipmapAndDiskTest {
                     "half-covered surface (sy=2 resident, sy=3 not) must not mask");
             assertEquals(1, driver.computeNearOverlapMask16(0, 0, 0, new SectionStubBackend(2, 3)),
                     "every surface column's section resident masks chunk (0,0) = bit 0");
+        }
+    }
+
+    /** Backend whose surface section is resident but not presented (BFS selected nothing). */
+    private static final class ResidentNotPresentedBackend extends SectionStubBackend {
+        ResidentNotPresentedBackend(int... syValues) {
+            super(syValues);
+        }
+
+        @Override
+        public boolean facet$lane1SectionPresented(int x, int y, int z) {
+            return false;
+        }
+    }
+
+    @Test
+    void nearOverlapMaskRequiresPresentationNotResidency(@TempDir Path tmp) throws Exception {
+        // q-facet-v040-1105: leg1080/1099 scene — every near surface section resident
+        // (mask FFFF) while the visibility BFS presented 14 of 422 sections, so the
+        // mask suppressed LOD behind a Lane 1 surface that was never drawn.
+        LodPalette palette = new LodPalette();
+        int stone = palette.registerSynthetic(0x7F7F7F, LodQuad.MAX_ALPHA_6, 0,
+                LodQuad.MATERIAL_SAND_STONE, false);
+        LodDiskStore writer = new LodDiskStore(tmp);
+        writer.writeChunk(0, 0, 0, chunkGridAtLayer(palette, stone, 32, 48), palette);
+
+        try (FacetLodDriver driver = new FacetLodDriver(tmp)) {
+            assertEquals(0, driver.computeNearOverlapMask16(0, 0, 0,
+                            new ResidentNotPresentedBackend(2)),
+                    "surface section resident but not presented must not mask");
+            assertEquals(1, driver.computeNearOverlapMask16(0, 0, 0,
+                            new SectionStubBackend(2)),
+                    "surface section presented (default: resident) masks chunk (0,0)");
         }
     }
 

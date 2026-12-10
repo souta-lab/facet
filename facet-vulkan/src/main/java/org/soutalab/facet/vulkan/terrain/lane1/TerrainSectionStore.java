@@ -295,6 +295,12 @@ public final class TerrainSectionStore {
         return sections.containsKey(sectionKey(sectionX, sectionY, sectionZ));
     }
 
+    /** Stable slot of a resident section, or {@code -1} when not resident (q-facet-v040-1105). */
+    public synchronized int slotOf(int sectionX, int sectionY, int sectionZ) {
+        Resident resident = sections.get(sectionKey(sectionX, sectionY, sectionZ));
+        return resident == null ? -1 : resident.slot;
+    }
+
     /** The descriptor of a resident section, or null when the section is not resident. */
     public synchronized SectionDesc descriptor(int sectionX, int sectionY, int sectionZ) {
         Resident resident = sections.get(sectionKey(sectionX, sectionY, sectionZ));

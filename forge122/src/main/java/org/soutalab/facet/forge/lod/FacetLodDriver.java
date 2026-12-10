@@ -523,6 +523,16 @@ public final class FacetLodDriver implements AutoCloseable {
      * truly had no geometry in that chunk, which stops being true the moment a grid
      * that existed at tile-build time is later evicted from the cache — the mask
      * refresh for resident tiles then discarded real LOD surface on cave residency.
+     *
+     * <p>Coverage means Lane 1 <em>presents</em> the surface section, not merely
+     * holds it (q-facet-v040-1105): in the leg1080/1099 scene every near chunk's
+     * surface section was resident (mask FFFF on the four near tiles, unchanged by
+     * the unanimity fix above) while the visibility BFS selected only 14 of 422
+     * resident sections, so the mask suppressed the LOD surface behind a Lane 1
+     * surface that was never drawn — the central hole. Asking
+     * {@code facet$lane1SectionPresented} (last main-view query) makes the LOD
+     * fill exactly where Lane 1 does not present; the one-frame lag of the
+     * previous frame's query is absorbed by the per-frame refresh.
      */
     int computeNearOverlapMask16(int dim, int l1TileX, int l1TileZ, FacetBackend backend) {
         int baseCx = l1TileX * 4;
@@ -557,6 +567,10 @@ public final class FacetLodDriver implements AutoCloseable {
         }
         int surfaceColumns = 0;
         int w = grid.width;
+        // Adjacent columns usually share a surface section; memoize the last
+        // presented-check so the per-frame refresh does not re-query per column.
+        int memoSy = Integer.MIN_VALUE;
+        boolean memoPresented = false;
         for (int z = 0; z < w; z++) {
             for (int x = 0; x < w; x++) {
                 int idx = grid.columnIndex(x, z);
@@ -576,10 +590,16 @@ public final class FacetLodDriver implements AutoCloseable {
                     continue;
                 }
                 surfaceColumns++;
-                if (!backend.facet$lane1HasSection(cx, topY >> 4, cz)) {
+                int sy = topY >> 4;
+                if (sy != memoSy) {
+                    memoSy = sy;
+                    memoPresented = backend.facet$lane1SectionPresented(cx, sy, cz);
+                }
+                if (!memoPresented) {
                     // One uncovered surface column is enough: the chunk-granular bit
                     // would discard that column's LOD surface with no Lane 1 surface
-                    // behind it (the leg1080 hole mechanism).
+                    // behind it (the leg1080 hole mechanism). "Covered" is presented,
+                    // not resident (q-facet-v040-1105).
                     return false;
                 }
             }
