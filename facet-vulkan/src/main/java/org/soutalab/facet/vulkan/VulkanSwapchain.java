@@ -1071,11 +1071,12 @@ public final class VulkanSwapchain {
      * escalation exists to catch, not a state to spin on inside one present.
      */
     static boolean creationRetriesAfterSurfaceLoss(boolean surfaceLost, boolean presentUnsupported, int attempt) {
-        // Two retries, each a different surface source: attempt 1 re-reads the native handles after a
-        // pump, attempt 2 asks SDL itself (SDL_Vulkan_CreateSurface). The reporter's retest of the
-        // one-retry form (issue #950, 2026-12-10) showed the wl_surface pointer never changes on
-        // Cleanroom 0.7.17, so re-reading recreates the same dead surface; SDL owns the window and is
-        // the only source that can hand back a live one. A third identical answer stands.
+        // Two retries: attempt 0 is the SDL-owned surface on Wayland (the raw pointer beside it is dead
+        // on the NVIDIA WSI), attempt 1 re-reads the hand-built pointers after a pump, and attempt 2
+        // re-reads them once more in case the compositor finished the transition in between. The
+        // reporter's retest of the one-retry form (issue #950, 2026-12-10) showed the wl_surface
+        // pointer never changes on Cleanroom 0.7.17, which is why the SDL surface has to come first
+        // rather than last. A third identical answer stands.
         return attempt <= 1 && (surfaceLost || presentUnsupported);
     }
 
@@ -1154,6 +1155,11 @@ public final class VulkanSwapchain {
         return nativeHandle != 0L && nativeHandle != propertySurface ? nativeHandle : propertySurface;
     }
 
+    /** {@return whether {@code compositor}, as SDL names it, is Wayland} */
+    static boolean isWaylandCompositor(String compositor) {
+        return compositor != null && compositor.toLowerCase(java.util.Locale.ROOT).contains("wayland");
+    }
+
     /**
      * Creates a surface for the window and a swapchain for it.
      *
@@ -1208,12 +1214,24 @@ public final class VulkanSwapchain {
             return buildForSurface(context, window, reusedSurface, "reused-surface", width, height, reasons, outcome);
         }
         boolean sawSurfaceLost = false;
+        // Issue #950's seat, reproduced outside the game (a 30-line SDL3 + Vulkan probe, 2026-12-10):
+        // Cleanroom's window carries a GL/EGL context, and on the NVIDIA Wayland WSI a VkSurfaceKHR
+        // built by hand from that window's wl_surface is dead on arrival - present support reports 1,
+        // then vkCreateSwapchainKHR answers VK_ERROR_SURFACE_LOST_KHR and every later query on the same
+        // wl_surface reads supported=0. SDL_Vulkan_CreateSurface on the very same window presents
+        // normally, but only when it is asked first: after the raw attempt has failed, the wl_surface
+        // is dead for SDL too, which is why the #957 third-attempt fallback could not recover. So on
+        // Wayland the SDL-owned surface is attempt zero and the hand-built one is the fallback.
+        boolean sdlOwnedFirst = FacetWindow.sdl() && isWaylandCompositor(FacetWindow.sdlCompositor());
         for (int attemptIndex = 0; ; attemptIndex++) {
-            // Attempt 2 is the SDL-owned surface: only reached when the raw wl_surface path has
-            // answered dead twice, so the SDL-dispatch risk that keeps SDL out of the normal Wayland
-            // path is traded against a window that is otherwise frozen at presented=0 for certain.
-            SurfaceAttempt attempt = createSurfaceAttempt(context, window, reasons, outcome, attemptIndex == 2);
+            SurfaceAttempt attempt = createSurfaceAttempt(context, window, reasons, outcome,
+                    sdlOwnedFirst && attemptIndex == 0);
             if (attempt == null) {
+                if (sdlOwnedFirst && attemptIndex == 0) {
+                    // SDL could not build a surface for this window at all: the raw pointers are still
+                    // worth one attempt, because the two sources fail for different reasons.
+                    continue;
+                }
                 if (sawSurfaceLost) {
                     outcome.surfaceLost = true;
                 }
@@ -1396,8 +1414,11 @@ public final class VulkanSwapchain {
                     waylandSurface = chosen;
                 }
                 if (viaSdlCreateSurface && waylandDisplay != 0L) {
-                    System.out.println("[Facet] FACET_SURFACE_WAYLAND_SDL_FALLBACK raw surface answered dead;"
-                            + " asking SDL_Vulkan_CreateSurface for the live surface (issue #950)");
+                    // #957 asked SDL only after the raw surface had already answered dead, and that is
+                    // too late: the failed creation leaves the window's wl_surface dead for SDL as well.
+                    // This attempt therefore runs first and the raw path is the fallback.
+                    System.out.println("[Facet] FACET_SURFACE_WAYLAND_SDL_OWNED"
+                            + " asking SDL_Vulkan_CreateSurface first for the live surface (issue #950)");
                 }
                 if (!viaSdlCreateSurface && waylandDisplay != 0L && waylandSurface != 0L
                         && context.hasInstanceExtension("VK_KHR_wayland_surface")) {
