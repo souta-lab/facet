@@ -1264,6 +1264,23 @@ public class FacetGllessNativeTransformer implements IClassTransformer {
             {"nglTexEnvfv", "(IIJ)V", "glTexEnvPtr"},
             {"nglGetTexEnviv", "(IIJ)V", "glGetTexEnvInt"},
             {"nglGetTexEnvfv", "(IIJ)V", "glGetTexEnvFloats"},
+            // Multi-bind and copy-tex remainder: every GLSMTextures seat already existed, but these
+            // raw names had no route, so a mod binding a range of samplers/textures/image units or
+            // copying the framebuffer into a 1D/3D texture fell into the counted fallback and the
+            // units/texture silently kept their previous contents (e172 census). The multi-bind
+            // null pointer is the unbind spelling and is forwarded as such, not dropped.
+            {"glBindSamplers", "(IIJ)V", "glBindSamplers"},
+            {"nglBindSamplers", "(IIJ)V", "glBindSamplers"},
+            {"glBindTextures", "(IIJ)V", "glBindTextures"},
+            {"nglBindTextures", "(IIJ)V", "glBindTextures"},
+            {"glBindImageTextures", "(IIJ)V", "glBindImageTextures"},
+            {"nglBindImageTextures", "(IIJ)V", "glBindImageTextures"},
+            {"glCopyTexImage1D", "(IIIIIII)V", "glCopyTexImage1D"},
+            {"nglCopyTexImage1D", "(IIIIIII)V", "glCopyTexImage1D"},
+            {"glCopyTexSubImage1D", "(IIIIII)V", "glCopyTexSubImage1D"},
+            {"nglCopyTexSubImage1D", "(IIIIII)V", "glCopyTexSubImage1D"},
+            {"glCopyTexSubImage3D", "(IIIIIIIII)V", "glCopyTexSubImage3D"},
+            {"nglCopyTexSubImage3D", "(IIIIIIIII)V", "glCopyTexSubImage3D"},
             {"glIsList", "(I)Z", "glIsList"},
             {"nglIsList", "(I)Z", "glIsList"},
             // Current-attribute setters with no vertex-format consumer: routed to their GLSM seats so

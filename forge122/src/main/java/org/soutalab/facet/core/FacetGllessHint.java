@@ -3380,6 +3380,46 @@ public final class FacetGllessHint {
         return address == 0L ? null : org.lwjgl.system.MemoryUtil.memByteBuffer(address, size);
     }
 
+    /** A raw {@code GL44.glBindSamplers}: binds a range of sampler objects; a null pointer unbinds the range. */
+    public static void glBindSamplers(int first, int count, long samplers) {
+        if (count <= 0) return;
+        org.soutalab.facet.glcompat.GLSMTextures.glBindSamplers(first, count,
+                samplers == 0L ? null : org.lwjgl.system.MemoryUtil.memIntBuffer(samplers, count));
+    }
+
+    /** A raw {@code GL44.glBindTextures}: binds a range of textures; a null pointer unbinds the range. */
+    public static void glBindTextures(int first, int count, long textures) {
+        if (count <= 0) return;
+        org.soutalab.facet.glcompat.GLSMTextures.glBindTextures(first, count,
+                textures == 0L ? null : org.lwjgl.system.MemoryUtil.memIntBuffer(textures, count));
+    }
+
+    /** A raw {@code GL44.glBindImageTextures}: binds a range of image units; a null pointer unbinds the range. */
+    public static void glBindImageTextures(int first, int count, long textures) {
+        if (count <= 0) return;
+        org.soutalab.facet.glcompat.GLSMTextures.glBindImageTextures(first, count,
+                textures == 0L ? null : org.lwjgl.system.MemoryUtil.memIntBuffer(textures, count));
+    }
+
+    /** A raw {@code GL11.glCopyTexImage1D}: defines a 1D texture from the framebuffer. */
+    public static void glCopyTexImage1D(int target, int level, int internalFormat, int x, int y, int width,
+            int border) {
+        org.soutalab.facet.glcompat.GLSMTextures.glCopyTexImage1D(target, level, internalFormat, x, y, width,
+                border);
+    }
+
+    /** A raw {@code GL11.glCopyTexSubImage1D}: copies a framebuffer row into a 1D texture. */
+    public static void glCopyTexSubImage1D(int target, int level, int xoffset, int x, int y, int width) {
+        org.soutalab.facet.glcompat.GLSMTextures.glCopyTexSubImage1D(target, level, xoffset, x, y, width);
+    }
+
+    /** A raw {@code GL12.glCopyTexSubImage3D}: copies a framebuffer rectangle into one slice of a 3D texture. */
+    public static void glCopyTexSubImage3D(int target, int level, int xoffset, int yoffset, int zoffset, int x,
+            int y, int width, int height) {
+        org.soutalab.facet.glcompat.GLSMTextures.glCopyTexSubImage3D(target, level, xoffset, yoffset, zoffset, x, y,
+                width, height);
+    }
+
     /** A raw {@code GL20.glDrawBuffers}: selects which attachments later draws and clears land in. */
     public static void glDrawBuffersPtr(int count, long bufs) {
         if (count <= 0 || bufs == 0L) return;
