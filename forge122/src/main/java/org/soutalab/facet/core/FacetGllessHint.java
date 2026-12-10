@@ -3302,6 +3302,87 @@ public final class FacetGllessHint {
         org.soutalab.facet.glcompat.GLSMTextures.glSamplerParameterfv(sampler, pname, values);
     }
 
+    // Raw 1D/3D texture uploads (e183 census): the GLSMTextures seats and the capture
+    // routes already existed, and the 2D spellings have their transformer route above,
+    // but the 1D/3D natives had no raw route, so a mod uploading a 1D ramp or a volume
+    // straight through LWJGL fell into the counted fallback and the level never arrived.
+    // The pixel pointer resolves exactly as the capture entry's uploadPixels does: a
+    // client pointer wrapped directly, or an offset into the bound pixel-unpack buffer.
+
+    /** A raw {@code glTexImage1D}: defines a 1D level and uploads its pixels. */
+    public static void glTexImage1DPtr(int target, int level, int internal, int width, int border,
+            int format, int type, long pixels) {
+        org.soutalab.facet.glcompat.GLSMTextures.glTexImage1D(target, level, internal, width, border,
+                format, type, texUploadPixels(pixels, texUploadBytes(format, type, width, 1)));
+    }
+
+    /** A raw {@code glTexImage3D}: defines a volume level and uploads its slices. */
+    public static void glTexImage3DPtr(int target, int level, int internal, int width, int height,
+            int depth, int border, int format, int type, long pixels) {
+        long size = (long) texUploadBytes(format, type, width, height) * Math.max(1, depth);
+        org.soutalab.facet.glcompat.GLSMTextures.glTexImage3D(target, level, internal, width, height,
+                depth, border, format, type,
+                texUploadPixels(pixels, (int) Math.min(size, Integer.MAX_VALUE - 8)));
+    }
+
+    /** A raw {@code glTexSubImage1D}: patches a span of a 1D level. */
+    public static void glTexSubImage1DPtr(int target, int level, int xoffset, int width,
+            int format, int type, long pixels) {
+        org.soutalab.facet.glcompat.GLSMTextures.glTexSubImage1D(target, level, xoffset, width,
+                format, type, texUploadPixels(pixels, texUploadBytes(format, type, width, 1)));
+    }
+
+    /** A raw {@code glTexSubImage3D}: patches a sub-volume of a level. */
+    public static void glTexSubImage3DPtr(int target, int level, int xoffset, int yoffset, int zoffset,
+            int width, int height, int depth, int format, int type, long pixels) {
+        long size = (long) texUploadBytes(format, type, width, height) * Math.max(0, depth);
+        org.soutalab.facet.glcompat.GLSMTextures.glTexSubImage3D(target, level, xoffset, yoffset,
+                zoffset, width, height, depth, format, type,
+                texUploadPixels(pixels, (int) Math.min(size, Integer.MAX_VALUE - 8)));
+    }
+
+    /** Bytes one tex image of this shape carries, honouring the recorded unpack row length. */
+    private static int texUploadBytes(int format, int type, int width, int height) {
+        int comps;
+        switch (format) {
+            case 0x1903: case 0x1906: case 0x1909: case 0x1902: case 0x8D94: comps = 1; break;
+            case 0x190A: case 0x8227: case 0x84F9: comps = 2; break;
+            case 0x1907: comps = 3; break;
+            default: comps = 4; break;
+        }
+        int typeSize;
+        switch (type) {
+            case 0x1403: case 0x1402: case 0x140B: typeSize = 2; break;
+            case 0x1405: case 0x1404: case 0x1406: typeSize = 4; break;
+            case 0x1407: typeSize = 8; break;
+            default: typeSize = 1; break;
+        }
+        int row = Math.max(width,
+                org.soutalab.facet.vulkan.PixelUnpackState.current().unpackRowLength());
+        long size = (long) comps * typeSize * ((long) row * Math.max(0, height - 1) + width);
+        return (int) Math.max(1L, Math.min(size, Integer.MAX_VALUE - 8));
+    }
+
+    /** The upload payload as the seat's ByteBuffer; null when the span cannot be resolved. */
+    private static java.nio.ByteBuffer texUploadPixels(long address, int size) {
+        if (size <= 0) {
+            return null;
+        }
+        int unpack = org.soutalab.facet.vulkan.PixelUnpackState.current().pixelUnpackBuffer();
+        if (unpack > 0) {
+            java.nio.ByteBuffer storage =
+                    org.soutalab.facet.vulkan.PixelUnpackState.current().storage(unpack);
+            if (storage == null || address < 0L || address + size > storage.capacity()) {
+                return null;
+            }
+            java.nio.ByteBuffer view = storage.duplicate();
+            view.position((int) address);
+            view.limit((int) address + size);
+            return view.slice();
+        }
+        return address == 0L ? null : org.lwjgl.system.MemoryUtil.memByteBuffer(address, size);
+    }
+
     /** A raw {@code GL30.glGenerateMipmap}: regenerates the bound texture's mip chain. */
     public static void glGenerateMipmap(int target) {
         org.soutalab.facet.glcompat.GLSMTextures.glGenerateMipmap(target);

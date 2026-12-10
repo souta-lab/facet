@@ -436,6 +436,16 @@ class FacetGllessSurfaceNoopTest {
         }
     }
 
+                // Raw 1D/3D texture uploads (e183): seats+capture existed, raw route was missing.
+                {"glTexImage1D", "(IIIIIIIJ)V", "glTexImage1DPtr", "GLSMTextures.glTexImage1D("},
+                {"nglTexImage1D", "(IIIIIIIJ)V", "glTexImage1DPtr", "GLSMTextures.glTexImage1D("},
+                {"glTexImage3D", "(IIIIIIIIIJ)V", "glTexImage3DPtr", "GLSMTextures.glTexImage3D("},
+                {"nglTexImage3D", "(IIIIIIIIIJ)V", "glTexImage3DPtr", "GLSMTextures.glTexImage3D("},
+                {"glTexSubImage1D", "(IIIIIIJ)V", "glTexSubImage1DPtr", "GLSMTextures.glTexSubImage1D("},
+                {"nglTexSubImage1D", "(IIIIIIJ)V", "glTexSubImage1DPtr", "GLSMTextures.glTexSubImage1D("},
+                {"glTexSubImage3D", "(IIIIIIIIIIJ)V", "glTexSubImage3DPtr", "GLSMTextures.glTexSubImage3D("},
+                {"nglTexSubImage3D", "(IIIIIIIIIIJ)V", "glTexSubImage3DPtr", "GLSMTextures.glTexSubImage3D("},
+
     /** Test working directories differ between the module gate and a repo-root run; both shapes are tried. */
     private static Path findRepoFile(String repoRelative) {
         Path direct = Paths.get(repoRelative);

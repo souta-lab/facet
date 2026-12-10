@@ -1160,6 +1160,17 @@ public class FacetGllessNativeTransformer implements IClassTransformer {
             {"nglSamplerParameterIuiv", "(IIJ)V", "glSamplerParameterivPtr"},
             {"glSamplerParameterfv", "(IIJ)V", "glSamplerParameterfvPtr"},
             {"nglSamplerParameterfv", "(IIJ)V", "glSamplerParameterfvPtr"},
+            // Raw 1D/3D texture uploads (e183 census): seats and capture routes existed and
+            // the 2D spellings are routed explicitly below; only these raw routes were
+            // missing, so a 1D ramp or volume upload was counted away and never arrived.
+            {"glTexImage1D", "(IIIIIIIJ)V", "glTexImage1DPtr"},
+            {"nglTexImage1D", "(IIIIIIIJ)V", "glTexImage1DPtr"},
+            {"glTexImage3D", "(IIIIIIIIIJ)V", "glTexImage3DPtr"},
+            {"nglTexImage3D", "(IIIIIIIIIJ)V", "glTexImage3DPtr"},
+            {"glTexSubImage1D", "(IIIIIIJ)V", "glTexSubImage1DPtr"},
+            {"nglTexSubImage1D", "(IIIIIIJ)V", "glTexSubImage1DPtr"},
+            {"glTexSubImage3D", "(IIIIIIIIIIJ)V", "glTexSubImage3DPtr"},
+            {"nglTexSubImage3D", "(IIIIIIIIIIJ)V", "glTexSubImage3DPtr"},
             {"glGenerateMipmap", "(I)V", "glGenerateMipmap"},
             {"glBindTextureUnit", "(II)V", "glBindTextureUnit"},
             {"glUniformBlockBinding", "(III)V", "glUniformBlockBinding"},
