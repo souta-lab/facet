@@ -54,7 +54,6 @@ public class FacetGllessNativeTransformer implements IClassTransformer {
             // and are therefore absent.
             "glLightf", "glLighti", "glLightiv", "glLightModelf", "glLightModeli",
             "glLightModeliv", "glColorMaterial", "glMaterialf", "glMaterialfv", "glMateriali", "glShadeModel",
-                        "glNormal3f", "glNormal3b", "glNormal3fv",
             // These texcoord/vertex names also have legacy-capture routes: the route is consulted before this set,
             // so an entry here never answers them (the listing is kept for the names that have no route).
             "glTexCoord2f", "glTexCoord2d", "glVertex3f",
@@ -73,10 +72,8 @@ public class FacetGllessNativeTransformer implements IClassTransformer {
             // colour spelling is absent because the raw colour routes answer all 32 natives (glColor3/4 x
             // b/s/i/f/d/ub/us/ui and their 16 buffer forms) unconditionally, so the colour mirror and the font's
             // current colour no longer depend on which spelling a mod happened to call.
-            "glNormal3d",
-            "glEdgeFlag", // glIndex*/glFogCoord* are routed to GLSMCurrentAttribs in DEFAULT_RETURN_ROUTES (e106).
             "glTexCoord3f", "glTexCoord4f", "glMultiTexCoord2d", "glMultiTexCoord3f",
-            "glMultiTexCoord4f", "glNormal3i", // glRasterPos* is routed to the GLSMDraws guard (e106).
+            "glMultiTexCoord4f", // glNormal*/glEdgeFlag routed to GLSMCurrentAttribs (e102); glIndex*/glFogCoord*/glRasterPos* routed (e106).
             // The rest of the raster/clear state that the table lists as a no-op on purpose (the Vulkan side mirrors
             // that state through the GlStateManager hooks, not through these raw setters).
             // glDepthRange/glDepthRangef are routed to GLSMDepthStencilAlpha below (e113); glColorMaski and the
@@ -1140,6 +1137,18 @@ public class FacetGllessNativeTransformer implements IClassTransformer {
             {"glVertex4f", "(FFFF)V", "glLegacyVertex4f"},
             {"glTexCoord2f", "(FF)V", "glLegacyTexCoord2f"},
             {"glTexCoord2d", "(DD)V", "glLegacyTexCoord2d"},
+            // The current normal and edge flag: GLSMCurrentAttribs seats exist (and feed the immediate
+            // recorder between glBegin/glEnd), but the raw spellings sat in VOID_NOOPS, so a mod setting
+            // its normal through the raw natives kept the previous normal - wrong lighting, not missing
+            // geometry. Every width routes; the buffer forms arrive as the ngl pointer natives.
+            {"glNormal3f", "(FFF)V", "glNormal3f"},
+            {"glNormal3b", "(BBB)V", "glNormal3b"},
+            {"glNormal3s", "(SSS)V", "glNormal3s"},
+            {"glNormal3d", "(DDD)V", "glNormal3d"},
+            {"glNormal3i", "(III)V", "glNormal3i"},
+            {"nglNormal3fv", "(J)V", "glNormal3fv"},
+            {"glEdgeFlag", "(Z)V", "glEdgeFlag"},
+            {"nglEdgeFlagv", "(J)V", "glEdgeFlagv"},
             // glRect* is the one legacy primitive that is not a vertex spelling: GL defines it as a whole quad, so each
             // call is a draw. It was in VOID_NOOPS, which means a mod drawing its boxes this way lost the rectangle itself.
             // The capture expands it with GL's own four (texcoord, vertex) pairs, in the layout the run is opened for.
