@@ -52,8 +52,10 @@ public class FacetGllessNativeTransformer implements IClassTransformer {
             // like the answer came from the set and would shadow the route outright if the two were ever evaluated in
             // the other order. glLightfv/glLightModelfv and the whole unconditional colour family are routed above,
             // and are therefore absent.
-            "glLightf", "glLighti", "glLightiv", "glLightModelf", "glLightModeli",
-            "glLightModeliv", "glColorMaterial", "glMaterialf", "glMaterialfv", "glMateriali", "glShadeModel",
+            // glLightf/glLighti/glLightModelf/glLightModeli/glColorMaterial/glMaterialf/glMateriali/
+            // glShadeModel are routed to their GLSM seats in DEFAULT_RETURN_ROUTES (e103) and absent here.
+            "glLightiv",
+            "glLightModeliv", "glMaterialfv",
                         "glNormal3f", "glNormal3b", "glNormal3fv",
             // These texcoord/vertex names also have legacy-capture routes: the route is consulted before this set,
             // so an entry here never answers them (the listing is kept for the names that have no route).
@@ -63,7 +65,7 @@ public class FacetGllessNativeTransformer implements IClassTransformer {
             // last: it stayed listed here on the old premise that a mod's GL program is a stub whose uniforms
             // nothing reads, and a shader whose compile was counted away kept its record's compiled flag down, so
             // the status query honestly answered 0 for a program the machine could have run.
-            "glVertex2i", "glLineStipple",
+            "glVertex2i", // glLineStipple is routed to GLSMRasterizer in DEFAULT_RETURN_ROUTES (e103).
             // Spellings whose only route belongs to the legacy capture, which runs above this set. The route is
             // consulted first, so the listing cannot shadow it. The unconditional routes are
             // the different case the note at the top of this set names: those names must not be listed at all.
@@ -85,7 +87,8 @@ public class FacetGllessNativeTransformer implements IClassTransformer {
                         "glHint", "glLogicOp", "glClampColor",
             "glReadBuffer", "glDrawBuffer", "glDrawBuffers",
             "glPrimitiveRestartIndex", "glSampleMaski", "glProvokingVertex",
-                        "glAlphaFunc", "glSecondaryColor3f"));
+                        // glAlphaFunc has an explicit route in emitDefaultReturn and is absent here.
+                        "glSecondaryColor3f"));
 
     @Override
     public byte[] transform(String name, String transformedName, byte[] basicClass) {
@@ -1058,6 +1061,18 @@ public class FacetGllessNativeTransformer implements IClassTransformer {
     private static final String[][] DEFAULT_RETURN_ROUTES = {
             {"nglDepthFunc", "(I)V", "glDepthFunc"},
             {"glDepthFunc", "(I)V", "glDepthFunc"},
+            // Raw scalar lighting/raster setters whose GLSM seats already exist; only this raw
+            // route was missing, so a mod setting them straight through GL11 kept whichever value
+            // the last mirrored call left (e103 census of the remaining VOID_NOOPS state setters).
+            {"glLineStipple", "(IS)V", "glLineStipple"},
+            {"glShadeModel", "(I)V", "glShadeModel"},
+            {"glColorMaterial", "(II)V", "glColorMaterial"},
+            {"glLightModelf", "(IF)V", "glLightModelf"},
+            {"glLightModeli", "(II)V", "glLightModeli"},
+            {"glLightf", "(IIF)V", "glLightf"},
+            {"glLighti", "(III)V", "glLighti"},
+            {"glMaterialf", "(IIF)V", "glMaterialf"},
+            {"glMateriali", "(III)V", "glMateriali"},
             // The light map's coordinate pair reaches the renderer through LightmapCoordsMixin
             // (OpenGlHelper.setLightmapTextureCoords), not through this call, so the default answer is a bare return:
             // it was still crossing a native trampoline to do nothing - measured at 3.3e6 calls in one session, the

@@ -3055,6 +3055,56 @@ public final class FacetGllessHint {
         org.soutalab.facet.glcompat.capture.DirectGlCaptureEntry.noteAlphaFunc(func, reference);
     }
 
+    // Raw scalar lighting/raster setters (e103): each GLSM seat already existed; the transformer
+    // answered these names from its no-op set, so a mod setting them straight through GL11 silently
+    // kept whichever value the last mirrored call left. The hint forwards to the same seat the
+    // mirrored path writes, so readback and rendering agree.
+
+    /** A raw {@code GL11.glLineStipple}: the stipple factor/pattern the rasterizer seat carries. */
+    public static void glLineStipple(int factor, short pattern) {
+        org.soutalab.facet.glcompat.GLSMRasterizer.glLineStipple(factor, pattern);
+    }
+
+    /** A raw {@code GL11.glShadeModel}: flat vs smooth shading the rasterizer seat carries. */
+    public static void glShadeModel(int mode) {
+        org.soutalab.facet.glcompat.GLSMRasterizer.glShadeModel(mode);
+    }
+
+    /** A raw {@code GL11.glColorMaterial}: which material term tracks the current colour. */
+    public static void glColorMaterial(int face, int mode) {
+        org.soutalab.facet.glcompat.GLSMLighting.glColorMaterial(face, mode);
+    }
+
+    /** A raw {@code GL11.glLightModelf}: a scalar light-model term (e.g. local viewer). */
+    public static void glLightModelf(int pname, float param) {
+        org.soutalab.facet.glcompat.GLSMLighting.glLightModelf(pname, param);
+    }
+
+    /** A raw {@code GL11.glLightModeli}: an integer light-model term (e.g. colour control). */
+    public static void glLightModeli(int pname, int param) {
+        org.soutalab.facet.glcompat.GLSMLighting.glLightModeli(pname, param);
+    }
+
+    /** A raw {@code GL11.glLightf}: a scalar per-light term (e.g. spot exponent/cutoff). */
+    public static void glLightf(int light, int pname, float param) {
+        org.soutalab.facet.glcompat.GLSMLighting.glLightf(light, pname, param);
+    }
+
+    /** A raw {@code GL11.glLighti}: an integer per-light term. */
+    public static void glLighti(int light, int pname, int param) {
+        org.soutalab.facet.glcompat.GLSMLighting.glLighti(light, pname, param);
+    }
+
+    /** A raw {@code GL11.glMaterialf}: a scalar material term (e.g. shininess). */
+    public static void glMaterialf(int face, int pname, float val) {
+        org.soutalab.facet.glcompat.GLSMLighting.glMaterialf(face, pname, val);
+    }
+
+    /** A raw {@code GL11.glMateriali}: an integer material term. */
+    public static void glMateriali(int face, int pname, int val) {
+        org.soutalab.facet.glcompat.GLSMLighting.glMateriali(face, pname, val);
+    }
+
         /** Releases a sync id, as {@code glDeleteSync} does; the transformer used to answer this with a zero. */
     public static void glDeleteSync(long sync) {
         org.soutalab.facet.vulkan.GlsmNameLedger.current().removeSync(sync);
