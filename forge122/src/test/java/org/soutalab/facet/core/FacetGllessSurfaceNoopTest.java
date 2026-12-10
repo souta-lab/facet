@@ -209,6 +209,15 @@ class FacetGllessSurfaceNoopTest {
                 {"glSecondaryColor3d", "(DDD)V", "glSecondaryColor3d", "GLSMCurrentAttribs.glSecondaryColor3d(red, green, blue)"},
                 {"glSecondaryColor3b", "(BBB)V", "glSecondaryColor3b", "GLSMCurrentAttribs.glSecondaryColor3b(red, green, blue)"},
                 {"glSecondaryColor3ub", "(BBB)V", "glSecondaryColor3ub", "GLSMCurrentAttribs.glSecondaryColor3ub(red, green, blue)"},
+                // Raw 1D/3D texture uploads (e183): seats+capture existed, raw route was missing.
+                {"glTexImage1D", "(IIIIIIIJ)V", "glTexImage1DPtr", "GLSMTextures.glTexImage1D("},
+                {"nglTexImage1D", "(IIIIIIIJ)V", "glTexImage1DPtr", "GLSMTextures.glTexImage1D("},
+                {"glTexImage3D", "(IIIIIIIIIJ)V", "glTexImage3DPtr", "GLSMTextures.glTexImage3D("},
+                {"nglTexImage3D", "(IIIIIIIIIJ)V", "glTexImage3DPtr", "GLSMTextures.glTexImage3D("},
+                {"glTexSubImage1D", "(IIIIIIJ)V", "glTexSubImage1DPtr", "GLSMTextures.glTexSubImage1D("},
+                {"nglTexSubImage1D", "(IIIIIIJ)V", "glTexSubImage1DPtr", "GLSMTextures.glTexSubImage1D("},
+                {"glTexSubImage3D", "(IIIIIIIIIIJ)V", "glTexSubImage3DPtr", "GLSMTextures.glTexSubImage3D("},
+                {"nglTexSubImage3D", "(IIIIIIIIIIJ)V", "glTexSubImage3DPtr", "GLSMTextures.glTexSubImage3D("},
                 // e139 (q-1215 remainder): the short/int widths and every buffer spelling.
                 {"glSecondaryColor3s", "(SSS)V", "glSecondaryColor3s", "GLSMCurrentAttribs.glSecondaryColor3s(red, green, blue)"},
                 {"glSecondaryColor3us", "(SSS)V", "glSecondaryColor3us", "GLSMCurrentAttribs.glSecondaryColor3us(red, green, blue)"},
@@ -435,16 +444,6 @@ class FacetGllessSurfaceNoopTest {
                     "the hint forwards " + route[0] + " to its capture route");
         }
     }
-
-                // Raw 1D/3D texture uploads (e183): seats+capture existed, raw route was missing.
-                {"glTexImage1D", "(IIIIIIIJ)V", "glTexImage1DPtr", "GLSMTextures.glTexImage1D("},
-                {"nglTexImage1D", "(IIIIIIIJ)V", "glTexImage1DPtr", "GLSMTextures.glTexImage1D("},
-                {"glTexImage3D", "(IIIIIIIIIJ)V", "glTexImage3DPtr", "GLSMTextures.glTexImage3D("},
-                {"nglTexImage3D", "(IIIIIIIIIJ)V", "glTexImage3DPtr", "GLSMTextures.glTexImage3D("},
-                {"glTexSubImage1D", "(IIIIIIJ)V", "glTexSubImage1DPtr", "GLSMTextures.glTexSubImage1D("},
-                {"nglTexSubImage1D", "(IIIIIIJ)V", "glTexSubImage1DPtr", "GLSMTextures.glTexSubImage1D("},
-                {"glTexSubImage3D", "(IIIIIIIIIIJ)V", "glTexSubImage3DPtr", "GLSMTextures.glTexSubImage3D("},
-                {"nglTexSubImage3D", "(IIIIIIIIIIJ)V", "glTexSubImage3DPtr", "GLSMTextures.glTexSubImage3D("},
 
     /** Test working directories differ between the module gate and a repo-root run; both shapes are tried. */
     private static Path findRepoFile(String repoRelative) {
