@@ -368,6 +368,33 @@ class SectionMesherGeneralLightContractTest {
     }
 
     @Test
+    void insetLayerFacingQuadAgainstOccluderTakesOwnCellLight() {
+        // Item 8/27 (q-0847): a side-ignoring model wrapper answers the
+        // door's broad face in the null list too, so QuadDedup keeps the
+        // cullFace -1 copy and the record is layer-facing (declared EAST)
+        // instead of cull-derived. Against an opaque stone in the facing
+        // cell the unconditional layer-facing sample read the stone's
+        // stored light 0 and the whole side went pitch black. An inset
+        // layer-facing quad facing an occluder takes its own cell's
+        // light; the belt pin above (open cell above) is unaffected.
+        WorldSectionSnapshot snap = snapshot();
+        set(snap, 8, 8, 8, PLANT);
+        light(snap, 8, 8, 8, 15, 3);
+        light(snap, 9, 8, 8, 0, 0);
+        int stone = 1;
+        set(snap, 9, 8, 8, stone);
+        SectionMesherTest.Stub stub = insetDoorStub(false);
+        stub.rows[PLANT].quadCullFaces = new int[]{-1};
+        stub.rows[PLANT].quadLayerFaces = new int[]{TerrainDirs.EAST};
+        stub.rows[stone].fullCube = true;
+        stub.rows[stone].occludes = true;
+        stub.rows[stone].ao = 0.2f;
+        int word = meshLightWord(snap, stub);
+        assertEquals(lightWord(15, 3), word,
+                "an inset layer-facing quad against an occluder takes its own cell's light");
+    }
+
+    @Test
     void insetAoOffFacingQuadCornerFieldsAreFlatOwnCell() {
         // The door form end to end: AO off (the door templates declare
         // "ambientocclusion": false) and a dark face cell - the flat corner

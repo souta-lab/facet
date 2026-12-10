@@ -1177,7 +1177,18 @@ public final class SectionMesher {
             // form read the facing cell even for inset quads, so an opaque
             // cube placed against a door (stored light 0 in its cell)
             // rendered the whole facing side pitch black. Layer-facing
-            // quads keep the unconditional form above (the belt pin).
+            // quads keep the unconditional form above (the belt pin) -
+            // with one exception (item 8/27, q-0847): a side-ignoring
+            // model wrapper answers the door's broad face in the null
+            // list too, QuadDedup keeps that first (cullFace -1) copy,
+            // and the record reaches here as a layer-facing inset quad.
+            // Sampling the facing cell then reads the opaque cube placed
+            // against the door (stored light 0) and the whole side goes
+            // pitch black, exactly the cull-derived form above. So an
+            // inset layer-facing quad whose facing neighbour occludes
+            // the opposite side is lit from its own cell; the belt pin
+            // is untouched because the cell above a belt is open (it
+            // occludes nothing), so its facing-cell sample stands.
             boolean cullDerived = cullFace >= 0 && cullFace < TerrainDirs.COUNT;
             int faceDir = cullDerived ? cullFace
                     : (quadView.layerFace >= 0 && quadView.layerFace < TerrainDirs.COUNT)
@@ -1188,8 +1199,11 @@ public final class SectionMesher {
                 texture = tile.texture();
             }
             int lightIndex = i;
-            if (faceDir >= 0 && (!cullDerived
-                    || quadReachesFacingBoundary(quadView.positions, faceDir))) {
+            if (faceDir >= 0
+                    && (quadReachesFacingBoundary(quadView.positions, faceDir)
+                            || (!cullDerived && !data.occludes(
+                                    snapshot.stateAt(i + WorldSectionSnapshot.offset(faceDir)),
+                                    TerrainDirs.opposite(faceDir))))) {
                 lightIndex = i + WorldSectionSnapshot.offset(faceDir);
             }
             int sky = snapshot.skyLightAt(lightIndex);
