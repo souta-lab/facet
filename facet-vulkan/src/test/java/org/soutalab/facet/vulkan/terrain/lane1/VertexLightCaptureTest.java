@@ -44,7 +44,7 @@ class VertexLightCaptureTest {
     void captureVariantsSampleOnceAndRecord() {
         for (String variant : new String[]{
                 Lane1Shaders.AXIS_VERTEX_CAPTURE, Lane1Shaders.GENERAL_VERTEX_CAPTURE}) {
-            assertTrue(variant.contains("binding = 11"), "capture binding");
+            assertTrue(variant.contains("binding = " + VertexLightCapture.CAPTURE_BINDING), "capture binding");
             assertTrue(variant.contains("textureLod(lightMap, lightUv, 0.0)"), "the real sample");
             assertTrue(variant.contains("vertexLightEntries[uint(gl_VertexIndex)"), "vertex-index key");
             assertTrue(variant.contains("packUnorm4x8(vec4(sampledLight, 1.0))"), "sampled rgb recorded");
