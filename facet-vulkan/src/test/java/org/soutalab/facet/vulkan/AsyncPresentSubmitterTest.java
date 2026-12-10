@@ -350,9 +350,22 @@ class AsyncPresentSubmitterTest {
     @Test
     void waitsFailFastAfterDeviceLostVerdict() throws Exception {
         CountDownLatch release = new CountDownLatch(1);
+        // Gate b1's submit (and therefore its device-lost verdict, latched in the
+        // present step that follows) until b2 has been enqueued. Without this the
+        // worker can latch the verdict before the main thread enqueues b2, and
+        // b2's enqueue then throws the very fail-fast refusal this test asserts
+        // only for b3 (flake by construction, see CI run 48463634842 judgement).
+        CountDownLatch b2Enqueued = new CountDownLatch(1);
         AtomicInteger b2Finished = new AtomicInteger();
         AsyncPresentSubmitter<String, String> submitter = new AsyncPresentSubmitter<>(
                 (batch, entries) -> {
+                    if ("b1".equals(batch)) {
+                        try {
+                            b2Enqueued.await(10, TimeUnit.SECONDS);
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                        }
+                    }
                     if ("b2".equals(batch)) {
                         try {
                             release.await(10, TimeUnit.SECONDS);
@@ -370,6 +383,7 @@ class AsyncPresentSubmitterTest {
             submitter.setWaitBoundMillis(10_000L);
             submitter.enqueue("b1", submitter.borrowEntriesList(), 1L, dummyBorrow(), 1L);
             submitter.enqueue("b2", submitter.borrowEntriesList(), 1L, null, 2L);
+            b2Enqueued.countDown();
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
             while (submitter.workerCompleted() < 1L && System.nanoTime() < deadline) {
                 Thread.sleep(10);
@@ -387,6 +401,7 @@ class AsyncPresentSubmitterTest {
                     () -> submitter.enqueue("b3", submitter.borrowEntriesList(), 1L, dummyBorrow(), 3L));
             assertTrue(thrown.getMessage().contains("device-lost"), thrown.getMessage());
         } finally {
+            b2Enqueued.countDown();
             release.countDown();
             submitter.close();
         }
