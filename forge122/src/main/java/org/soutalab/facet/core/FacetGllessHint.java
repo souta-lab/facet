@@ -3162,6 +3162,84 @@ public final class FacetGllessHint {
         org.soutalab.facet.glcompat.GLSMPrograms.glUniformBlockBinding(program, blockIndex, binding);
     }
 
+    // Raw base-vertex draws / clear-tex / program-binary remainder (e181 census): the GLSM
+    // seats (and, for the draws, their capture routes) already existed, but the transformer
+    // had no raw route, so a mod calling them straight through GL32/GL44/GL41/GL46 fell into
+    // the counted fallback - an indexed draw that never draws, a texture clear that never
+    // clears, a program binary that never loads, a shader specialization that never lands.
+
+    /** A raw {@code GL32.glDrawRangeElementsBaseVertex}: the ranged indexed draw with an index bias. */
+    public static void glDrawRangeElementsBaseVertex(int mode, int start, int end, int count,
+            int type, long indices, int baseVertex) {
+        org.soutalab.facet.glcompat.GLSMDraws.glDrawRangeElementsBaseVertex(
+                mode, start, end, count, type, indices, baseVertex);
+    }
+
+    /** A raw {@code GL32.nglMultiDrawElementsBaseVertex}: the multi-draw spelling of the same bias. */
+    public static void glMultiDrawElementsBaseVertex(int mode, long count, int type,
+            long indices, int drawcount, long baseVertex) {
+        org.soutalab.facet.glcompat.GLSMDraws.glMultiDrawElementsBaseVertex(
+                mode, count, type, indices, drawcount, baseVertex);
+    }
+
+    /** A raw {@code GL44.glClearTexImage} buffer form: clears one texture level to the given value. */
+    public static void glClearTexImage(int texture, int level, int format, int type,
+            java.nio.ByteBuffer data) {
+        org.soutalab.facet.glcompat.GLSMTextures.glClearTexImage(texture, level, format, type, data);
+    }
+
+    /**
+     * A raw {@code GL44.nglClearTexImage} pointer form. The seat's executor clear takes no
+     * payload (the clear value is not read), so the pointer is not materialised into a
+     * buffer of unknown size; a null payload is the seat's own zero-clear spelling.
+     */
+    public static void glClearTexImagePtr(int texture, int level, int format, int type, long data) {
+        org.soutalab.facet.glcompat.GLSMTextures.glClearTexImage(texture, level, format, type, null);
+    }
+
+    /** A raw {@code GL44.glClearTexSubImage} buffer form: clears a box inside one texture level. */
+    public static void glClearTexSubImage(int texture, int level, int xoffset, int yoffset,
+            int zoffset, int width, int height, int depth, int format, int type,
+            java.nio.ByteBuffer data) {
+        org.soutalab.facet.glcompat.GLStateManager.glClearTexSubImage(
+                texture, level, xoffset, yoffset, zoffset, width, height, depth, format, type, data);
+    }
+
+    /** A raw {@code GL44.nglClearTexSubImage} pointer form; same payload note as the level clear. */
+    public static void glClearTexSubImagePtr(int texture, int level, int xoffset, int yoffset,
+            int zoffset, int width, int height, int depth, int format, int type, long data) {
+        org.soutalab.facet.glcompat.GLStateManager.glClearTexSubImage(
+                texture, level, xoffset, yoffset, zoffset, width, height, depth, format, type, null);
+    }
+
+    /** A raw {@code GL41.glProgramBinary} buffer form: loads a precompiled program binary. */
+    public static void glProgramBinary(int program, int binaryFormat, java.nio.ByteBuffer binary) {
+        org.soutalab.facet.glcompat.GLSMPrograms.glProgramBinary(program, binaryFormat, binary);
+    }
+
+    /** A raw {@code GL41.nglProgramBinary} pointer form: the length sizes the payload buffer. */
+    public static void glProgramBinaryPtr(int program, int binaryFormat, long binary, int length) {
+        org.soutalab.facet.glcompat.GLSMPrograms.glProgramBinary(program, binaryFormat,
+                binary == 0L || length <= 0 ? null
+                        : org.lwjgl.system.MemoryUtil.memByteBuffer(binary, length));
+    }
+
+    /**
+     * A raw {@code GL46.nglSpecializeShader}: entry-point name plus specialization-constant
+     * index/value arrays, rebuilt into the seat's CharSequence/IntBuffer shape. A null name
+     * or a negative count drops the call, matching the other name routes.
+     */
+    public static void glSpecializeShaderPtr(int shader, long entryPoint, int numConstants,
+            long constantIndex, long constantValue) {
+        if (entryPoint == 0L || numConstants < 0) return;
+        org.soutalab.facet.glcompat.GLSMPrograms.glSpecializeShader(shader,
+                org.lwjgl.system.MemoryUtil.memUTF8(entryPoint),
+                constantIndex == 0L || numConstants == 0 ? null
+                        : org.lwjgl.system.MemoryUtil.memIntBuffer(constantIndex, numConstants),
+                constantValue == 0L || numConstants == 0 ? null
+                        : org.lwjgl.system.MemoryUtil.memIntBuffer(constantValue, numConstants));
+    }
+
     /** A raw {@code GL20.glDrawBuffers}: selects which attachments later draws and clears land in. */
     public static void glDrawBuffersPtr(int count, long bufs) {
         if (count <= 0 || bufs == 0L) return;

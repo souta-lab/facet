@@ -223,6 +223,58 @@ class FacetGllessSurfaceNoopTest {
                 "glAlphaFunc has an explicit route and must not be listed in the no-op set");
     }
 
+    /**
+     * Raw base-vertex draws / clear-tex / program-binary remainder (e181 census): the
+     * ranged and multi base-vertex draws, the texture level/box clears, the program
+     * binary load and shader specialization are routed to their GLSM seats, not counted
+     * as no-ops. Source contract, same classpath reason as the compile route above.
+     */
+    @Test
+    void baseVertexClearTexProgramBinaryRemainderIsRoutedToItsSeatsNotCountedAsNoops()
+            throws IOException {
+        String transformer = Files.readString(findRepoFile(
+                "forge122/src/main/java/org/soutalab/facet/core/FacetGllessNativeTransformer.java"));
+        int setStart = transformer.indexOf("VOID_NOOPS = new java.util.HashSet<>");
+        int setEnd = transformer.indexOf("));", setStart);
+        assertTrue(setStart >= 0 && setEnd > setStart, "the no-op set definition exists");
+        String noopSet = transformer.substring(setStart, setEnd);
+        String hint = Files.readString(findRepoFile(
+                "forge122/src/main/java/org/soutalab/facet/core/FacetGllessHint.java"));
+        String[][] routes = {
+                {"glDrawRangeElementsBaseVertex", "(IIIIIJI)V", "glDrawRangeElementsBaseVertex",
+                        "GLSMDraws.glDrawRangeElementsBaseVertex("},
+                {"nglDrawRangeElementsBaseVertex", "(IIIIIJI)V", "glDrawRangeElementsBaseVertex",
+                        "GLSMDraws.glDrawRangeElementsBaseVertex("},
+                {"glMultiDrawElementsBaseVertex", "(IJIJIJ)V", "glMultiDrawElementsBaseVertex",
+                        "GLSMDraws.glMultiDrawElementsBaseVertex("},
+                {"nglMultiDrawElementsBaseVertex", "(IJIJIJ)V", "glMultiDrawElementsBaseVertex",
+                        "GLSMDraws.glMultiDrawElementsBaseVertex("},
+                {"glClearTexImage", "(IIIILjava/nio/ByteBuffer;)V", "glClearTexImage",
+                        "GLSMTextures.glClearTexImage(texture, level, format, type, data)"},
+                {"nglClearTexImage", "(IIIIJ)V", "glClearTexImagePtr",
+                        "GLSMTextures.glClearTexImage(texture, level, format, type, null)"},
+                {"glClearTexSubImage", "(IIIIIIIIIILjava/nio/ByteBuffer;)V", "glClearTexSubImage",
+                        "GLStateManager.glClearTexSubImage("},
+                {"nglClearTexSubImage", "(IIIIIIIIIIJ)V", "glClearTexSubImagePtr",
+                        "GLStateManager.glClearTexSubImage("},
+                {"glProgramBinary", "(IILjava/nio/ByteBuffer;)V", "glProgramBinary",
+                        "GLSMPrograms.glProgramBinary(program, binaryFormat, binary)"},
+                {"nglProgramBinary", "(IIJI)V", "glProgramBinaryPtr",
+                        "GLSMPrograms.glProgramBinary(program, binaryFormat,"},
+                {"nglSpecializeShader", "(IJIJJ)V", "glSpecializeShaderPtr",
+                        "GLSMPrograms.glSpecializeShader(shader,"},
+        };
+        for (String[] route : routes) {
+            assertTrue(!noopSet.contains("\"" + route[0] + "\""),
+                    route[0] + " has a route and must not be listed in the no-op set");
+            assertTrue(transformer.contains("{\"" + route[0] + "\", \"" + route[1]
+                            + "\", \"" + route[2] + "\"}"),
+                    route[0] + " is routed in the default-return table");
+            assertTrue(hint.contains(route[3]),
+                    "the hint forwards " + route[0] + " to its GLSM seat");
+        }
+    }
+
     /** Test working directories differ between the module gate and a repo-root run; both shapes are tried. */
     private static Path findRepoFile(String repoRelative) {
         Path direct = Paths.get(repoRelative);

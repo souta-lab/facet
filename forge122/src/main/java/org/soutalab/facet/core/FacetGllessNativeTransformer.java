@@ -1080,6 +1080,20 @@ public class FacetGllessNativeTransformer implements IClassTransformer {
             {"glGenerateMipmap", "(I)V", "glGenerateMipmap"},
             {"glBindTextureUnit", "(II)V", "glBindTextureUnit"},
             {"glUniformBlockBinding", "(III)V", "glUniformBlockBinding"},
+            // Raw base-vertex draws / clear-tex / program-binary remainder (e181 census):
+            // seats existed; only these raw routes were missing, so the draw/clear/load/
+            // specialization was counted away and never happened.
+            {"glDrawRangeElementsBaseVertex", "(IIIIIJI)V", "glDrawRangeElementsBaseVertex"},
+            {"nglDrawRangeElementsBaseVertex", "(IIIIIJI)V", "glDrawRangeElementsBaseVertex"},
+            {"glMultiDrawElementsBaseVertex", "(IJIJIJ)V", "glMultiDrawElementsBaseVertex"},
+            {"nglMultiDrawElementsBaseVertex", "(IJIJIJ)V", "glMultiDrawElementsBaseVertex"},
+            {"glClearTexImage", "(IIIILjava/nio/ByteBuffer;)V", "glClearTexImage"},
+            {"nglClearTexImage", "(IIIIJ)V", "glClearTexImagePtr"},
+            {"glClearTexSubImage", "(IIIIIIIIIILjava/nio/ByteBuffer;)V", "glClearTexSubImage"},
+            {"nglClearTexSubImage", "(IIIIIIIIIIJ)V", "glClearTexSubImagePtr"},
+            {"glProgramBinary", "(IILjava/nio/ByteBuffer;)V", "glProgramBinary"},
+            {"nglProgramBinary", "(IIJI)V", "glProgramBinaryPtr"},
+            {"nglSpecializeShader", "(IJIJJ)V", "glSpecializeShaderPtr"},
             // Raw MRT draw-buffer selection and secondary colour: both GLSM seats and capture
             // routes already existed, but these names sat in VOID_NOOPS, so a mod setting them
             // straight through GL20/GL14 silently kept the last mirrored value (e92 census).
