@@ -401,4 +401,47 @@ class FacetGllessSurfaceNoopTest {
         }
         throw new IllegalStateException("cannot locate " + repoRelative + " from " + Paths.get("").toAbsolutePath());
     }
+    /** Raw DSA named-framebuffer remainder is routed to its seats, not counted as no-ops (e182). */
+    @Test
+    void dsaNamedFramebufferRemainderIsRoutedToItsSeatsNotCountedAsNoops() throws IOException {
+        String transformer = Files.readString(findRepoFile(
+                "forge122/src/main/java/org/soutalab/facet/core/FacetGllessNativeTransformer.java"));
+        int setStart = transformer.indexOf("VOID_NOOPS = new java.util.HashSet<>");
+        int setEnd = transformer.indexOf("));", setStart);
+        assertTrue(setStart >= 0 && setEnd > setStart, "the no-op set definition exists");
+        String noopSet = transformer.substring(setStart, setEnd);
+        String hint = Files.readString(findRepoFile(
+                "forge122/src/main/java/org/soutalab/facet/core/FacetGllessHint.java"));
+        String[][] routes = {
+                {"glNamedFramebufferTextureLayer", "(IIIII)V", "glNamedFramebufferTextureLayer", "GLSMFramebuffer.glNamedFramebufferTextureLayer("},
+                {"nglNamedFramebufferTextureLayer", "(IIIII)V", "glNamedFramebufferTextureLayer", "GLSMFramebuffer.glNamedFramebufferTextureLayer("},
+                {"glNamedFramebufferTextureEXT", "(IIII)V", "glNamedFramebufferTextureEXT", "GLSMFramebuffer.glNamedFramebufferTextureEXT("},
+                {"nglNamedFramebufferTextureEXT", "(IIII)V", "glNamedFramebufferTextureEXT", "GLSMFramebuffer.glNamedFramebufferTextureEXT("},
+                {"glNamedFramebufferTexture1DEXT", "(IIIII)V", "glNamedFramebufferTexture1DEXT", "GLSMFramebuffer.glNamedFramebufferTexture1DEXT("},
+                {"nglNamedFramebufferTexture1DEXT", "(IIIII)V", "glNamedFramebufferTexture1DEXT", "GLSMFramebuffer.glNamedFramebufferTexture1DEXT("},
+                {"glNamedFramebufferTexture2DEXT", "(IIIII)V", "glNamedFramebufferTexture2DEXT", "GLSMFramebuffer.glNamedFramebufferTexture2DEXT("},
+                {"nglNamedFramebufferTexture2DEXT", "(IIIII)V", "glNamedFramebufferTexture2DEXT", "GLSMFramebuffer.glNamedFramebufferTexture2DEXT("},
+                {"glNamedFramebufferTexture3DEXT", "(IIIIII)V", "glNamedFramebufferTexture3DEXT", "GLSMFramebuffer.glNamedFramebufferTexture3DEXT("},
+                {"nglNamedFramebufferTexture3DEXT", "(IIIIII)V", "glNamedFramebufferTexture3DEXT", "GLSMFramebuffer.glNamedFramebufferTexture3DEXT("},
+                {"glNamedFramebufferTextureFaceEXT", "(IIIII)V", "glNamedFramebufferTextureFaceEXT", "GLSMFramebuffer.glNamedFramebufferTextureFaceEXT("},
+                {"nglNamedFramebufferTextureFaceEXT", "(IIIII)V", "glNamedFramebufferTextureFaceEXT", "GLSMFramebuffer.glNamedFramebufferTextureFaceEXT("},
+                {"glNamedFramebufferRenderbuffer", "(IIII)V", "glNamedFramebufferRenderbuffer", "GLSMFramebuffer.glNamedFramebufferRenderbuffer("},
+                {"nglNamedFramebufferRenderbuffer", "(IIII)V", "glNamedFramebufferRenderbuffer", "GLSMFramebuffer.glNamedFramebufferRenderbuffer("},
+                {"glNamedRenderbufferStorage", "(IIII)V", "glNamedRenderbufferStorage", "GLSMFramebuffer.glNamedRenderbufferStorage("},
+                {"nglNamedRenderbufferStorage", "(IIII)V", "glNamedRenderbufferStorage", "GLSMFramebuffer.glNamedRenderbufferStorage("},
+                {"glGenerateTextureMipmap", "(I)V", "glGenerateTextureMipmap", "GLStateManager.glGenerateTextureMipmap("},
+                {"nglGenerateTextureMipmap", "(I)V", "glGenerateTextureMipmap", "GLStateManager.glGenerateTextureMipmap("},
+                {"glCopyTextureSubImage3D", "(IIIIIIIII)V", "glCopyTextureSubImage3D", "GLStateManager.glCopyTextureSubImage3D("},
+                {"nglCopyTextureSubImage3D", "(IIIIIIIII)V", "glCopyTextureSubImage3D", "GLStateManager.glCopyTextureSubImage3D("},
+        };
+        for (String[] route : routes) {
+            assertTrue(!noopSet.contains("\"" + route[0] + "\""),
+                    route[0] + " has a route and must not be listed in the no-op set");
+            assertTrue(transformer.contains(
+                            "{\"" + route[0] + "\", \"" + route[1] + "\", \"" + route[2] + "\"}"),
+                    route[0] + " is in the table-driven route set");
+            assertTrue(hint.contains(route[3]),
+                    "the hint forwards " + route[0] + " to its seat");
+        }
+    }
 }
