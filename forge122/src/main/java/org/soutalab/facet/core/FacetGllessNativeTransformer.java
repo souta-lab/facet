@@ -1079,6 +1079,18 @@ public class FacetGllessNativeTransformer implements IClassTransformer {
             {"glSecondaryColor3d", "(DDD)V", "glSecondaryColor3d"},
             {"glSecondaryColor3b", "(BBB)V", "glSecondaryColor3b"},
             {"glSecondaryColor3ub", "(BBB)V", "glSecondaryColor3ub"},
+            {"glSecondaryColor3s", "(SSS)V", "glSecondaryColor3s"},
+            {"glSecondaryColor3us", "(SSS)V", "glSecondaryColor3us"},
+            {"glSecondaryColor3i", "(III)V", "glSecondaryColor3i"},
+            {"glSecondaryColor3ui", "(III)V", "glSecondaryColor3ui"},
+            {"nglSecondaryColor3bv", "(J)V", "glSecondaryColor3bv"},
+            {"nglSecondaryColor3ubv", "(J)V", "glSecondaryColor3ubv"},
+            {"nglSecondaryColor3sv", "(J)V", "glSecondaryColor3sv"},
+            {"nglSecondaryColor3usv", "(J)V", "glSecondaryColor3usv"},
+            {"nglSecondaryColor3iv", "(J)V", "glSecondaryColor3iv"},
+            {"nglSecondaryColor3uiv", "(J)V", "glSecondaryColor3uiv"},
+            {"nglSecondaryColor3fv", "(J)V", "glSecondaryColor3fv"},
+            {"nglSecondaryColor3dv", "(J)V", "glSecondaryColor3dv"},
             // The light map's coordinate pair reaches the renderer through LightmapCoordsMixin
             // (OpenGlHelper.setLightmapTextureCoords), not through this call, so the default answer is a bare return:
             // it was still crossing a native trampoline to do nothing - measured at 3.3e6 calls in one session, the

@@ -331,6 +331,29 @@ public final class GLSMCurrentAttribs {
             glSecondaryColor3f(ub2f(red), ub2f(green), ub2f(blue));
         }
 
+    // The short/int widths: GL maps the signed range onto [0,1] by (v - MIN) / MAX_UNSIGNED, and the
+    // unsigned spellings carry the same bit patterns, so one conversion per width serves both (the
+    // glColor3s/3us and glColor3i/3ui pairs use the same identity).
+    public static void glSecondaryColor3s(short red, short green, short blue) {
+            glSecondaryColor3f(s2f(red), s2f(green), s2f(blue));
+        }
+
+    public static void glSecondaryColor3us(short red, short green, short blue) {
+            glSecondaryColor3s(red, green, blue);
+        }
+
+    public static void glSecondaryColor3i(int red, int green, int blue) {
+            glSecondaryColor3f(GLStateManager.i2f(red), GLStateManager.i2f(green), GLStateManager.i2f(blue));
+        }
+
+    public static void glSecondaryColor3ui(int red, int green, int blue) {
+            glSecondaryColor3i(red, green, blue);
+        }
+
+    private static float s2f(short s) {
+            return ((s - Short.MIN_VALUE) & 0xFFFF) / 65535.0F;
+        }
+
     public static void glTexCoord1f(float s) {
             dispatchTexCoord(s, 0.0f, 0.0f, 1.0f);
         }

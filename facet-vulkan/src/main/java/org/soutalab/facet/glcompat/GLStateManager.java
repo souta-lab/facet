@@ -1317,6 +1317,10 @@ public class GLStateManager {
             public static void glSecondaryColor3b(byte red, byte green, byte blue) { GLSMCurrentAttribs.glSecondaryColor3b(red, green, blue); }
 
             public static void glSecondaryColor3ub(byte red, byte green, byte blue) { GLSMCurrentAttribs.glSecondaryColor3ub(red, green, blue); }
+            public static void glSecondaryColor3s(short red, short green, short blue) { GLSMCurrentAttribs.glSecondaryColor3s(red, green, blue); }
+            public static void glSecondaryColor3us(short red, short green, short blue) { GLSMCurrentAttribs.glSecondaryColor3us(red, green, blue); }
+            public static void glSecondaryColor3i(int red, int green, int blue) { GLSMCurrentAttribs.glSecondaryColor3i(red, green, blue); }
+            public static void glSecondaryColor3ui(int red, int green, int blue) { GLSMCurrentAttribs.glSecondaryColor3ui(red, green, blue); }
 
     /** Helper for glSecondaryColor* - the color sum is emulated by the FFP shaders, nothing is sent to the driver. */
     static void changeSecondaryColor(float red, float green, float blue) {

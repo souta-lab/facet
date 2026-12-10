@@ -200,6 +200,18 @@ class FacetGllessSurfaceNoopTest {
                 {"glSecondaryColor3d", "(DDD)V", "glSecondaryColor3d", "GLSMCurrentAttribs.glSecondaryColor3d(red, green, blue)"},
                 {"glSecondaryColor3b", "(BBB)V", "glSecondaryColor3b", "GLSMCurrentAttribs.glSecondaryColor3b(red, green, blue)"},
                 {"glSecondaryColor3ub", "(BBB)V", "glSecondaryColor3ub", "GLSMCurrentAttribs.glSecondaryColor3ub(red, green, blue)"},
+                {"glSecondaryColor3s", "(SSS)V", "glSecondaryColor3s", "GLSMCurrentAttribs.glSecondaryColor3s(red, green, blue)"},
+                {"glSecondaryColor3us", "(SSS)V", "glSecondaryColor3us", "GLSMCurrentAttribs.glSecondaryColor3us(red, green, blue)"},
+                {"glSecondaryColor3i", "(III)V", "glSecondaryColor3i", "GLSMCurrentAttribs.glSecondaryColor3i(red, green, blue)"},
+                {"glSecondaryColor3ui", "(III)V", "glSecondaryColor3ui", "GLSMCurrentAttribs.glSecondaryColor3ui(red, green, blue)"},
+                {"nglSecondaryColor3bv", "(J)V", "glSecondaryColor3bv", "GLSMCurrentAttribs.glSecondaryColor3b("},
+                {"nglSecondaryColor3ubv", "(J)V", "glSecondaryColor3ubv", "GLSMCurrentAttribs.glSecondaryColor3ub("},
+                {"nglSecondaryColor3sv", "(J)V", "glSecondaryColor3sv", "GLSMCurrentAttribs.glSecondaryColor3s("},
+                {"nglSecondaryColor3usv", "(J)V", "glSecondaryColor3usv", "GLSMCurrentAttribs.glSecondaryColor3us("},
+                {"nglSecondaryColor3iv", "(J)V", "glSecondaryColor3iv", "GLSMCurrentAttribs.glSecondaryColor3i("},
+                {"nglSecondaryColor3uiv", "(J)V", "glSecondaryColor3uiv", "GLSMCurrentAttribs.glSecondaryColor3ui("},
+                {"nglSecondaryColor3fv", "(J)V", "glSecondaryColor3fv", "GLSMCurrentAttribs.glSecondaryColor3f("},
+                {"nglSecondaryColor3dv", "(J)V", "glSecondaryColor3dv", "GLSMCurrentAttribs.glSecondaryColor3d("},
         };
         for (String[] route : routes) {
             assertTrue(!noopSet.contains("\"" + route[0] + "\""),
