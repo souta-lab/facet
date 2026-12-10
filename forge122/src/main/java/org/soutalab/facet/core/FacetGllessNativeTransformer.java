@@ -1070,6 +1070,16 @@ public class FacetGllessNativeTransformer implements IClassTransformer {
             {"glGenerateMipmap", "(I)V", "glGenerateMipmap"},
             {"glBindTextureUnit", "(II)V", "glBindTextureUnit"},
             {"glUniformBlockBinding", "(III)V", "glUniformBlockBinding"},
+            // Raw pre-link name bindings: GLSMPrograms seats and capture routes existed,
+            // but the ngl spellings had no raw route, so a mod binding an attribute index
+            // (or fragment output) straight through LWJGL lost the binding to the counted
+            // fallback (e171 census).
+            {"nglBindAttribLocation", "(IIJ)V", "glBindAttribLocationPtr"},
+            {"glBindAttribLocation", "(IIJ)V", "glBindAttribLocationPtr"},
+            {"nglBindAttribLocationARB", "(IIJ)V", "glBindAttribLocationPtr"},
+            {"glBindAttribLocationARB", "(IIJ)V", "glBindAttribLocationPtr"},
+            {"nglBindFragDataLocation", "(IIJ)V", "glBindFragDataLocationPtr"},
+            {"glBindFragDataLocation", "(IIJ)V", "glBindFragDataLocationPtr"},
             // Raw MRT draw-buffer selection and secondary colour: both GLSM seats and capture
             // routes already existed, but these names sat in VOID_NOOPS, so a mod setting them
             // straight through GL20/GL14 silently kept the last mirrored value (e92 census).

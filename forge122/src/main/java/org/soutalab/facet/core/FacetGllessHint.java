@@ -3138,6 +3138,41 @@ public final class FacetGllessHint {
         org.soutalab.facet.glcompat.GLSMPrograms.glUniformBlockBinding(program, blockIndex, binding);
     }
 
+    // Raw pre-link name bindings: the GLSMPrograms seats (and the capture route) already
+    // recorded these, but no raw route answered the ngl spellings, so a mod binding an
+    // attribute index or a fragment output straight through LWJGL fell into the counted
+    // fallback and the pre-link binding was lost (e171 census, e166 residual candidate).
+    // The native name arrives as a NUL-terminated pointer; read it the same way
+    // glUniformLocation does.
+    public static void glBindAttribLocationPtr(int program, int index, long name) {
+        String utf8 = readNativeName(name);
+        if (utf8 != null) {
+            org.soutalab.facet.glcompat.GLSMPrograms.glBindAttribLocation(program, index, utf8);
+        }
+    }
+
+    public static void glBindFragDataLocationPtr(int program, int colorNumber, long name) {
+        String utf8 = readNativeName(name);
+        if (utf8 != null) {
+            org.soutalab.facet.glcompat.GLSMPrograms.glBindFragDataLocation(program, colorNumber, utf8);
+        }
+    }
+
+    private static String readNativeName(long name) {
+        if (name == 0L) {
+            return null;
+        }
+        int length = 0;
+        while (org.lwjgl.system.MemoryUtil.memGetByte(name + length) != 0) {
+            length++;
+        }
+        byte[] bytes = new byte[length];
+        for (int i = 0; i < length; i++) {
+            bytes[i] = org.lwjgl.system.MemoryUtil.memGetByte(name + i);
+        }
+        return new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
+    }
+
     /** A raw {@code GL20.glDrawBuffers}: selects which attachments later draws and clears land in. */
     public static void glDrawBuffersPtr(int count, long bufs) {
         if (count <= 0 || bufs == 0L) return;
