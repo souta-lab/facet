@@ -400,7 +400,14 @@ public final class FramePassTimings {
             // Track 3 pack-path attribution: report-only INSIDE brackets for the
             // pack frame's environment build (ShaderPackAccess.onWorldPassEnd) and
             // seated capture finish (ShaderPackRuntime.finishSeatedCapture).
-            "packFinish", "packEnvBuild"};
+            "packFinish", "packEnvBuild",
+            // W2-09 follow-up (q-facet-v040-1011, W209-GLUE-CONTAINMENT-2026-12-10): the frame-boundary
+            // glue inside Lane2ImmediateRecorder.captureWorldSnapshot - the unflushed-target drain/drop
+            // and the per-frame counter reconcile - priced apart from wpCamera, whose inclusive span
+            // contains the whole snapshot hand-off. Inclusive and report-only like every INSIDE name:
+            // it joins no TOP_LEVEL, OTHER_BUCKETS or WORLD_PASS_MEMBERS set, so nothing subtracts it
+            // and wpCamera keeps counting the same interval as before; the split is read by containment.
+            "snapshotGlue"};
 
     private static final int CAPACITY = 512;
 

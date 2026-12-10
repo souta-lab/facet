@@ -9875,6 +9875,12 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
         if (this.currentImmediateMesh != null) {
             closeCurrentImmediateGroup();
         }
+        // W2-09 follow-up (q-facet-v040-1011): the drain/drop and counter reconcile below are the
+        // frame-boundary glue W209-GLUE-CONTAINMENT-2026-12-10 priced inside wpCamera unnamed.
+        // snapshotGlue is a report-only INSIDE bracket (FramePassTimings): it names this span so the
+        // glue can be read apart from the camera setup, without changing any accounting - wpCamera
+        // keeps counting the same interval, and nothing subtracts snapshotGlue anywhere.
+        org.soutalab.facet.vulkan.FramePassTimings.begin("snapshotGlue");
         facet$drainUnflushedTargetGroups();
         if (!this.immediateGroups.isEmpty()) {
             facet$dropUnflushedTargetGroups("world frame boundary");
@@ -9897,6 +9903,7 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
             gllessFrame.setFramesWithNoClear(this.framesWithNoClearAtAll);
             gllessFrame.setPresentLag(this.presentLagMax, this.presentLagOne, this.presentLagMore);
         }
+        org.soutalab.facet.vulkan.FramePassTimings.end("snapshotGlue");
         this.frame.frameSnapshotSinceBoundary = true;
         // The frame image as the frame that just ended left it, before the next frame's clear can touch it. Read here
         // rather than at the present because the present reads the swapchain image: the two together are what says
