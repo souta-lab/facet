@@ -72,14 +72,10 @@ public class FacetGllessNativeTransformer implements IClassTransformer {
             // colour spelling is absent because the raw colour routes answer all 32 natives (glColor3/4 x
             // b/s/i/f/d/ub/us/ui and their 16 buffer forms) unconditionally, so the colour mirror and the font's
             // current colour no longer depend on which spelling a mod happened to call.
-            "glNormal3d",
-            "glEdgeFlag", // glIndex*/glFogCoord* are routed to GLSMCurrentAttribs in DEFAULT_RETURN_ROUTES (e106).
+            // glNormal3*/glEdgeFlag are routed to their GLSM seats (e102) and glIndex*/glFogCoord*
+            // to GLSMCurrentAttribs (e106); glRasterPos* is routed to the GLSMDraws guard (e106).
             "glTexCoord3f", "glTexCoord4f", "glMultiTexCoord2d", "glMultiTexCoord3f",
-            "glMultiTexCoord4f", "glNormal3i", // glRasterPos* is routed to the GLSMDraws guard (e106).
-            "glIndexi", "glIndexf", "glFogCoordf",
-            "glTexCoord3f", "glTexCoord4f", "glMultiTexCoord2d", "glMultiTexCoord3f",
-            "glMultiTexCoord4f", "glRasterPos2i", "glRasterPos4f",
-            "glIndexd", "glIndexs",
+            "glMultiTexCoord4f",
             // The rest of the raster/clear state that the table lists as a no-op on purpose (the Vulkan side mirrors
             // that state through the GlStateManager hooks, not through these raw setters).
             // glDepthRange/glDepthRangef are routed to GLSMDepthStencilAlpha below (e113); glColorMaski and the
