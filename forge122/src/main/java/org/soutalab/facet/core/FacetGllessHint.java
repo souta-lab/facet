@@ -920,6 +920,47 @@ public final class FacetGllessHint {
         }
     }
 
+    // Raw lighting/material scalar setters (e100 census): the GLSM seats already existed and
+    // the buffer spellings were routed, but these scalar forms sat in VOID_NOOPS, so a mod
+    // setting spot/attenuation/material/shade state straight through GL11 kept the last
+    // mirrored value. The hint forwards to the same seat the mirrored path writes.
+
+    public static void glLightf(int light, int pname, float param) {
+        org.soutalab.facet.glcompat.GLSMLighting.glLightf(light, pname, param);
+    }
+
+    public static void glLighti(int light, int pname, int param) {
+        org.soutalab.facet.glcompat.GLSMLighting.glLighti(light, pname, param);
+    }
+
+    public static void glLightModelf(int pname, float param) {
+        org.soutalab.facet.glcompat.GLSMLighting.glLightModelf(pname, param);
+    }
+
+    public static void glLightModeli(int pname, int param) {
+        org.soutalab.facet.glcompat.GLSMLighting.glLightModeli(pname, param);
+    }
+
+    public static void glColorMaterial(int face, int mode) {
+        org.soutalab.facet.glcompat.GLSMLighting.glColorMaterial(face, mode);
+    }
+
+    public static void glMaterialf(int face, int pname, float param) {
+        org.soutalab.facet.glcompat.GLSMLighting.glMaterialf(face, pname, param);
+    }
+
+    public static void glMateriali(int face, int pname, int param) {
+        org.soutalab.facet.glcompat.GLSMLighting.glMateriali(face, pname, param);
+    }
+
+    public static void glShadeModel(int mode) {
+        org.soutalab.facet.glcompat.GLSMRasterizer.glShadeModel(mode);
+    }
+
+    public static void glLineStipple(int factor, short pattern) {
+        org.soutalab.facet.glcompat.GLSMRasterizer.glLineStipple(factor, pattern);
+    }
+
     /** Raw {@code glLightModelfv}: the scene ambient term the lit evaluation multiplies the vertex colour by. */
     public static void glLightModelfv(int pname, long address) {
         if (pname != 0x0B53 || address == 0L) { // GL_LIGHT_MODEL_AMBIENT

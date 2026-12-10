@@ -52,8 +52,7 @@ public class FacetGllessNativeTransformer implements IClassTransformer {
             // like the answer came from the set and would shadow the route outright if the two were ever evaluated in
             // the other order. glLightfv/glLightModelfv and the whole unconditional colour family are routed above,
             // and are therefore absent.
-            "glLightf", "glLighti", "glLightiv", "glLightModelf", "glLightModeli",
-            "glLightModeliv", "glColorMaterial", "glMaterialf", "glMaterialfv", "glMateriali", "glShadeModel",
+            "glLightiv", "glLightModeliv", "glMaterialfv",
                         "glNormal3f", "glNormal3b", "glNormal3fv",
             // These texcoord/vertex names also have legacy-capture routes: the route is consulted before this set,
             // so an entry here never answers them (the listing is kept for the names that have no route).
@@ -63,7 +62,7 @@ public class FacetGllessNativeTransformer implements IClassTransformer {
             // last: it stayed listed here on the old premise that a mod's GL program is a stub whose uniforms
             // nothing reads, and a shader whose compile was counted away kept its record's compiled flag down, so
             // the status query honestly answered 0 for a program the machine could have run.
-            "glVertex2i", "glLineStipple",
+            "glVertex2i",
             // Spellings whose only route belongs to the legacy capture, which runs above this set. The route is
             // consulted first, so the listing cannot shadow it. The unconditional routes are
             // the different case the note at the top of this set names: those names must not be listed at all.
@@ -1057,7 +1056,19 @@ public class FacetGllessNativeTransformer implements IClassTransformer {
     // loads stay as explicit code in emitDefaultReturn below.
     private static final String[][] DEFAULT_RETURN_ROUTES = {
             {"nglDepthFunc", "(I)V", "glDepthFunc"},
-            {"glDepthFunc", "(I)V", "glDepthFunc"},
+                        {"glDepthFunc", "(I)V", "glDepthFunc"},
+            // Lighting/material scalar setters whose GLSM seats already exist; only the raw
+            // route was missing, so a mod calling them straight through GL11 was dropped as a
+            // no-op while the buffer spellings (glLightfv/glLightModelfv) were routed (e100 census).
+            {"glLightf", "(IIF)V", "glLightf"},
+            {"glLighti", "(III)V", "glLighti"},
+            {"glLightModelf", "(IF)V", "glLightModelf"},
+            {"glLightModeli", "(II)V", "glLightModeli"},
+            {"glColorMaterial", "(II)V", "glColorMaterial"},
+            {"glMaterialf", "(IIF)V", "glMaterialf"},
+            {"glMateriali", "(III)V", "glMateriali"},
+            {"glShadeModel", "(I)V", "glShadeModel"},
+            {"glLineStipple", "(IS)V", "glLineStipple"},
             // The light map's coordinate pair reaches the renderer through LightmapCoordsMixin
             // (OpenGlHelper.setLightmapTextureCoords), not through this call, so the default answer is a bare return:
             // it was still crossing a native trampoline to do nothing - measured at 3.3e6 calls in one session, the
