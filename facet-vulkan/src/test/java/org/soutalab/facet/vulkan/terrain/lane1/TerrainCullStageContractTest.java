@@ -43,7 +43,15 @@ class TerrainCullStageContractTest {
         assertTrue(shader.contains("uint sectionCount;   // byte 108"));
         assertTrue(shader.contains("vec3 cameraFrac;     // byte 112"));
         assertTrue(shader.contains("uint regionStride;   // byte 124"));
-        assertTrue(shader.contains("uint counts[8];"));
+        assertTrue(shader.contains("uint counts[10];"));
+        // C4 (perf/c4-cutoutdist-1210): distant CUTOUT sections leave regions
+        // 2/3 for the opaque-program regions 8 (axis, base 15) / 9 (general,
+        // base 18); the shadow cull keeps the 8-counter layout.
+        assertTrue(shader.contains("region == 8u ? 15u * pc.regionStride"));
+        assertTrue(shader.contains("region == 9u ? 18u * pc.regionStride"));
+        assertTrue(shader.contains("(cutoutDistant ? 8u : 2u)"));
+        assertTrue(shader.contains("(cutoutDistant ? 9u : 3u)"));
+        assertTrue(Lane1Shaders.SHADOW_CULL_COMPUTE.contains("uint counts[8];"));
         assertTrue(shader.contains("binding = 3) uniform sampler2D hiZ;"));
         assertFalse(shader.contains("texture(hiZ"));
         assertTrue(shader.contains("binding = 4) readonly buffer Ranges"));

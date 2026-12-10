@@ -252,7 +252,7 @@ public final class Lane1Shaders {
             layout(local_size_x = 64) in;
             layout(std430, set = 0, binding = 0) readonly buffer Descs { SectionDesc descs[]; };
             layout(std430, set = 0, binding = 1) writeonly buffer Commands { uint commands[]; };
-            layout(std430, set = 0, binding = 2) buffer Counters { uint counts[8]; };
+            layout(std430, set = 0, binding = 2) buffer Counters { uint counts[10]; };
             layout(set = 0, binding = 3) uniform sampler2D hiZ;
             layout(std430, set = 0, binding = 4) readonly buffer Ranges { uint ranges[]; };
             layout(std140, set = 0, binding = 5) uniform HiZCullParams {
@@ -289,13 +289,16 @@ public final class Lane1Shaders {
                 // q-facet-v040-0193 for CUTOUT); the general regions have one slot
                 // per section. Region bases in regionStride units: 0, 3, 4, 7 -
                 // the layout Lane1TerrainFrontend's drawPass and census capture
-                // lay out identically.
+                // lay out identically. C4 (perf/c4-cutoutdist-1210) appends the
+                // distant-cutout regions past that block: 8 at 15, 9 at 18.
                 uint regionBase = region == 0u ? 0u
                         : region == 1u ? 3u * pc.regionStride
                         : region == 2u ? 4u * pc.regionStride
                         : region == 3u ? 7u * pc.regionStride
                         : region == 4u ? 8u * pc.regionStride
                         : region == 5u ? 11u * pc.regionStride
+                        : region == 8u ? 15u * pc.regionStride
+                        : region == 9u ? 18u * pc.regionStride
                         : 14u * pc.regionStride;
                 uint base = (regionBase + index) * 5u;
                 commands[base + 0u] = quadCount * 6u;
@@ -357,6 +360,19 @@ public final class Lane1Shaders {
                 vec3 center = mn + 8.0;
                 float dist2 = dot(center, center);
                 uint solidAxisRegion = dist2 < 1024.0 ? 0u : (dist2 < 4096.0 ? 4u : 5u);
+                // C4 (perf/c4-cutoutdist-1210): squared distance past which CUTOUT
+                // sections are reclassified into the distant regions 8 (axis) / 9
+                // (general), which drawPass renders with the SOLID programs - no
+                // alpha-test discard, early_fragment_tests restored. 96 blocks: at
+                // that range a cutout texel is at/below mip resolution, so the alpha
+                // test buys little image quality, while the discard costs the full
+                // cutout overdraw (disc-1210 census: FS 2.03M invocations against
+                // 217k quads, ~2.2x). Unlike the SOLID rings above, which only
+                // reorder one program's draws front-to-back, this switches the
+                // fragment program class for the far population; geometry, vertex
+                // work and draw order are untouched.
+                const float CUTOUT_DISTANT_MIN_DIST2 = 9216.0;
+                bool cutoutDistant = dist2 >= CUTOUT_DISTANT_MIN_DIST2;
                 // Translucent draws use the CPU back-to-front order.
                 for (uint layer = 0u; layer < 2u; layer++) {
                     uint range = slot * 12u + layer * 4u;
@@ -368,10 +384,13 @@ public final class Lane1Shaders {
                         // away from the camera, as the CPU path does; both layers'
                         // axis programs render with back-face culling, so a dropped
                         // bucket is vertex work the rasterizer would discard anyway.
-                        uint axisRegion = layer == 0u ? solidAxisRegion : 2u;
+                        uint axisRegion = layer == 0u ? solidAxisRegion
+                                : (cutoutDistant ? 8u : 2u);
                         emitAxisRuns(axisRegion, slot, axisBase, faceKeepMask(mn), layer * 6u);
                     }
-                    uint genRegion = (layer == 0u && dist2 >= 2304.0) ? 7u : (layer * 2u + 1u);
+                    uint genRegion = layer == 0u
+                            ? (dist2 >= 2304.0 ? 7u : 1u)
+                            : (cutoutDistant ? 9u : 3u);
                     emitCommand(genRegion, ranges[range + 3u],
                             (uint(d.generalOffset) / 84u) + ranges[range + 2u], slot);
                 }

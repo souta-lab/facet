@@ -324,11 +324,17 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
     // identically by the shaders' emitCommand, drawPass and the census capture.
     // Main cull adds front-to-back distance rings for SOLID axis (region 4 at 8, region 5 at 11)
     // and SOLID general far ring (region 7 at stride 14).
+    // C4 (perf/c4-cutoutdist-1210) appends two main-cull-only regions past that
+    // block: region 8 (CUTOUT axis distant, base 15, axis-sized) and region 9
+    // (CUTOUT general distant, base 18, one slot per section) - 4 more strides,
+    // 19 total. Counter slots 8/9 count them; the shadow cull declares only the
+    // first 8 counters and never writes the tail of its (identically sized)
+    // counter buffer.
     private static final long CULL_COMMAND_BYTES =
-            (4L * MAX_AXIS_RUNS_PER_SECTION + 3L) * MAX_SECTIONS * COMMAND_STRIDE;
+            (5L * MAX_AXIS_RUNS_PER_SECTION + 4L) * MAX_SECTIONS * COMMAND_STRIDE;
     private static final long SHADOW_CULL_COMMAND_BYTES =
             (2L * MAX_AXIS_RUNS_PER_SECTION + 2L) * MAX_SECTIONS * COMMAND_STRIDE;
-    private static final long COUNTER_BYTES = 8L * Integer.BYTES;
+    private static final long COUNTER_BYTES = 10L * Integer.BYTES;
     private static final long HIZ_PARAMS_BYTES = 112L;
     private static final long SECTION_BITS_BYTES = (MAX_SECTIONS / 32L) * Integer.BYTES;
     private static final int MAX_HIZ_LEVELS = 31;
@@ -3183,6 +3189,30 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
                 VK12.vkCmdDrawIndexedIndirectCount(cmd, cmds.buffer(),
                         (long) drawBase * MAX_SECTIONS * COMMAND_STRIDE, ctrs.buffer(),
                         (long) drawRegion * Integer.BYTES, maxDraws, COMMAND_STRIDE);
+            }
+            // C4 (perf/c4-cutoutdist-1210): the main cull reclassifies CUTOUT
+            // sections past the distant threshold into region 8 (axis) / 9
+            // (general). Draw them inside this cutout pass with the SOLID stream
+            // programs (kind ordinal - 1): those fragment stages drop the
+            // alpha-test discard and declare early_fragment_tests, so the far
+            // cutout population shades like opaque geometry instead of paying
+            // the discard pass's overdraw. Under a shader pack the pass's own
+            // program stays bound - the pack owns the cutout look, so the
+            // reclassification then only moves commands, it does not cheapen
+            // them. The census capture does not scan regions 8/9 yet.
+            if (layer == 1 && !kind.isShadow() && (shell != null || program != null)) {
+                int distantRegion = streamIndex == 0 ? 8 : 9;
+                int distantBase = streamIndex == 0
+                        ? 5 * MAX_AXIS_RUNS_PER_SECTION
+                        : 6 * MAX_AXIS_RUNS_PER_SECTION;
+                if (shell != null) {
+                    shell.bindTerrainProgram(streamIndex == 0
+                            ? axisPrograms[kind.ordinal() - 1]
+                            : generalPrograms[kind.ordinal() - 1]);
+                }
+                VK12.vkCmdDrawIndexedIndirectCount(cmd, cmds.buffer(),
+                        (long) distantBase * MAX_SECTIONS * COMMAND_STRIDE, ctrs.buffer(),
+                        (long) distantRegion * Integer.BYTES, maxDraws, COMMAND_STRIDE);
             }
             Lane1SinkTrace.noteCountDraw(this.frameId, layer);
             ShadowVertexCensus.noteGpuCullDraw(kind.isShadow());
