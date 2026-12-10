@@ -1234,6 +1234,17 @@ public class FacetGllessNativeTransformer implements IClassTransformer {
             // glArrayElement emits one vertex from the enabled client arrays into the open
             // immediate block (e200); unrouted it was a counted fallback and the vertex vanished.
             {"glArrayElement", "(I)V", "glArrayElement"},
+            // Bind/validate remainder (e191 census): raw APPLE VAO bind, EXT multi-texture bind,
+            // program validation and program parameter writes fell into the counted fallback
+            // while their GLStateManager/GLSMPrograms seats already existed, so a mod binding a
+            // VAO or texture through these spellings kept the previous binding, and a validated
+            // program never recorded its outcome.
+            {"glBindVertexArrayAPPLE", "(I)V", "glBindVertexArrayAPPLE"},
+            {"glBindMultiTextureEXT", "(III)V", "glBindMultiTextureEXT"},
+            {"glValidateProgram", "(I)V", "glValidateProgram"},
+            {"glValidateProgramARB", "(I)V", "glValidateProgram"},
+            {"glProgramParameteri", "(III)V", "glProgramParameteri"},
+            {"glProgramParameteriARB", "(III)V", "glProgramParameteri"},
     };
 
 

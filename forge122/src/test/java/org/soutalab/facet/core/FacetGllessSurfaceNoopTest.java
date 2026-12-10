@@ -461,4 +461,44 @@ class FacetGllessSurfaceNoopTest {
                     "the hint forwards " + route[0] + " to its seat");
         }
     }
+
+    /**
+     * Raw APPLE VAO bind, EXT multi-texture bind, program validation and program parameter
+     * writes are routed to their seats, not dropped into the counted fallback. Source contract
+     * for the same classpath reason as above.
+     */
+    @Test
+    void bindValidateRemainderIsRoutedToItsSeatsNotCountedAsNoops() throws IOException {
+        String transformer = Files.readString(findRepoFile(
+                "forge122/src/main/java/org/soutalab/facet/core/FacetGllessNativeTransformer.java"));
+        int setStart = transformer.indexOf("VOID_NOOPS = new java.util.HashSet<>");
+        int setEnd = transformer.indexOf("));", setStart);
+        assertTrue(setStart >= 0 && setEnd > setStart, "the no-op set definition exists");
+        String noopSet = transformer.substring(setStart, setEnd);
+        String hint = Files.readString(findRepoFile(
+                "forge122/src/main/java/org/soutalab/facet/core/FacetGllessHint.java"));
+        String[][] routes = {
+                {"glBindVertexArrayAPPLE", "(I)V", "glBindVertexArrayAPPLE",
+                        "GLStateManager.glBindVertexArrayAPPLE(array)"},
+                {"glBindMultiTextureEXT", "(III)V", "glBindMultiTextureEXT",
+                        "GLStateManager.glBindMultiTextureEXT(texunit, target, texture)"},
+                {"glValidateProgram", "(I)V", "glValidateProgram",
+                        "GLStateManager.glValidateProgram(program)"},
+                {"glValidateProgramARB", "(I)V", "glValidateProgram",
+                        "GLStateManager.glValidateProgram(program)"},
+                {"glProgramParameteri", "(III)V", "glProgramParameteri",
+                        "GLSMPrograms.glProgramParameteri(program, pname, value)"},
+                {"glProgramParameteriARB", "(III)V", "glProgramParameteri",
+                        "GLSMPrograms.glProgramParameteri(program, pname, value)"},
+        };
+        for (String[] route : routes) {
+            assertTrue(!noopSet.contains("\"" + route[0] + "\""),
+                    route[0] + " has a route and must not be listed in the no-op set");
+            assertTrue(transformer.contains(
+                            "{\"" + route[0] + "\", \"" + route[1] + "\", \"" + route[2] + "\"}"),
+                    route[0] + " is in the table-driven route set");
+            assertTrue(hint.contains(route[3]),
+                    "the hint forwards " + route[0] + " to its seat");
+        }
+    }
 }

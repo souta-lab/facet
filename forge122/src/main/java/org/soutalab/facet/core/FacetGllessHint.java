@@ -412,6 +412,26 @@ public final class FacetGllessHint {
         org.soutalab.facet.glcompat.GLSMPrograms.glUniform4i(location, x, y, z, w);
     }
 
+    /** A raw {@code APPLEVertexArrayObject.glBindVertexArrayAPPLE}: the APPLE VAO bind spelling. */
+    public static void glBindVertexArrayAPPLE(int array) {
+        org.soutalab.facet.glcompat.GLStateManager.glBindVertexArrayAPPLE(array);
+    }
+
+    /** A raw {@code EXTMultiTexture.glBindMultiTextureEXT}: bind on an explicit texture unit. */
+    public static void glBindMultiTextureEXT(int texunit, int target, int texture) {
+        org.soutalab.facet.glcompat.GLStateManager.glBindMultiTextureEXT(texunit, target, texture);
+    }
+
+    /** A raw {@code GL20.glValidateProgram} (and its ARB spelling). */
+    public static void glValidateProgram(int program) {
+        org.soutalab.facet.glcompat.GLStateManager.glValidateProgram(program);
+    }
+
+    /** A raw {@code GL41.glProgramParameteri} (and its ARB spelling). */
+    public static void glProgramParameteri(int program, int pname, int value) {
+        org.soutalab.facet.glcompat.GLSMPrograms.glProgramParameteri(program, pname, value);
+    }
+
     /**
      * The pointer forms ({@code nglUniform{1..4}fv}, {@code nglUniformMatrix{2..4}fv}): {@code components} is the
      * element size the route passes, so one helper serves every spelling. A transposed matrix is stored as GL would
