@@ -142,6 +142,7 @@ import org.soutalab.facet.vulkan.hal.VulkanDynamicRendering;
  * Render-thread only, like everything it touches.
  */
 public final class VulkanDirectGlSink implements DirectGlVulkanSink {
+    private static int HAND_CENSUS1256;
 
     /** The converter's uniform-block convention: set 0, binding 0, one block per program. */
     static final int UNIFORM_SET = 0;
@@ -247,6 +248,10 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
     public void submitDraw(DirectGlDrawState state, VertexBindingSpan vertices, IndexSpan indices,
                            DrawCommand draw) {
         BackendCallCounters.noteLane3SinkCall(BackendCallCounters.Lane3Op.DRAW);
+        if (org.soutalab.facet.vulkan.FramePassTimings.handSectionActive() && HAND_CENSUS1256++ < 300) {
+            System.out.println("[Facet] FACET_HAND_SINK1256 program=" + state.programHandle()
+                    + " target=" + state.renderTargetId() + " indexed=" + draw.indexed());
+        }
         flushPendingCompute();
         VkCommandBuffer cmd = DirectGlFrameBridge.commandBuffer();
         int slot = cmd == null ? -1 : this.context.directGlFrameSlot();
