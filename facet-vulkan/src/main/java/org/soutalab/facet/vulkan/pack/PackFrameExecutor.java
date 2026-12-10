@@ -2715,7 +2715,9 @@ public final class PackFrameExecutor implements AutoCloseable {
                 // 2 colours was BSL's IndexOutOfBounds at generation time.
                 colorFormats, depthFormat, spec.blendSpec().covering(colorFormats.size()),
                 depthFormat != 0, spec.depthWrite(), spec.faceCullEnabled(),
-                VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, spec.depthCompareOp());
+                VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, spec.depthCompareOp(),
+                PackPipelineFactory.windowDepthBias(programName)[0],
+                PackPipelineFactory.windowDepthBias(programName)[1]);
         long pipeline = pipelines.graphicsPipeline(request);
         if (byShape == null) {
             byShape = new it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap();
@@ -3816,7 +3818,7 @@ public final class PackFrameExecutor implements AutoCloseable {
                     true,
                     useReadOnlyDepthBoundsEarlyZ,
                     0.0f,
-                    SKY_EARLY_Z_MAX_DEPTH_BOUNDS);
+                    SKY_EARLY_Z_MAX_DEPTH_BOUNDS, 0.0f, 0.0f);
             pipeline = pipelines.graphicsPipeline(request);
             if (fsByShape == null) {
                 fsByShape = new it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap();

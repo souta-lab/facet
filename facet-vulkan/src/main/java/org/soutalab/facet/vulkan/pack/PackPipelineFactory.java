@@ -88,7 +88,9 @@ final class PackPipelineFactory implements AutoCloseable {
             boolean fullscreenPass,
             boolean depthBoundsTest,
             float minDepthBounds,
-            float maxDepthBounds) {
+            float maxDepthBounds,
+            float depthBiasConstantFactor,
+            float depthBiasSlopeFactor) {
 
         GraphicsRequest(
                 String cacheKey,
@@ -106,8 +108,54 @@ final class PackPipelineFactory implements AutoCloseable {
                 DepthCompareOp depthCompareOp) {
             this(cacheKey, vertexWords, fragmentWords, geometryWords, pipelineLayout,
                     colorFormats, depthFormat, blendSpec, depthTest, depthWrite, cullBack,
-                    topology, depthCompareOp, false, false, 0.0f, 1.0f);
+                    topology, depthCompareOp, false, false, 0.0f, 1.0f, 0.0f, 0.0f);
         }
+
+        GraphicsRequest(
+                String cacheKey,
+                int[] vertexWords,
+                int[] fragmentWords,
+                int[] geometryWords,
+                long pipelineLayout,
+                List<Integer> colorFormats,
+                int depthFormat,
+                BlendStateSpec blendSpec,
+                boolean depthTest,
+                boolean depthWrite,
+                boolean cullBack,
+                int topology,
+                DepthCompareOp depthCompareOp,
+                float depthBiasConstantFactor,
+                float depthBiasSlopeFactor) {
+            this(cacheKey, vertexWords, fragmentWords, geometryWords, pipelineLayout,
+                    colorFormats, depthFormat, blendSpec, depthTest, depthWrite, cullBack,
+                    topology, depthCompareOp, false, false, 0.0f, 1.0f,
+                    depthBiasConstantFactor, depthBiasSlopeFactor);
+        }
+    }
+
+    /** Program whose draws vanilla brackets with glPolygonOffset(-3, -3) (item 25). */
+    static final String DAMAGED_BLOCK_PROGRAM = "gbuffers_damagedblock";
+    /** Vanilla's break-overlay polygon offset: factor (slope) and units (constant). */
+    static final float DAMAGED_BLOCK_POLYGON_OFFSET = -3.0f;
+
+    /**
+     * Static depth bias for a non-terrain window program, as {constantFactor,
+     * slopeFactor}. Only the damaged-block program carries one: vanilla enables
+     * glPolygonOffset(-3, -3) around the break overlay's draws alone
+     * (RenderGlobal pre/postRenderDamagedBlocks), and the DESTROY capture is
+     * single-program by construction (Lane2CaptureLedger DESTROY ->
+     * gbuffers_damagedblock), so the captured group value needs no per-draw
+     * propagation - baking vanilla's fixed value into this program's pipeline
+     * reproduces it. GL maps units -> constantFactor and factor -> slopeFactor,
+     * the same correspondence facet$issueGroupDepthBias uses on the immediate
+     * path. Every other window program gets {0, 0} (bias disabled).
+     */
+    static float[] windowDepthBias(String programName) {
+        if (DAMAGED_BLOCK_PROGRAM.equals(programName)) {
+            return new float[]{DAMAGED_BLOCK_POLYGON_OFFSET, DAMAGED_BLOCK_POLYGON_OFFSET};
+        }
+        return new float[]{0.0f, 0.0f};
     }
 
     /**
@@ -553,7 +601,11 @@ final class PackPipelineFactory implements AutoCloseable {
                             .lineWidth(1.0f)
                             .cullMode(request.cullBack() ? VK_CULL_MODE_BACK_BIT : VK_CULL_MODE_NONE)
                             .frontFace(FRONT_FACE)
-                            .depthBiasEnable(false);
+                            .depthBiasEnable(request.depthBiasConstantFactor() != 0.0f
+                                    || request.depthBiasSlopeFactor() != 0.0f)
+                            .depthBiasConstantFactor(request.depthBiasConstantFactor())
+                            .depthBiasSlopeFactor(request.depthBiasSlopeFactor())
+                            .depthBiasClamp(0.0f);
 
             VkPipelineMultisampleStateCreateInfo multisample = VkPipelineMultisampleStateCreateInfo.calloc(stack)
                     .sType(VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO)
