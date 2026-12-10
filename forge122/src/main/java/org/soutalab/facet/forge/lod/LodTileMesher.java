@@ -63,6 +63,9 @@ public final class LodTileMesher {
         final int[] waterBits = new int[MAX_Y * TILE_WIDTH];
         // Water depth below each (x, z) water surface (0..31)
         final byte[] waterFloorY = new byte[TILE_WIDTH * TILE_WIDTH];
+        // Highest opaque span top per column (-1 when the column has no opaque span);
+        // decides whether a vertical face's neighbouring cell is open to the sky.
+        final int[] colTopOpaqueY = new int[TILE_WIDTH * TILE_WIDTH];
         // Per-slice greedy merge keys for horizontal (Y) faces: 32x32
         final long[] sliceKey = new long[TILE_WIDTH * TILE_WIDTH];
         // Per-slice greedy merge keys for vertical (X/Z) faces: 32 cols x 256 Y (processed in 64-Y bands)
@@ -127,6 +130,7 @@ public final class LodTileMesher {
                 int len = grid.lengths[colIdx];
                 int xBit = 1 << x;
                 int lastOpaqueTop = 0;
+                int topOpaqueY = -1;
                 int floorBelowWater = 0;
 
                 for (int i = 0; i < len; i++) {
@@ -149,9 +153,11 @@ public final class LodTileMesher {
                             scratch.opaqueBits[y * TILE_WIDTH + z] |= xBit;
                         }
                         lastOpaqueTop = y1;
+                        if (y1 > topOpaqueY) topOpaqueY = y1;
                     }
                 }
                 scratch.waterFloorY[colIdx] = (byte) floorBelowWater;
+                scratch.colTopOpaqueY[colIdx] = topOpaqueY;
             }
         }
 
@@ -217,7 +223,8 @@ public final class LodTileMesher {
                         long span = findSpanAt(grid, x, z, y, false);
                         if (span != 0L) {
                             int ao = computeHorizontalAo(scratch.opaqueBits, x, adjY, z);
-                            scratch.sliceKey[z * TILE_WIDTH + x] = buildMergeKey(span, palette, shade, ao, 0, x, z);
+                            scratch.sliceKey[z * TILE_WIDTH + x] = buildMergeKey(span, palette, shade, ao, 0, x, z,
+                                    ColumnarSpan.skyLight(span), ColumnarSpan.blockLight(span));
                         }
                     }
                 }
@@ -240,7 +247,8 @@ public final class LodTileMesher {
                             int floorY = scratch.waterFloorY[z * TILE_WIDTH + x] & 0xFF;
                             int waterDepth = Math.max(1, y - floorY);
                             scratch.sliceKey[z * TILE_WIDTH + x] =
-                                    buildMergeKey(span, palette, shade, 0xFF, waterDepth, x, z);
+                                    buildMergeKey(span, palette, shade, 0xFF, waterDepth, x, z,
+                                            ColumnarSpan.skyLight(span), ColumnarSpan.blockLight(span));
                         }
                     }
                 }
@@ -333,8 +341,10 @@ public final class LodTileMesher {
                             long span = findSpanAt(grid, x, z, y, false);
                             if (span != 0L) {
                                 int ao = 0xFF; // full brightness baseline for distant vertical walls
+                                int faceLight = sideFaceLight(grid, scratch, adjX, z, y, span);
                                 scratch.vertKey[yLocal * TILE_WIDTH + z] =
-                                        buildMergeKey(span, palette, SHADE_X, ao, 0, x, z);
+                                        buildMergeKey(span, palette, SHADE_X, ao, 0, x, z,
+                                                faceLight & 0xF, (faceLight >>> 4) & 0xF);
                                 any = true;
                             }
                         }
@@ -379,8 +389,10 @@ public final class LodTileMesher {
                         exposed &= exposed - 1;
                         long span = findSpanAt(grid, x, z, y, false);
                         if (span != 0L) {
+                            int faceLight = sideFaceLight(grid, scratch, x, adjZ, y, span);
                             scratch.vertKey[yLocal * TILE_WIDTH + x] =
-                                    buildMergeKey(span, palette, SHADE_Z, 0xFF, 0, x, z);
+                                    buildMergeKey(span, palette, SHADE_Z, 0xFF, 0, x, z,
+                                            faceLight & 0xF, (faceLight >>> 4) & 0xF);
                             any = true;
                         }
                     }
@@ -485,8 +497,44 @@ public final class LodTileMesher {
      * Packs {@code (word1, word2)} into a 64-bit merge key so two adjacent faces merge iff their
      * final baked color, lighting, AO, material class, and sub-chunk index match identically.
      */
+    /**
+     * Light for a vertical face, packed as {@code sky | block << 4}. A face is lit by the
+     * cell it points into, not by its own span: span light is the interior light of an
+     * opaque column (sky 0 a few blocks below the surface), so baking it into side faces
+     * made every cliff, canyon wall and tile-edge wall below the surface pure black
+     * (item 3 black wedge/slab; census darkQuadsVisible 51.1%). When the neighbouring
+     * column's opaque top is below the face, the neighbouring cell is open to the sky
+     * and takes sky 15 (or the neighbouring water span's baked sky when the face is
+     * underwater). Enclosed faces (cave walls under an opaque neighbour top) keep the
+     * span's own light, which is the legitimate underground darkness. Faces on the tile
+     * boundary have no neighbouring column in this grid and are treated as sky-open:
+     * the wall is an artifact of tiling, and when the adjacent tile abuts it the wall is
+     * depth-hidden inside that tile's terrain anyway.
+     */
+    private static int sideFaceLight(ColumnarSpan.ColumnGrid grid, Scratch scratch,
+                                     int nx, int nz, int y, long span) {
+        int sky = ColumnarSpan.skyLight(span);
+        int block = ColumnarSpan.blockLight(span);
+        if (nx < 0 || nx >= TILE_WIDTH || nz < 0 || nz >= TILE_WIDTH) {
+            return 15 | (block << 4);
+        }
+        long neighbourTranslucent = findSpanAt(grid, nx, nz, y, true);
+        if (neighbourTranslucent != 0L) {
+            block = Math.max(block, ColumnarSpan.blockLight(neighbourTranslucent));
+            if (ColumnarSpan.isWater(neighbourTranslucent)) {
+                sky = Math.max(sky, ColumnarSpan.skyLight(neighbourTranslucent));
+                return sky | (block << 4);
+            }
+        }
+        if (scratch.colTopOpaqueY[nz * TILE_WIDTH + nx] < y) {
+            sky = 15;
+        }
+        return sky | (block << 4);
+    }
+
     private static long buildMergeKey(long span, LodPalette palette, float faceShade,
-                                      int ao4, int waterDepth, int x, int z) {
+                                      int ao4, int waterDepth, int x, int z,
+                                      int skyLight, int blockLight) {
         int matId = ColumnarSpan.materialId(span);
         LodPalette.Entry entry = palette.entry(matId);
         int tint15 = ColumnarSpan.tintRgb15(span);
@@ -522,8 +570,8 @@ public final class LodTileMesher {
         int subChunkBit = ((z >>> 3) << 2) | (x >>> 3);
         int w1 = LodQuad.packWord1(r, g, b, alpha6, isWater, isEmissive);
         int w2 = LodQuad.packWord2(
-                ColumnarSpan.skyLight(span),
-                ColumnarSpan.blockLight(span),
+                skyLight,
+                blockLight,
                 ao4,
                 entry.materialClass(),
                 subChunkBit);

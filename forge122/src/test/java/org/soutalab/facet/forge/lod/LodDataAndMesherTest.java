@@ -94,4 +94,63 @@ class LodDataAndMesherTest {
         assertTrue(firstWater.colorR() < 47);
         assertTrue(firstWater.alpha6() > 46);
     }
+
+    @Test
+    void mesherLightsSideFacesByNeighbourCellNotSpanInterior() {
+        // Item 3 black wedge/slab: span light is the interior light of an opaque column
+        // (sky 0 below the surface cell), so side faces baked with it were pure black on
+        // every cliff and tile-edge wall. A face must take the light of the cell it
+        // points into: sky-open neighbour -> 15, enclosed cave neighbour -> span light.
+        LodPalette palette = new LodPalette();
+        int stoneId = palette.registerSynthetic(0x808080, LodQuad.MAX_ALPHA_6, 0, LodQuad.MATERIAL_SAND_STONE, false);
+
+        int w = 32;
+        int h = 64;
+        int[] mats = new int[w * h * w];
+        int[] sky = new int[w * h * w];
+        for (int z = 0; z < w; z++) {
+            for (int x = 0; x < w; x++) {
+                int top = x < 16 ? 63 : 59;
+                for (int y = 0; y <= top; y++) {
+                    int idx = (y * w + z) * w + x;
+                    mats[idx] = stoneId;
+                    sky[idx] = y == top ? 15 : 0;
+                }
+            }
+        }
+        // Enclosed cave pocket inside the high side.
+        mats[(30 * w + 16) * w + 8] = 0;
+
+        ColumnarSpan.ColumnGrid grid = LodColumnIngester.ingestDenseGrid(w, h, mats, sky, null, null, palette);
+        LodTileMesher.MeshedTile meshed = LodTileMesher.mesh(grid, palette, new LodTileMesher.Scratch());
+
+        boolean cliffLit = false;
+        boolean caveDark = false;
+        boolean topLit = false;
+        for (int i = 0; i < meshed.opaqueQuadCount(); i++) {
+            LodQuad q = new LodQuad(meshed.opaqueWords()[i * 3],
+                    meshed.opaqueWords()[i * 3 + 1], meshed.opaqueWords()[i * 3 + 2]);
+            if (q.axis() == LodQuad.AXIS_X && q.x() == 15 && !q.negFace() && q.y() >= 60) {
+                // Cliff face above the low side: neighbouring cell is open to the sky.
+                assertEquals(15, q.skyLight(), "cliff side face must be sky-lit");
+                cliffLit = true;
+            }
+            if (q.axis() == LodQuad.AXIS_X && q.x() == 0 && q.negFace()) {
+                // Tile-boundary wall: no neighbouring column in the grid, sky-open.
+                assertEquals(15, q.skyLight(), "tile-edge wall must be sky-lit");
+            }
+            if (q.axis() == LodQuad.AXIS_X && q.x() == 7 && !q.negFace() && q.y() == 30) {
+                // Cave pocket wall under an opaque neighbour top: legitimate darkness.
+                assertEquals(0, q.skyLight(), "enclosed cave face keeps span light");
+                caveDark = true;
+            }
+            if (q.axis() == LodQuad.AXIS_Y && !q.negFace() && q.y() == 63) {
+                assertEquals(15, q.skyLight(), "top face keeps span light");
+                topLit = true;
+            }
+        }
+        assertTrue(cliffLit, "cliff side faces present");
+        assertTrue(caveDark, "cave pocket side face present");
+        assertTrue(topLit, "top faces present");
+    }
 }
