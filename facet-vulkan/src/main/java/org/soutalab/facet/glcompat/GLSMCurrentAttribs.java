@@ -51,6 +51,21 @@ public final class GLSMCurrentAttribs {
         ctx().edgeFlagState.setEnabled(flag);
     }
 
+    public static void glIndexf(float index) {
+        // Colour-index mode has no consumer in this converter; the value is tracked so
+        // glGetFloat(GL_CURRENT_INDEX) keeps answering what the caller set. A display list being
+        // compiled records the call, so the enclosing state stays untouched (as glEdgeFlag).
+        if (DisplayListManager.getRecordMode() == RecordMode.COMPILE) return;
+        ctx().currentIndex = index;
+    }
+
+    public static void glFogCoordf(float coord) {
+        // Per-vertex fog coordinates have no FFP consumer here (fog is computed from eye depth);
+        // tracked for GL_CURRENT_FOG_COORDINATE readback, same display-list rule as glIndexf.
+        if (DisplayListManager.getRecordMode() == RecordMode.COMPILE) return;
+        ctx().currentFogCoord = coord;
+    }
+
     public static void glColor4f(float red, float green, float blue, float alpha) {
         final RecordMode mode = DisplayListManager.getRecordMode();
         if (mode != RecordMode.NONE) {

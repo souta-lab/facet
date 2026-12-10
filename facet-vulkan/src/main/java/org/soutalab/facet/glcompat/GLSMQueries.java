@@ -597,6 +597,8 @@ public final class GLSMQueries {
             // must not disagree, and the device publication carries no line granularity.
             case GL11.GL_LINE_WIDTH_GRANULARITY -> 1.0f;
             case GL13.GL_SAMPLE_COVERAGE_VALUE -> ctx().sampleCoverageValue;
+            case GL11.GL_CURRENT_INDEX -> ctx().currentIndex;
+            case GL14.GL_CURRENT_FOG_COORDINATE -> ctx().currentFogCoord;
             case GL11.GL_MAX_CLIP_PLANES -> MAX_CLIP_PLANES;
             case GL11.GL_POINT_SIZE -> ctx().pointState.getSize();
             case GL14.GL_POINT_SIZE_MIN -> ctx().pointState.getMinSize();

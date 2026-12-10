@@ -1243,6 +1243,10 @@ public class GLStateManager {
 
     public static void glEdgeFlag(boolean flag) { GLSMCurrentAttribs.glEdgeFlag(flag); }
 
+    public static void glIndexf(float index) { GLSMCurrentAttribs.glIndexf(index); }
+
+    public static void glFogCoordf(float coord) { GLSMCurrentAttribs.glFogCoordf(coord); }
+
     public static void glColor4f(float red, float green, float blue, float alpha) { GLSMCurrentAttribs.glColor4f(red, green, blue, alpha); }
 
             public static void glColor4d(double red, double green, double blue, double alpha) { GLSMCurrentAttribs.glColor4d(red, green, blue, alpha); }

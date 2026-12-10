@@ -4455,6 +4455,12 @@ public final class DirectGlCaptureEntry implements FunctionProvider {
                 putFloatOrDouble(out, 0, 1.0f, asDouble);
                 putFloatOrDouble(out, 1, lineWidthRangeMax(), asDouble);
                 return;
+            case org.lwjgl.opengl.GL11.GL_CURRENT_INDEX: // the tracked current colour index (glIndex's only seat)
+                putFloatOrDouble(out, 0, GLStateManager.ctx().currentIndex, asDouble);
+                return;
+            case org.lwjgl.opengl.GL14.GL_CURRENT_FOG_COORDINATE: // the tracked fog coordinate (glFogCoord's seat)
+                putFloatOrDouble(out, 0, GLStateManager.ctx().currentFogCoord, asDouble);
+                return;
             case 0x0B02: { // GL_CURRENT_NORMAL - the FFP owner's current normal (glNormal's only seat)
                 org.joml.Vector3f normal = ShaderManager.getCurrentNormal();
                 putFloatOrDouble(out, 0, normal.x, asDouble);

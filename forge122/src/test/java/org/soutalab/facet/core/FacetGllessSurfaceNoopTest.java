@@ -137,6 +137,46 @@ class FacetGllessSurfaceNoopTest {
                 "the hint delegates compilation to the converter's program machine");
     }
 
+    /**
+     * The raw current-index and fog-coordinate spellings route to their GLSMCurrentAttribs tracked
+     * seats, not the no-op set: the seats are what GL_CURRENT_INDEX / GL_CURRENT_FOG_COORDINATE
+     * read back, so a value answered by the set was lost. Source contract, as above.
+     */
+    @Test
+    void rawIndexAndFogCoordRouteToTheirSeatsNotTheNoopSet() throws IOException {
+        String transformer = Files.readString(findRepoFile(
+                "forge122/src/main/java/org/soutalab/facet/core/FacetGllessNativeTransformer.java"));
+        int setStart = transformer.indexOf("VOID_NOOPS = new java.util.HashSet<>");
+        int setEnd = transformer.indexOf("));", setStart);
+        String noopSet = transformer.substring(setStart, setEnd);
+        for (String name : new String[]{"glIndexi", "glIndexf", "glIndexd", "glIndexs", "glFogCoordf"}) {
+            assertTrue(!noopSet.contains("\"" + name + "\""),
+                    name + " has a route and must not be listed in the no-op set");
+        }
+        for (String route : new String[]{"{\"glIndexf\", \"(F)V\", \"glIndexf\"}",
+                "{\"glIndexi\", \"(I)V\", \"glIndexi\"}",
+                "{\"glIndexs\", \"(S)V\", \"glIndexs\"}",
+                "{\"glIndexd\", \"(D)V\", \"glIndexd\"}",
+                "{\"glIndexub\", \"(B)V\", \"glIndexub\"}",
+                "{\"nglIndexfv\", \"(J)V\", \"glIndexfv\"}",
+                "{\"nglIndexiv\", \"(J)V\", \"glIndexiv\"}",
+                "{\"nglIndexsv\", \"(J)V\", \"glIndexsv\"}",
+                "{\"nglIndexdv\", \"(J)V\", \"glIndexdv\"}",
+                "{\"nglIndexubv\", \"(J)V\", \"glIndexubv\"}",
+                "{\"glFogCoordf\", \"(F)V\", \"glFogCoordf\"}",
+                "{\"glFogCoordd\", \"(D)V\", \"glFogCoordd\"}",
+                "{\"nglFogCoordfv\", \"(J)V\", \"glFogCoordfv\"}",
+                "{\"nglFogCoorddv\", \"(J)V\", \"glFogCoorddv\"}"}) {
+            assertTrue(transformer.contains(route), "the route table carries " + route);
+        }
+        String hint = Files.readString(findRepoFile(
+                "forge122/src/main/java/org/soutalab/facet/core/FacetGllessHint.java"));
+        assertTrue(hint.contains("org.soutalab.facet.glcompat.GLSMCurrentAttribs.glIndexf(index);"),
+                "the hint delegates the index to its seat");
+        assertTrue(hint.contains("org.soutalab.facet.glcompat.GLSMCurrentAttribs.glFogCoordf(coord);"),
+                "the hint delegates the fog coordinate to its seat");
+    }
+
     /** Test working directories differ between the module gate and a repo-root run; both shapes are tried. */
     private static Path findRepoFile(String repoRelative) {
         Path direct = Paths.get(repoRelative);

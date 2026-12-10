@@ -2676,6 +2676,67 @@ public final class FacetGllessHint {
         glLegacyTexCoord2f((float) u, (float) v);
     }
 
+    /**
+     * The raw current-index and fog-coordinate spellings, forwarded to the GLSMCurrentAttribs
+     * tracked seats the readback queries answer from.
+     */
+    public static void glIndexf(float index) {
+        org.soutalab.facet.glcompat.DirectGlDispatcher.enterLane3();
+        try {
+            org.soutalab.facet.glcompat.GLSMCurrentAttribs.glIndexf(index);
+        } finally {
+            org.soutalab.facet.glcompat.DirectGlDispatcher.exitLane3();
+        }
+    }
+
+    public static void glIndexi(int index) { glIndexf(index); }
+
+    public static void glIndexs(short index) { glIndexf(index); }
+
+    public static void glIndexd(double index) { glIndexf((float) index); }
+
+    /** GLubyte widens unsigned; the byte spelling carries values above 127 as negative bytes. */
+    public static void glIndexub(byte index) { glIndexf(index & 0xFF); }
+
+    public static void glIndexfv(long address) {
+        if (address != 0L) glIndexf(org.lwjgl.system.MemoryUtil.memGetFloat(address));
+    }
+
+    public static void glIndexiv(long address) {
+        if (address != 0L) glIndexf(org.lwjgl.system.MemoryUtil.memGetInt(address));
+    }
+
+    public static void glIndexsv(long address) {
+        if (address != 0L) glIndexf(org.lwjgl.system.MemoryUtil.memGetShort(address));
+    }
+
+    public static void glIndexdv(long address) {
+        if (address != 0L) glIndexf((float) org.lwjgl.system.MemoryUtil.memGetDouble(address));
+    }
+
+    public static void glIndexubv(long address) {
+        if (address != 0L) glIndexf(org.lwjgl.system.MemoryUtil.memGetByte(address) & 0xFF);
+    }
+
+    public static void glFogCoordf(float coord) {
+        org.soutalab.facet.glcompat.DirectGlDispatcher.enterLane3();
+        try {
+            org.soutalab.facet.glcompat.GLSMCurrentAttribs.glFogCoordf(coord);
+        } finally {
+            org.soutalab.facet.glcompat.DirectGlDispatcher.exitLane3();
+        }
+    }
+
+    public static void glFogCoordd(double coord) { glFogCoordf((float) coord); }
+
+    public static void glFogCoordfv(long address) {
+        if (address != 0L) glFogCoordf(org.lwjgl.system.MemoryUtil.memGetFloat(address));
+    }
+
+    public static void glFogCoorddv(long address) {
+        if (address != 0L) glFogCoordf((float) org.lwjgl.system.MemoryUtil.memGetDouble(address));
+    }
+
     /** {@code glTexCoord2i}/{@code glTexCoord2s}: narrowed to the float coordinate the capture stores. */
     public static void glLegacyTexCoord2i(int u, int v) {
         glLegacyTexCoord2f(u, v);

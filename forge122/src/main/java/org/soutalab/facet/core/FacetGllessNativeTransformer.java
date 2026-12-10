@@ -74,10 +74,9 @@ public class FacetGllessNativeTransformer implements IClassTransformer {
             // b/s/i/f/d/ub/us/ui and their 16 buffer forms) unconditionally, so the colour mirror and the font's
             // current colour no longer depend on which spelling a mod happened to call.
             "glNormal3d",
-            "glIndexi", "glIndexf", "glEdgeFlag", "glFogCoordf",
+            "glEdgeFlag",
             "glTexCoord3f", "glTexCoord4f", "glMultiTexCoord2d", "glMultiTexCoord3f",
             "glMultiTexCoord4f", "glNormal3i", "glRasterPos2i", "glRasterPos4f",
-            "glIndexd", "glIndexs",
             // The rest of the raster/clear state that the table lists as a no-op on purpose (the Vulkan side mirrors
             // that state through the GlStateManager hooks, not through these raw setters).
             "glDepthRange",             // glColorMaski and the indexed blend setters are routed to the single target's state below.
@@ -1084,6 +1083,24 @@ public class FacetGllessNativeTransformer implements IClassTransformer {
             {"glVertex4f", "(FFFF)V", "glLegacyVertex4f"},
             {"glTexCoord2f", "(FF)V", "glLegacyTexCoord2f"},
             {"glTexCoord2d", "(DD)V", "glLegacyTexCoord2d"},
+            // The current colour index and fog coordinate: tracked seats exist in GLSMCurrentAttribs
+            // (read back through GL_CURRENT_INDEX / GL_CURRENT_FOG_COORDINATE), but the raw spellings
+            // sat in VOID_NOOPS, so a mod setting either through the raw natives lost the value.
+            // Every width routes; the buffer forms arrive as the ngl pointer natives.
+            {"glIndexf", "(F)V", "glIndexf"},
+            {"glIndexi", "(I)V", "glIndexi"},
+            {"glIndexs", "(S)V", "glIndexs"},
+            {"glIndexd", "(D)V", "glIndexd"},
+            {"glIndexub", "(B)V", "glIndexub"},
+            {"nglIndexfv", "(J)V", "glIndexfv"},
+            {"nglIndexiv", "(J)V", "glIndexiv"},
+            {"nglIndexsv", "(J)V", "glIndexsv"},
+            {"nglIndexdv", "(J)V", "glIndexdv"},
+            {"nglIndexubv", "(J)V", "glIndexubv"},
+            {"glFogCoordf", "(F)V", "glFogCoordf"},
+            {"glFogCoordd", "(D)V", "glFogCoordd"},
+            {"nglFogCoordfv", "(J)V", "glFogCoordfv"},
+            {"nglFogCoorddv", "(J)V", "glFogCoorddv"},
             // glRect* is the one legacy primitive that is not a vertex spelling: GL defines it as a whole quad, so each
             // call is a draw. It was in VOID_NOOPS, which means a mod drawing its boxes this way lost the rectangle itself.
             // The capture expands it with GL's own four (texcoord, vertex) pairs, in the layout the run is opened for.

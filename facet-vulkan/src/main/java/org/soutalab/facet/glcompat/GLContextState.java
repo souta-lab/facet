@@ -202,6 +202,12 @@ public class GLContextState {
     // have no state to answer from. GL initial values are 1.0 and false.
     public float sampleCoverageValue = 1.0f;
     public boolean sampleCoverageInvert;
+    // Current colour index and fog coordinate: no vertex-format seat exists for either in this
+    // converter (colour-index mode and per-vertex fog coords have no FFP consumer), so the values
+    // are tracked here for GL_CURRENT_INDEX / GL_CURRENT_FOG_COORDINATE readback. GL initial
+    // values are 1 and 0 respectively.
+    public float currentIndex = 1.0f;
+    public float currentFogCoord = 0.0f;
     public final BooleanStateStack colorLogicOpState = track(new BooleanStateStack(GL11.GL_COLOR_LOGIC_OP));
     public final BooleanStateStack indexLogicOpState = track(new BooleanStateStack(GL11.GL_INDEX_LOGIC_OP));
     public final BooleanStateStack polygonOffsetPointState = track(new BooleanStateStack(GL11.GL_POLYGON_OFFSET_POINT));
