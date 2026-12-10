@@ -6123,7 +6123,55 @@ public final class ValidationClient {
     private static final double WARM_SPIKE_MS =
             Double.parseDouble(HarnessConfig.string("warmSpikeMs", "16.7"));
 
+    /** Previous frame's GC totals and heap use, for the per-frame delta the spike entries carry (W2-12). */
+    private long facet$prevGcCount = -1L;
+    private long facet$prevGcTimeMs;
+    private long facet$prevHeapUsedBytes;
+    /** The most recent per-frame GC delta, formatted for a spike entry; empty until the second sampled frame. */
+    private String facet$gcDelta = "";
+
+    /**
+     * Samples the GC beans once per frame and formats the delta against the previous frame (W2-12).
+     * <p>
+     * The winHead-only {@code dGc} readout cannot see a spike outside the winHead window, so a tail spike
+     * (the 562 ms frame of TAIL-GC) came back with no GC evidence at all and the GC branch stayed undecidable.
+     * Carrying the per-frame delta on the spike entry itself makes every retained spike self-attributing from
+     * the {@code facet-validation.json} line alone. The bean reads are the same ones
+     * {@link #facet$residentSnapshot} already performs; nothing new is invented.
+     */
+    private void facet$sampleGcDelta() {
+        try {
+            long gcCount = 0L;
+            long gcTimeMs = 0L;
+            for (java.lang.management.GarbageCollectorMXBean bean
+                    : java.lang.management.ManagementFactory.getGarbageCollectorMXBeans()) {
+                if (bean.getCollectionCount() > 0L) {
+                    gcCount += bean.getCollectionCount();
+                }
+                if (bean.getCollectionTime() > 0L) {
+                    gcTimeMs += bean.getCollectionTime();
+                }
+            }
+            long heapUsedBytes = java.lang.management.ManagementFactory.getMemoryMXBean()
+                    .getHeapMemoryUsage().getUsed();
+            if (facet$prevGcCount >= 0L) {
+                facet$gcDelta = " gc[countDelta=" + (gcCount - facet$prevGcCount)
+                        + " timeMsDelta=" + (gcTimeMs - facet$prevGcTimeMs)
+                        + " heapBeforeMb=" + (facet$prevHeapUsedBytes >> 20)
+                        + " heapAfterMb=" + (heapUsedBytes >> 20) + "]";
+            }
+            facet$prevGcCount = gcCount;
+            facet$prevGcTimeMs = gcTimeMs;
+            facet$prevHeapUsedBytes = heapUsedBytes;
+        } catch (Throwable absent) {
+            facet$gcDelta = "";
+        }
+    }
+
     private void facet$recordWarmSpike(double intervalMs, long uploadThisFrameMillis) {
+        // Sampled before every early return: the delta is per-frame, so the baseline must advance on frames
+        // that retain nothing too.
+        facet$sampleGcDelta();
         if (intervalMs < WARM_SPIKE_MS || worldTicks < WARM_FROM_TICK || worldTicks >= WARM_TO_TICK) {
             return;
         }
@@ -6144,7 +6192,7 @@ public final class ValidationClient {
         }
         String entry = "worldTick=" + worldTicks + " " + Math.round(intervalMs) + "ms passes["
                 + facet$rendererPassSummary() + "] uploadThisFrameMs=" + uploadThisFrameMillis
-                + facet$loopTimingSnapshot();
+                + facet$loopTimingSnapshot() + facet$gcDelta;
         if (displace >= 0) {
             facet$warmSpikes.set(displace, entry);
             facet$warmSpikeMillis.set(displace, Double.valueOf(intervalMs));
@@ -6191,7 +6239,10 @@ public final class ValidationClient {
                 + " submitWaitMillis=" + facet$uploadWaitSampledMillis
                 + " submitWaits=" + facet$uploadWaitSampledWaits
                 + " queueWaitMillis=" + facet$uploadWaitSampledQueueMillis + "]"
-                + facet$loopTimingSnapshot();
+                + facet$loopTimingSnapshot()
+                // This runs before facet$recordWarmSpike in the same frame, so the delta it carries is the one
+                // sampled at the previous frame; a GC pause long enough to stall a frame spans that boundary.
+                + facet$gcDelta;
         if (facet$slowFrames.size() < SLOW_FRAME_MAX) {
             facet$slowFrames.add(entry);
             facet$slowFrameMillis.add(Double.valueOf(intervalMs));
