@@ -1807,6 +1807,31 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
      * the sink issues draws only and never re-binds (binding ownership stays with whichever
      * side owns the flow's {@code bindTerrainProgram}).
      */
+    /**
+     * q-facet-v040-1243: end (exclusive) of the C4 bucket run containing
+     * {@code index}, given the partition boundaries between the four buckets
+     * (axis-near | axis-distant | general-near | general-distant). Empty
+     * buckets collapse: the first boundary past {@code index} is the run end,
+     * or {@code limit} inside the last bucket.
+     */
+    static int c4RunEnd(int index, int boundary1, int boundary2, int boundary3, int limit) {
+        if (index < boundary1) {
+            return boundary1;
+        }
+        if (index < boundary2) {
+            return boundary2;
+        }
+        if (index < boundary3) {
+            return boundary3;
+        }
+        return limit;
+    }
+
+    /** q-facet-v040-1243: distant verdict of the C4 bucket containing {@code index}. */
+    static boolean c4RunDistant(int index, int boundary1, int boundary2, int boundary3) {
+        return (index >= boundary1 && index < boundary2) || index >= boundary3;
+    }
+
     private void sinkDraw(VulkanCommandStream stream, TerrainPassKind kind,
                           int[] packed, int offset, int commandCount) {
         boolean sinkBrackets = org.soutalab.facet.vulkan.FramePassTimings.enabled()
@@ -1878,6 +1903,13 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
         // Wave 3I: bucket MAIN_CUTOUT commands into 4 contiguous runs
         // (axis-near, axis-distant, general-near, general-distant) so C4 distant-opaque
         // never splits into dozens of alternating pipeline binds / indirect draws.
+        // q-facet-v040-1243: the partition already classified every command, so
+        // its bucket boundaries are the run boundaries. Keeping them lets the
+        // run scan below skip re-deriving the distant verdict per command
+        // (descriptor lookup + distance math the bucket pass just paid).
+        int c4Boundary1 = -1;
+        int c4Boundary2 = -1;
+        int c4Boundary3 = -1;
         if (c4Descs != null && commandCount > 1) {
             int needed = commandCount * 4;
             if (c4PartitionScratch.length < needed) {
@@ -1920,12 +1952,27 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
             index = 0;
             limit = commandCount;
             nextGeneral = packed[3] != 0;
+            c4Boundary1 = p1;
+            c4Boundary2 = p2;
+            c4Boundary3 = p3;
         }
         while (index < limit) {
             boolean general = nextGeneral;
             boolean distantCutout = false;
             int end = index + 1;
-            if (c4Descs != null) {
+            if (c4Boundary1 >= 0) {
+                // Partitioned shape: buckets are (axis-near, axis-distant,
+                // general-near, general-distant), so the run containing index
+                // ends at the next non-empty bucket boundary and its distant
+                // verdict is the bucket's. This reproduces the scan below
+                // exactly - same runs, same order, same verdicts - without
+                // touching a descriptor per command.
+                end = c4RunEnd(index, c4Boundary1, c4Boundary2, c4Boundary3, limit);
+                distantCutout = c4RunDistant(index, c4Boundary1, c4Boundary2, c4Boundary3);
+                if (end < limit) {
+                    nextGeneral = packed[end * 4 + 3] != 0;
+                }
+            } else if (c4Descs != null) {
                 int s0 = packed[index * 4 + 2];
                 if (s0 >= 0 && s0 < c4Descs.size()) {
                     org.soutalab.facet.core.geometry.SectionDesc d0 = c4Descs.get(s0);
@@ -1935,7 +1982,7 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
                     distantCutout = (dx * dx + dy * dy + dz * dz) >= c4DistSqThreshold;
                 }
             }
-            while (end < limit) {
+            while (c4Boundary1 < 0 && end < limit) {
                 boolean endGeneral = packed[end * 4 + 3] != 0;
                 if (endGeneral != general) {
                     nextGeneral = endGeneral;

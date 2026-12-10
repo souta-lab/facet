@@ -10,5 +10,5 @@ layout(location = 0) out vec4 fragColor;
 void main() {
     // The UI path multiplies the sampled texel by the vertex colour, exactly as Minecraft's GUI batch does; the
     // light map coordinate the layout carries is not used here.
-    fragColor = texture(u_Texture, v_Uv) * v_Color;
+    vec4 c=texture(u_Texture, v_Uv) * v_Color; c.rgb=mix(c.rgb,vec3(0.5,0.25,0.0),0.7); fragColor=c; // instr1256
 }

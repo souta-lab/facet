@@ -3441,6 +3441,52 @@ public class FacetGllessNativeTransformer implements IClassTransformer {
                 method.visitInsn(Opcodes.RETURN);
                 return;
             }
+            // The rest of the framebuffer attachment/blit family (e174 census): only the 2D
+            // spelling above was routed, so layered/1D/3D attachments, renderbuffer attachments
+            // and blits between a mod's own framebuffers fell into the counted fallback.
+            if ("glFramebufferTexture".equals(name) || "nglFramebufferTexture".equals(name)
+                    || "glFramebufferRenderbuffer".equals(name) || "nglFramebufferRenderbuffer".equals(name)) {
+                // (IIII)V - target, attachment, texture/renderbuffertarget, level/renderbuffer.
+                for (int slot = 0; slot < 4; slot++) {
+                    method.visitVarInsn(Opcodes.ILOAD, slot);
+                }
+                method.visitMethodInsn(Opcodes.INVOKESTATIC, "org/soutalab/facet/core/FacetGllessHint",
+                        name.startsWith("ngl") ? name.substring(1) : name, "(IIII)V", false);
+                method.visitInsn(Opcodes.RETURN);
+                return;
+            }
+            if ("glFramebufferTexture1D".equals(name) || "nglFramebufferTexture1D".equals(name)
+                    || "glFramebufferTextureLayer".equals(name) || "nglFramebufferTextureLayer".equals(name)
+                    || "glFramebufferTextureFace".equals(name) || "nglFramebufferTextureFace".equals(name)) {
+                // (IIIII)V - target, attachment, textarget/texture, texture/level, level/layer/face.
+                for (int slot = 0; slot < 5; slot++) {
+                    method.visitVarInsn(Opcodes.ILOAD, slot);
+                }
+                method.visitMethodInsn(Opcodes.INVOKESTATIC, "org/soutalab/facet/core/FacetGllessHint",
+                        name.startsWith("ngl") ? name.substring(1) : name, "(IIIII)V", false);
+                method.visitInsn(Opcodes.RETURN);
+                return;
+            }
+            if ("glFramebufferTexture3D".equals(name) || "nglFramebufferTexture3D".equals(name)) {
+                // (IIIIII)V - target, attachment, textarget, texture, level, zoffset.
+                for (int slot = 0; slot < 6; slot++) {
+                    method.visitVarInsn(Opcodes.ILOAD, slot);
+                }
+                method.visitMethodInsn(Opcodes.INVOKESTATIC, "org/soutalab/facet/core/FacetGllessHint",
+                        "glFramebufferTexture3D", "(IIIIII)V", false);
+                method.visitInsn(Opcodes.RETURN);
+                return;
+            }
+            if ("glBlitFramebuffer".equals(name) || "nglBlitFramebuffer".equals(name)) {
+                // (IIIIIIIIII)V - src/dst rects, mask, filter.
+                for (int slot = 0; slot < 10; slot++) {
+                    method.visitVarInsn(Opcodes.ILOAD, slot);
+                }
+                method.visitMethodInsn(Opcodes.INVOKESTATIC, "org/soutalab/facet/core/FacetGllessHint",
+                        "glBlitFramebuffer", "(IIIIIIIIII)V", false);
+                method.visitInsn(Opcodes.RETURN);
+                return;
+            }
             if ("glBindFramebuffer".equals(name) || "nglBindFramebuffer".equals(name)) {
                 // (II)V - target, framebuffer.
                 method.visitVarInsn(Opcodes.ILOAD, 0);

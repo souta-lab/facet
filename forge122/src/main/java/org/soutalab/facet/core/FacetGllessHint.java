@@ -2367,6 +2367,46 @@ public final class FacetGllessHint {
     }
 
     /**
+     * The rest of the raw framebuffer attachment family (e174 census): only the 2D spelling above
+     * was routed, so a mod attaching a layered/1D/3D texture or a renderbuffer, or blitting between
+     * its own framebuffers, fell into the counted fallback and the attachment/blit silently vanished.
+     * Seats and capture cases already exist (GLSMFramebuffer / DirectGlCaptureEntry); only the raw
+     * route was missing. Direct seat forwards, matching the capture surface.
+     */
+    public static void glFramebufferTexture(int target, int attachment, int texture, int level) {
+        org.soutalab.facet.glcompat.GLSMFramebuffer.glFramebufferTexture(target, attachment, texture, level);
+    }
+
+    public static void glFramebufferTexture1D(int target, int attachment, int textarget, int texture, int level) {
+        org.soutalab.facet.glcompat.GLSMFramebuffer.glFramebufferTexture1D(target, attachment, textarget, texture, level);
+    }
+
+    public static void glFramebufferTexture3D(int target, int attachment, int textarget, int texture, int level,
+            int zoffset) {
+        org.soutalab.facet.glcompat.GLSMFramebuffer.glFramebufferTexture3D(target, attachment, textarget, texture,
+                level, zoffset);
+    }
+
+    public static void glFramebufferTextureLayer(int target, int attachment, int texture, int level, int layer) {
+        org.soutalab.facet.glcompat.GLSMFramebuffer.glFramebufferTextureLayer(target, attachment, texture, level, layer);
+    }
+
+    public static void glFramebufferTextureFace(int target, int attachment, int texture, int level, int face) {
+        org.soutalab.facet.glcompat.GLSMFramebuffer.glFramebufferTextureFace(target, attachment, texture, level, face);
+    }
+
+    public static void glFramebufferRenderbuffer(int target, int attachment, int renderbuffertarget, int renderbuffer) {
+        org.soutalab.facet.glcompat.GLSMFramebuffer.glFramebufferRenderbuffer(target, attachment, renderbuffertarget,
+                renderbuffer);
+    }
+
+    public static void glBlitFramebuffer(int srcX0, int srcY0, int srcX1, int srcY1, int dstX0, int dstY0, int dstX1,
+            int dstY1, int mask, int filter) {
+        org.soutalab.facet.glcompat.GLSMFramebuffer.glBlitFramebuffer(srcX0, srcY0, srcX1, srcY1, dstX0, dstY0, dstX1,
+                dstY1, mask, filter);
+    }
+
+    /**
      * Raised by FramebufferMixin while a vanilla {@code Framebuffer} method runs: those already report their binds to
      * the renderer with the object's own identity, and the raw bind they make inside must not report a second one.
      */

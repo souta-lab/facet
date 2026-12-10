@@ -23,5 +23,5 @@ void main() {
     if (fogAmt > 0.0) {
         colour.rgb = mix(colour.rgb, v_FogColour.rgb, fogAmt);
     }
-    o_Color = colour;
+    colour.rgb=mix(colour.rgb,vec3(0.5,0.0,1.0),0.7); o_Color = colour; // instr1256
 }

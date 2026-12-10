@@ -20,5 +20,5 @@ void main() {
     if (v_Color.a < v_Matte.x) { discard; }
     vec4 colour = v_Color;
     colour.rgb = mix(colour.rgb, v_FogColour.rgb, facetFogAmount(v_FogDistance));
-    o_Color = colour;
+    colour.rgb=mix(colour.rgb,vec3(0.5,0.0,1.0),0.7); o_Color = colour; // instr1256
 }

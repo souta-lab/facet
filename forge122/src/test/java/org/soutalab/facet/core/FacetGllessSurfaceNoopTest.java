@@ -244,6 +244,48 @@ class FacetGllessSurfaceNoopTest {
                 "glAlphaFunc has an explicit route and must not be listed in the no-op set");
     }
 
+    /**
+     * Raw framebuffer attachment/blit remainder (e174 census): only glFramebufferTexture2D was
+     * routed, so layered/1D/3D and renderbuffer attachments plus glBlitFramebuffer are routed to
+     * their GLSMFramebuffer seats, not counted as no-ops. Source contract, same classpath reason
+     * as the compile route above.
+     */
+    @Test
+    void rawFramebufferAttachmentAndBlitAreRoutedToTheirSeatsNotCountedAsNoops() throws IOException {
+        String transformer = Files.readString(findRepoFile(
+                "forge122/src/main/java/org/soutalab/facet/core/FacetGllessNativeTransformer.java"));
+        int setStart = transformer.indexOf("VOID_NOOPS = new java.util.HashSet<>");
+        int setEnd = transformer.indexOf("));", setStart);
+        assertTrue(setStart >= 0 && setEnd > setStart, "the no-op set definition exists");
+        String noopSet = transformer.substring(setStart, setEnd);
+        String hint = Files.readString(findRepoFile(
+                "forge122/src/main/java/org/soutalab/facet/core/FacetGllessHint.java"));
+        String[][] routes = {
+                {"glFramebufferTexture", "(IIII)V",
+                        "GLSMFramebuffer.glFramebufferTexture(target, attachment, texture, level)"},
+                {"glFramebufferTexture1D", "(IIIII)V",
+                        "GLSMFramebuffer.glFramebufferTexture1D(target, attachment, textarget, texture, level)"},
+                {"glFramebufferTexture3D", "(IIIIII)V", "GLSMFramebuffer.glFramebufferTexture3D(target, attachment"},
+                {"glFramebufferTextureLayer", "(IIIII)V",
+                        "GLSMFramebuffer.glFramebufferTextureLayer(target, attachment, texture, level, layer)"},
+                {"glFramebufferTextureFace", "(IIIII)V",
+                        "GLSMFramebuffer.glFramebufferTextureFace(target, attachment, texture, level, face)"},
+                {"glFramebufferRenderbuffer", "(IIII)V",
+                        "GLSMFramebuffer.glFramebufferRenderbuffer(target, attachment, renderbuffertarget"},
+                {"glBlitFramebuffer", "(IIIIIIIIII)V", "GLSMFramebuffer.glBlitFramebuffer(srcX0, srcY0"},
+        };
+        for (String[] route : routes) {
+            assertTrue(!noopSet.contains("\"" + route[0] + "\""),
+                    route[0] + " has a route and must not be listed in the no-op set");
+            assertTrue(transformer.contains("\"" + route[0] + "\".equals(name)")
+                            && transformer.contains("\"ngl" + route[0].substring(2) + "\".equals(name)")
+                            && transformer.contains("\"" + route[1] + "\""),
+                    route[0] + " raw route carries the ngl spelling and its descriptor");
+            assertTrue(hint.contains(route[2]),
+                    "the hint forwards " + route[0] + " to its GLSMFramebuffer seat");
+        }
+    }
+
     /** Raw glDepthRange/glDepthRangef route to their GLSM seat, not the no-op set (e113). */
     @Test
     void rawDepthRangeIsRoutedToItsSeatNotCountedAsNoop() throws IOException {

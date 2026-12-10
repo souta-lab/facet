@@ -47,5 +47,5 @@ void main() {
     if (v_FogFactor > 0.0) {
         colour.rgb = mix(colour.rgb, runState.fogColor.rgb, v_FogFactor);
     }
-    fragColor = colour;
+    colour.rgb=mix(colour.rgb,vec3(1.0,0.0,1.0),0.7); fragColor = colour; // instr1256
 }
