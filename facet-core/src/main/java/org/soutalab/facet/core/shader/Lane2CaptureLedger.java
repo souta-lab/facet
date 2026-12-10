@@ -113,7 +113,25 @@ public final class Lane2CaptureLedger {
     public record Input(long id, InputKind kind, boolean translucent, boolean samplesTexture,
                         int formatId, int vertexCount, int drawMode,
                         int boundTextureName, boolean texture2dEnabled,
-                        SkySubStage skySubStage, boolean shadowOnly) {
+                        SkySubStage skySubStage, boolean shadowOnly,
+                        boolean polygonOffsetEnabled, float polygonOffsetFactor,
+                        float polygonOffsetUnits) {
+
+        /**
+         * The pre-item25 form: no polygon offset was captured for the input
+         * (the offset the game had in effect for the draw, vanilla's destroy
+         * overlay issuing {@code glPolygonOffset(-3, -3)} being the seat that
+         * matters, is carried by the 15-component form the capture seat now
+         * uses; every other seat keeps this form and its meaning).
+         */
+        public Input(long id, InputKind kind, boolean translucent, boolean samplesTexture,
+                     int formatId, int vertexCount, int drawMode,
+                     int boundTextureName, boolean texture2dEnabled,
+                     SkySubStage skySubStage, boolean shadowOnly) {
+            this(id, kind, translucent, samplesTexture, formatId, vertexCount, drawMode,
+                    boundTextureName, texture2dEnabled, skySubStage, shadowOnly,
+                    false, 0.0f, 0.0f);
+        }
 
         /** The window of the main view this input is consumed by. */
         public Window window() {
@@ -285,6 +303,25 @@ public final class Lane2CaptureLedger {
                         int formatId, int vertexCount, int drawMode,
                         int boundTextureName, boolean texture2dEnabled,
                         SkySubStage skySubStage, boolean shadowOnly) {
+        return capture(kind, translucent, samplesTexture, formatId, vertexCount, drawMode,
+                boundTextureName, texture2dEnabled, skySubStage, shadowOnly,
+                false, 0.0f, 0.0f);
+    }
+
+    /**
+     * The polygon-offset-carrying form of {@link #capture} (item 25 residue):
+     * the offset the game had in effect for the draw rides on the input so the
+     * pack window that replays it can re-issue it as a Vulkan depth bias -
+     * before this form existed the value was snapshot on the capture seat's
+     * group but fell at this ledger boundary, so pack DESTROY replays drew
+     * with no bias at all.
+     */
+    public long capture(InputKind kind, boolean translucent, boolean samplesTexture,
+                        int formatId, int vertexCount, int drawMode,
+                        int boundTextureName, boolean texture2dEnabled,
+                        SkySubStage skySubStage, boolean shadowOnly,
+                        boolean polygonOffsetEnabled, float polygonOffsetFactor,
+                        float polygonOffsetUnits) {
         if (state != State.OPEN) {
             captureAfterSeal++;
             return -1L;
@@ -293,7 +330,8 @@ public final class Lane2CaptureLedger {
         ensureMarkCapacity((int) (id - 1L));
         inputs.add(new Input(id, kind, translucent, samplesTexture,
                 formatId, vertexCount, drawMode, boundTextureName, texture2dEnabled,
-                skySubStage == null ? SkySubStage.NONE : skySubStage, shadowOnly));
+                skySubStage == null ? SkySubStage.NONE : skySubStage, shadowOnly,
+                polygonOffsetEnabled, polygonOffsetFactor, polygonOffsetUnits));
         return id;
     }
 

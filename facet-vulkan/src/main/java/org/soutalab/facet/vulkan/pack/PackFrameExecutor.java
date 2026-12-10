@@ -2856,7 +2856,12 @@ public final class PackFrameExecutor implements AutoCloseable {
                 // 2 colours was BSL's IndexOutOfBounds at generation time.
                 colorFormats, depthFormat, spec.blendSpec().covering(colorFormats.size()),
                 depthFormat != 0, spec.depthWrite(), spec.faceCullEnabled(),
-                VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, spec.depthCompareOp());
+                VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, spec.depthCompareOp(),
+                // Item 25 residue: the DESTROY window's program is the one pack
+                // replay whose captured draws carry a GL polygon offset, so its
+                // pipelines are built depth-bias-dynamic and PackLane2Windows
+                // re-issues the captured offset per draw.
+                "gbuffers_damagedblock".equals(programName));
         long pipeline = pipelines.graphicsPipeline(request);
         if (byShape == null) {
             byShape = new it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap();

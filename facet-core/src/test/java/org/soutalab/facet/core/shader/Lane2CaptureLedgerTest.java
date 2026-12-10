@@ -16,6 +16,28 @@ import org.junit.jupiter.api.Test;
 class Lane2CaptureLedgerTest {
 
     @Test
+    void polygonOffsetRidesTheOffsetCarryingCaptureAndDefaultsOff() {
+        Lane2CaptureLedger ledger = new Lane2CaptureLedger(4);
+        // Vanilla's destroy overlay issues glPolygonOffset(-3, -3) around its
+        // draws (item 25 residue): the offset-carrying capture keeps the pair
+        // on the input for the pack DESTROY window's depth-bias re-issue.
+        long destroy = ledger.capture(Lane2CaptureLedger.InputKind.DESTROY, false, true,
+                4, 24, 7, 0, true, Lane2CaptureLedger.SkySubStage.NONE, false,
+                true, -3.0f, -3.0f);
+        long plain = ledger.capture(Lane2CaptureLedger.InputKind.ENTITY, false, true,
+                4, 24, 7, 0, false, Lane2CaptureLedger.SkySubStage.NONE);
+        var inputs = ledger.inputs();
+        assertEquals(1L, destroy);
+        assertTrue(inputs.get(0).polygonOffsetEnabled());
+        assertEquals(-3.0f, inputs.get(0).polygonOffsetFactor());
+        assertEquals(-3.0f, inputs.get(0).polygonOffsetUnits());
+        assertEquals(2L, plain);
+        assertFalse(inputs.get(1).polygonOffsetEnabled());
+        assertEquals(0.0f, inputs.get(1).polygonOffsetFactor());
+        assertEquals(0.0f, inputs.get(1).polygonOffsetUnits());
+    }
+
+    @Test
     void idsAreSequentialAndProgramsResolveByKind() {
         Lane2CaptureLedger ledger = new Lane2CaptureLedger(4);
         long sky = ledger.capture(Lane2CaptureLedger.InputKind.SKY, false, false, 7, 676, 7, 0, false, Lane2CaptureLedger.SkySubStage.NONE);

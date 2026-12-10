@@ -1395,6 +1395,19 @@ public final class PackLane2Windows implements PackFrameEnvironment.Lane2Windows
             diffVertexBuffer = vb;
             diffVertexOffset = off;
         }
+        if (input.kind() == Lane2CaptureLedger.InputKind.DESTROY) {
+            // Item 25 residue: the damagedblock pipelines are depth-bias-dynamic
+            // (PackPipelineFactory), so the bias must be issued before the draw
+            // (its value is undefined until set, VUID-07834's seat rule - the
+            // non-pack replay's facet$issueGroupDepthBias follows the same
+            // always-issue shape). The GL names swap between the APIs, as there:
+            // polygonOffsetUnits is the constant factor, polygonOffsetFactor the
+            // slope factor; a draw captured without the offset enabled re-issues
+            // (0, 0), never a stale predecessor's bias.
+            org.lwjgl.vulkan.VK10.vkCmdSetDepthBias(cmd,
+                    input.polygonOffsetEnabled() ? input.polygonOffsetUnits() : 0.0f, 0.0f,
+                    input.polygonOffsetEnabled() ? input.polygonOffsetFactor() : 0.0f);
+        }
         org.lwjgl.vulkan.VK10.vkCmdDraw(cmd, vertexCount, 1, 0, 0);
         return null;
     }

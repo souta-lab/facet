@@ -13199,7 +13199,9 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
                     byteLength > 0 ? vertexAddress : 0L, byteLength, formatId, drawMode,
                     this.glModelView, this.glProjection,
                     textureView, textureSampler, facet$currentEntityId(), constants,
-                    facet$currentEntityIsPlayer(), facet$currentRenderedItemId());
+                    facet$currentEntityIsPlayer(), facet$currentRenderedItemId(),
+                    this.currentGroupPolygonOffsetEnabled, this.currentGroupPolygonOffsetFactor,
+                    this.currentGroupPolygonOffsetUnits);
             return ringId >= 0L ? 2 : 0;
         }
         byte[] bytes = new byte[0];
@@ -13214,7 +13216,9 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
                         bytes, formatId, drawMode,
                         this.glModelView.clone(), this.glProjection.clone(),
                         textureView, textureSampler, facet$currentEntityId(), constants,
-                        facet$currentEntityIsPlayer(), facet$currentRenderedItemId()));
+                        facet$currentEntityIsPlayer(), facet$currentRenderedItemId()),
+                this.currentGroupPolygonOffsetEnabled, this.currentGroupPolygonOffsetFactor,
+                this.currentGroupPolygonOffsetUnits);
         return id >= 0L ? 1 : 0;
     }
 

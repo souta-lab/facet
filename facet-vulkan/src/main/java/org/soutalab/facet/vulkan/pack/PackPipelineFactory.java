@@ -89,7 +89,8 @@ final class PackPipelineFactory implements AutoCloseable {
             boolean fullscreenPass,
             boolean depthBoundsTest,
             float minDepthBounds,
-            float maxDepthBounds) {
+            float maxDepthBounds,
+            boolean depthBiasDynamic) {
 
         GraphicsRequest(
                 String cacheKey,
@@ -107,7 +108,35 @@ final class PackPipelineFactory implements AutoCloseable {
                 DepthCompareOp depthCompareOp) {
             this(cacheKey, vertexWords, fragmentWords, geometryWords, pipelineLayout,
                     colorFormats, depthFormat, blendSpec, depthTest, depthWrite, cullBack,
-                    topology, depthCompareOp, false, false, 0.0f, 1.0f);
+                    topology, depthCompareOp, false, false, 0.0f, 1.0f, false);
+        }
+
+        /**
+         * The depth-bias-dynamic form (item 25 residue): the pipeline is built
+         * with {@code depthBiasEnable(true)} and {@code VK_DYNAMIC_STATE_DEPTH_BIAS},
+         * so the replay seat must issue {@code vkCmdSetDepthBias} before its
+         * draws (the value is undefined until it does). Only the pack DESTROY
+         * window's program ({@code gbuffers_damagedblock}) asks for this form:
+         * it is the one replay whose captured draws carry a GL polygon offset.
+         */
+        GraphicsRequest(
+                String cacheKey,
+                int[] vertexWords,
+                int[] fragmentWords,
+                int[] geometryWords,
+                long pipelineLayout,
+                List<Integer> colorFormats,
+                int depthFormat,
+                BlendStateSpec blendSpec,
+                boolean depthTest,
+                boolean depthWrite,
+                boolean cullBack,
+                int topology,
+                DepthCompareOp depthCompareOp,
+                boolean depthBiasDynamic) {
+            this(cacheKey, vertexWords, fragmentWords, geometryWords, pipelineLayout,
+                    colorFormats, depthFormat, blendSpec, depthTest, depthWrite, cullBack,
+                    topology, depthCompareOp, false, false, 0.0f, 1.0f, depthBiasDynamic);
         }
     }
 
@@ -554,7 +583,7 @@ final class PackPipelineFactory implements AutoCloseable {
                             .lineWidth(1.0f)
                             .cullMode(request.cullBack() ? VK_CULL_MODE_BACK_BIT : VK_CULL_MODE_NONE)
                             .frontFace(FRONT_FACE)
-                            .depthBiasEnable(false);
+                            .depthBiasEnable(request.depthBiasDynamic());
 
             VkPipelineMultisampleStateCreateInfo multisample = VkPipelineMultisampleStateCreateInfo.calloc(stack)
                     .sType(VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO)
@@ -612,8 +641,11 @@ final class PackPipelineFactory implements AutoCloseable {
 
             VkPipelineDynamicStateCreateInfo dynamicState = VkPipelineDynamicStateCreateInfo.calloc(stack)
                     .sType(VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO)
-                    .pDynamicStates(stack.ints(VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR,
-                            VK_DYNAMIC_STATE_FRONT_FACE));
+                    .pDynamicStates(request.depthBiasDynamic()
+                            ? stack.ints(VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR,
+                                    VK_DYNAMIC_STATE_FRONT_FACE, VK_DYNAMIC_STATE_DEPTH_BIAS)
+                            : stack.ints(VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR,
+                                    VK_DYNAMIC_STATE_FRONT_FACE));
 
             VkPipelineRenderingCreateInfo rendering = VkPipelineRenderingCreateInfo.calloc(stack)
                     .sType(VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO)
