@@ -83,6 +83,8 @@ public final class PackLane2Windows implements PackFrameEnvironment.Lane2Windows
             org.soutalab.facet.shader.shaderpack.ParticleRenderingSettings.MIXED;
     /** The bound frame's sky and weather display policy (the pack's own directives). */
     private PackSkyWeatherDirectives skyWeatherDirectives = PackSkyWeatherDirectives.DEFAULTS;
+    /** The bound frame's pack sunPathRotation in degrees (0 = vanilla path). */
+    private float sunPathRotationDegrees;
 
 
     // The uniform patch's matrix workspaces (#445): one set per window
@@ -127,6 +129,12 @@ public final class PackLane2Windows implements PackFrameEnvironment.Lane2Windows
     private int shadowProjectionState = SHADOW_REBASE_PENDING;
     private boolean shadowProjectionHasInverse;
     private int shadowProjectionComputations;
+    /** The bound frame's composed celestial tilt rebase (see {@link #celestialRebase}). */
+    private final float[] celestialRebaseMatrix = new float[16];
+    private final float[] celestialScratchA = new float[16];
+    private final float[] celestialScratchB = new float[16];
+    private int celestialRebaseState = SHADOW_REBASE_PENDING;
+    private int celestialRebaseComputations;
 
     private static final int SHADOW_REBASE_PENDING = 0;
     private static final int SHADOW_REBASE_AVAILABLE = 1;
@@ -292,6 +300,8 @@ public final class PackLane2Windows implements PackFrameEnvironment.Lane2Windows
         this.shadowEntityCullDistance = shadowEntityCullDistance;
         // One binding is one frame: the shadow rebase and shadow projection are
         // resolved once from the new frame's views on its first shadow draw.
+        this.sunPathRotationDegrees = 0.0f;
+        this.celestialRebaseState = SHADOW_REBASE_PENDING;
         this.shadowRebaseState = SHADOW_REBASE_PENDING;
         this.shadowProjectionState = SHADOW_REBASE_PENDING;
         this.shadowProjectionHasInverse = false;
@@ -310,7 +320,8 @@ public final class PackLane2Windows implements PackFrameEnvironment.Lane2Windows
               boolean shadowRenderEntities, boolean shadowRenderBlockEntities,
               boolean shadowRenderPlayer, float shadowEntityCullDistance, boolean cloudsOff,
               org.soutalab.facet.shader.shaderpack.ParticleRenderingSettings particleOrdering,
-              PackSkyWeatherDirectives skyWeatherDirectives) {
+              PackSkyWeatherDirectives skyWeatherDirectives,
+              float sunPathRotationDegrees) {
         this.executor = executor;
         this.slot = slot;
         this.env = env;
@@ -322,6 +333,8 @@ public final class PackLane2Windows implements PackFrameEnvironment.Lane2Windows
         this.particleOrdering = particleOrdering;
         this.skyWeatherDirectives = skyWeatherDirectives == null
                 ? PackSkyWeatherDirectives.DEFAULTS : skyWeatherDirectives;
+        this.sunPathRotationDegrees = sunPathRotationDegrees;
+        this.celestialRebaseState = SHADOW_REBASE_PENDING;
         this.shadowRebaseState = SHADOW_REBASE_PENDING;
         this.shadowProjectionState = SHADOW_REBASE_PENDING;
         this.shadowProjectionHasInverse = false;
@@ -334,6 +347,8 @@ public final class PackLane2Windows implements PackFrameEnvironment.Lane2Windows
     void unbind() {
         this.executor = null;
         this.env = null;
+        this.sunPathRotationDegrees = 0.0f;
+        this.celestialRebaseState = SHADOW_REBASE_PENDING;
         this.shadowRebaseState = SHADOW_REBASE_PENDING;
         this.shadowProjectionState = SHADOW_REBASE_PENDING;
         this.shadowProjectionHasInverse = false;
@@ -1482,6 +1497,18 @@ public final class PackLane2Windows implements PackFrameEnvironment.Lane2Windows
                 PackMatrixMath.multiply(rebase, modelView, scratchModelView);
                 modelView = scratchModelView;
             }
+        } else if (celestialBody(input) && sunPathRotationDegrees != 0.0f) {
+            // Item 6-kei (q-1113): the pack's sunPathRotation tilts the sun's
+            // path for its uniforms (sunVec) and shadow camera, and the host
+            // must tilt the captured celestial quads by the same rotation or
+            // the vanilla sun quad and the pack's glare separate (BSL -40
+            // degrees drew two suns). The tilt rebase is frame-invariant and
+            // composed once, like the shadow rebase.
+            float[] rebase = celestialRebase(frame);
+            if (rebase != null) {
+                PackMatrixMath.multiply(rebase, modelView, scratchModelView);
+                modelView = scratchModelView;
+            }
         }
         writeMatrix(record, OFF_MODEL_VIEW, modelView);
         if (resolveModelViewInverse(modelView)) {
@@ -1730,6 +1757,123 @@ public final class PackLane2Windows implements PackFrameEnvironment.Lane2Windows
     /** How many times the rebase composition actually ran (the contract test's seam). */
     int shadowRebaseComputations() {
         return shadowRebaseComputations;
+    }
+
+    /**
+     * Whether a captured input is a celestial body draw (sun, moon or star
+     * field) - the draws vanilla's {@code renderSky} places inside the
+     * celestial rotation bracket, and so the draws a pack's
+     * {@code sunPathRotation} tilts. The disc parts (dome, horizon plane,
+     * sunset fan, void) stay on the horizon and are never tilted.
+     */
+    static boolean celestialBody(Lane2CaptureLedger.Input input) {
+        return input.kind() == Lane2CaptureLedger.InputKind.SKY
+                && switch (input.skySubStage()) {
+                    case SUN, MOON, STARS -> true;
+                    case NONE, SUNSET, VOID -> false;
+                };
+    }
+
+    /**
+     * The world-space celestial tilt {@code RotY(-90) * RotZ(sunPathRotation)
+     * * RotY(90)}, column-major. Vanilla's celestial bracket carries the sun
+     * quad by {@code RotY(-90) * RotX(celestial * 2pi)} (the feeder's
+     * {@code sunDirectionWorld} without the tilt); Iris/OptiFine insert
+     * {@code RotZ(sunPathRotation)} inside that bracket, giving
+     * {@code RotY(-90) * RotZ(sunPathRotation) * RotX(celestial * 2pi)}.
+     * Pre-multiplying a captured bracket by this tilt is the same insertion:
+     * {@code tilt * RotY(-90) * RotX(..) = RotY(-90) * RotZ(..) * RotX(..)}.
+     */
+    static void celestialTilt(float sunPathRotationDegrees, float[] out,
+                              float[] scratchA, float[] scratchB) {
+        rotationY(-90.0, scratchA);
+        rotationZ(sunPathRotationDegrees, scratchB);
+        PackMatrixMath.multiply(scratchA, scratchB, out);
+        rotationY(90.0, scratchA);
+        PackMatrixMath.multiply(out, scratchA, scratchB);
+        System.arraycopy(scratchB, 0, out, 0, 16);
+    }
+
+    /** Column-major right-handed rotation about Y, degrees. */
+    private static void rotationY(double degrees, float[] out) {
+        double rad = Math.toRadians(degrees);
+        float cos = (float) Math.cos(rad);
+        float sin = (float) Math.sin(rad);
+        java.util.Arrays.fill(out, 0.0f);
+        out[0] = cos;
+        out[2] = -sin;
+        out[5] = 1.0f;
+        out[8] = sin;
+        out[10] = cos;
+        out[15] = 1.0f;
+    }
+
+    /** Column-major right-handed rotation about Z, degrees. */
+    private static void rotationZ(double degrees, float[] out) {
+        double rad = Math.toRadians(degrees);
+        float cos = (float) Math.cos(rad);
+        float sin = (float) Math.sin(rad);
+        java.util.Arrays.fill(out, 0.0f);
+        out[0] = cos;
+        out[1] = sin;
+        out[4] = -sin;
+        out[5] = cos;
+        out[10] = 1.0f;
+        out[15] = 1.0f;
+    }
+
+    /**
+     * The bound frame's celestial tilt rebase,
+     * {@code frameView * tilt * inverse(frameView)}: a captured body draw's
+     * model view is {@code frameView * bracket}, so pre-multiplying by this
+     * rebase tilts the bracket in world space while leaving the camera view
+     * untouched. Composed once per frame from the frame block's own view and
+     * inverse (the shadow rebase's discipline); null when the frame block
+     * declares neither, settling the frame un-tilted rather than guessing.
+     */
+    private float[] celestialRebase(MemorySegment frame) {
+        if (celestialRebaseState == SHADOW_REBASE_PENDING) {
+            boolean readView = readMatrix(frame, "gbufferModelView", scratchFrameView);
+            boolean readInverse = readView
+                    && readMatrix(frame, "gbufferModelViewInverse", scratchFrameInverse);
+            if (readView && !readInverse) {
+                readInverse = PackMatrixMath.invert(
+                        scratchFrameView, scratchFrameInverse, scratchInvertWorkspace);
+            }
+            composeCelestialRebase(readView ? scratchFrameView : null,
+                    readInverse ? scratchFrameInverse : null, sunPathRotationDegrees);
+        }
+        return celestialRebaseState == SHADOW_REBASE_AVAILABLE ? celestialRebaseMatrix : null;
+    }
+
+    /**
+     * Composes the celestial rebase from the frame's view pair into the
+     * cached matrix, or marks it unavailable for this frame. Package-private
+     * so the contract test can drive the composition and its once-per-frame
+     * caching without a device.
+     */
+    float[] composeCelestialRebase(float[] frameView, float[] frameInverse,
+                                   float sunPathRotationDegrees) {
+        if (celestialRebaseState != SHADOW_REBASE_PENDING) {
+            return celestialRebaseState == SHADOW_REBASE_AVAILABLE
+                    ? celestialRebaseMatrix : null;
+        }
+        celestialRebaseComputations++;
+        if (frameView == null || frameInverse == null) {
+            celestialRebaseState = SHADOW_REBASE_UNAVAILABLE;
+            return null;
+        }
+        celestialTilt(sunPathRotationDegrees, celestialScratchA,
+                celestialScratchB, scratchWorldMatrix);
+        PackMatrixMath.multiply(celestialScratchA, frameInverse, celestialScratchB);
+        PackMatrixMath.multiply(frameView, celestialScratchB, celestialRebaseMatrix);
+        celestialRebaseState = SHADOW_REBASE_AVAILABLE;
+        return celestialRebaseMatrix;
+    }
+
+    /** How many times the celestial composition actually ran (the contract test's seam). */
+    int celestialRebaseComputations() {
+        return celestialRebaseComputations;
     }
 
     /**

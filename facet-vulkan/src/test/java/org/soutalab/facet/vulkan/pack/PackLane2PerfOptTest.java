@@ -120,7 +120,7 @@ class PackLane2PerfOptTest {
 
         // Default ordering (MIXED): particles stay in tail, not in entities.
         windows.bind(null, 0, null, true, true, false, -1.0f, false,
-                ParticleRenderingSettings.MIXED, PackSkyWeatherDirectives.DEFAULTS);
+                ParticleRenderingSettings.MIXED, PackSkyWeatherDirectives.DEFAULTS, 0.0f);
         assertEquals(List.of(opaqueEntityId, opaqueTesrId, shadowOnlyTesrId),
                 idsOf(windows.shadowOpaqueBucket()));
         assertEquals(List.of(transEntityId),
@@ -137,7 +137,7 @@ class PackLane2PerfOptTest {
         // particles.ordering == BEFORE: particle moves into entities in capture order,
         // and leaves tail with no overlap and no gap.
         windows.bind(null, 0, null, true, true, false, -1.0f, false,
-                ParticleRenderingSettings.BEFORE, PackSkyWeatherDirectives.DEFAULTS);
+                ParticleRenderingSettings.BEFORE, PackSkyWeatherDirectives.DEFAULTS, 0.0f);
         assertEquals(List.of(opaqueEntityId, particleId, opaqueTesrId),
                 idsOf(windows.entitiesBucket()));
         assertEquals(List.of(transEntityId, cloudId, weatherId),

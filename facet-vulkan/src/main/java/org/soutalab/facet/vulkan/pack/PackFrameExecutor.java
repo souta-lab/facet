@@ -1495,7 +1495,8 @@ public final class PackFrameExecutor implements AutoCloseable {
             // policy in one call.
             windows.bind(this, slot, env, shadowEntities, shadowBlockEntities, shadowPlayer,
                     shadowEntityCullDistance, cloudsOff, particleOrdering,
-                    pack.executionPlan().skyWeatherDirectives());
+                    pack.executionPlan().skyWeatherDirectives(),
+                    pack.frameState().sunPathRotation);
         }
         readBackTimings(slot);
         pipelines.noteFrame(ctx.frameId());
