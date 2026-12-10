@@ -375,6 +375,53 @@ public final class FacetGllessHint {
         org.soutalab.facet.glcompat.GLSMPrograms.glDeleteProgram(program);
     }
 
+    /**
+     * The rest of the program lifecycle (e170 census): create/attach/link/deleteProgram were
+     * routed, but deleteShader, detach, validate, programParameteri and the attrib/frag-data
+     * location bindings fell into the counted fallback, so a mod program's attribute and
+     * output assignments silently vanished before link. Seats and capture cases already exist
+     * (GLSMPrograms / DirectGlCaptureEntry); only this raw route was missing.
+     */
+    public static void glDeleteShader(int shader) {
+        // Ledger retirement, as in glDeleteProgram above and the capture delete seat.
+        org.soutalab.facet.vulkan.GlsmNameLedger.current().removeName(shader);
+        org.soutalab.facet.glcompat.GLSMPrograms.glDeleteShader(shader);
+    }
+
+    public static void glDetachShader(int program, int shader) {
+        org.soutalab.facet.glcompat.GLSMPrograms.glDetachShader(program, shader);
+    }
+
+    public static void glValidateProgram(int program) {
+        org.soutalab.facet.glcompat.GLSMPrograms.glValidateProgram(program);
+    }
+
+    public static void glProgramParameteri(int program, int pname, int value) {
+        org.soutalab.facet.glcompat.GLSMPrograms.glProgramParameteri(program, pname, value);
+    }
+
+    public static void glBindAttribLocation(int program, int index, CharSequence name) {
+        org.soutalab.facet.glcompat.GLSMPrograms.glBindAttribLocation(program, index, name);
+    }
+
+    public static void glBindAttribLocationPtr(int program, int index, long name) {
+        if (name != 0L) {
+            org.soutalab.facet.glcompat.GLSMPrograms.glBindAttribLocation(program, index,
+                    org.lwjgl.system.MemoryUtil.memUTF8(name));
+        }
+    }
+
+    public static void glBindFragDataLocation(int program, int colorNumber, CharSequence name) {
+        org.soutalab.facet.glcompat.GLSMPrograms.glBindFragDataLocation(program, colorNumber, name);
+    }
+
+    public static void glBindFragDataLocationPtr(int program, int colorNumber, long name) {
+        if (name != 0L) {
+            org.soutalab.facet.glcompat.GLSMPrograms.glBindFragDataLocation(program, colorNumber,
+                    org.lwjgl.system.MemoryUtil.memUTF8(name));
+        }
+    }
+
     private static int boundProgram() {
         return org.soutalab.facet.vulkan.lane2.Lane2StateMirror.current().register().activeProgramId();
     }

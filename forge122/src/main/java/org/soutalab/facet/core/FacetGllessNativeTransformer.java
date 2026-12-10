@@ -1003,6 +1003,89 @@ public class FacetGllessNativeTransformer implements IClassTransformer {
             method.visitInsn(Opcodes.RETURN);
             return true;
         }
+        // The rest of the program lifecycle (e170 census): deleteShader/detach/validate/
+        // programParameteri and the attrib/frag-data location bindings (CharSequence and
+        // ngl pointer spellings) reach the same GLSMPrograms seats the capture surface uses.
+        if (name.equals("glDeleteShader") && "(I)V".equals(descriptor)) {
+            method.visitVarInsn(Opcodes.ILOAD, 0);
+            method.visitMethodInsn(Opcodes.INVOKESTATIC, hint, "glDeleteShader", "(I)V", false);
+            method.visitInsn(Opcodes.RETURN);
+            return true;
+        }
+        if ((name.equals("glDetachShader")) && "(II)V".equals(descriptor)) {
+            method.visitVarInsn(Opcodes.ILOAD, 0);
+            method.visitVarInsn(Opcodes.ILOAD, 1);
+            method.visitMethodInsn(Opcodes.INVOKESTATIC, hint, "glDetachShader", "(II)V", false);
+            method.visitInsn(Opcodes.RETURN);
+            return true;
+        }
+        if (name.equals("glValidateProgram") && "(I)V".equals(descriptor)) {
+            method.visitVarInsn(Opcodes.ILOAD, 0);
+            method.visitMethodInsn(Opcodes.INVOKESTATIC, hint, "glValidateProgram", "(I)V", false);
+            method.visitInsn(Opcodes.RETURN);
+            return true;
+        }
+        if (name.equals("glProgramParameteri") && "(III)V".equals(descriptor)) {
+            method.visitVarInsn(Opcodes.ILOAD, 0);
+            method.visitVarInsn(Opcodes.ILOAD, 1);
+            method.visitVarInsn(Opcodes.ILOAD, 2);
+            method.visitMethodInsn(Opcodes.INVOKESTATIC, hint, "glProgramParameteri", "(III)V", false);
+            method.visitInsn(Opcodes.RETURN);
+            return true;
+        }
+        if (name.equals("glBindAttribLocation") && "(IILjava/lang/CharSequence;)V".equals(descriptor)) {
+            method.visitVarInsn(Opcodes.ILOAD, 0);
+            method.visitVarInsn(Opcodes.ILOAD, 1);
+            method.visitVarInsn(Opcodes.ALOAD, 2);
+            method.visitMethodInsn(Opcodes.INVOKESTATIC, hint, "glBindAttribLocation",
+                    "(IILjava/lang/CharSequence;)V", false);
+            method.visitInsn(Opcodes.RETURN);
+            return true;
+        }
+        if (name.equals("nglBindAttribLocation") && "(IIJ)V".equals(descriptor)) {
+            method.visitVarInsn(Opcodes.ILOAD, 0);
+            method.visitVarInsn(Opcodes.ILOAD, 1);
+            method.visitVarInsn(Opcodes.LLOAD, 2);
+            method.visitMethodInsn(Opcodes.INVOKESTATIC, hint, "glBindAttribLocationPtr", "(IIJ)V", false);
+            method.visitInsn(Opcodes.RETURN);
+            return true;
+        }
+        // ARB spellings of the attrib binding (e171 PR #1027 unique coverage, transplanted
+        // by e177 adjudication; its gl...(IIJ) spellings duplicate the ngl routes above).
+        if (name.equals("glBindAttribLocationARB") && "(IILjava/lang/CharSequence;)V".equals(descriptor)) {
+            method.visitVarInsn(Opcodes.ILOAD, 0);
+            method.visitVarInsn(Opcodes.ILOAD, 1);
+            method.visitVarInsn(Opcodes.ALOAD, 2);
+            method.visitMethodInsn(Opcodes.INVOKESTATIC, hint, "glBindAttribLocation",
+                    "(IILjava/lang/CharSequence;)V", false);
+            method.visitInsn(Opcodes.RETURN);
+            return true;
+        }
+        if (name.equals("nglBindAttribLocationARB") && "(IIJ)V".equals(descriptor)) {
+            method.visitVarInsn(Opcodes.ILOAD, 0);
+            method.visitVarInsn(Opcodes.ILOAD, 1);
+            method.visitVarInsn(Opcodes.LLOAD, 2);
+            method.visitMethodInsn(Opcodes.INVOKESTATIC, hint, "glBindAttribLocationPtr", "(IIJ)V", false);
+            method.visitInsn(Opcodes.RETURN);
+            return true;
+        }
+        if (name.equals("glBindFragDataLocation") && "(IILjava/lang/CharSequence;)V".equals(descriptor)) {
+            method.visitVarInsn(Opcodes.ILOAD, 0);
+            method.visitVarInsn(Opcodes.ILOAD, 1);
+            method.visitVarInsn(Opcodes.ALOAD, 2);
+            method.visitMethodInsn(Opcodes.INVOKESTATIC, hint, "glBindFragDataLocation",
+                    "(IILjava/lang/CharSequence;)V", false);
+            method.visitInsn(Opcodes.RETURN);
+            return true;
+        }
+        if (name.equals("nglBindFragDataLocation") && "(IIJ)V".equals(descriptor)) {
+            method.visitVarInsn(Opcodes.ILOAD, 0);
+            method.visitVarInsn(Opcodes.ILOAD, 1);
+            method.visitVarInsn(Opcodes.LLOAD, 2);
+            method.visitMethodInsn(Opcodes.INVOKESTATIC, hint, "glBindFragDataLocationPtr", "(IIJ)V", false);
+            method.visitInsn(Opcodes.RETURN);
+            return true;
+        }
         java.util.regex.Matcher scalar = MOD_UNIFORM_SCALAR.matcher(name);
         if (scalar.matches()) {
             int n = Integer.parseInt(scalar.group(1));

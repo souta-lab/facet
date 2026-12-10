@@ -264,6 +264,53 @@ class FacetGllessSurfaceNoopTest {
                 "the hint delegates the depth range to its GLSM seat");
     }
 
+    /**
+     * Raw program-lifecycle remainder (e170 census): deleteShader/detach/validate/
+     * programParameteri and attrib/frag-data location bindings are routed to their
+     * GLSMPrograms seats, not counted as no-ops. Source contract, same classpath
+     * reason as the compile route above.
+     */
+    @Test
+    void programLifecycleRemainderIsRoutedToItsSeatsNotCountedAsNoops() throws IOException {
+        String transformer = Files.readString(findRepoFile(
+                "forge122/src/main/java/org/soutalab/facet/core/FacetGllessNativeTransformer.java"));
+        int setStart = transformer.indexOf("VOID_NOOPS = new java.util.HashSet<>");
+        int setEnd = transformer.indexOf("));", setStart);
+        assertTrue(setStart >= 0 && setEnd > setStart, "the no-op set definition exists");
+        String noopSet = transformer.substring(setStart, setEnd);
+        String hint = Files.readString(findRepoFile(
+                "forge122/src/main/java/org/soutalab/facet/core/FacetGllessHint.java"));
+        String[][] routes = {
+                {"glDeleteShader", "(I)V", "glDeleteShader", "GLSMPrograms.glDeleteShader(shader)"},
+                {"glDetachShader", "(II)V", "glDetachShader", "GLSMPrograms.glDetachShader(program, shader)"},
+                {"glValidateProgram", "(I)V", "glValidateProgram", "GLSMPrograms.glValidateProgram(program)"},
+                {"glProgramParameteri", "(III)V", "glProgramParameteri",
+                        "GLSMPrograms.glProgramParameteri(program, pname, value)"},
+                {"glBindAttribLocation", "(IILjava/lang/CharSequence;)V", "glBindAttribLocation",
+                        "GLSMPrograms.glBindAttribLocation(program, index, name)"},
+                {"nglBindAttribLocation", "(IIJ)V", "glBindAttribLocationPtr",
+                        "GLSMPrograms.glBindAttribLocation(program, index,"},
+                {"glBindAttribLocationARB", "(IILjava/lang/CharSequence;)V", "glBindAttribLocation",
+                        "GLSMPrograms.glBindAttribLocation(program, index, name)"},
+                {"nglBindAttribLocationARB", "(IIJ)V", "glBindAttribLocationPtr",
+                        "GLSMPrograms.glBindAttribLocation(program, index,"},
+                {"glBindFragDataLocation", "(IILjava/lang/CharSequence;)V", "glBindFragDataLocation",
+                        "GLSMPrograms.glBindFragDataLocation(program, colorNumber, name)"},
+                {"nglBindFragDataLocation", "(IIJ)V", "glBindFragDataLocationPtr",
+                        "GLSMPrograms.glBindFragDataLocation(program, colorNumber,"},
+        };
+        for (String[] route : routes) {
+            assertTrue(!noopSet.contains("\"" + route[0] + "\""),
+                    route[0] + " has a route and must not be listed in the no-op set");
+            assertTrue(transformer.contains("name.equals(\"" + route[0] + "\")")
+                            && transformer.contains("\"" + route[1] + "\"")
+                            && transformer.contains("\"" + route[2] + "\""),
+                    route[0] + " is routed in the program route");
+            assertTrue(hint.contains(route[3]),
+                    "the hint forwards " + route[0] + " to its GLSMPrograms seat");
+        }
+    }
+
     /** Test working directories differ between the module gate and a repo-root run; both shapes are tried. */
     private static Path findRepoFile(String repoRelative) {
         Path direct = Paths.get(repoRelative);
