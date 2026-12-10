@@ -74,13 +74,13 @@ public class FacetGllessNativeTransformer implements IClassTransformer {
             // b/s/i/f/d/ub/us/ui and their 16 buffer forms) unconditionally, so the colour mirror and the font's
             // current colour no longer depend on which spelling a mod happened to call.
             "glNormal3d",
-            "glIndexi", "glIndexf", "glEdgeFlag", "glFogCoordf",
+            "glEdgeFlag", // glIndex*/glFogCoord* are routed to GLSMCurrentAttribs in DEFAULT_RETURN_ROUTES (e106).
             "glTexCoord3f", "glTexCoord4f", "glMultiTexCoord2d", "glMultiTexCoord3f",
-            "glMultiTexCoord4f", "glNormal3i", "glRasterPos2i", "glRasterPos4f",
-            "glIndexd", "glIndexs",
+            "glMultiTexCoord4f", "glNormal3i", // glRasterPos* is routed to the GLSMDraws guard (e106).
             // The rest of the raster/clear state that the table lists as a no-op on purpose (the Vulkan side mirrors
             // that state through the GlStateManager hooks, not through these raw setters).
-            "glDepthRange",             // glColorMaski and the indexed blend setters are routed to the single target's state below.
+            // glDepthRange/glDepthRangef are routed to GLSMDepthStencilAlpha below (e113); glColorMaski and the
+            // indexed blend setters are routed to the single target's state below.
             // glClearBufferfv/iv/fi are routed to the clear record below; the no-op set is consulted first.
                         "glHint", "glLogicOp", "glClampColor",
             "glReadBuffer", "glDrawBuffer",
@@ -1089,6 +1089,31 @@ public class FacetGllessNativeTransformer implements IClassTransformer {
             {"glSecondaryColor3d", "(DDD)V", "glSecondaryColor3d"},
             {"glSecondaryColor3b", "(BBB)V", "glSecondaryColor3b"},
             {"glSecondaryColor3ub", "(BBB)V", "glSecondaryColor3ub"},
+            // The remaining secondary-colour widths and every buffer spelling (e139, q-1215
+            // remainder after #996 landed the f/d/b/ub scalar forms): these fell into the counted
+            // fallback, so a mod setting the colour-sum input through them kept the last mirrored
+            // value. The buffer forms are what LWJGL's Buffer overloads call (ngl*), with the
+            // plain gl* pointer spelling routed to the same reader.
+            {"glSecondaryColor3s", "(SSS)V", "glSecondaryColor3s"},
+            {"glSecondaryColor3us", "(SSS)V", "glSecondaryColor3us"},
+            {"glSecondaryColor3i", "(III)V", "glSecondaryColor3i"},
+            {"glSecondaryColor3ui", "(III)V", "glSecondaryColor3ui"},
+            {"nglSecondaryColor3bv", "(J)V", "glSecondaryColor3bv"},
+            {"glSecondaryColor3bv", "(J)V", "glSecondaryColor3bv"},
+            {"nglSecondaryColor3sv", "(J)V", "glSecondaryColor3sv"},
+            {"glSecondaryColor3sv", "(J)V", "glSecondaryColor3sv"},
+            {"nglSecondaryColor3iv", "(J)V", "glSecondaryColor3iv"},
+            {"glSecondaryColor3iv", "(J)V", "glSecondaryColor3iv"},
+            {"nglSecondaryColor3fv", "(J)V", "glSecondaryColor3fv"},
+            {"glSecondaryColor3fv", "(J)V", "glSecondaryColor3fv"},
+            {"nglSecondaryColor3dv", "(J)V", "glSecondaryColor3dv"},
+            {"glSecondaryColor3dv", "(J)V", "glSecondaryColor3dv"},
+            {"nglSecondaryColor3ubv", "(J)V", "glSecondaryColor3ubv"},
+            {"glSecondaryColor3ubv", "(J)V", "glSecondaryColor3ubv"},
+            {"nglSecondaryColor3usv", "(J)V", "glSecondaryColor3usv"},
+            {"glSecondaryColor3usv", "(J)V", "glSecondaryColor3usv"},
+            {"nglSecondaryColor3uiv", "(J)V", "glSecondaryColor3uiv"},
+            {"glSecondaryColor3uiv", "(J)V", "glSecondaryColor3uiv"},
             // The light map's coordinate pair reaches the renderer through LightmapCoordsMixin
             // (OpenGlHelper.setLightmapTextureCoords), not through this call, so the default answer is a bare return:
             // it was still crossing a native trampoline to do nothing - measured at 3.3e6 calls in one session, the
@@ -1133,6 +1158,8 @@ public class FacetGllessNativeTransformer implements IClassTransformer {
             {"glStencilMask", "(I)V", "glStencilMask"},
             {"glStencilMaskSeparate", "(II)V", "glStencilMaskSeparate"},
             {"glViewport", "(IIII)V", "glViewport"},
+            {"glDepthRange", "(DD)V", "glDepthRange"},
+            {"glDepthRangef", "(FF)V", "glDepthRangef"},
             // The texture-env family, both directions. RenderLivingBase.setBrightness writes the hurt overlay through
             // GlStateManager.glTexEnv*, lwjglx delegates those to these natives, and the generic rewrite below would drop
             // them - measured on legs plain-hurt3/plain-hurt4: a hurt zombie rendered untinted while the stub recorded
@@ -1156,6 +1183,35 @@ public class FacetGllessNativeTransformer implements IClassTransformer {
             {"glValidateProgramARB", "(I)V", "glValidateProgram"},
             {"glProgramParameteri", "(III)V", "glProgramParameteri"},
             {"glProgramParameteriARB", "(III)V", "glProgramParameteri"},
+            // Current-attribute setters with no vertex-format consumer: routed to their GLSM seats so
+            // GL_CURRENT_INDEX / GL_CURRENT_FOG_COORDINATE answer what the mod set (e106). glRasterPos*
+            // goes to the same guard refusal the mirrored path gives instead of vanishing.
+            {"glIndexd", "(D)V", "glIndexd"},
+            {"glIndexf", "(F)V", "glIndexf"},
+            {"glIndexi", "(I)V", "glIndexi"},
+            {"glIndexs", "(S)V", "glIndexs"},
+            {"glIndexub", "(B)V", "glIndexub"},
+            {"glFogCoordf", "(F)V", "glFogCoordf"},
+            {"glFogCoordd", "(D)V", "glFogCoordd"},
+            {"nglFogCoordfv", "(J)V", "glFogCoordfv"},
+            {"nglFogCoorddv", "(J)V", "glFogCoorddv"},
+            {"nglIndexfv", "(J)V", "glIndexfv"},
+            {"nglIndexdv", "(J)V", "glIndexdv"},
+            {"nglIndexiv", "(J)V", "glIndexiv"},
+            {"nglIndexsv", "(J)V", "glIndexsv"},
+            {"nglIndexubv", "(J)V", "glIndexubv"},
+            {"glRasterPos2f", "(FF)V", "glRasterPos2f"},
+            {"glRasterPos2d", "(DD)V", "glRasterPos2d"},
+            {"glRasterPos2i", "(II)V", "glRasterPos2i"},
+            {"glRasterPos3f", "(FFF)V", "glRasterPos3f"},
+            {"glRasterPos3d", "(DDD)V", "glRasterPos3d"},
+            {"glRasterPos3i", "(III)V", "glRasterPos3i"},
+            {"glRasterPos4f", "(FFFF)V", "glRasterPos4f"},
+            {"glRasterPos4d", "(DDDD)V", "glRasterPos4d"},
+            {"glRasterPos4i", "(IIII)V", "glRasterPos4i"},
+            // glArrayElement emits one vertex from the enabled client arrays into the open
+            // immediate block (e200); unrouted it was a counted fallback and the vertex vanished.
+            {"glArrayElement", "(I)V", "glArrayElement"},
     };
 
 

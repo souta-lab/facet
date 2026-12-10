@@ -102,5 +102,5 @@ void main() {
         discard;
     }
     colour.rgb = mix(colour.rgb, facet.u_FogColor.rgb, facetFogAmount(v_FogDistance));
-    fragColor = colour;
+    colour.rgb = mix(colour.rgb, vec3(0.0,1.0,1.0), 0.7); fragColor = colour; // instr1256
 }

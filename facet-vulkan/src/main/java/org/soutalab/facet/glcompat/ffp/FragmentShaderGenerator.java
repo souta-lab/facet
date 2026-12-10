@@ -49,7 +49,7 @@ public final class FragmentShaderGenerator {
         emitFog(sb, key);
         if (key.depthPeel()) sb.append("  peelTest();\n");
         if (key.coverageDiscard()) sb.append("  coverageTest(color);\n");
-        sb.append("  fragColor = color;\n");
+        sb.append("  color.rgb = mix(color.rgb, vec3(0.0,1.0,0.0), 0.7); fragColor = color;\n"); // instr1256
         sb.append("}\n");
 
         return sb.toString();

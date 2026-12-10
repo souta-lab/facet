@@ -446,6 +446,19 @@ public final class GLSMDraws {
     public static void glRasterPos4d(double x, double y, double z, double w) { guardUnsupportedFFP("glRasterPos", RASTERPOS_MSG); }
     public static void glRasterPos4i(int x, int y, int z, int w) { guardUnsupportedFFP("glRasterPos", RASTERPOS_MSG); }
 
+    /**
+     * {@code glArrayElement}: emit the vertex the enabled client arrays hold at {@code index}
+     * into the open immediate block (e200). Before this seat the raw call had no route at all,
+     * so a mod building a primitive vertex-by-vertex from its arrays lost every vertex silently.
+     * Outside glBegin/glEnd (and display-list recording) GL makes the call an error; like the
+     * glVertex* seats, it then emits nothing.
+     */
+    public static void glArrayElement(int index) {
+        if (DisplayListManager.isRecording() || ImmediateModeRecorder.isDrawing()) {
+            ImmediateModeRecorder.arrayElement(index);
+        }
+    }
+
     static boolean guardUnsupportedFFP(String function, String explanation) {
             if (!FFP_WARN_ON_UNSUPPORTED) {
                 throw new UnsupportedOperationException(function + ": " + explanation);

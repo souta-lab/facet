@@ -80,7 +80,7 @@ void main() {
         vec3 lit = r.ambient.rgb
                 + r.diffuse0.rgb * max(dot(n, r.light0Dir.xyz), 0.0)
                 + r.diffuse1.rgb * max(dot(n, r.light1Dir.xyz), 0.0);
-        vec3 lightmap = textureLod(textures[nonuniformEXT(r.indices.y)], (r.lightCoord.xy + 8.0) / 256.0, 0.0).rgb;
+        vec3 lightmap = vec3(1.0, 0.0, 1.0); // instr(item29b q-1256): magenta lit model
         // GL clamps the lit primary colour to [0,1] before the texture stages: material * (ambient + both diffuse terms)
         // exceeds 1 on a face both lights reach (0.4 + 0.6 + 0.6 at most), and unclamped it drew the first-person arm
         // x1.16 brighter than Celeritas. The light map modulates after the clamp, as unit 1 does.
@@ -92,6 +92,7 @@ void main() {
         // strength in darkness and the hurt flash glowed (0.3 red against a near-black body).
         v_Combine = vec4(r.combine.rgb * lightmap, r.combine.w);
     }
+    if (r.indices.w == 0) rgb = mix(rgb, vec3(0.0, 1.0, 0.0), 0.5); // instr(item29b q-1256): green unlit model
     v_Color = vec4(rgb, a_Color.a * r.colour.a);
     v_AlphaFunction = r.indices.z;
     v_Texture = r.indices.x;

@@ -35,5 +35,5 @@ void main() {
     if (facet.u_AlphaRef > 0.0 && colour.a < facet.u_AlphaRef) {
         discard;
     }
-    fragColor = colour;
+    colour.rgb = mix(colour.rgb, vec3(1.0,0.5,0.0), 0.7); fragColor = colour; // instr1256
 }

@@ -3089,6 +3089,114 @@ public final class FacetGllessHint {
      * GL11 (the ATM3 pack's mods do - 2583 calls in one world leg) had it answered with a zero, so the mirror kept
      * whichever comparison the last GlStateManager call left.
      */
+    /**
+     * Raw current-attribute setters with no vertex-format consumer here ({@code glIndex*},
+     * {@code glFogCoord*}): the GLSM seat tracks the values so the matching queries answer what the
+     * mod set instead of the initial value the VOID_NOOPS answer left behind.
+     */
+    public static void glIndexd(double index) {
+        org.soutalab.facet.glcompat.GLSMCurrentAttribs.glIndexd(index);
+    }
+
+    public static void glIndexf(float index) {
+        org.soutalab.facet.glcompat.GLSMCurrentAttribs.glIndexf(index);
+    }
+
+    public static void glIndexi(int index) {
+        org.soutalab.facet.glcompat.GLSMCurrentAttribs.glIndexi(index);
+    }
+
+    public static void glIndexs(short index) {
+        org.soutalab.facet.glcompat.GLSMCurrentAttribs.glIndexs(index);
+    }
+
+    public static void glIndexub(byte index) {
+        org.soutalab.facet.glcompat.GLSMCurrentAttribs.glIndexub(index);
+    }
+
+    public static void glFogCoordf(float coord) {
+        org.soutalab.facet.glcompat.GLSMCurrentAttribs.glFogCoordf(coord);
+    }
+
+    public static void glFogCoordd(double coord) {
+        org.soutalab.facet.glcompat.GLSMCurrentAttribs.glFogCoordd(coord);
+    }
+
+    // Buffer (ngl pointer) spellings of the same setters (e109 union): read the single value and
+    // forward to the scalar seat above.
+    public static void glFogCoordfv(long address) {
+        if (address != 0L) glFogCoordf(org.lwjgl.system.MemoryUtil.memGetFloat(address));
+    }
+
+    public static void glFogCoorddv(long address) {
+        if (address != 0L) glFogCoordd(org.lwjgl.system.MemoryUtil.memGetDouble(address));
+    }
+
+    public static void glIndexfv(long address) {
+        if (address != 0L) glIndexf(org.lwjgl.system.MemoryUtil.memGetFloat(address));
+    }
+
+    public static void glIndexdv(long address) {
+        if (address != 0L) glIndexd(org.lwjgl.system.MemoryUtil.memGetDouble(address));
+    }
+
+    public static void glIndexiv(long address) {
+        if (address != 0L) glIndexi(org.lwjgl.system.MemoryUtil.memGetInt(address));
+    }
+
+    public static void glIndexsv(long address) {
+        if (address != 0L) glIndexs(org.lwjgl.system.MemoryUtil.memGetShort(address));
+    }
+
+    public static void glIndexubv(long address) {
+        if (address != 0L) glIndexub(org.lwjgl.system.MemoryUtil.memGetByte(address));
+    }
+
+    /**
+     * Raw {@code glRasterPos*}: the same guard refusal the mirrored GLStateManager path gives, so a
+     * mod calling it raw is told (once) instead of having the call silently dropped while the
+     * raster queries keep answering GL's initial values.
+     */
+    public static void glArrayElement(int index) {
+        org.soutalab.facet.glcompat.GLSMDraws.glArrayElement(index);
+    }
+
+    public static void glRasterPos2f(float x, float y) {
+        org.soutalab.facet.glcompat.GLSMDraws.glRasterPos2f(x, y);
+    }
+
+    public static void glRasterPos2d(double x, double y) {
+        org.soutalab.facet.glcompat.GLSMDraws.glRasterPos2d(x, y);
+    }
+
+    public static void glRasterPos2i(int x, int y) {
+        org.soutalab.facet.glcompat.GLSMDraws.glRasterPos2i(x, y);
+    }
+
+    public static void glRasterPos3f(float x, float y, float z) {
+        org.soutalab.facet.glcompat.GLSMDraws.glRasterPos3f(x, y, z);
+    }
+
+    public static void glRasterPos3d(double x, double y, double z) {
+        org.soutalab.facet.glcompat.GLSMDraws.glRasterPos3d(x, y, z);
+    }
+
+    public static void glRasterPos3i(int x, int y, int z) {
+        org.soutalab.facet.glcompat.GLSMDraws.glRasterPos3i(x, y, z);
+    }
+
+    public static void glRasterPos4f(float x, float y, float z, float w) {
+        org.soutalab.facet.glcompat.GLSMDraws.glRasterPos4f(x, y, z, w);
+    }
+
+    public static void glRasterPos4d(double x, double y, double z, double w) {
+        org.soutalab.facet.glcompat.GLSMDraws.glRasterPos4d(x, y, z, w);
+    }
+
+    public static void glRasterPos4i(int x, int y, int z, int w) {
+        org.soutalab.facet.glcompat.GLSMDraws.glRasterPos4i(x, y, z, w);
+    }
+
     public static void glAlphaFunc(int func, float reference) {
         var backend = org.soutalab.facet.vulkan.FacetBackends.current();
         if (backend != null) backend.setAlphaFunc(func, reference);
@@ -3209,6 +3317,86 @@ public final class FacetGllessHint {
         org.soutalab.facet.glcompat.GLSMCurrentAttribs.glSecondaryColor3ub(red, green, blue);
     }
 
+    /** A raw {@code GL14.glSecondaryColor3s}: the signed-short spelling of the same seat. */
+    public static void glSecondaryColor3s(short red, short green, short blue) {
+        org.soutalab.facet.glcompat.GLSMCurrentAttribs.glSecondaryColor3s(red, green, blue);
+    }
+
+    /** A raw {@code GL14.glSecondaryColor3us}: the unsigned-short spelling of the same seat. */
+    public static void glSecondaryColor3us(short red, short green, short blue) {
+        org.soutalab.facet.glcompat.GLSMCurrentAttribs.glSecondaryColor3us(red, green, blue);
+    }
+
+    /** A raw {@code GL14.glSecondaryColor3i}: the signed-int spelling of the same seat. */
+    public static void glSecondaryColor3i(int red, int green, int blue) {
+        org.soutalab.facet.glcompat.GLSMCurrentAttribs.glSecondaryColor3i(red, green, blue);
+    }
+
+    /** A raw {@code GL14.glSecondaryColor3ui}: the unsigned-int spelling of the same seat. */
+    public static void glSecondaryColor3ui(int red, int green, int blue) {
+        org.soutalab.facet.glcompat.GLSMCurrentAttribs.glSecondaryColor3ui(red, green, blue);
+    }
+
+    // The buffer spellings LWJGL's Buffer overloads call: each reads its own width at the
+    // pointer and funnels into the scalar form above, so one scale rule covers the family.
+    // A null pointer is GL's no-value and leaves the seat untouched, as the colour readers do.
+
+    public static void glSecondaryColor3bv(long address) {
+        if (address == 0L) return;
+        glSecondaryColor3b(org.lwjgl.system.MemoryUtil.memGetByte(address),
+                org.lwjgl.system.MemoryUtil.memGetByte(address + 1L),
+                org.lwjgl.system.MemoryUtil.memGetByte(address + 2L));
+    }
+
+    public static void glSecondaryColor3sv(long address) {
+        if (address == 0L) return;
+        glSecondaryColor3s(org.lwjgl.system.MemoryUtil.memGetShort(address),
+                org.lwjgl.system.MemoryUtil.memGetShort(address + 2L),
+                org.lwjgl.system.MemoryUtil.memGetShort(address + 4L));
+    }
+
+    public static void glSecondaryColor3iv(long address) {
+        if (address == 0L) return;
+        glSecondaryColor3i(org.lwjgl.system.MemoryUtil.memGetInt(address),
+                org.lwjgl.system.MemoryUtil.memGetInt(address + 4L),
+                org.lwjgl.system.MemoryUtil.memGetInt(address + 8L));
+    }
+
+    public static void glSecondaryColor3fv(long address) {
+        if (address == 0L) return;
+        glSecondaryColor3f(org.lwjgl.system.MemoryUtil.memGetFloat(address),
+                org.lwjgl.system.MemoryUtil.memGetFloat(address + 4L),
+                org.lwjgl.system.MemoryUtil.memGetFloat(address + 8L));
+    }
+
+    public static void glSecondaryColor3dv(long address) {
+        if (address == 0L) return;
+        glSecondaryColor3d(org.lwjgl.system.MemoryUtil.memGetDouble(address),
+                org.lwjgl.system.MemoryUtil.memGetDouble(address + 8L),
+                org.lwjgl.system.MemoryUtil.memGetDouble(address + 16L));
+    }
+
+    public static void glSecondaryColor3ubv(long address) {
+        if (address == 0L) return;
+        glSecondaryColor3ub(org.lwjgl.system.MemoryUtil.memGetByte(address),
+                org.lwjgl.system.MemoryUtil.memGetByte(address + 1L),
+                org.lwjgl.system.MemoryUtil.memGetByte(address + 2L));
+    }
+
+    public static void glSecondaryColor3usv(long address) {
+        if (address == 0L) return;
+        glSecondaryColor3us(org.lwjgl.system.MemoryUtil.memGetShort(address),
+                org.lwjgl.system.MemoryUtil.memGetShort(address + 2L),
+                org.lwjgl.system.MemoryUtil.memGetShort(address + 4L));
+    }
+
+    public static void glSecondaryColor3uiv(long address) {
+        if (address == 0L) return;
+        glSecondaryColor3ui(org.lwjgl.system.MemoryUtil.memGetInt(address),
+                org.lwjgl.system.MemoryUtil.memGetInt(address + 4L),
+                org.lwjgl.system.MemoryUtil.memGetInt(address + 8L));
+    }
+
     /** Maps the bound buffer's storage, as {@code glMapBuffer}/{@code glMapBufferRange} do; 0 is GL's NULL. */
     public static long glMapBuffer(int target, boolean range, long offset, long length, int access) {
         return org.soutalab.facet.glcompat.capture.DirectGlCaptureEntry.mapBufferRoute(target, range, offset, length, access);
@@ -3251,6 +3439,19 @@ public final class FacetGllessHint {
         if (backend != null) {
             backend.viewport(x, y, width, height);
         }
+    }
+
+    /**
+     * Raw {@code glDepthRange}/{@code glDepthRangef}: the GLSM seat tracks the range the
+     * GL_DEPTH_RANGE query answers from and forwards it to the executor, instead of the
+     * VOID_NOOPS answer leaving the mirrored range at whatever GlStateManager last set.
+     */
+    public static void glDepthRange(double near, double far) {
+        org.soutalab.facet.glcompat.GLSMDepthStencilAlpha.glDepthRange(near, far);
+    }
+
+    public static void glDepthRangef(float near, float far) {
+        org.soutalab.facet.glcompat.GLSMDepthStencilAlpha.glDepthRange(near, far);
     }
 
     /** Raw uniform-block introspection: zeroed integer and empty-name answers. */

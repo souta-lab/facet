@@ -869,6 +869,14 @@ final class ModelReplay {
                     + (lm == null ? "null" : java.util.Arrays.toString(lm)) + " colour="
                     + (colour == null ? "none" : java.util.Arrays.toString(colour)));
         }
+        if (modelLightLines < 400 && b.frame.frameId > 20) {
+            modelLightLines++;
+            System.out.println("[Facet] FACET_MODEL_CENSUS1256 list=" + listId + " state8=" + state[8]
+                    + " unit=" + (b.lightmapUnitEnabled ? 1 : 0) + " texIdx=" + textureIndex
+                    + " lmIdx=" + lightmapIndex + " tex=" + texture + " coord="
+                    + (lightCoord == null ? "null" : lightCoord[0] + "," + lightCoord[1])
+                    + " frame=" + b.frame.frameId);
+        }
         instances.append(open.modelRun, listId, modelView, colour, combineColor, affine, Float.intBitsToFloat(state[6]), state[14],
                 light, lightCoord, textureIndex, lightmapIndex, texture);
         open.batches += quads;

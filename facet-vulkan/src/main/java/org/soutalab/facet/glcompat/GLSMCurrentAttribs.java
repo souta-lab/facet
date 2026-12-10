@@ -51,6 +51,41 @@ public final class GLSMCurrentAttribs {
         ctx().edgeFlagState.setEnabled(flag);
     }
 
+    public static void glIndexd(double index) {
+        if (DisplayListManager.getRecordMode() == RecordMode.COMPILE) return;
+        ctx().currentIndex = (float) index;
+    }
+
+    public static void glIndexf(float index) {
+        if (DisplayListManager.getRecordMode() == RecordMode.COMPILE) return;
+        ctx().currentIndex = index;
+    }
+
+    public static void glIndexi(int index) {
+        if (DisplayListManager.getRecordMode() == RecordMode.COMPILE) return;
+        ctx().currentIndex = index;
+    }
+
+    public static void glIndexs(short index) {
+        if (DisplayListManager.getRecordMode() == RecordMode.COMPILE) return;
+        ctx().currentIndex = index;
+    }
+
+    public static void glIndexub(byte index) {
+        if (DisplayListManager.getRecordMode() == RecordMode.COMPILE) return;
+        ctx().currentIndex = index & 0xFF;
+    }
+
+    public static void glFogCoordf(float coord) {
+        if (DisplayListManager.getRecordMode() == RecordMode.COMPILE) return;
+        ctx().currentFogCoordinate = coord;
+    }
+
+    public static void glFogCoordd(double coord) {
+        if (DisplayListManager.getRecordMode() == RecordMode.COMPILE) return;
+        ctx().currentFogCoordinate = (float) coord;
+    }
+
     public static void glColor4f(float red, float green, float blue, float alpha) {
         final RecordMode mode = DisplayListManager.getRecordMode();
         if (mode != RecordMode.NONE) {
@@ -329,6 +364,42 @@ public final class GLSMCurrentAttribs {
 
     public static void glSecondaryColor3ub(byte red, byte green, byte blue) {
             glSecondaryColor3f(ub2f(red), ub2f(green), ub2f(blue));
+        }
+
+    // The short/int widths (e139, q-1215 remainder): the signed spellings map through the same
+    // shifted rule b2f/i2f use for the byte/int colour families ((v - MIN) / MAX_UNSIGNED), the
+    // unsigned spellings through the plain unsigned scale ub2f uses. Every one funnels into the
+    // float seat above, so display-list recording and the colour-sum mirror see one value.
+    public static void glSecondaryColor3s(short red, short green, short blue) {
+            glSecondaryColor3f(s2f(red), s2f(green), s2f(blue));
+        }
+
+    public static void glSecondaryColor3us(short red, short green, short blue) {
+            glSecondaryColor3f(us2f(red), us2f(green), us2f(blue));
+        }
+
+    public static void glSecondaryColor3i(int red, int green, int blue) {
+            glSecondaryColor3f(i2f(red), i2f(green), i2f(blue));
+        }
+
+    public static void glSecondaryColor3ui(int red, int green, int blue) {
+            glSecondaryColor3f(ui2f(red), ui2f(green), ui2f(blue));
+        }
+
+    private static float s2f(short value) {
+            return ((value - Short.MIN_VALUE) & 0xFFFF) / 65535.0F;
+        }
+
+    private static float us2f(short value) {
+            return (value & 0xFFFF) / 65535.0F;
+        }
+
+    private static float i2f(int value) {
+            return (float) (((value - Integer.MIN_VALUE) & 0xFFFFFFFFL) / 4294967295.0);
+        }
+
+    private static float ui2f(int value) {
+            return (float) ((value & 0xFFFFFFFFL) / 4294967295.0);
         }
 
     public static void glTexCoord1f(float s) {

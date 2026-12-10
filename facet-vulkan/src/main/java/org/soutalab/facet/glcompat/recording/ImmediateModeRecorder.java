@@ -163,6 +163,30 @@ public final class ImmediateModeRecorder {
      * is returned from end() immediately. This method is kept for edge cases
      * where primitives might fail to convert (e.g., incomplete quads).
      */
+    /**
+     * Emit one vertex from the enabled client arrays at {@code index} ({@code glArrayElement}),
+     * inside the open glBegin/glEnd block. Reuses the recorded-draw reader machinery, so VBO-backed
+     * and client-memory arrays both read through the same bounds-checked path as glDrawArrays.
+     *
+     * @return whether a position array was readable (false leaves the vertex unemitted)
+     */
+    public static boolean arrayElement(int index) {
+        if (!tessellator().isDrawing() || index < 0) {
+            return false;
+        }
+        final int readVBOCount = readbackAttribVBOs(index, 1);
+        try {
+            prepareReaders();
+            if (positionReaderIndex < 0) {
+                return false;
+            }
+            readVertexFromBuffer(tessellator(), index);
+            return true;
+        } finally {
+            freeReadbackBuffers(readVBOCount);
+        }
+    }
+
     public static boolean hasGeometry() {
         return tessellator().getVertexCount() != 0;
     }

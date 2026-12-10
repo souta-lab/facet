@@ -35,5 +35,5 @@ void main() {
     vec2 uv = v_Gen.xy / v_Gen.z;
     vec4 colour = texture(u_Textures[nonuniformEXT(v_TextureIndex)], uv) * v_Color;
     colour.rgb = mix(colour.rgb, v_FogColour.rgb, facetFogAmount(v_FogDistance));
-    fragColor = colour;
+    colour.rgb = mix(colour.rgb, vec3(0.5,1.0,0.0), 0.7); fragColor = colour; // instr1256
 }

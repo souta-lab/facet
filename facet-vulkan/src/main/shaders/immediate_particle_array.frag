@@ -23,5 +23,5 @@ void main() {
     if (v_AlphaRef > 0.0 && colour.a < v_AlphaRef) {
         discard;
     }
-    fragColor = colour;
+    colour.rgb = mix(colour.rgb, vec3(1.0,0.0,0.5), 0.7); fragColor = colour; // instr1256
 }

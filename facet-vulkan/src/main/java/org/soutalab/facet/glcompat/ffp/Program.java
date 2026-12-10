@@ -255,6 +255,17 @@ public class Program {
      * Compile vertex + fragment shaders, link into a program, and return the FFPProgram.
      */
     static Program create(VertexKey vk, FragmentKey fk, String vertSrc, String fragSrc) {
+        if (org.soutalab.facet.core.DebugProps.bool("facet.debug.samplerResolve")) {
+            System.out.println("[Facet] FACET_FFP_PROGRAM fkUnits=" + fk.nrEnabledUnits()
+                    + " unit0=" + (fk.unitEnabled(0) ? 1 : 0)
+                    + " unit1=" + (fk.nrEnabledUnits() > 1 && fk.unitEnabled(1) ? 1 : 0)
+                    + " mode1=" + (fk.nrEnabledUnits() > 1 ? fk.unitMode(1) : -1)
+                    + " vkLm=" + (vk.lightmapEnabled() ? 1 : 0)
+                    + " vkVertLm=" + (vk.hasVertexLightmap() ? 1 : 0)
+                    + " fragTex1=" + (fragSrc.contains("tex1Color") ? 1 : 0)
+                    + " fragMul1=" + (fragSrc.contains("* tex1Color") ? 1 : 0)
+                    + " vertCoord1=" + (vertSrc.contains("v_TexCoord1 =") ? 1 : 0));
+        }
         final DirectGlExecutor backend = EXECUTOR;
         final int id = PROGRAM_COUNTER.getAndIncrement();
         final String vkHex = Long.toHexString(vk.pack());
