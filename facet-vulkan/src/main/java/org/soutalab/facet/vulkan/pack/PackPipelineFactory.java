@@ -89,7 +89,10 @@ final class PackPipelineFactory implements AutoCloseable {
             boolean fullscreenPass,
             boolean depthBoundsTest,
             float minDepthBounds,
-            float maxDepthBounds) {
+            float maxDepthBounds,
+            boolean depthBiasEnable,
+            float depthBiasConstantFactor,
+            float depthBiasSlopeFactor) {
 
         GraphicsRequest(
                 String cacheKey,
@@ -107,8 +110,52 @@ final class PackPipelineFactory implements AutoCloseable {
                 DepthCompareOp depthCompareOp) {
             this(cacheKey, vertexWords, fragmentWords, geometryWords, pipelineLayout,
                     colorFormats, depthFormat, blendSpec, depthTest, depthWrite, cullBack,
-                    topology, depthCompareOp, false, false, 0.0f, 1.0f);
+                    topology, depthCompareOp, false, false, 0.0f, 1.0f, false, 0.0f, 0.0f);
         }
+
+        /** The 13-argument shape plus a static polygon-offset depth bias (item 25). */
+        GraphicsRequest(
+                String cacheKey,
+                int[] vertexWords,
+                int[] fragmentWords,
+                int[] geometryWords,
+                long pipelineLayout,
+                List<Integer> colorFormats,
+                int depthFormat,
+                BlendStateSpec blendSpec,
+                boolean depthTest,
+                boolean depthWrite,
+                boolean cullBack,
+                int topology,
+                DepthCompareOp depthCompareOp,
+                boolean depthBiasEnable,
+                float depthBiasConstantFactor,
+                float depthBiasSlopeFactor) {
+            this(cacheKey, vertexWords, fragmentWords, geometryWords, pipelineLayout,
+                    colorFormats, depthFormat, blendSpec, depthTest, depthWrite, cullBack,
+                    topology, depthCompareOp, false, false, 0.0f, 1.0f,
+                    depthBiasEnable, depthBiasConstantFactor, depthBiasSlopeFactor);
+        }
+    }
+
+    /**
+     * Item 25 (q-facet-v040-1051): vanilla draws the block-break overlay under
+     * {@code glPolygonOffset(-3, -3)} (RenderGlobal's preRenderDamagedBlocks
+     * bracket), and the non-pack Lane 2 replay honours the captured values via
+     * {@code vkCmdSetDepthBias(units, 0, factor)}. The pack DESTROY window is
+     * served by the single program {@code gbuffers_damagedblock} whose overlay
+     * always carries that same fixed offset, so the pack pipeline bakes it
+     * statically (units -&gt; constantFactor, factor -&gt; slopeFactor, the
+     * BH-11 mapping) instead of propagating per-group state through the pack
+     * input record.
+     */
+    static final String DAMAGED_BLOCK_PROGRAM = "gbuffers_damagedblock";
+    static final float DAMAGED_BLOCK_DEPTH_BIAS_CONSTANT = -3.0f;
+    static final float DAMAGED_BLOCK_DEPTH_BIAS_SLOPE = -3.0f;
+
+    /** Whether {@code programName}'s pipelines bake the damaged-block depth bias. */
+    static boolean bakesDamagedBlockDepthBias(String programName) {
+        return DAMAGED_BLOCK_PROGRAM.equals(programName);
     }
 
     /**
@@ -554,7 +601,10 @@ final class PackPipelineFactory implements AutoCloseable {
                             .lineWidth(1.0f)
                             .cullMode(request.cullBack() ? VK_CULL_MODE_BACK_BIT : VK_CULL_MODE_NONE)
                             .frontFace(FRONT_FACE)
-                            .depthBiasEnable(false);
+                            .depthBiasEnable(request.depthBiasEnable())
+                            .depthBiasConstantFactor(request.depthBiasConstantFactor())
+                            .depthBiasClamp(0.0f)
+                            .depthBiasSlopeFactor(request.depthBiasSlopeFactor());
 
             VkPipelineMultisampleStateCreateInfo multisample = VkPipelineMultisampleStateCreateInfo.calloc(stack)
                     .sType(VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO)
