@@ -74,10 +74,9 @@ public class FacetGllessNativeTransformer implements IClassTransformer {
             // b/s/i/f/d/ub/us/ui and their 16 buffer forms) unconditionally, so the colour mirror and the font's
             // current colour no longer depend on which spelling a mod happened to call.
             "glNormal3d",
-            "glIndexi", "glIndexf", "glEdgeFlag", "glFogCoordf",
+            "glEdgeFlag",
             "glTexCoord3f", "glTexCoord4f", "glMultiTexCoord2d", "glMultiTexCoord3f",
             "glMultiTexCoord4f", "glNormal3i", "glRasterPos2i", "glRasterPos4f",
-            "glIndexd", "glIndexs",
             // The rest of the raster/clear state that the table lists as a no-op on purpose (the Vulkan side mirrors
             // that state through the GlStateManager hooks, not through these raw setters).
             "glDepthRange",             // glColorMaski and the indexed blend setters are routed to the single target's state below.
@@ -1082,6 +1081,24 @@ public class FacetGllessNativeTransformer implements IClassTransformer {
             {"glVertex2d", "(DD)V", "glLegacyVertex2d"},
             {"glVertex3d", "(DDD)V", "glLegacyVertex3d"},
             {"glVertex4f", "(FFFF)V", "glLegacyVertex4f"},
+            // The current fog coordinate and color index: tracked current attributes with query
+            // readback (GL_FOG_COORD / GL_CURRENT_INDEX), but the raw spellings sat in VOID_NOOPS, so
+            // the tracked values never moved. Every width routes; buffer forms are ngl pointer natives.
+            // glRasterPos stays in the set on purpose: its seat is a guard refusal, not tracked state.
+            {"glFogCoordf", "(F)V", "glFogCoordf"},
+            {"glFogCoordd", "(D)V", "glFogCoordd"},
+            {"nglFogCoordfv", "(J)V", "glFogCoordfv"},
+            {"nglFogCoorddv", "(J)V", "glFogCoorddv"},
+            {"glIndexf", "(F)V", "glIndexf"},
+            {"glIndexd", "(D)V", "glIndexd"},
+            {"glIndexi", "(I)V", "glIndexi"},
+            {"glIndexs", "(S)V", "glIndexs"},
+            {"glIndexub", "(B)V", "glIndexub"},
+            {"nglIndexfv", "(J)V", "glIndexfv"},
+            {"nglIndexdv", "(J)V", "glIndexdv"},
+            {"nglIndexiv", "(J)V", "glIndexiv"},
+            {"nglIndexsv", "(J)V", "glIndexsv"},
+            {"nglIndexubv", "(J)V", "glIndexubv"},
             {"glTexCoord2f", "(FF)V", "glLegacyTexCoord2f"},
             {"glTexCoord2d", "(DD)V", "glLegacyTexCoord2d"},
             // glRect* is the one legacy primitive that is not a vertex spelling: GL defines it as a whole quad, so each

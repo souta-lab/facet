@@ -2676,6 +2676,103 @@ public final class FacetGllessHint {
         glLegacyTexCoord2f((float) u, (float) v);
     }
 
+    /**
+     * The raw current fog-coordinate and color-index spellings, forwarded to the GLSMCurrentAttribs
+     * seats. Both values are queryable current attributes (GL_FOG_COORD / GL_CURRENT_INDEX); answered
+     * by the no-op set, a mod setting them through the raw natives read back the initial value forever.
+     */
+    public static void glFogCoordf(float coord) {
+        org.soutalab.facet.glcompat.DirectGlDispatcher.enterLane3();
+        try {
+            org.soutalab.facet.glcompat.GLSMCurrentAttribs.glFogCoordf(coord);
+        } finally {
+            org.soutalab.facet.glcompat.DirectGlDispatcher.exitLane3();
+        }
+    }
+
+    public static void glFogCoordd(double coord) {
+        org.soutalab.facet.glcompat.DirectGlDispatcher.enterLane3();
+        try {
+            org.soutalab.facet.glcompat.GLSMCurrentAttribs.glFogCoordd(coord);
+        } finally {
+            org.soutalab.facet.glcompat.DirectGlDispatcher.exitLane3();
+        }
+    }
+
+    public static void glIndexf(float index) {
+        org.soutalab.facet.glcompat.DirectGlDispatcher.enterLane3();
+        try {
+            org.soutalab.facet.glcompat.GLSMCurrentAttribs.glIndexf(index);
+        } finally {
+            org.soutalab.facet.glcompat.DirectGlDispatcher.exitLane3();
+        }
+    }
+
+    public static void glIndexd(double index) {
+        org.soutalab.facet.glcompat.DirectGlDispatcher.enterLane3();
+        try {
+            org.soutalab.facet.glcompat.GLSMCurrentAttribs.glIndexd(index);
+        } finally {
+            org.soutalab.facet.glcompat.DirectGlDispatcher.exitLane3();
+        }
+    }
+
+    public static void glIndexi(int index) {
+        org.soutalab.facet.glcompat.DirectGlDispatcher.enterLane3();
+        try {
+            org.soutalab.facet.glcompat.GLSMCurrentAttribs.glIndexi(index);
+        } finally {
+            org.soutalab.facet.glcompat.DirectGlDispatcher.exitLane3();
+        }
+    }
+
+    public static void glIndexs(short index) {
+        org.soutalab.facet.glcompat.DirectGlDispatcher.enterLane3();
+        try {
+            org.soutalab.facet.glcompat.GLSMCurrentAttribs.glIndexs(index);
+        } finally {
+            org.soutalab.facet.glcompat.DirectGlDispatcher.exitLane3();
+        }
+    }
+
+    public static void glIndexub(byte index) {
+        org.soutalab.facet.glcompat.DirectGlDispatcher.enterLane3();
+        try {
+            org.soutalab.facet.glcompat.GLSMCurrentAttribs.glIndexub(index);
+        } finally {
+            org.soutalab.facet.glcompat.DirectGlDispatcher.exitLane3();
+        }
+    }
+
+    /** LWJGL's buffer overloads land here as the ngl pointer natives; each carries one element. */
+    public static void glFogCoordfv(long address) {
+        if (address != 0L) glFogCoordf(org.lwjgl.system.MemoryUtil.memGetFloat(address));
+    }
+
+    public static void glFogCoorddv(long address) {
+        if (address != 0L) glFogCoordd(org.lwjgl.system.MemoryUtil.memGetDouble(address));
+    }
+
+    public static void glIndexfv(long address) {
+        if (address != 0L) glIndexf(org.lwjgl.system.MemoryUtil.memGetFloat(address));
+    }
+
+    public static void glIndexdv(long address) {
+        if (address != 0L) glIndexd(org.lwjgl.system.MemoryUtil.memGetDouble(address));
+    }
+
+    public static void glIndexiv(long address) {
+        if (address != 0L) glIndexi(org.lwjgl.system.MemoryUtil.memGetInt(address));
+    }
+
+    public static void glIndexsv(long address) {
+        if (address != 0L) glIndexs(org.lwjgl.system.MemoryUtil.memGetShort(address));
+    }
+
+    public static void glIndexubv(long address) {
+        if (address != 0L) glIndexub(org.lwjgl.system.MemoryUtil.memGetByte(address));
+    }
+
     /** {@code glTexCoord2i}/{@code glTexCoord2s}: narrowed to the float coordinate the capture stores. */
     public static void glLegacyTexCoord2i(int u, int v) {
         glLegacyTexCoord2f(u, v);

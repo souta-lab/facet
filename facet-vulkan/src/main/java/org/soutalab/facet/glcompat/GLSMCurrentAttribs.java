@@ -51,6 +51,37 @@ public final class GLSMCurrentAttribs {
         ctx().edgeFlagState.setEnabled(flag);
     }
 
+    public static void glFogCoordf(float coord) {
+        if (DisplayListManager.getRecordMode() == RecordMode.COMPILE) return;
+        ctx().currentFogCoord = coord;
+    }
+
+    public static void glFogCoordd(double coord) {
+        glFogCoordf((float) coord);
+    }
+
+    /** The current color index is stored as a float; integer spellings convert directly, unnormalised. */
+    public static void glIndexf(float index) {
+        if (DisplayListManager.getRecordMode() == RecordMode.COMPILE) return;
+        ctx().currentIndex = index;
+    }
+
+    public static void glIndexd(double index) {
+        glIndexf((float) index);
+    }
+
+    public static void glIndexi(int index) {
+        glIndexf(index);
+    }
+
+    public static void glIndexs(short index) {
+        glIndexf(index);
+    }
+
+    public static void glIndexub(byte index) {
+        glIndexf(index & 0xFF);
+    }
+
     public static void glColor4f(float red, float green, float blue, float alpha) {
         final RecordMode mode = DisplayListManager.getRecordMode();
         if (mode != RecordMode.NONE) {

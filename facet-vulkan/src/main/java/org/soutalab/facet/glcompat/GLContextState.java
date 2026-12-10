@@ -191,6 +191,11 @@ public class GLContextState {
     public final BooleanStateStack pointSpriteState = track(new BooleanStateStack(GL20.GL_POINT_SPRITE, false, true));
     public final BooleanStateStack vertexProgramTwoSideState = track(new BooleanStateStack(GL20.GL_VERTEX_PROGRAM_TWO_SIDE, false, true));
     public final BooleanStateStack edgeFlagState = track(new BooleanStateStack(GL11.GL_EDGE_FLAG, true, true));
+    // Current fog coordinate / color index (glFogCoord / glIndex): no vertex-format consumer in the
+    // RGBA pipeline, but the values are queryable current attributes (GL_FOG_COORD / GL_CURRENT_INDEX),
+    // so they are tracked here rather than dropped. GL initial values: fog coordinate 0, index 1.
+    public float currentFogCoord;
+    public float currentIndex = 1.0f;
     public final BooleanStateStack polygonSmoothState = track(new BooleanStateStack(GL11.GL_POLYGON_SMOOTH));
     public final BooleanStateStack polygonStippleState = track(new BooleanStateStack(GL11.GL_POLYGON_STIPPLE));
     public final BooleanStateStack multisampleState = track(new BooleanStateStack(GL13.GL_MULTISAMPLE, true));

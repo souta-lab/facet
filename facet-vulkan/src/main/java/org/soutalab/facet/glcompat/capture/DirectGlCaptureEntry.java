@@ -4470,6 +4470,12 @@ public final class DirectGlCaptureEntry implements FunctionProvider {
                 putFloatOrDouble(out, 3, texCoord.w, asDouble);
                 return;
             }
+            case 0x0B01: // GL_CURRENT_INDEX - the tracked current color index (initial 1)
+                putFloatOrDouble(out, 0, GLStateManager.ctx().currentIndex, asDouble);
+                return;
+            case 0x8451: // GL_FOG_COORD - the tracked current fog coordinate (initial 0)
+                putFloatOrDouble(out, 0, GLStateManager.ctx().currentFogCoord, asDouble);
+                return;
             // The raster family: glRasterPos is guard-refused in this converter (GLSMDraws), so the
             // raster state can never leave GL's initial values; the answers below are those initials,
             // in every component - the default's single component left the rest of the buffer stale.
