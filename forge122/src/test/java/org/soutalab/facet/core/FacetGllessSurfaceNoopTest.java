@@ -311,6 +311,49 @@ class FacetGllessSurfaceNoopTest {
         }
     }
 
+    /**
+     * Raw blit/sync/flush/compressed-sub remainder (e175 census): glBlitFramebuffer,
+     * glWaitSync, glFlushMappedBufferRange and the compressed sub-image updates are
+     * routed to their GLSM seats, not counted as no-ops. Source contract, same
+     * classpath reason as the compile route above.
+     */
+    @Test
+    void blitSyncFlushCompressedSubRemainderIsRoutedToItsSeatsNotCountedAsNoops() throws IOException {
+        String transformer = Files.readString(findRepoFile(
+                "forge122/src/main/java/org/soutalab/facet/core/FacetGllessNativeTransformer.java"));
+        int setStart = transformer.indexOf("VOID_NOOPS = new java.util.HashSet<>");
+        int setEnd = transformer.indexOf("));", setStart);
+        assertTrue(setStart >= 0 && setEnd > setStart, "the no-op set definition exists");
+        String noopSet = transformer.substring(setStart, setEnd);
+        String hint = Files.readString(findRepoFile(
+                "forge122/src/main/java/org/soutalab/facet/core/FacetGllessHint.java"));
+        String[][] routes = {
+                {"glBlitFramebuffer", "(IIIIIIIIII)V", "glBlitFramebuffer",
+                        "GLSMFramebuffer.glBlitFramebuffer("},
+                {"glWaitSync", "(JIJ)V", "glWaitSync", "GLSMBuffers.glWaitSync(sync, flags, timeout)"},
+                {"nglWaitSync", "(JIJ)V", "glWaitSync", "GLSMBuffers.glWaitSync(sync, flags, timeout)"},
+                {"glFlushMappedBufferRange", "(IJJ)V", "glFlushMappedBufferRange",
+                        "GLSMBuffers.glFlushMappedBufferRange(target, offset, length)"},
+                {"glCompressedTexSubImage2D", "(IIIIIIIIJ)V", "glCompressedTexSubImage2DPtr",
+                        "GLStateManager.glCompressedTexSubImage2D("},
+                {"nglCompressedTexSubImage2D", "(IIIIIIIIJ)V", "glCompressedTexSubImage2DPtr",
+                        "GLStateManager.glCompressedTexSubImage2D("},
+                {"glCompressedTexSubImage3D", "(IIIIIIIIIIJ)V", "glCompressedTexSubImage3DPtr",
+                        "GLStateManager.glCompressedTexSubImage3D("},
+                {"nglCompressedTexSubImage3D", "(IIIIIIIIIIJ)V", "glCompressedTexSubImage3DPtr",
+                        "GLStateManager.glCompressedTexSubImage3D("},
+        };
+        for (String[] route : routes) {
+            assertTrue(!noopSet.contains("\"" + route[0] + "\""),
+                    route[0] + " has a route and must not be listed in the no-op set");
+            assertTrue(transformer.contains("{\"" + route[0] + "\", \"" + route[1]
+                            + "\", \"" + route[2] + "\"}"),
+                    route[0] + " is routed in the default-return table");
+            assertTrue(hint.contains(route[3]),
+                    "the hint forwards " + route[0] + " to its GLSM seat");
+        }
+    }
+
     /** Test working directories differ between the module gate and a repo-root run; both shapes are tried. */
     private static Path findRepoFile(String repoRelative) {
         Path direct = Paths.get(repoRelative);

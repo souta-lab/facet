@@ -1163,6 +1163,17 @@ public class FacetGllessNativeTransformer implements IClassTransformer {
             {"glGenerateMipmap", "(I)V", "glGenerateMipmap"},
             {"glBindTextureUnit", "(II)V", "glBindTextureUnit"},
             {"glUniformBlockBinding", "(III)V", "glUniformBlockBinding"},
+            // Raw blit/sync/flush/compressed-sub remainder (e175 census): seats and capture
+            // routes existed; only these raw routes were missing, so the calls were counted
+            // away and the copy/wait/flush/update never happened.
+            {"glBlitFramebuffer", "(IIIIIIIIII)V", "glBlitFramebuffer"},
+            {"glWaitSync", "(JIJ)V", "glWaitSync"},
+            {"nglWaitSync", "(JIJ)V", "glWaitSync"},
+            {"glFlushMappedBufferRange", "(IJJ)V", "glFlushMappedBufferRange"},
+            {"glCompressedTexSubImage2D", "(IIIIIIIIJ)V", "glCompressedTexSubImage2DPtr"},
+            {"nglCompressedTexSubImage2D", "(IIIIIIIIJ)V", "glCompressedTexSubImage2DPtr"},
+            {"glCompressedTexSubImage3D", "(IIIIIIIIIIJ)V", "glCompressedTexSubImage3DPtr"},
+            {"nglCompressedTexSubImage3D", "(IIIIIIIIIIJ)V", "glCompressedTexSubImage3DPtr"},
             // Raw MRT draw-buffer selection and secondary colour: both GLSM seats and capture
             // routes already existed, but these names sat in VOID_NOOPS, so a mod setting them
             // straight through GL20/GL14 silently kept the last mirrored value (e92 census).

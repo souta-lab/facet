@@ -3317,6 +3317,69 @@ public final class FacetGllessHint {
         org.soutalab.facet.glcompat.GLSMPrograms.glUniformBlockBinding(program, blockIndex, binding);
     }
 
+    // Raw blit/sync/flush/compressed-sub remainder (e175 census): the GLSM seats and their
+    // capture routes already existed, but the transformer had no raw route, so a mod calling
+    // them straight through GL30/GL32/GL13 fell into the counted fallback - a blit that never
+    // copies, a sync wait that never waits, a mapped-range flush that never lands, and a
+    // compressed sub-image update that never reaches the texture.
+
+    /** A raw {@code GL30.glBlitFramebuffer}: copies between the read and draw framebuffers. */
+    public static void glBlitFramebuffer(int srcX0, int srcY0, int srcX1, int srcY1,
+            int dstX0, int dstY0, int dstX1, int dstY1, int mask, int filter) {
+        org.soutalab.facet.glcompat.GLSMFramebuffer.glBlitFramebuffer(
+                srcX0, srcY0, srcX1, srcY1, dstX0, dstY0, dstX1, dstY1, mask, filter);
+    }
+
+    /** A raw {@code GL32.glWaitSync}: the server-side wait on a fence sync object. */
+    public static void glWaitSync(long sync, int flags, long timeout) {
+        org.soutalab.facet.glcompat.GLSMBuffers.glWaitSync(sync, flags, timeout);
+    }
+
+    /** A raw {@code GL30.glFlushMappedBufferRange}: publishes a mapped range's writes. */
+    public static void glFlushMappedBufferRange(int target, long offset, long length) {
+        org.soutalab.facet.glcompat.GLSMBuffers.glFlushMappedBufferRange(target, offset, length);
+    }
+
+    /** A raw {@code GL13.nglCompressedTexSubImage2D}: a compressed block update of a level. */
+    public static void glCompressedTexSubImage2DPtr(int target, int level, int xoffset, int yoffset,
+            int width, int height, int format, int imageSize, long data) {
+        org.soutalab.facet.glcompat.GLStateManager.glCompressedTexSubImage2D(
+                target, level, xoffset, yoffset, width, height, format,
+                compressedPixels(data, imageSize));
+    }
+
+    /** A raw {@code GL13.nglCompressedTexSubImage3D}: the volume spelling of the same seat. */
+    public static void glCompressedTexSubImage3DPtr(int target, int level, int xoffset, int yoffset,
+            int zoffset, int width, int height, int depth, int format, int imageSize, long data) {
+        org.soutalab.facet.glcompat.GLStateManager.glCompressedTexSubImage3D(
+                target, level, xoffset, yoffset, zoffset, width, height, depth, format,
+                compressedPixels(data, imageSize));
+    }
+
+    /**
+     * The compressed payload as the seat's ByteBuffer: a client pointer, or an offset into
+     * the bound pixel-unpack buffer - the same resolution the capture entry's uploadPixels
+     * performs for its own surface.
+     */
+    private static java.nio.ByteBuffer compressedPixels(long address, int size) {
+        if (size <= 0) {
+            return null;
+        }
+        int unpack = org.soutalab.facet.vulkan.PixelUnpackState.current().pixelUnpackBuffer();
+        if (unpack > 0) {
+            java.nio.ByteBuffer storage =
+                    org.soutalab.facet.vulkan.PixelUnpackState.current().storage(unpack);
+            if (storage == null || address < 0L || address + size > storage.capacity()) {
+                return null;
+            }
+            java.nio.ByteBuffer view = storage.duplicate();
+            view.position((int) address);
+            view.limit((int) address + size);
+            return view.slice();
+        }
+        return address == 0L ? null : org.lwjgl.system.MemoryUtil.memByteBuffer(address, size);
+    }
+
     /** A raw {@code GL20.glDrawBuffers}: selects which attachments later draws and clears land in. */
     public static void glDrawBuffersPtr(int count, long bufs) {
         if (count <= 0 || bufs == 0L) return;
