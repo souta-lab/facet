@@ -13136,6 +13136,24 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
             }
             VulkanGlTexture texture = this.textureRegistry != null
                     ? this.textureRegistry.existing(boundTexture) : null;
+            if (texture == null && samplesTexture && this.textureRegistry != null) {
+                // q-facet-v040-1076 (item 6-継): a draw that samples a texture
+                // whose mirror nobody ever created recorded textureView 0, and
+                // the window side resolved that as "no captured texture" and
+                // fell back to the block/item atlas - the sun/moon textures are
+                // drawn only inside the capture zone, so the fixed path never
+                // supplies their mirrors and every SUN/MOON input arrived with
+                // view 0 (ITEM6KEI-RESPLIT-2026-12-10.md). Supply the mirror
+                // lazily at capture time, on the same once-per-content-change
+                // serial rule as the model seat (facet$supplyMirrorForModel).
+                // Kind-agnostic: any input whose texture lives only in the
+                // capture zone (CLOUD included) is covered by the same seat.
+                // Texturing-off draws are excluded by samplesTexture, so the
+                // q-1052 white stand-in for the dome is untouched.
+                if (facet$supplyMirror(boundTexture, null)) {
+                    texture = this.textureRegistry.existing(boundTexture);
+                }
+            }
             if (texture != null) {
                 textureView = texture.view();
                 textureSampler = texture.sampler();
