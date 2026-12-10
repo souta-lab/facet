@@ -539,6 +539,49 @@ public final class FacetGllessHint {
         org.soutalab.facet.glcompat.capture.DirectGlCaptureEntry.namedFramebufferTexture(framebuffer, attachment, texture, level);
     }
 
+    /** Raw DSA named-framebuffer remainder: layer/EXT attachments and named renderbuffer seats. */
+    public static void glNamedFramebufferTextureLayer(int framebuffer, int attachment, int texture, int level, int layer) {
+        org.soutalab.facet.glcompat.GLSMFramebuffer.glNamedFramebufferTextureLayer(framebuffer, attachment, texture, level, layer);
+    }
+
+    public static void glNamedFramebufferTextureEXT(int framebuffer, int attachment, int texture, int level) {
+        org.soutalab.facet.glcompat.GLSMFramebuffer.glNamedFramebufferTextureEXT(framebuffer, attachment, texture, level);
+    }
+
+    public static void glNamedFramebufferTexture1DEXT(int framebuffer, int attachment, int textarget, int texture, int level) {
+        org.soutalab.facet.glcompat.GLSMFramebuffer.glNamedFramebufferTexture1DEXT(framebuffer, attachment, textarget, texture, level);
+    }
+
+    public static void glNamedFramebufferTexture2DEXT(int framebuffer, int attachment, int textarget, int texture, int level) {
+        org.soutalab.facet.glcompat.GLSMFramebuffer.glNamedFramebufferTexture2DEXT(framebuffer, attachment, textarget, texture, level);
+    }
+
+    public static void glNamedFramebufferTexture3DEXT(int framebuffer, int attachment, int textarget, int texture, int level, int zoffset) {
+        org.soutalab.facet.glcompat.GLSMFramebuffer.glNamedFramebufferTexture3DEXT(framebuffer, attachment, textarget, texture, level, zoffset);
+    }
+
+    public static void glNamedFramebufferTextureFaceEXT(int framebuffer, int attachment, int texture, int level, int face) {
+        org.soutalab.facet.glcompat.GLSMFramebuffer.glNamedFramebufferTextureFaceEXT(framebuffer, attachment, texture, level, face);
+    }
+
+    public static void glNamedFramebufferRenderbuffer(int framebuffer, int attachment, int renderbuffertarget, int renderbuffer) {
+        org.soutalab.facet.glcompat.GLSMFramebuffer.glNamedFramebufferRenderbuffer(framebuffer, attachment, renderbuffertarget, renderbuffer);
+    }
+
+    public static void glNamedRenderbufferStorage(int renderbuffer, int internalformat, int width, int height) {
+        org.soutalab.facet.glcompat.GLSMFramebuffer.glNamedRenderbufferStorage(renderbuffer, internalformat, width, height);
+    }
+
+    /** Raw {@code glGenerateTextureMipmap}: DSA mipmap generation for a named texture. */
+    public static void glGenerateTextureMipmap(int texture) {
+        org.soutalab.facet.glcompat.GLStateManager.glGenerateTextureMipmap(texture);
+    }
+
+    /** Raw {@code glCopyTextureSubImage3D}: copies a framebuffer rectangle into a named 3D texture slice. */
+    public static void glCopyTextureSubImage3D(int texture, int level, int xoffset, int yoffset, int zoffset, int x, int y, int width, int height) {
+        org.soutalab.facet.glcompat.GLStateManager.glCopyTextureSubImage3D(texture, level, xoffset, yoffset, zoffset, x, y, width, height);
+    }
+
     /** The int-returning texture-parameter query (bound or named). */
     public static int glGetTextureParameterInt(int targetOrName, int pname, boolean named) {
         return org.soutalab.facet.glcompat.capture.DirectGlCaptureEntry.getTextureParameterInt(targetOrName, pname, named);

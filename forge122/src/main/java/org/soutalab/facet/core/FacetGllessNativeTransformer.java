@@ -1179,6 +1179,30 @@ public class FacetGllessNativeTransformer implements IClassTransformer {
             {"nglTexEnvfv", "(IIJ)V", "glTexEnvPtr"},
             {"nglGetTexEnviv", "(IIJ)V", "glGetTexEnvInt"},
             {"nglGetTexEnvfv", "(IIJ)V", "glGetTexEnvFloats"},
+            // DSA named-framebuffer remainder + named-texture mipmap/copy: seats existed
+            // (GLSMFramebuffer/GLStateManager) but only glNamedFramebufferTexture had a raw
+            // route, so layer/EXT attachments, named renderbuffers and DSA mipmap/copy fell
+            // into the counted fallback and silently kept previous contents (e182 census).
+            {"glNamedFramebufferTextureLayer", "(IIIII)V", "glNamedFramebufferTextureLayer"},
+            {"nglNamedFramebufferTextureLayer", "(IIIII)V", "glNamedFramebufferTextureLayer"},
+            {"glNamedFramebufferTextureEXT", "(IIII)V", "glNamedFramebufferTextureEXT"},
+            {"nglNamedFramebufferTextureEXT", "(IIII)V", "glNamedFramebufferTextureEXT"},
+            {"glNamedFramebufferTexture1DEXT", "(IIIII)V", "glNamedFramebufferTexture1DEXT"},
+            {"nglNamedFramebufferTexture1DEXT", "(IIIII)V", "glNamedFramebufferTexture1DEXT"},
+            {"glNamedFramebufferTexture2DEXT", "(IIIII)V", "glNamedFramebufferTexture2DEXT"},
+            {"nglNamedFramebufferTexture2DEXT", "(IIIII)V", "glNamedFramebufferTexture2DEXT"},
+            {"glNamedFramebufferTexture3DEXT", "(IIIIII)V", "glNamedFramebufferTexture3DEXT"},
+            {"nglNamedFramebufferTexture3DEXT", "(IIIIII)V", "glNamedFramebufferTexture3DEXT"},
+            {"glNamedFramebufferTextureFaceEXT", "(IIIII)V", "glNamedFramebufferTextureFaceEXT"},
+            {"nglNamedFramebufferTextureFaceEXT", "(IIIII)V", "glNamedFramebufferTextureFaceEXT"},
+            {"glNamedFramebufferRenderbuffer", "(IIII)V", "glNamedFramebufferRenderbuffer"},
+            {"nglNamedFramebufferRenderbuffer", "(IIII)V", "glNamedFramebufferRenderbuffer"},
+            {"glNamedRenderbufferStorage", "(IIII)V", "glNamedRenderbufferStorage"},
+            {"nglNamedRenderbufferStorage", "(IIII)V", "glNamedRenderbufferStorage"},
+            {"glGenerateTextureMipmap", "(I)V", "glGenerateTextureMipmap"},
+            {"nglGenerateTextureMipmap", "(I)V", "glGenerateTextureMipmap"},
+            {"glCopyTextureSubImage3D", "(IIIIIIIII)V", "glCopyTextureSubImage3D"},
+            {"nglCopyTextureSubImage3D", "(IIIIIIIII)V", "glCopyTextureSubImage3D"},
             {"glIsList", "(I)Z", "glIsList"},
             {"nglIsList", "(I)Z", "glIsList"},
             // Current-attribute setters with no vertex-format consumer: routed to their GLSM seats so
