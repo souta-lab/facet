@@ -80,11 +80,13 @@ public class FacetGllessNativeTransformer implements IClassTransformer {
             "glIndexd", "glIndexs",
             // The rest of the raster/clear state that the table lists as a no-op on purpose (the Vulkan side mirrors
             // that state through the GlStateManager hooks, not through these raw setters).
-            "glDepthRange",             // glColorMaski and the indexed blend setters are routed to the single target's state below.
+            // glColorMaski and the indexed blend setters are routed to the single target's state below.
             // glClearBufferfv/iv/fi are routed to the clear record below; the no-op set is consulted first.
-                        "glHint", "glLogicOp", "glClampColor",
-            "glReadBuffer", "glDrawBuffer", "glDrawBuffers",
-            "glPrimitiveRestartIndex", "glSampleMaski", "glProvokingVertex",
+            // glDepthRange/glHint/glLogicOp/glReadBuffer/glDrawBuffer/glPrimitiveRestartIndex are routed
+            // through DEFAULT_RETURN_ROUTES to their GLSM seats (q-1187) and must not be listed here.
+                        "glClampColor",
+            "glDrawBuffers",
+            "glSampleMaski", "glProvokingVertex",
                         "glAlphaFunc", "glSecondaryColor3f"));
 
     @Override
@@ -1102,6 +1104,22 @@ public class FacetGllessNativeTransformer implements IClassTransformer {
             {"glStencilMask", "(I)V", "glStencilMask"},
             {"glStencilMaskSeparate", "(II)V", "glStencilMaskSeparate"},
             {"glViewport", "(IIII)V", "glViewport"},
+            // q-1187: these six state setters have GLSM seats and capture routes, but the raw
+            // LWJGL-native surface answered them from VOID_NOOPS, so a mod calling them directly
+            // lost the state (draw/read buffer selection, logic op, hint, primitive restart
+            // index, depth range) while the GlStateManager spelling kept it.
+            {"glDrawBuffer", "(I)V", "glDrawBuffer"},
+            {"nglDrawBuffer", "(I)V", "glDrawBuffer"},
+            {"glReadBuffer", "(I)V", "glReadBuffer"},
+            {"nglReadBuffer", "(I)V", "glReadBuffer"},
+            {"glLogicOp", "(I)V", "glLogicOp"},
+            {"nglLogicOp", "(I)V", "glLogicOp"},
+            {"glHint", "(II)V", "glHint"},
+            {"nglHint", "(II)V", "glHint"},
+            {"glPrimitiveRestartIndex", "(I)V", "glPrimitiveRestartIndex"},
+            {"nglPrimitiveRestartIndex", "(I)V", "glPrimitiveRestartIndex"},
+            {"glDepthRange", "(DD)V", "glDepthRange"},
+            {"nglDepthRange", "(DD)V", "glDepthRange"},
             // The texture-env family, both directions. RenderLivingBase.setBrightness writes the hurt overlay through
             // GlStateManager.glTexEnv*, lwjglx delegates those to these natives, and the generic rewrite below would drop
             // them - measured on legs plain-hurt3/plain-hurt4: a hurt zombie rendered untinted while the stub recorded

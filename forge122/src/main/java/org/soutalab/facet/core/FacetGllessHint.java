@@ -3466,6 +3466,31 @@ public final class FacetGllessHint {
                 .clearDepth(Math.max(0.0D, Math.min(1.0D, depth)));
     }
 
+    /** Raw state setters routed to the same GLSM seats the capture surface uses (q-1187). */
+    public static void glDrawBuffer(int mode) {
+        org.soutalab.facet.glcompat.GLSMFramebuffer.glDrawBuffer(mode);
+    }
+
+    public static void glReadBuffer(int mode) {
+        org.soutalab.facet.glcompat.GLSMFramebuffer.glReadBuffer(mode);
+    }
+
+    public static void glLogicOp(int opcode) {
+        org.soutalab.facet.glcompat.GLSMBlend.glLogicOp(opcode);
+    }
+
+    public static void glHint(int target, int hint) {
+        org.soutalab.facet.glcompat.GLSMRasterizer.glHint(target, hint);
+    }
+
+    public static void glPrimitiveRestartIndex(int index) {
+        org.soutalab.facet.glcompat.GLSMDraws.glPrimitiveRestartIndex(index);
+    }
+
+    public static void glDepthRange(double near, double far) {
+        org.soutalab.facet.glcompat.GLSMDepthStencilAlpha.glDepthRange(near, far);
+    }
+
     public static void glClearStencil(int s) {
         org.soutalab.facet.glcompat.GLSMDepthStencilAlpha.glClearStencil(s);
     }
