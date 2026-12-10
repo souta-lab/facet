@@ -3362,6 +3362,38 @@ public class FacetGllessNativeTransformer implements IClassTransformer {
                 method.visitInsn(Opcodes.RETURN);
                 return;
             }
+            if ("nglEdgeFlagPointer".equals(name) || "glEdgeFlagPointer".equals(name)) {
+                // (IJ)V - stride, pointer. The edge-flag/secondary-colour/fog-coordinate split arrays had
+                // GLSM seats and capture cases but no raw route, so a mod binding them straight through
+                // GL11/GL14 left the split-array records at their defaults and the draw read stale arrays.
+                method.visitVarInsn(Opcodes.ILOAD, 0);
+                method.visitVarInsn(Opcodes.LLOAD, 1);
+                method.visitMethodInsn(Opcodes.INVOKESTATIC, "org/soutalab/facet/core/FacetGllessHint",
+                        "glEdgeFlagPointer", "(IJ)V", false);
+                method.visitInsn(Opcodes.RETURN);
+                return;
+            }
+            if ("nglSecondaryColorPointer".equals(name) || "glSecondaryColorPointer".equals(name)) {
+                // (IIIJ)V - size, type, stride, pointer.
+                for (int slot = 0; slot < 3; slot++) {
+                    method.visitVarInsn(Opcodes.ILOAD, slot);
+                }
+                method.visitVarInsn(Opcodes.LLOAD, 3);
+                method.visitMethodInsn(Opcodes.INVOKESTATIC, "org/soutalab/facet/core/FacetGllessHint",
+                        "glSecondaryColorPointer", "(IIIJ)V", false);
+                method.visitInsn(Opcodes.RETURN);
+                return;
+            }
+            if ("nglFogCoordPointer".equals(name) || "glFogCoordPointer".equals(name)) {
+                // (IIJ)V - type, stride, pointer.
+                method.visitVarInsn(Opcodes.ILOAD, 0);
+                method.visitVarInsn(Opcodes.ILOAD, 1);
+                method.visitVarInsn(Opcodes.LLOAD, 2);
+                method.visitMethodInsn(Opcodes.INVOKESTATIC, "org/soutalab/facet/core/FacetGllessHint",
+                        "glFogCoordPointer", "(IIJ)V", false);
+                method.visitInsn(Opcodes.RETURN);
+                return;
+            }
             if ("glFramebufferTexture2D".equals(name) || "nglFramebufferTexture2D".equals(name)) {
                 // (IIIII)V - target, attachment, textarget, texture, level.
                 for (int slot = 0; slot < 5; slot++) {

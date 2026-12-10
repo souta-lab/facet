@@ -264,6 +264,42 @@ class FacetGllessSurfaceNoopTest {
                 "the hint delegates the depth range to its GLSM seat");
     }
 
+    /**
+     * The raw edge-flag/secondary-colour/fog-coordinate client-array pointers are routed to their
+     * GLSMVertexInput seats, like the vertex/texcoord/colour/normal pointers already were: the seats
+     * and capture cases existed, only the transformer's raw route was missing, so a mod binding
+     * these split arrays straight through GL11/GL14 left the records at their defaults. Source
+     * contract for the same classpath reason as the compile route above.
+     */
+    @Test
+    void rawClientArrayPointersAreRoutedToTheirSeatsNotCountedAsNoops() throws IOException {
+        String transformer = Files.readString(findRepoFile(
+                "forge122/src/main/java/org/soutalab/facet/core/FacetGllessNativeTransformer.java"));
+        int setStart = transformer.indexOf("VOID_NOOPS = new java.util.HashSet<>");
+        int setEnd = transformer.indexOf("));", setStart);
+        assertTrue(setStart >= 0 && setEnd > setStart, "the no-op set definition exists");
+        String noopSet = transformer.substring(setStart, setEnd);
+        String hint = Files.readString(findRepoFile(
+                "forge122/src/main/java/org/soutalab/facet/core/FacetGllessHint.java"));
+        String[][] routes = {
+                {"glEdgeFlagPointer", "(IJ)V", "GLSMVertexInput.glEdgeFlagPointer(stride, pointer)"},
+                {"glSecondaryColorPointer", "(IIIJ)V",
+                        "GLSMVertexInput.glSecondaryColorPointer(size, type, stride, pointer)"},
+                {"glFogCoordPointer", "(IIJ)V", "GLSMVertexInput.glFogCoordPointer(type, stride, pointer)"},
+        };
+        for (String[] route : routes) {
+            assertTrue(!noopSet.contains("\"" + route[0] + "\""),
+                    route[0] + " has a route and must not be listed in the no-op set");
+            assertTrue(transformer.contains("\"ngl" + route[0].substring(2) + "\".equals(name)"),
+                    route[0] + " raw route carries the ngl spelling");
+            assertTrue(transformer.contains(
+                            "\"" + route[0] + "\", \"" + route[1] + "\", false)"),
+                    route[0] + " forwards to the hint with its native descriptor");
+            assertTrue(hint.contains(route[2]),
+                    "the hint forwards " + route[0] + " to its GLSM seat");
+        }
+    }
+
     /** Test working directories differ between the module gate and a repo-root run; both shapes are tried. */
     private static Path findRepoFile(String repoRelative) {
         Path direct = Paths.get(repoRelative);
