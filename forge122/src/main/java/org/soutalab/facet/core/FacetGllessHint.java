@@ -2797,6 +2797,79 @@ public final class FacetGllessHint {
         glLegacyTexCoord2f((float) u, (float) v);
     }
 
+    /**
+     * The raw current-normal spellings, forwarded to the GLSMCurrentAttribs seats the GlStateManager
+     * hooks use. The seat also feeds the immediate recorder while a legacy draw is open, so a normal
+     * set between glBegin/glEnd lands on the vertices that follow it.
+     */
+    public static void glNormal3f(float nx, float ny, float nz) {
+        org.soutalab.facet.glcompat.DirectGlDispatcher.enterLane3();
+        try {
+            org.soutalab.facet.glcompat.GLSMCurrentAttribs.glNormal3f(nx, ny, nz);
+        } finally {
+            org.soutalab.facet.glcompat.DirectGlDispatcher.exitLane3();
+        }
+    }
+
+    public static void glNormal3b(byte nx, byte ny, byte nz) {
+        org.soutalab.facet.glcompat.DirectGlDispatcher.enterLane3();
+        try {
+            org.soutalab.facet.glcompat.GLSMCurrentAttribs.glNormal3b(nx, ny, nz);
+        } finally {
+            org.soutalab.facet.glcompat.DirectGlDispatcher.exitLane3();
+        }
+    }
+
+    /** GL normalises the short spelling by 32767, the same rule the byte and int seats apply. */
+    public static void glNormal3s(short nx, short ny, short nz) {
+        glNormal3f(nx / 32767.0f, ny / 32767.0f, nz / 32767.0f);
+    }
+
+    public static void glNormal3d(double nx, double ny, double nz) {
+        org.soutalab.facet.glcompat.DirectGlDispatcher.enterLane3();
+        try {
+            org.soutalab.facet.glcompat.GLSMCurrentAttribs.glNormal3d(nx, ny, nz);
+        } finally {
+            org.soutalab.facet.glcompat.DirectGlDispatcher.exitLane3();
+        }
+    }
+
+    public static void glNormal3i(int nx, int ny, int nz) {
+        org.soutalab.facet.glcompat.DirectGlDispatcher.enterLane3();
+        try {
+            org.soutalab.facet.glcompat.GLSMCurrentAttribs.glNormal3i(nx, ny, nz);
+        } finally {
+            org.soutalab.facet.glcompat.DirectGlDispatcher.exitLane3();
+        }
+    }
+
+    /** LWJGL's FloatBuffer overload lands here as the ngl pointer native. */
+    public static void glNormal3fv(long address) {
+        if (address == 0L) {
+            return;
+        }
+        glNormal3f(org.lwjgl.system.MemoryUtil.memGetFloat(address),
+                org.lwjgl.system.MemoryUtil.memGetFloat(address + 4L),
+                org.lwjgl.system.MemoryUtil.memGetFloat(address + 8L));
+    }
+
+    public static void glEdgeFlag(boolean flag) {
+        org.soutalab.facet.glcompat.DirectGlDispatcher.enterLane3();
+        try {
+            org.soutalab.facet.glcompat.GLSMCurrentAttribs.glEdgeFlag(flag);
+        } finally {
+            org.soutalab.facet.glcompat.DirectGlDispatcher.exitLane3();
+        }
+    }
+
+    /** LWJGL's ByteBuffer overload lands here as the ngl pointer native; GLboolean is one byte. */
+    public static void glEdgeFlagv(long address) {
+        if (address == 0L) {
+            return;
+        }
+        glEdgeFlag(org.lwjgl.system.MemoryUtil.memGetByte(address) != 0);
+    }
+
     /** {@code glTexCoord2i}/{@code glTexCoord2s}: narrowed to the float coordinate the capture stores. */
     public static void glLegacyTexCoord2i(int u, int v) {
         glLegacyTexCoord2f(u, v);
