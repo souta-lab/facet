@@ -176,13 +176,25 @@ public final class Lane2CaptureSession {
      * @return the input's sequential id, or -1 when the session is no longer open
      *         (the ledger counts the late capture; the payload is not stored)
      */
+    /** The pre-q-1049 form of {@link #capture}: no polygon offset captured. */
     public long capture(Lane2CaptureLedger.InputKind kind, boolean translucent,
                         boolean samplesTexture, int boundTextureName,
                         boolean texture2dEnabled,
                         Lane2CaptureLedger.SkySubStage skySubStage, Payload payload) {
+        return capture(kind, translucent, samplesTexture, boundTextureName,
+                texture2dEnabled, skySubStage, payload, false, 0.0f, 0.0f);
+    }
+
+    public long capture(Lane2CaptureLedger.InputKind kind, boolean translucent,
+                        boolean samplesTexture, int boundTextureName,
+                        boolean texture2dEnabled,
+                        Lane2CaptureLedger.SkySubStage skySubStage, Payload payload,
+                        boolean polygonOffsetEnabled, float polygonOffsetFactor,
+                        float polygonOffsetUnits) {
         long id = ledger.capture(kind, translucent, samplesTexture,
                 payload.formatId(), payload.vertexCount(), payload.drawMode(),
-                boundTextureName, texture2dEnabled, skySubStage, shadowSupplySweepActive);
+                boundTextureName, texture2dEnabled, skySubStage, shadowSupplySweepActive,
+                polygonOffsetEnabled, polygonOffsetFactor, polygonOffsetUnits);
         if (id < 0L) {
             return -1L;
         }
@@ -238,6 +250,24 @@ public final class Lane2CaptureSession {
                                  long textureView, long textureSampler, int entityId,
                                  PackVertexRepack.DrawConstants constants,
                                  boolean player, int renderedItemId) {
+        return captureExclusive(kind, translucent, samplesTexture, boundTextureName,
+                texture2dEnabled, skySubStage, vertexAddress, byteLength, formatId, drawMode,
+                modelView, projection, textureView, textureSampler, entityId, constants,
+                player, renderedItemId, false, 0.0f, 0.0f);
+    }
+
+    /** The pre-q-1049 form of {@link #captureExclusive}: no polygon offset captured. */
+    public long captureExclusive(Lane2CaptureLedger.InputKind kind, boolean translucent,
+                                 boolean samplesTexture, int boundTextureName,
+                                 boolean texture2dEnabled,
+                                 Lane2CaptureLedger.SkySubStage skySubStage,
+                                 long vertexAddress, int byteLength, int formatId, int drawMode,
+                                 float[] modelView, float[] projection,
+                                 long textureView, long textureSampler, int entityId,
+                                 PackVertexRepack.DrawConstants constants,
+                                 boolean player, int renderedItemId,
+                                 boolean polygonOffsetEnabled, float polygonOffsetFactor,
+                                 float polygonOffsetUnits) {
         if (!this.exclusiveCapture || this.captureRing == null) {
             return -1L;
         }
@@ -246,7 +276,8 @@ public final class Lane2CaptureSession {
         int vertexCount = stride > 0 ? byteLength / stride : 0;
         long id = ledger.capture(kind, translucent, samplesTexture,
                 formatId, vertexCount, drawMode,
-                boundTextureName, texture2dEnabled, skySubStage, shadowSupplySweepActive);
+                boundTextureName, texture2dEnabled, skySubStage, shadowSupplySweepActive,
+                polygonOffsetEnabled, polygonOffsetFactor, polygonOffsetUnits);
         if (id < 0L) {
             return -1L;
         }

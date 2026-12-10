@@ -517,7 +517,9 @@ final class ModelReplay {
                     VulkanImmediateFormats.ITEM, 7,
                     modelView, projection,
                     textureView, textureSampler, b.facet$currentEntityId(), constants,
-                    b.facet$currentEntityIsPlayer(), b.facet$currentRenderedItemId()) >= 0L;
+                    b.facet$currentEntityIsPlayer(), b.facet$currentRenderedItemId(),
+                    b.currentGroupPolygonOffsetEnabled, b.currentGroupPolygonOffsetFactor,
+                    b.currentGroupPolygonOffsetUnits) >= 0L;
         }
         byte[] bytes = new byte[0];
         if (address != 0L && vertexCount > 0
@@ -537,7 +539,9 @@ final class ModelReplay {
                         // an entity's draw, and the pre-fix 0 named a real id.
                         // The player flag rides the same bracket pair.
                         textureView, textureSampler, b.facet$currentEntityId(), constants,
-                        b.facet$currentEntityIsPlayer(), b.facet$currentRenderedItemId())) >= 0L;
+                        b.facet$currentEntityIsPlayer(), b.facet$currentRenderedItemId()),
+                b.currentGroupPolygonOffsetEnabled, b.currentGroupPolygonOffsetFactor,
+                b.currentGroupPolygonOffsetUnits) >= 0L;
     }
     private static int handUvLogs;
 

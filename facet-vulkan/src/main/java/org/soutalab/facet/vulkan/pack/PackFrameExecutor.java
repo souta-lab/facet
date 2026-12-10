@@ -2823,6 +2823,11 @@ public final class PackFrameExecutor implements AutoCloseable {
                 targets.colorAttachments().size(), depthFormat)
                 ^ fullscreenFormatKeyOf(targets.colorAttachments(), depthFormat)
                 ^ stateBucketKeyMix(stateSpecEnabled, currentFrameBucket);
+        if ("gbuffers_damagedblock".equals(programName)) {
+            // q-1049: the dynamic-depth-bias variant of this program's pipeline
+            // must not alias the plain variant in the per-shape cache.
+            shapeKey ^= 0x1049_0FF5E7L;
+        }
         it.unimi.dsi.fastutil.longs.Long2LongMap byShape = nonTerrainPipelines.get(programName);
         if (byShape != null) {
             long existing = byShape.get(shapeKey);
@@ -2838,10 +2843,16 @@ public final class PackFrameExecutor implements AutoCloseable {
         // The factory caches by this string, so the formats ride in it: a scope
         // whose slot is UNDEFINED (null view) is a different pipeline from the
         // same shape with a real format there (VUID-08912).
+        // q-1049: the damagedblock window's pipeline alone is created with a
+        // dynamic depth bias, so its replay can re-issue the captured
+        // glPolygonOffset; the bias rides both cache keys so it can never be
+        // handed the plain variant (or vice versa).
+        boolean dynamicDepthBias = "gbuffers_damagedblock".equals(programName);
         String cacheKey = programName + "@" + targets.width() + "x" + targets.height()
                 + "/" + colorFormats
                 + "/" + depthFormat
-                + stateBucketKeySuffix(stateSpecEnabled, currentFrameBucket);
+                + stateBucketKeySuffix(stateSpecEnabled, currentFrameBucket)
+                + (dynamicDepthBias ? "/bias" : "");
         PackPipelineFactory.GraphicsRequest request = new PackPipelineFactory.GraphicsRequest(
                 cacheKey,
                 spec.spirv().vertexWords(),
@@ -2856,7 +2867,8 @@ public final class PackFrameExecutor implements AutoCloseable {
                 // 2 colours was BSL's IndexOutOfBounds at generation time.
                 colorFormats, depthFormat, spec.blendSpec().covering(colorFormats.size()),
                 depthFormat != 0, spec.depthWrite(), spec.faceCullEnabled(),
-                VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, spec.depthCompareOp());
+                VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, spec.depthCompareOp(),
+                dynamicDepthBias);
         long pipeline = pipelines.graphicsPipeline(request);
         if (byShape == null) {
             byShape = new it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap();

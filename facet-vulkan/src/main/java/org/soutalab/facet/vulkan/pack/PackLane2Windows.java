@@ -1395,6 +1395,17 @@ public final class PackLane2Windows implements PackFrameEnvironment.Lane2Windows
             diffVertexBuffer = vb;
             diffVertexOffset = off;
         }
+        if (input.kind() == Lane2CaptureLedger.InputKind.DESTROY) {
+            // q-1049: the damagedblock pipeline declares VK_DYNAMIC_STATE_DEPTH_BIAS,
+            // so every DESTROY draw must see a bias issued in this buffer
+            // (VUID-07834) - the captured glPolygonOffset when one was in effect
+            // (units -> constantFactor, factor -> slopeFactor, the non-pack
+            // facet$issueGroupDepthBias mapping), zeros when it was off.
+            org.lwjgl.vulkan.VK10.vkCmdSetDepthBias(cmd,
+                    input.polygonOffsetEnabled() ? input.polygonOffsetUnits() : 0.0f,
+                    0.0f,
+                    input.polygonOffsetEnabled() ? input.polygonOffsetFactor() : 0.0f);
+        }
         org.lwjgl.vulkan.VK10.vkCmdDraw(cmd, vertexCount, 1, 0, 0);
         return null;
     }

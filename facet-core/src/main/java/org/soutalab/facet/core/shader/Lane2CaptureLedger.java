@@ -113,7 +113,19 @@ public final class Lane2CaptureLedger {
     public record Input(long id, InputKind kind, boolean translucent, boolean samplesTexture,
                         int formatId, int vertexCount, int drawMode,
                         int boundTextureName, boolean texture2dEnabled,
-                        SkySubStage skySubStage, boolean shadowOnly) {
+                        SkySubStage skySubStage, boolean shadowOnly,
+                        boolean polygonOffsetEnabled, float polygonOffsetFactor,
+                        float polygonOffsetUnits) {
+
+        /** The pre-q-1049 form: no polygon offset captured (the offset is off). */
+        public Input(long id, InputKind kind, boolean translucent, boolean samplesTexture,
+                     int formatId, int vertexCount, int drawMode,
+                     int boundTextureName, boolean texture2dEnabled,
+                     SkySubStage skySubStage, boolean shadowOnly) {
+            this(id, kind, translucent, samplesTexture, formatId, vertexCount, drawMode,
+                    boundTextureName, texture2dEnabled, skySubStage, shadowOnly,
+                    false, 0.0f, 0.0f);
+        }
 
         /** The window of the main view this input is consumed by. */
         public Window window() {
@@ -272,7 +284,8 @@ public final class Lane2CaptureLedger {
                         int boundTextureName, boolean texture2dEnabled,
                         SkySubStage skySubStage) {
         return capture(kind, translucent, samplesTexture, formatId, vertexCount, drawMode,
-                boundTextureName, texture2dEnabled, skySubStage, false);
+                boundTextureName, texture2dEnabled, skySubStage, false,
+                false, 0.0f, 0.0f);
     }
 
     /**
@@ -285,6 +298,24 @@ public final class Lane2CaptureLedger {
                         int formatId, int vertexCount, int drawMode,
                         int boundTextureName, boolean texture2dEnabled,
                         SkySubStage skySubStage, boolean shadowOnly) {
+        return capture(kind, translucent, samplesTexture, formatId, vertexCount, drawMode,
+                boundTextureName, texture2dEnabled, skySubStage, shadowOnly,
+                false, 0.0f, 0.0f);
+    }
+
+    /**
+     * The polygon-offset form of {@link #capture} (q-facet-v040-1049): the input
+     * carries the capturing group's glPolygonOffset state, so the pack window
+     * replay can re-issue it as a Vulkan depth bias. Without this the value fell
+     * at the capture-to-ledger boundary and the DESTROY window (the vanilla
+     * block-break overlay, offset (-3,-3)) replayed with no bias at all.
+     */
+    public long capture(InputKind kind, boolean translucent, boolean samplesTexture,
+                        int formatId, int vertexCount, int drawMode,
+                        int boundTextureName, boolean texture2dEnabled,
+                        SkySubStage skySubStage, boolean shadowOnly,
+                        boolean polygonOffsetEnabled, float polygonOffsetFactor,
+                        float polygonOffsetUnits) {
         if (state != State.OPEN) {
             captureAfterSeal++;
             return -1L;
@@ -293,7 +324,8 @@ public final class Lane2CaptureLedger {
         ensureMarkCapacity((int) (id - 1L));
         inputs.add(new Input(id, kind, translucent, samplesTexture,
                 formatId, vertexCount, drawMode, boundTextureName, texture2dEnabled,
-                skySubStage == null ? SkySubStage.NONE : skySubStage, shadowOnly));
+                skySubStage == null ? SkySubStage.NONE : skySubStage, shadowOnly,
+                polygonOffsetEnabled, polygonOffsetFactor, polygonOffsetUnits));
         return id;
     }
 

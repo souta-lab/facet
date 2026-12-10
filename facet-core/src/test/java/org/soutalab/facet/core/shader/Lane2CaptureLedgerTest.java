@@ -66,6 +66,25 @@ class Lane2CaptureLedgerTest {
     }
 
     @Test
+    void polygonOffsetRidesTheCaptureToTheInput() {
+        // q-facet-v040-1049: the DESTROY window's replay re-issues the captured
+        // glPolygonOffset as a depth bias, so the ledger must carry it on the
+        // input; the plain capture form keeps the offset off.
+        Lane2CaptureLedger ledger = new Lane2CaptureLedger(4);
+        ledger.capture(Lane2CaptureLedger.InputKind.DESTROY, false, true, 3, 24, 7, 0, false,
+                Lane2CaptureLedger.SkySubStage.NONE, false, true, -3.0f, -3.0f);
+        ledger.capture(Lane2CaptureLedger.InputKind.ENTITY, false, true, 4, 24, 7, 0, false,
+                Lane2CaptureLedger.SkySubStage.NONE);
+        var inputs = ledger.inputs();
+        assertTrue(inputs.get(0).polygonOffsetEnabled());
+        assertEquals(-3.0f, inputs.get(0).polygonOffsetFactor());
+        assertEquals(-3.0f, inputs.get(0).polygonOffsetUnits());
+        assertFalse(inputs.get(1).polygonOffsetEnabled());
+        assertEquals(0.0f, inputs.get(1).polygonOffsetFactor());
+        assertEquals(0.0f, inputs.get(1).polygonOffsetUnits());
+    }
+
+    @Test
     void countersSplitSkyInputsBySubStage() {
         // q-facet-v040-0853: the VERIFY summary's byProgram split cannot tell
         // the dome from the sun quad inside the skytextured population, so the
