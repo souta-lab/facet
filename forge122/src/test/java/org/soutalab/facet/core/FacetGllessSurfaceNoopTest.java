@@ -385,22 +385,6 @@ class FacetGllessSurfaceNoopTest {
         }
     }
 
-    /** Test working directories differ between the module gate and a repo-root run; both shapes are tried. */
-    private static Path findRepoFile(String repoRelative) {
-        Path direct = Paths.get(repoRelative);
-        if (Files.exists(direct)) {
-            return direct;
-        }
-        Path fromModule = Paths.get("..").resolve(repoRelative);
-        if (Files.exists(fromModule)) {
-            return fromModule;
-        }
-        Path fromForgeModule = Paths.get(repoRelative.substring("forge122/".length()));
-        if (Files.exists(fromForgeModule)) {
-            return fromForgeModule;
-        }
-        throw new IllegalStateException("cannot locate " + repoRelative + " from " + Paths.get("").toAbsolutePath());
-    }
     /** Raw DSA named-framebuffer remainder is routed to its seats, not counted as no-ops (e182). */
     @Test
     void dsaNamedFramebufferRemainderIsRoutedToItsSeatsNotCountedAsNoops() throws IOException {
