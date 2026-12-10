@@ -639,6 +639,12 @@ final class DirectGlStateTracker {
 
     public void enablei(int cap, int index) {
         this.enabledCapsIndexed.computeIfAbsent(cap, key -> new HashSet<>()).add(index);
+        if (index == 0) {
+            // Buffer 0 is the one attachment the sink draws: an indexed enable of it
+            // is the scalar enable, or the call records a state no draw ever reads
+            // (the blendFuncSeparatei buf==0 shape). Index > 0 stays recorded only.
+            this.enabledCaps.add(cap);
+        }
     }
 
     public void disablei(int cap, int index) {
@@ -646,11 +652,19 @@ final class DirectGlStateTracker {
         if (set != null) {
             set.remove(index);
         }
+        if (index == 0) {
+            this.enabledCaps.remove(cap);
+        }
     }
 
     public boolean isEnabledIndexed(int cap, int index) {
         Set<Integer> set = this.enabledCapsIndexed.get(cap);
-        return set != null && set.contains(index);
+        if (set != null && set.contains(index)) {
+            return true;
+        }
+        // A scalar glEnable seats buffer 0 too, so its indexed query answers from
+        // the scalar record; buffers past 0 answer from their own record only.
+        return index == 0 && this.enabledCaps.contains(cap);
     }
 
     public void blendFunc(int sfactor, int dfactor) {

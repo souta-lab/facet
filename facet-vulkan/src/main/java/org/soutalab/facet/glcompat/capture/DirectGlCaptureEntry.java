@@ -163,6 +163,9 @@ public final class DirectGlCaptureEntry implements FunctionProvider {
     public static final int SEM_TEXSUBIMAGE = 40;     // (target,level,x,y,w,h,fmt,type,pixels) -> patch into a captured level
     public static final int SEM_TEXSUBIMAGE_NAMED = 83; // (texture,level,x,y,w,h,fmt,type,pixels) -> the same patch, texture named (DSA)
     public static final int SEM_TEXIMAGE_NAMED_PIXELS = 84; // (texture,target,level,internal,w,h,border,fmt,type,pixels) -> extent + RGBA8 under the name (EXT DSA)
+    public static final int SEM_IS_ENABLED_I = 85;   // (cap,index) -> indexed enable bit (buffer 0 = scalar)
+    public static final int SEM_ENABLE_I = 86;       // (cap,index) -> set indexed enable bit
+    public static final int SEM_DISABLE_I = 87;      // (cap,index) -> clear indexed enable bit
     public static final int SEM_COMPRESSED_TEXIMAGE = 41; // (target,level,internal,w,h,border,size,data) -> BC image upload
     public static final int SEM_PIXEL_STORE = 42;     // (pname,value) -> the unpack state upload conversion needs
     public static final int SEM_VERTEX_POINTER = 43;  // (size,type,stride,offset) -> how to read the bound array buffer
@@ -844,6 +847,14 @@ public final class DirectGlCaptureEntry implements FunctionProvider {
             case SEM_DISABLE:
                 setCapability((int) c[0], false);
                 return 0L;
+            case SEM_IS_ENABLED_I:
+                return sharedEnabledIndexed((int) c[0], (int) c[1]) ? 1L : 0L;
+            case SEM_ENABLE_I:
+                setCapabilityIndexed((int) c[0], (int) c[1], true);
+                return 0L;
+            case SEM_DISABLE_I:
+                setCapabilityIndexed((int) c[0], (int) c[1], false);
+                return 0L;
             case SEM_GET_INTEGERV:
                 getInts((int) c[0], c[1]);
                 return 0L;
@@ -1398,6 +1409,28 @@ public final class DirectGlCaptureEntry implements FunctionProvider {
             default: break;
         }
         GlsmEnableState.current().set(capability, enabled);
+    }
+
+    /**
+     * Records one indexed enable/disable. Buffer 0 is the attachment every route
+     * draws, so index 0 seats the scalar record through {@link #setCapability};
+     * an index past 0 records beside it and must not broadcast onto the scalar
+     * state (glEnablei(GL_BLEND, 1) once turned blend on for every buffer).
+     */
+    public static void setCapabilityIndexed(int capability, int index, boolean enabled) {
+        GlsmEnableState.current().setIndexed(capability, index, enabled);
+        if (index == 0) {
+            setCapability(capability, enabled);
+        }
+    }
+
+    /** {@return whether one indexed capability bit is enabled}: buffer 0 answers
+     * from the scalar record as well, later buffers from their own record only. */
+    public static boolean sharedEnabledIndexed(int cap, int index) {
+        if (GlsmEnableState.current().enabledIndexed(cap, index)) {
+            return true;
+        }
+        return index == 0 && sharedEnabled(cap);
     }
 
     /** {@return whether a capability is enabled}, answered from the same records {@link #setCapability} writes. */

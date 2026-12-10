@@ -1418,7 +1418,10 @@ public final class DirectGlExecutor {
     public boolean isBufferImmutable(int glId) { return false; }
 
     public boolean isEnabledIndexed(int cap, int index) {
-            return getIntegerIndexed(cap, index) != 0;
+            // The tracker's indexed record is the authority; routing through
+            // getIntegerIndexed answered 0 for every capability pname, so the
+            // query denied enables the record held.
+            return this.runtime.stateTracker.isEnabledIndexed(cap, index);
         }
 
     public boolean isProgram(int obj) {

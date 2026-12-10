@@ -56,7 +56,7 @@ public final class GlFunctionTable {
         DirectGlCaptureEntry.fn("glGetStringi", DirectGlCaptureEntry.R_PTR, DirectGlCaptureEntry.SEM_GET_STRINGI, A_INT, A_INT);
         DirectGlCaptureEntry.fn("glGetError", DirectGlCaptureEntry.R_INT, DirectGlCaptureEntry.SEM_GET_ERROR);
         DirectGlCaptureEntry.fn("glIsEnabled", DirectGlCaptureEntry.R_INT, DirectGlCaptureEntry.SEM_IS_ENABLED, A_INT);   // GLboolean - byte, marshalled as int by the caller
-        DirectGlCaptureEntry.fn("glIsEnabledi", DirectGlCaptureEntry.R_INT, DirectGlCaptureEntry.SEM_IS_ENABLED, A_INT, A_INT);
+        DirectGlCaptureEntry.fn("glIsEnabledi", DirectGlCaptureEntry.R_INT, DirectGlCaptureEntry.SEM_IS_ENABLED_I, A_INT, A_INT);
         DirectGlCaptureEntry.fn("glIsTexture", DirectGlCaptureEntry.R_INT, DirectGlCaptureEntry.SEM_IS_OBJECT, A_INT);
         DirectGlCaptureEntry.fn("glIsBuffer", DirectGlCaptureEntry.R_INT, DirectGlCaptureEntry.SEM_IS_OBJECT, A_INT);
         DirectGlCaptureEntry.fn("glIsFramebuffer", DirectGlCaptureEntry.R_INT, DirectGlCaptureEntry.SEM_IS_OBJECT, A_INT);
@@ -86,8 +86,8 @@ public final class GlFunctionTable {
         // not be clipped. The enable bit is not a second mirror: scissorTest() reads the same enables map that
         // glEnable/glDisable write.
         DirectGlCaptureEntry.fn("glScissor", DirectGlCaptureEntry.R_VOID, DirectGlCaptureEntry.SEM_SCISSOR, A_INT, A_INT, A_INT, A_INT);
-        DirectGlCaptureEntry.fn("glEnablei", DirectGlCaptureEntry.R_VOID, DirectGlCaptureEntry.SEM_ENABLE, A_INT, A_INT);
-        DirectGlCaptureEntry.fn("glDisablei", DirectGlCaptureEntry.R_VOID, DirectGlCaptureEntry.SEM_DISABLE, A_INT, A_INT);
+        DirectGlCaptureEntry.fn("glEnablei", DirectGlCaptureEntry.R_VOID, DirectGlCaptureEntry.SEM_ENABLE_I, A_INT, A_INT);
+        DirectGlCaptureEntry.fn("glDisablei", DirectGlCaptureEntry.R_VOID, DirectGlCaptureEntry.SEM_DISABLE_I, A_INT, A_INT);
         // ---- deletion: retire names so glIs* answers go false (names are never reissued - GL does not require it)
         DirectGlCaptureEntry.fn("glDeleteTextures", DirectGlCaptureEntry.R_VOID, DirectGlCaptureEntry.SEM_DELETE, A_INT, A_PTR);
         DirectGlCaptureEntry.fn("glDeleteBuffers", DirectGlCaptureEntry.R_VOID, DirectGlCaptureEntry.SEM_DELETE, A_INT, A_PTR);

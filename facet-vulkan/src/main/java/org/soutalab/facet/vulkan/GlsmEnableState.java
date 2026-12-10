@@ -21,6 +21,8 @@ public final class GlsmEnableState {
 
     private final byte[] enables = new byte[FLAT_MAP_SIZE];
     private final boolean[] capabilityObserved = new boolean[FLAT_MAP_SIZE];
+    private final java.util.Map<Integer, java.util.Set<Integer>> indexedEnables =
+            new java.util.HashMap<>();
     private long version;
 
     private GlsmEnableState() {
@@ -35,6 +37,22 @@ public final class GlsmEnableState {
             this.version++;
         }
         this.capabilityObserved[capability] = true;
+    }
+
+    /** Records one indexed enable/disable (glEnablei/glDisablei) beside the scalar record. */
+    public void setIndexed(int capability, int index, boolean enabled) {
+        if (capability < 0 || capability >= FLAT_MAP_SIZE || index < 0) return;
+        java.util.Set<Integer> set =
+                this.indexedEnables.computeIfAbsent(capability, key -> new java.util.HashSet<>());
+        boolean changed = enabled ? set.add(index) : set.remove(index);
+        if (changed) {
+            this.version++;
+        }
+    }
+
+    public boolean enabledIndexed(int capability, int index) {
+        java.util.Set<Integer> set = this.indexedEnables.get(capability);
+        return set != null && set.contains(index);
     }
 
     public boolean enabled(int capability) {
