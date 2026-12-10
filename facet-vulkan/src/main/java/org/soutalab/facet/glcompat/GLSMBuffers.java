@@ -370,6 +370,8 @@ public final class GLSMBuffers {
 
     public static void glFlushMappedBufferRange(int target, long offset, long length) { rejectExitCapture(); EXECUTOR.flushMappedBufferRange(target, offset, length); }
 
+    public static void glFlushMappedNamedBufferRange(int buffer, long offset, long length) { rejectExitCapture(); EXECUTOR.flushMappedNamedBufferRange(buffer, offset, length); }
+
     public static boolean glUnmapBuffer(int target) {
         rejectExitCapture();
         onBufferUnmap(target);

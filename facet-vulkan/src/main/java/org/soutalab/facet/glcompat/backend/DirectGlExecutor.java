@@ -997,6 +997,10 @@ public final class DirectGlExecutor {
         this.runtime.resourceStore.flushMappedBufferRange(target, offset, length);
     }
 
+    public void flushMappedNamedBufferRange(int buffer, long offset, long length) {
+        this.runtime.resourceStore.flushMappedNamedBufferRange(buffer, offset, length);
+    }
+
     public int genVertexArrays() {
         return this.runtime.drawAssembler.genVertexArrays();
     }

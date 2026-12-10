@@ -638,6 +638,11 @@ public final class FacetGllessHint {
         org.soutalab.facet.glcompat.capture.DirectGlCaptureEntry.namedBufferSubDataRoute(name, offset, size, data);
     }
 
+    /** Raw {@code glFlushMappedNamedBufferRange}: DSA flush of a mapped range (e202). */
+    public static void glFlushMappedNamedBufferRange(int buffer, long offset, long length) {
+        org.soutalab.facet.glcompat.GLSMBuffers.glFlushMappedNamedBufferRange(buffer, offset, length);
+    }
+
     public static void glBindVertexArray(int array) {
         // Attribute state belongs to the VAO: binding swaps which per-attribute array is live.
         org.soutalab.facet.vulkan.GlsmClientArrayState.current().bindVertexArray(array);

@@ -1077,6 +1077,11 @@ public class FacetGllessNativeTransformer implements IClassTransformer {
             {"glSamplerParameterfv", "(IIJ)V", "glSamplerParameterfvPtr"},
             {"nglSamplerParameterfv", "(IIJ)V", "glSamplerParameterfvPtr"},
             {"glGenerateMipmap", "(I)V", "glGenerateMipmap"},
+            // Raw glFlushMappedNamedBufferRange (e202 census): no route at all, so a mod
+            // flushing a DSA-mapped range fell into the counted fallback and the sink
+            // never received the range until unmap.
+            {"glFlushMappedNamedBufferRange", "(IJJ)V", "glFlushMappedNamedBufferRange"},
+            {"nglFlushMappedNamedBufferRange", "(IJJ)V", "glFlushMappedNamedBufferRange"},
             {"glBindTextureUnit", "(II)V", "glBindTextureUnit"},
             {"glUniformBlockBinding", "(III)V", "glUniformBlockBinding"},
             // Raw MRT draw-buffer selection and secondary colour: both GLSM seats and capture

@@ -2352,7 +2352,15 @@ final class DirectGlResourceStore {
     }
 
     public void flushMappedBufferRange(int target, long offset, long length) {
-        DirectGlRecords.Buffer rec = boundBuffer(target);
+        flushMappedRange(boundBuffer(target), offset, length);
+    }
+
+    /** DSA form: the buffer is named directly instead of resolved through a binding target. */
+    public void flushMappedNamedBufferRange(int buffer, long offset, long length) {
+        flushMappedRange(this.buffers.get(buffer), offset, length);
+    }
+
+    private void flushMappedRange(DirectGlRecords.Buffer rec, long offset, long length) {
         if (rec == null || this.shell.sink() == null || !rec.sinkCreated || rec.shadow == null) {
             return;
         }

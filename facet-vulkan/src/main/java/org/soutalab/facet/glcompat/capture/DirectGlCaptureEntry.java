@@ -5274,6 +5274,9 @@ public final class DirectGlCaptureEntry implements FunctionProvider {
             case "glFlushMappedBufferRange":
                 GLSMBuffers.glFlushMappedBufferRange((int) c[0], c[1], c[2]);
                 return 0L;
+            case "glFlushMappedNamedBufferRange":
+                GLSMBuffers.glFlushMappedNamedBufferRange((int) c[0], c[1], c[2]);
+                return 0L;
             case "glWaitSync":
                 GLSMBuffers.glWaitSync(c[0], (int) c[1], c[2]);
                 return 0L;

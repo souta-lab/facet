@@ -282,4 +282,29 @@ class FacetGllessSurfaceNoopTest {
         assertTrue(hint.contains("org.soutalab.facet.glcompat.GLSMDraws.glRasterPos2i(x, y);"),
                 "the hint delegates raster positions to the guard seat");
     }
+
+    /**
+     * Raw glFlushMappedNamedBufferRange is routed to its seat, not dropped into the
+     * counted fallback (e202): the target-form flush seat existed, but the DSA form had
+     * no route at all, so a mod flushing a named mapped range never reached the sink
+     * until unmap. Source contract, same classpath reason as the tests above.
+     */
+    @Test
+    void flushMappedNamedBufferRangeIsRoutedToItsSeat() throws IOException {
+        String transformer = Files.readString(findRepoFile(
+                "forge122/src/main/java/org/soutalab/facet/core/FacetGllessNativeTransformer.java"));
+        for (String route : new String[]{"{\"glFlushMappedNamedBufferRange\", \"(IJJ)V\", \"glFlushMappedNamedBufferRange\"}",
+                "{\"nglFlushMappedNamedBufferRange\", \"(IJJ)V\", \"glFlushMappedNamedBufferRange\"}"}) {
+            assertTrue(transformer.contains(route), "route row exists: " + route);
+        }
+        String hint = Files.readString(findRepoFile(
+                "forge122/src/main/java/org/soutalab/facet/core/FacetGllessHint.java"));
+        assertTrue(hint.contains(
+                "org.soutalab.facet.glcompat.GLSMBuffers.glFlushMappedNamedBufferRange(buffer, offset, length);"),
+                "the hint delegates the named flush to the GLSM seat");
+        String store = Files.readString(findRepoFile(
+                "facet-vulkan/src/main/java/org/soutalab/facet/glcompat/backend/DirectGlResourceStore.java"));
+        assertTrue(store.contains("flushMappedRange(this.buffers.get(buffer), offset, length);"),
+                "the store resolves the named buffer directly, not through a binding target");
+    }
 }
