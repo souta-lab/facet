@@ -1312,6 +1312,14 @@ public class FacetGllessNativeTransformer implements IClassTransformer {
             // glArrayElement emits one vertex from the enabled client arrays into the open
             // immediate block (e200); unrouted it was a counted fallback and the vertex vanished.
             {"glArrayElement", "(I)V", "glArrayElement"},
+            // Base-vertex draw remainder: GLSMDraws seats and capture cases already existed, but
+            // these raw names had no route, so a mod drawing through GL32/ARBDrawElementsBaseVertex
+            // fell into the counted fallback and the geometry silently never appeared (e179 census).
+            // glDrawElementsBaseVertex itself was already routed explicitly above.
+            {"glDrawRangeElementsBaseVertex", "(IIIILjava/nio/ByteBuffer;I)V", "glDrawRangeElementsBaseVertex"},
+            {"nglDrawRangeElementsBaseVertex", "(IIIIIJI)V", "glDrawRangeElementsBaseVertex"},
+            {"glMultiDrawElementsBaseVertex", "(ILjava/nio/IntBuffer;ILorg/lwjgl/PointerBuffer;Ljava/nio/IntBuffer;)V", "glMultiDrawElementsBaseVertex"},
+            {"nglMultiDrawElementsBaseVertex", "(IJIJIJ)V", "glMultiDrawElementsBaseVertex"},
     };
 
 

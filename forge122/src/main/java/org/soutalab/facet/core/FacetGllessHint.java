@@ -3832,6 +3832,36 @@ public final class FacetGllessHint {
         org.soutalab.facet.glcompat.capture.DirectGlCaptureEntry.drawElementsBaseVertexRoute(mode, count, type, indices, baseVertex);
     }
 
+    /** Raw {@code glDrawRangeElementsBaseVertex}: the range draw with an index bias. */
+    public static void glDrawRangeElementsBaseVertex(int mode, int start, int end, int count, int type,
+            long indices, int baseVertex) {
+        org.soutalab.facet.glcompat.capture.DirectGlCaptureEntry.drawRangeElementsBaseVertexRoute(mode, start,
+                end, count, type, indices, baseVertex);
+    }
+
+    /** The ByteBuffer spelling of {@code glDrawRangeElementsBaseVertex}; a null buffer is offset zero. */
+    public static void glDrawRangeElementsBaseVertex(int mode, int start, int end, int count, int type,
+            java.nio.ByteBuffer indices, int baseVertex) {
+        glDrawRangeElementsBaseVertex(mode, start, end, count, type,
+                indices == null ? 0L : org.lwjgl.system.MemoryUtil.memAddress(indices), baseVertex);
+    }
+
+    /** Raw {@code glMultiDrawElementsBaseVertex}: the multi draw with per-draw index biases. */
+    public static void glMultiDrawElementsBaseVertex(int mode, long counts, int type, long indices,
+            int drawcount, long baseVertex) {
+        org.soutalab.facet.glcompat.capture.DirectGlCaptureEntry.multiDrawElementsBaseVertexRoute(mode, counts,
+                type, indices, drawcount, baseVertex);
+    }
+
+    /** The buffer spelling of {@code glMultiDrawElementsBaseVertex}; drawcount is the indices remaining. */
+    public static void glMultiDrawElementsBaseVertex(int mode, java.nio.IntBuffer counts, int type,
+            org.lwjgl.PointerBuffer indices, java.nio.IntBuffer baseVertex) {
+        if (counts == null || indices == null || baseVertex == null) return;
+        glMultiDrawElementsBaseVertex(mode, org.lwjgl.system.MemoryUtil.memAddress(counts), type,
+                org.lwjgl.system.MemoryUtil.memAddress(indices), indices.remaining(),
+                org.lwjgl.system.MemoryUtil.memAddress(baseVertex));
+    }
+
     /** Raw indexed draws, in the one guarded layout the decoder can serve. */
     public static void glDrawElements(int mode, int count, int type, long indices) {
         org.soutalab.facet.glcompat.capture.DirectGlCaptureEntry.drawElementsRoute(mode, count, type, indices);

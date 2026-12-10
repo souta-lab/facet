@@ -400,6 +400,42 @@ class FacetGllessSurfaceNoopTest {
         }
     }
 
+    /**
+     * Raw base-vertex draw remainder is routed to its GLSMDraws seats, not dropped into the
+     * counted fallback: seats and capture cases already existed, only the raw route was missing.
+     */
+    @Test
+    void baseVertexDrawRemainderIsRoutedToItsSeatsNotCountedAsNoops() throws IOException {
+        String transformer = Files.readString(findRepoFile(
+                "forge122/src/main/java/org/soutalab/facet/core/FacetGllessNativeTransformer.java"));
+        int setStart = transformer.indexOf("VOID_NOOPS = new java.util.HashSet<>");
+        int setEnd = transformer.indexOf("));", setStart);
+        assertTrue(setStart >= 0 && setEnd > setStart, "the no-op set definition exists");
+        String noopSet = transformer.substring(setStart, setEnd);
+        String hint = Files.readString(findRepoFile(
+                "forge122/src/main/java/org/soutalab/facet/core/FacetGllessHint.java"));
+        String[][] routes = {
+                {"glDrawRangeElementsBaseVertex", "(IIIILjava/nio/ByteBuffer;I)V",
+                        "glDrawRangeElementsBaseVertex", "drawRangeElementsBaseVertexRoute(mode, start,"},
+                {"nglDrawRangeElementsBaseVertex", "(IIIIIJI)V",
+                        "glDrawRangeElementsBaseVertex", "drawRangeElementsBaseVertexRoute(mode, start,"},
+                {"glMultiDrawElementsBaseVertex",
+                        "(ILjava/nio/IntBuffer;ILorg/lwjgl/PointerBuffer;Ljava/nio/IntBuffer;)V",
+                        "glMultiDrawElementsBaseVertex", "multiDrawElementsBaseVertexRoute(mode, counts,"},
+                {"nglMultiDrawElementsBaseVertex", "(IJIJIJ)V",
+                        "glMultiDrawElementsBaseVertex", "multiDrawElementsBaseVertexRoute(mode, counts,"},
+        };
+        for (String[] route : routes) {
+            assertTrue(!noopSet.contains("\"" + route[0] + "\""),
+                    route[0] + " has a route and must not be listed in the no-op set");
+            assertTrue(transformer.contains(
+                            "{\"" + route[0] + "\", \"" + route[1] + "\", \"" + route[2] + "\"}"),
+                    route[0] + " is in the table-driven route set");
+            assertTrue(hint.contains(route[3]),
+                    "the hint forwards " + route[0] + " to its capture route");
+        }
+    }
+
     /** Test working directories differ between the module gate and a repo-root run; both shapes are tried. */
     private static Path findRepoFile(String repoRelative) {
         Path direct = Paths.get(repoRelative);

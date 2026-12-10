@@ -2496,6 +2496,28 @@ public final class DirectGlCaptureEntry implements FunctionProvider {
         }
     }
 
+    /** The transformer's {@code glDrawRangeElementsBaseVertex} route. */
+    public static void drawRangeElementsBaseVertexRoute(int mode, int start, int end, int count, int type,
+            long indices, int baseVertex) {
+        DirectGlDispatcher.enterLane3();
+        try {
+            GLSMDraws.glDrawRangeElementsBaseVertex(mode, start, end, count, type, indices, baseVertex);
+        } finally {
+            DirectGlDispatcher.exitLane3();
+        }
+    }
+
+    /** The transformer's {@code glMultiDrawElementsBaseVertex} route. */
+    public static void multiDrawElementsBaseVertexRoute(int mode, long counts, int type, long indices,
+            int drawcount, long baseVertex) {
+        DirectGlDispatcher.enterLane3();
+        try {
+            GLSMDraws.glMultiDrawElementsBaseVertex(mode, counts, type, indices, drawcount, baseVertex);
+        } finally {
+            DirectGlDispatcher.exitLane3();
+        }
+    }
+
     /** The transformer's {@code glMultiDrawArrays} route: the two native arrays read out here. */
     public static void multiDrawArraysRoute(int mode, long firsts, long counts, int drawcount) {
         if (firsts == 0L || counts == 0L || drawcount <= 0) {
