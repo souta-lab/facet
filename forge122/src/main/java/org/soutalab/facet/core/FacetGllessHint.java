@@ -2287,6 +2287,42 @@ public final class FacetGllessHint {
         }
     }
 
+    /** Sets the split edge-flag pointer, as {@code glEdgeFlagPointer(stride, pointer)} does. */
+    public static void glEdgeFlagPointer(int stride, long pointer) {
+        org.soutalab.facet.vulkan.GlsmClientArrayState.current().setClientPointer(0x8079, 1, 0x1401, stride,
+                pointer, org.soutalab.facet.vulkan.NativeGeometryBuffer.boundId());
+        org.soutalab.facet.glcompat.DirectGlDispatcher.enterLane3();
+        try {
+            org.soutalab.facet.glcompat.GLSMVertexInput.glEdgeFlagPointer(stride, pointer);
+        } finally {
+            org.soutalab.facet.glcompat.DirectGlDispatcher.exitLane3();
+        }
+    }
+
+    /** Sets the split secondary-colour pointer, as {@code glSecondaryColorPointer(size, type, stride, pointer)} does. */
+    public static void glSecondaryColorPointer(int size, int type, int stride, long pointer) {
+        org.soutalab.facet.vulkan.GlsmClientArrayState.current().setClientPointer(0x845E, size, type, stride,
+                pointer, org.soutalab.facet.vulkan.NativeGeometryBuffer.boundId());
+        org.soutalab.facet.glcompat.DirectGlDispatcher.enterLane3();
+        try {
+            org.soutalab.facet.glcompat.GLSMVertexInput.glSecondaryColorPointer(size, type, stride, pointer);
+        } finally {
+            org.soutalab.facet.glcompat.DirectGlDispatcher.exitLane3();
+        }
+    }
+
+    /** Sets the split fog-coordinate pointer, as {@code glFogCoordPointer(type, stride, pointer)} does. */
+    public static void glFogCoordPointer(int type, int stride, long pointer) {
+        org.soutalab.facet.vulkan.GlsmClientArrayState.current().setClientPointer(0x8457, 1, type, stride,
+                pointer, org.soutalab.facet.vulkan.NativeGeometryBuffer.boundId());
+        org.soutalab.facet.glcompat.DirectGlDispatcher.enterLane3();
+        try {
+            org.soutalab.facet.glcompat.GLSMVertexInput.glFogCoordPointer(type, stride, pointer);
+        } finally {
+            org.soutalab.facet.glcompat.DirectGlDispatcher.exitLane3();
+        }
+    }
+
     /**
      * The texture upload family: every texture's pixels arrive through these two, and under GL-less they were dropped.
      * The measured case is the 268-mod E2E pack's block atlas (GL 353): the stub captured no upload, the mirror never
