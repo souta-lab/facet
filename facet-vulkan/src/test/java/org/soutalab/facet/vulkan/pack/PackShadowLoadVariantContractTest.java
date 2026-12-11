@@ -18,6 +18,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * {@link PackAttachments#deriveLoadVariant} instead of building the attachment set
  * twice. The derived set must match the {@code clear=false} build view-for-view
  * except for the load ops, which are all LOAD.
+ * <p>
+ * Issue #451 conversion: the derivation executes over clear/load/depthless
+ * shapes; that {@code runShadowStage} builds once and derives remains a
+ * documented structural pin (AGENTS.md: the stage seat is device-bound).
  */
 class PackShadowLoadVariantContractTest {
 
@@ -62,6 +66,27 @@ class PackShadowLoadVariantContractTest {
                 view(22L, 130, ActiveRenderTargets.LoadOp.LOAD),
                 2048, 2048);
         assertSame(alreadyLoad, PackAttachments.deriveLoadVariant(alreadyLoad));
+    }
+
+    @Test
+    void depthlessAndDepthOnlyShapesDeriveCleanly() {
+        ActiveRenderTargets depthless = new ActiveRenderTargets(
+                List.of(view(31L, 44, ActiveRenderTargets.LoadOp.CLEAR)),
+                null, 1024, 512);
+        ActiveRenderTargets derived = PackAttachments.deriveLoadVariant(depthless);
+        assertEquals(ActiveRenderTargets.LoadOp.LOAD, derived.colorAttachments().get(0).loadOp());
+        assertEquals(31L, derived.colorAttachments().get(0).imageViewHandle());
+        assertEquals(1024, derived.width());
+        assertEquals(512, derived.height());
+
+        ActiveRenderTargets depthOnlyClear = new ActiveRenderTargets(
+                List.of(view(32L, 44, ActiveRenderTargets.LoadOp.LOAD)),
+                view(33L, 130, ActiveRenderTargets.LoadOp.CLEAR), 1024, 512);
+        ActiveRenderTargets depthDerived = PackAttachments.deriveLoadVariant(depthOnlyClear);
+        assertEquals(ActiveRenderTargets.LoadOp.LOAD, depthDerived.depthAttachment().loadOp(),
+                "a depth-only clear still derives: the depth half is not skipped");
+        assertSame(depthOnlyClear.colorAttachments().get(0), depthDerived.colorAttachments().get(0),
+                "an already-loading colour view is reused, not rebuilt");
     }
 
     @Test
