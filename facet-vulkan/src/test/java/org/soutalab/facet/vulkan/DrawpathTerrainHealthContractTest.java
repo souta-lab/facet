@@ -20,6 +20,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * frame recording, an atlas re-supply, a pipeline creation), so the wiring is
  * pinned by source contracts in the shape {@code FallbackWiringContractTest}
  * established.
+ * <p>
+ * Execution half: the health quantities' carriers are driven directly below
+ * (the diagnostics record that keeps a failure line readable, its bounded
+ * retention, and the offer-funnel census summary the verification line
+ * carries). The source pin is the structural remainder per AGENTS.md: the
+ * atlas failure seat itself needs a live device/atlas to reach.
  */
 class DrawpathTerrainHealthContractTest {
 
@@ -66,6 +72,51 @@ class DrawpathTerrainHealthContractTest {
 
 
 
+
+    @Test
+    void aRecordedHealthFailureStaysReadableAndIsPrintedOnce() {
+        BackendDiagnostics diagnostics = new BackendDiagnostics();
+        diagnostics.record("block atlas upload failed: probe");
+        diagnostics.record("block atlas upload failed: probe");
+        diagnostics.record("pack terrain refused: probe");
+        assertEquals(3, diagnostics.lines().size(),
+                "every recorded failure stays in the snapshot lines a leg reads");
+        assertEquals(2, diagnostics.printedRecords.size(),
+                "the printed record dedupes repeats so a per-frame failure cannot flood the log");
+        assertTrue(diagnostics.lines().contains("block atlas upload failed: probe"));
+    }
+
+    @Test
+    void diagnosticRetentionIsBoundedWithoutDroppingTheNewest() {
+        BackendDiagnostics diagnostics = new BackendDiagnostics();
+        for (int i = 0; i < 8200; i++) {
+            diagnostics.addLine("line-" + i);
+        }
+        assertEquals(8192, diagnostics.lines().size(),
+                "retention is capped so a run that never asks for diagnostics cannot grow without bound");
+        assertEquals("line-8199", diagnostics.lines().get(diagnostics.lines().size() - 1),
+                "the newest health line is the one retained");
+        assertFalse(diagnostics.lines().contains("line-0"),
+                "the oldest lines are the ones dropped");
+    }
+
+    @Test
+    void offerFunnelDeathsAreCountedPerSeatAndSummarised() {
+        long swallowed = OfferFunnelCensus.swallowed();
+        long noData = OfferFunnelCensus.noData();
+        long noAddress = OfferFunnelCensus.noAddress();
+        OfferFunnelCensus.noteSwallowed();
+        OfferFunnelCensus.noteSwallowed();
+        OfferFunnelCensus.noteNoData();
+        OfferFunnelCensus.noteNoAddress();
+        assertEquals(swallowed + 2, OfferFunnelCensus.swallowed());
+        assertEquals(noData + 1, OfferFunnelCensus.noData());
+        assertEquals(noAddress + 1, OfferFunnelCensus.noAddress());
+        assertEquals("swallowed=" + (swallowed + 2) + " noData=" + (noData + 1)
+                        + " noAddress=" + (noAddress + 1),
+                OfferFunnelCensus.summary(),
+                "the verification line carries each pre-backend death seat separately");
+    }
 
     @Test
     void atlasBackoffEntriesAreCountedAtTheFailureSeat() throws IOException {
