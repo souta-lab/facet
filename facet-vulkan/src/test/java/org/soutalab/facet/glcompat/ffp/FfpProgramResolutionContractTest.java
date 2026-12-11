@@ -1,6 +1,7 @@
 package org.soutalab.facet.glcompat.ffp;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -22,6 +23,8 @@ import org.junit.jupiter.api.Test;
  * to the compat uniform manager before any variant commit, the check the !active branch
  * always had. What this does not prove: that a real device then rasterises the draw -
  * that is the confirmation leg's evidence, read through the drop census this fix adds.
+ * The variant-identity rule is pure and executed directly below; the remaining
+ * source pins are structural (device-bound seats), documented here per AGENTS.md.
  */
 final class FfpProgramResolutionContractTest {
 
@@ -62,6 +65,27 @@ final class FfpProgramResolutionContractTest {
                         && body.contains("EXECUTOR.useProgram(currentProgram.getProgramId());"),
                 "updateVariant's else re-issue is the shape the preDraw repair mirrors; "
                         + "it must not be removed as a duplicate");
+    }
+
+
+    @Test
+    void variantIdentityNeedsBothKeysAndTheFragmentLength() {
+        long[] fragment = {11L, 22L, 33L};
+        assertTrue(ShaderManager.isCurrentVariant(7L, fragment, 2, 7L,
+                new long[] {11L, 22L, 99L}, 2),
+                "words past the declared fragment length do not participate");
+        assertFalse(ShaderManager.isCurrentVariant(7L, fragment, 3, 8L, fragment, 3),
+                "a different vertex key is a different variant");
+        assertFalse(ShaderManager.isCurrentVariant(7L, fragment, 3, 7L,
+                new long[] {11L, 23L, 33L}, 3),
+                "a different fragment word inside the length is a different variant");
+        assertFalse(ShaderManager.isCurrentVariant(7L, fragment, 3, 7L, fragment, 2),
+                "a shorter candidate length is a different variant");
+        assertFalse(ShaderManager.isCurrentVariant(7L, fragment, 2, 7L, fragment, 3),
+                "a longer candidate length is a different variant");
+        assertTrue(ShaderManager.isCurrentVariant(0L, fragment, 0, 0L,
+                new long[] {99L}, 0),
+                "zero-length fragment keys match on the vertex key alone");
     }
 
     // -- helpers ----------------------------------------------------------------
