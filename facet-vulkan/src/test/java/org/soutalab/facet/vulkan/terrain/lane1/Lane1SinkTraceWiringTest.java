@@ -18,6 +18,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * trace's notes all sit behind the disarmed return (the default-OFF identity),
  * and the test-only arming seam is never called from production code. The
  * counting behaviour itself is covered by {@link Lane1SinkTraceTest}.
+ * <p>
+ * Execution half (issue #451): the disarmed identity and the armed note
+ * counting are driven directly through the test seam. The seat pins remain
+ * structural: which production seats carry notes, and that the issuances
+ * stay single call sites, is device-bound code shape documented here per
+ * AGENTS.md.
  */
 class Lane1SinkTraceWiringTest {
 
@@ -136,5 +142,48 @@ class Lane1SinkTraceWiringTest {
         String trace = read(TRACE);
         assertEquals(1, occurrences(trace, "static void setArmedForTest"),
                 "the seam itself lives only in the trace class");
+    }
+
+    @Test
+    void disarmedNotesAreInertAndArmedNotesCount() {
+        Lane1SinkTrace.resetForTest();
+        try {
+            Lane1SinkTrace.setArmedForTest(false);
+            Lane1SinkTrace.noteEntry(1L, 0);
+            Lane1SinkTrace.noteGuard(0, Lane1SinkTrace.GUARD_CMD);
+            Lane1SinkTrace.noteCountDraw(1L, 0);
+            assertEquals("", Lane1SinkTrace.summary(),
+                    "disarmed summary must be empty (the default-OFF identity)");
+
+            Lane1SinkTrace.setArmedForTest(true);
+            Lane1SinkTrace.noteEntry(1L, 0);
+            Lane1SinkTrace.noteEntry(1L, 0);
+            Lane1SinkTrace.noteEntry(1L, 2);
+            Lane1SinkTrace.noteCountDraw(1L, 0);
+            // Invalid layers and guard indices are dropped, not counted or thrown.
+            Lane1SinkTrace.noteEntry(1L, -1);
+            Lane1SinkTrace.noteEntry(1L, 3);
+            Lane1SinkTrace.noteGuard(0, -1);
+            Lane1SinkTrace.noteGuard(0, 6);
+            Lane1SinkTrace.noteGuard(9, Lane1SinkTrace.GUARD_CMD);
+            String summary = Lane1SinkTrace.summary();
+            assertTrue(summary.contains("sinkSOLIDEntry=2"), summary);
+            assertTrue(summary.contains("sinkTRANSLUCENTEntry=1"), summary);
+            assertTrue(summary.contains("sinkCUTOUTEntry=0"), summary);
+            assertTrue(summary.contains("sinkSOLIDCountDraw=1"), summary);
+        } finally {
+            Lane1SinkTrace.resetForTest();
+        }
+    }
+
+    @Test
+    void armingParseAcceptsOnlyOneAndTrue() {
+        assertTrue(Lane1SinkTrace.parseArmed("1"));
+        assertTrue(Lane1SinkTrace.parseArmed("true"));
+        assertTrue(Lane1SinkTrace.parseArmed("TRUE"));
+        assertEquals(false, Lane1SinkTrace.parseArmed(null));
+        assertEquals(false, Lane1SinkTrace.parseArmed("0"));
+        assertEquals(false, Lane1SinkTrace.parseArmed("yes"));
+        assertEquals(false, Lane1SinkTrace.parseArmed(""));
     }
 }
