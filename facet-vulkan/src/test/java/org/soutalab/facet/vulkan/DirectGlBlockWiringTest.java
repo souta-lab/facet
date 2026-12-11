@@ -1,6 +1,8 @@
 package org.soutalab.facet.vulkan;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -17,6 +19,10 @@ import org.junit.jupiter.api.Test;
  * assembler resolves and pushes beside the sampler push, and the production sink
  * carries the per-program layout and per-draw program set seats. The behaviour
  * itself is covered by {@link DirectGlBlockPlanTest} and the backend supply test.
+ * The seat-occurrence pins are structural (link/draw wiring needs a live
+ * program and device, so it is a code-shape contract per AGENTS.md); the
+ * sink defaults, the block records, and the range-binding store are
+ * executed directly in this class.
  */
 class DirectGlBlockWiringTest {
 
@@ -110,5 +116,87 @@ class DirectGlBlockWiringTest {
                 "the pipeline layout is per program shape, shared only by equal shapes");
         assertTrue(sink.contains("VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT"),
                 "guest buffers carry storage usage so a storage block can name them");
+    }
+
+    /** Executed: both pushes are interface defaults; the block records carry their seats. */
+    @Test
+    void sinkDefaultsAndBlockRecordsExecute() throws Exception {
+        Class<?> shaderOps = Class.forName(
+                "org.soutalab.facet.core.glcompat.DirectGlVulkanSink$ShaderOps");
+        Class<?> blockDesc = Class.forName(
+                "org.soutalab.facet.core.glcompat.DirectGlVulkanSink$BlockDesc");
+        Class<?> blockBufferDesc = Class.forName(
+                "org.soutalab.facet.core.glcompat.DirectGlVulkanSink$BlockBufferDesc");
+        java.lang.reflect.Method register = shaderOps.getMethod(
+                "registerProgramBlocks", long.class,
+                java.lang.reflect.Array.newInstance(blockDesc, 0).getClass());
+        java.lang.reflect.Method push = shaderOps.getMethod(
+                "setProgramBlockBuffers", long.class,
+                java.lang.reflect.Array.newInstance(blockBufferDesc, 0).getClass());
+        assertTrue(register.isDefault(), "registration stays a default");
+        assertTrue(push.isDefault(), "the per-draw push stays a default");
+        Object desc = blockDesc.getDeclaredConstructor(
+                String.class, boolean.class, int.class, int.class)
+                .newInstance("Lights", true, 0, 3);
+        assertEquals("Lights", blockDesc.getMethod("name").invoke(desc));
+        assertEquals(true, blockDesc.getMethod("storage").invoke(desc));
+        assertEquals(0, blockDesc.getMethod("set").invoke(desc));
+        assertEquals(3, blockDesc.getMethod("binding").invoke(desc));
+        Object buffer = blockBufferDesc.getDeclaredConstructor(
+                int.class, long.class, long.class, long.class)
+                .newInstance(2, 0xBEEFL, 256L, 1024L);
+        assertEquals(2, blockBufferDesc.getMethod("blockIndex").invoke(buffer));
+        assertEquals(0xBEEFL, blockBufferDesc.getMethod("bufferHandle").invoke(buffer));
+        assertEquals(256L, blockBufferDesc.getMethod("offsetBytes").invoke(buffer));
+        assertEquals(1024L, blockBufferDesc.getMethod("sizeBytes").invoke(buffer));
+    }
+
+    /** Executed: range bindings keep offset/size; base form and unbind clear them. */
+    @Test
+    void rangeBindingStoreExecutes() throws Exception {
+        Class<?> storeType = Class.forName(
+                "org.soutalab.facet.glcompat.backend.DirectGlResourceStore");
+        Object store = TestInstances.allocate(storeType);
+        for (String map : new String[] {"buffers", "boundBuffers", "boundIndexedBuffers", "boundIndexedRanges"}) {
+            java.lang.reflect.Field field = storeType.getDeclaredField(map);
+            field.setAccessible(true);
+            field.set(store, new java.util.HashMap<>());
+        }
+        int uniformBuffer = 0x8A11;
+        java.lang.reflect.Method bindRange = storeType.getMethod(
+                "bindBufferRange", int.class, int.class, int.class, long.class, long.class);
+        java.lang.reflect.Method bindBase = storeType.getMethod(
+                "bindBufferBase", int.class, int.class, int.class);
+        java.lang.reflect.Method range = storeType.getMethod(
+                "getIndexedBufferRange", int.class, int.class);
+        java.lang.reflect.Method binding = storeType.getMethod(
+                "getIndexedBufferBinding", int.class, int.class);
+        for (java.lang.reflect.Method method
+                : new java.lang.reflect.Method[] {bindRange, bindBase, range, binding}) {
+            method.setAccessible(true);
+        }
+        bindRange.invoke(store, uniformBuffer, 2, 42, 256L, 1024L);
+        assertEquals(42, binding.invoke(store, uniformBuffer, 2));
+        assertArrayEquals(new long[] {256L, 1024L},
+                (long[]) range.invoke(store, uniformBuffer, 2));
+        // A different index is a different binding point.
+        assertNull(range.invoke(store, uniformBuffer, 3));
+        assertEquals(0, binding.invoke(store, uniformBuffer, 3));
+        // Returned range is a copy: mutating it does not corrupt the store.
+        long[] copy = (long[]) range.invoke(store, uniformBuffer, 2);
+        copy[0] = -1L;
+        assertArrayEquals(new long[] {256L, 1024L},
+                (long[]) range.invoke(store, uniformBuffer, 2));
+        // Base form rebinds the whole buffer and drops the recorded range.
+        bindBase.invoke(store, uniformBuffer, 2, 43);
+        assertEquals(43, binding.invoke(store, uniformBuffer, 2));
+        assertNull(range.invoke(store, uniformBuffer, 2));
+        // Range again, then unbind: both binding and range clear.
+        bindRange.invoke(store, uniformBuffer, 2, 44, 0L, 512L);
+        assertArrayEquals(new long[] {0L, 512L},
+                (long[]) range.invoke(store, uniformBuffer, 2));
+        bindBase.invoke(store, uniformBuffer, 2, 0);
+        assertEquals(0, binding.invoke(store, uniformBuffer, 2));
+        assertNull(range.invoke(store, uniformBuffer, 2));
     }
 }
