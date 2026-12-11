@@ -105,29 +105,29 @@ dependencies {
     compileOnly 'org.antlr:antlr4-runtime:4.13.2'
     // The converter's GTNHLib bytebuf fork annotates with JetBrains annotations; LWJGL
     // carries them at runtime, so compileOnly suffices.
-    compileOnly 'org.jetbrains:annotations:24.1.0'
-    testImplementation 'org.jetbrains:annotations:24.1.0'
+    compileOnly 'org.jetbrains:annotations:26.1.0'
+    testImplementation 'org.jetbrains:annotations:26.1.0'
     // The converted GLSM sources log through log4j directly (the module's own code
     // reaches it through :common until now). The game provides log4j at runtime;
     // the version matches the testImplementation named below.
-    compileOnly 'org.apache.logging.log4j:log4j-api:2.0-beta9'
+    compileOnly 'org.apache.logging.log4j:log4j-api:3.0.0-beta2'
     testImplementation('org.taumc:glsl-transformation-lib:0.2.0-32.g7dd88a4-GTNH') { transitive = false }
     testImplementation 'org.antlr:antlr4-runtime:4.13.2'
-    compileOnly 'com.google.code.gson:gson:2.10.1'
+    compileOnly 'com.google.code.gson:gson:2.15.0'
     // Built-in shader pack interpreter (v0.4.0 S5-a): C preprocessor, ANTLR4 runtime and GLSL AST transformer.
     // Embedded and relocated into the mod jar by :forge122's shadowRemapJar; Guava and log4j are supplied by MC 1.12.2.
     compileOnly 'org.anarres:jcpp:1.4.14'
     compileOnly 'org.antlr:antlr4-runtime:4.13.2'
     compileOnly('org.taumc:glsl-transformation-lib:0.2.0-32.g7dd88a4-GTNH') { transitive = false }
-    compileOnly 'com.google.guava:guava:21.0'
-    compileOnly 'org.apache.logging.log4j:log4j-api:2.0-beta9'
-    compileOnly 'org.jetbrains:annotations:24.1.0'
+    compileOnly 'com.google.guava:guava:23.0'
+    compileOnly 'org.apache.logging.log4j:log4j-api:3.0.0-beta2'
+    compileOnly 'org.jetbrains:annotations:26.1.0'
     def lombokVersion = rootProject.findProperty('lombok_version') ?: '1.18.44'
     compileOnly "org.projectlombok:lombok:${lombokVersion}"
     annotationProcessor "org.projectlombok:lombok:${lombokVersion}"
     // The mod's core API exposes joml matrices. They are relocated into the mod's own namespace by the shadow
     // step, and this module goes through that same step, so it compiles against the original coordinates.
-    compileOnly 'org.joml:joml:1.10.5'
+    compileOnly 'org.joml:joml:1.10.9'
     // The mod's render API is expressed with fastutil collections, which Minecraft already provides.
     // Compile against the OLDEST fastutil the product runs on (vanilla 1.12.2's 7.1.0), because that is where the
     // primitive-key Map-compatibility overloads (get(Integer), put(Integer, Long), add(Integer)) still exist and javac
@@ -135,9 +135,9 @@ dependencies {
     // boxed form links to a method the game does not have - a NoSuchMethodError at the first draw that uses it (leg
     // r9-supply: every GUI quad refused with "copy failed"). FastutilLinkageTest reads the compiled constant pools and
     // rejects any call that passes a boxed key; do not compile against 8.5.18 instead, which would hide the mismatch.
-    compileOnly 'it.unimi.dsi:fastutil:7.1.0'
+    compileOnly 'it.unimi.dsi:fastutil:8.5.19'
     // The tests that touch the GL stub need the collections at runtime; the game provides them in production.
-    testImplementation 'it.unimi.dsi:fastutil:7.1.0'
+    testImplementation 'it.unimi.dsi:fastutil:8.5.19'
 
     testImplementation platform("org.lwjgl:lwjgl-bom:$lwjglVersion")
     testImplementation 'org.lwjgl:lwjgl'
@@ -165,19 +165,19 @@ dependencies {
     // library. Test-only; nothing ships in the mod jar.
     testImplementation 'org.lwjgl:lwjgl-sdl'
     testRuntimeOnly 'org.lwjgl:lwjgl-sdl:' + lwjglVersion + ':' + lwjglNativesClassifier
-    testImplementation 'com.google.code.gson:gson:2.10.1'
+    testImplementation 'com.google.code.gson:gson:2.15.0'
     testImplementation 'org.anarres:jcpp:1.4.14'
     testImplementation 'org.antlr:antlr4-runtime:4.13.2'
     testImplementation('org.taumc:glsl-transformation-lib:0.2.0-32.g7dd88a4-GTNH') { transitive = false }
-    testImplementation 'com.google.guava:guava:21.0'
-    testImplementation 'org.jetbrains:annotations:24.1.0'
+    testImplementation 'com.google.guava:guava:23.0'
+    testImplementation 'org.jetbrains:annotations:26.1.0'
     // The common modJar is consumed non-transitively, so the log4j-api that common's
     // classes link against statically (e.g. NativeBuffer's logger) must be named here.
-    testImplementation 'org.apache.logging.log4j:log4j-api:2.0-beta9'
+    testImplementation 'org.apache.logging.log4j:log4j-api:3.0.0-beta2'
     // The replay transform's composition is matrix arithmetic, and its unit tests have to be able to check it; the
     // mod still gets joml from the installation (compileOnly above) and nothing is bundled by this.
-    testImplementation 'org.joml:joml:1.10.5'
-    testImplementation 'org.junit.jupiter:junit-jupiter:5.13.4'
+    testImplementation 'org.joml:joml:1.10.9'
+    testImplementation 'org.junit.jupiter:junit-jupiter:6.1.3'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 

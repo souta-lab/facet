@@ -25,11 +25,11 @@ dependencies {
     // ASM core at 9.10.1: tiny-remapper's own 9.7.1 cannot read Java 25 class files (the multi-release
     // module-info in the LWJGL 3.4.1 jar on the remap classpath). The retired buildSrc used to carry this
     // version on the build classpath and silently upgraded the plugin's copy; now the plugin carries it.
-    implementation("org.ow2.asm:asm:9.10.1")
-    implementation("net.fabricmc:mapping-io:0.7.1")
-    implementation("net.fabricmc:mapping-io-extras:0.7.1")
+    implementation("org.ow2.asm:asm:9.11.1")
+    implementation("net.fabricmc:mapping-io:0.9.2")
+    implementation("net.fabricmc:mapping-io-extras:0.9.2")
 
-    testImplementation("org.junit.jupiter:junit-jupiter:5.13.4")
+    testImplementation("org.junit.jupiter:junit-jupiter:6.1.3")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 

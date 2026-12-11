@@ -178,10 +178,10 @@ dependencies {
     modEmbedDependencies("org.antlr:antlr4-runtime:4.13.2") {
         isTransitive = false
     }
-    modEmbedDependencies("org.joml:joml:1.10.5")
+    modEmbedDependencies("org.joml:joml:1.10.9")
     // The shader pack interpreter also uses jcpp, relocated in shadowRemapJar below.
     modEmbedDependencies("org.anarres:jcpp:1.4.14") { isTransitive = false }
-    implementation("org.joml:joml:1.10.5")
+    implementation("org.joml:joml:1.10.9")
     implementation("zone.rong:mixinbooter:10.5")
     // LWJGL is a direct dependency now: the immediate path reads a ByteBuffer address with MemoryUtil instead of
     // calling it reflectively, which matches the pinned runtime (LWJGL 3.4.1) and removes the last reflective call
@@ -354,7 +354,7 @@ dependencies {
     // The fixture drives window resizes to prove the renderer survives a framebuffer size change, so it needs the GLFW
     // binding at compile time. Compile-only, like the rest: nothing here is part of Facet's distributable.
     add(validation.compileOnlyConfigurationName, "org.lwjgl:lwjgl-glfw")
-    add(validation.compileOnlyConfigurationName, "com.google.code.gson:gson:2.10.1")
+    add(validation.compileOnlyConfigurationName, "com.google.code.gson:gson:2.15.0")
 }
 tasks.named<JavaCompile>(validation.compileJavaTaskName) {
     options.release = 25
@@ -403,7 +403,7 @@ sourceSets.named("test") {
     runtimeClasspath += sourceSets.main.get().runtimeClasspath
 }
 dependencies {
-    "testImplementation"("org.junit.jupiter:junit-jupiter:5.13.4")
+    "testImplementation"("org.junit.jupiter:junit-jupiter:6.1.3")
     "testRuntimeOnly"("org.junit.platform:junit-platform-launcher")
     // The terrain store tests drive the store through :facet-vulkan's host-backed slab
     // fixture (HostSlabSpace, in its test-fixtures sources since legacy-zero slice 6
