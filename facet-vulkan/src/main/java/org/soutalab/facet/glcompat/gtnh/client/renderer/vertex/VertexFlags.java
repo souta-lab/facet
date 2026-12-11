@@ -18,14 +18,18 @@ public final class VertexFlags {
     public static final int BITSET_SIZE = 0x10;
 
     public static int convertToFlags(boolean hasTexture, boolean hasColor, boolean hasNormal, boolean hasBrightness) {
-        return (hasTexture ? TEXTURE_BIT : 0) | (hasColor ? COLOR_BIT : 0)
-                | (hasNormal ? NORMAL_BIT : 0)
-                | (hasBrightness ? BRIGHTNESS_BIT : 0);
+        int flags = 0;
+        if (hasTexture) flags |= TEXTURE_BIT;
+        if (hasColor) flags |= COLOR_BIT;
+        if (hasNormal) flags |= NORMAL_BIT;
+        if (hasBrightness) flags |= BRIGHTNESS_BIT;
+        return flags;
     }
 
     public static VertexFormat getFormat(boolean hasTexture, boolean hasColor, boolean hasNormal,
             boolean hasBrightness) {
-        return DefaultVertexFormat.ALL_FORMATS[convertToFlags(hasTexture, hasColor, hasNormal, hasBrightness)];
+        final int flags = convertToFlags(hasTexture, hasColor, hasNormal, hasBrightness);
+        return getFormat(flags);
     }
 
     public static VertexFormat getFormat(int flags) {

@@ -19,8 +19,10 @@ public final class TextureVertexAttributeWriter implements IVertexAttributeWrite
 
     @Override
     public int writeAttribute(long pointer, int[] data, int index) {
-        memPutInt(pointer, data[index | TEX_X_INDEX]);
-        memPutInt(pointer + 4, data[index | TEX_Y_INDEX]);
+        final int u = data[index | TEX_X_INDEX];
+        final int v = data[index | TEX_Y_INDEX];
+        memPutInt(pointer, u);
+        memPutInt(pointer + 4, v);
         return BYTE_SIZE;
     }
 
