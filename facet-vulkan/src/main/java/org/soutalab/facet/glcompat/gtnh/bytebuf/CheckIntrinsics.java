@@ -39,7 +39,8 @@ public final class CheckIntrinsics {
         if (objectsChecks()) {
             return Objects.checkIndex(index, length);
         }
-        if (index < 0 || length <= index) {
+        boolean outOfRange = index < 0 || index >= length;
+        if (outOfRange) {
             throw new IndexOutOfBoundsException();
         }
         return index;
@@ -49,7 +50,8 @@ public final class CheckIntrinsics {
         if (objectsChecks()) {
             return Objects.checkFromToIndex(fromIndex, toIndex, length);
         }
-        if (fromIndex < 0 || toIndex < fromIndex || length < toIndex) {
+        boolean outOfRange = fromIndex < 0 || fromIndex > toIndex || toIndex > length;
+        if (outOfRange) {
             throw new IndexOutOfBoundsException();
         }
         return fromIndex;
@@ -59,7 +61,8 @@ public final class CheckIntrinsics {
         if (objectsChecks()) {
             return Objects.checkFromIndexSize(fromIndex, size, length);
         }
-        if ((length | fromIndex | size) < 0 || length - fromIndex < size) {
+        boolean outOfRange = length < 0 || fromIndex < 0 || size < 0 || size > length - fromIndex;
+        if (outOfRange) {
             throw new IndexOutOfBoundsException();
         }
         return fromIndex;
