@@ -19,6 +19,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * heap scratch arrays and land with one {@code MemorySegment.copy} per run.
  * The record/quad layout is a pure function and is exercised directly; the
  * sink seat is device-bound, so its wiring is pinned by source contracts.
+ * <p>
+ * Execution conversion (issue #451): the record/quad layout functions are executed at
+ * non-zero staging offsets (the coalesced-run shape), with sentinel neighbours proving
+ * a fill touches exactly its own record, and at the short-index wrap boundary. The
+ * one-copy-per-run seat itself needs a live mapped segment, so it stays a documented
+ * structural pin.
  */
 class Lane1TdsStageScratchContractTest {
 
@@ -55,6 +61,41 @@ class Lane1TdsStageScratchContractTest {
         assertArrayEquals(new short[]{40, 41, 42, 40, 42, 43}, dst);
         Lane1TerrainFrontend.fillSortedQuad(dst, 0, 40, false);
         assertArrayEquals(new short[]{40, 41, 42, 42, 41, 43}, dst);
+    }
+
+    @Test
+    void fillsAtStagingOffsetsTouchOnlyTheirOwnRecord() {
+        int[] dst = new int[15];
+        java.util.Arrays.fill(dst, -777);
+        Lane1TerrainFrontend.fillIndirectRecord(dst, 5, 36, 600, 28, 42);
+        assertArrayEquals(new int[]{-777, -777, -777, -777, -777,
+                36, 1, 600, 28, 42, -777, -777, -777, -777, -777}, dst,
+                "a record staged mid-scratch leaves its neighbours untouched");
+        // Back-to-back records tile the scratch with no gap or overlap.
+        Lane1TerrainFrontend.fillIndirectRecord(dst, 0, 12, 0, 0, 1);
+        Lane1TerrainFrontend.fillIndirectRecord(dst, 10, 24, 12, 16, 2);
+        assertArrayEquals(new int[]{12, 1, 0, 0, 1, 36, 1, 600, 28, 42, 24, 1, 12, 16, 2}, dst);
+
+        short[] quads = new short[18];
+        java.util.Arrays.fill(quads, (short) -9);
+        Lane1TerrainFrontend.fillSortedQuad(quads, 6, 100, true);
+        Lane1TerrainFrontend.fillSortedQuad(quads, 12, 200, false);
+        assertArrayEquals(new short[]{-9, -9, -9, -9, -9, -9,
+                100, 101, 102, 100, 102, 103,
+                200, 201, 202, 202, 201, 203}, quads,
+                "quads staged at run offsets tile exactly and keep their stream winding");
+    }
+
+    @Test
+    void sortedQuadIndicesWrapAsShortsAtTheBoundary() {
+        short[] dst = new short[6];
+        // The last quad whose indices still fit a signed short, and the first past it:
+        // the fill is a plain narrowing cast, so the wrap is the documented behaviour
+        // the span guard upstream keeps production runs away from.
+        Lane1TerrainFrontend.fillSortedQuad(dst, 0, 32764, true);
+        assertArrayEquals(new short[]{32764, 32765, 32766, 32764, 32766, 32767}, dst);
+        Lane1TerrainFrontend.fillSortedQuad(dst, 0, 32765, false);
+        assertArrayEquals(new short[]{32765, 32766, 32767, 32767, 32766, -32768}, dst);
     }
 
     @Test
