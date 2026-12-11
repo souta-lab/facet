@@ -25,7 +25,9 @@ import org.junit.jupiter.api.Test;
  * wiring, because the record seat needs a live device: the probe is
  * default-off, {@code recordPass} consults the predicate under it, and the
  * legacy view-pair gate - including the sampler rebuild's boundViews
- * reset - stays in place for the off path.
+ * reset - stays in place for the off path. That wiring half is a structural
+ * pin (the record seat needs a live device); the tuple predicate itself is
+ * executed exhaustively below, per AGENTS.md.
  */
 class PersistentDescriptorInvalidationTest {
 
@@ -81,6 +83,34 @@ class PersistentDescriptorInvalidationTest {
                 true, writtenTuple(), ATLAS_VIEW, LIGHTMAP_VIEW,
                 ATLAS_SAMPLER, LIGHTMAP_SAMPLER, 2),
                 "arming the capture family adds its sets to the write");
+    }
+
+    @Test
+    void everyTupleComponentIsLoadBearingIndividually() {
+        long[] base = {ATLAS_VIEW, LIGHTMAP_VIEW, ATLAS_SAMPLER, LIGHTMAP_SAMPLER, 1L};
+        for (int component = 0; component < base.length; component++) {
+            long[] live = base.clone();
+            live[component] += 7L;
+            assertTrue(Lane1TerrainFrontend.imageDescriptorRewriteNeeded(
+                    true, base.clone(), live[0], live[1], live[2], live[3], (int) live[4]),
+                    "component " + component + " moving alone must force the rewrite");
+            assertFalse(Lane1TerrainFrontend.imageDescriptorRewriteNeeded(
+                    true, base.clone(), base[0], base[1], base[2], base[3], (int) base[4]),
+                    "the untouched tuple stays quiet (component " + component + " control)");
+        }
+    }
+
+    @Test
+    void zeroHandlesAreARealTupleNotAnUnwrittenSentinel() {
+        long[] zeros = new long[5];
+        assertFalse(Lane1TerrainFrontend.imageDescriptorRewriteNeeded(
+                true, zeros, 0L, 0L, 0L, 0L, 0),
+                "a written all-zero tuple matches itself; only the written flag gates the first write");
+        assertTrue(Lane1TerrainFrontend.imageDescriptorRewriteNeeded(
+                false, zeros, 0L, 0L, 0L, 0L, 0));
+        assertTrue(Lane1TerrainFrontend.imageDescriptorRewriteNeeded(
+                true, zeros.clone(), 0L, 0L, 0L, 0L, 1),
+                "family count moving off zero still rewrites");
     }
 
     @Test
