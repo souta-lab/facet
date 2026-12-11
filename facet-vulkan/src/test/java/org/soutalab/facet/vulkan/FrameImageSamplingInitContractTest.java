@@ -69,6 +69,26 @@ class FrameImageSamplingInitContractTest {
                 "a presented layout is a transitioned image, not an untouched one");
     }
 
+    @Test
+    void exactlyOneStateInTheWholeTableNeedsTheBootstrap() {
+        // Exhaustive over borrow state and every plausible layout value, extension
+        // layouts included: (no borrow, UNDEFINED) is the only state that initializes.
+        // A future layout constant must land in "already transitioned", never in
+        // "bootstrap again", or the steady state would pay a submission per frame.
+        for (boolean borrow : new boolean[] {false, true}) {
+            for (int layout = -10; layout <= 2000; layout++) {
+                boolean expected = !borrow
+                        && layout == org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_UNDEFINED;
+                assertEquals(expected,
+                        GllessFrameTarget.facet$frameImageSamplingInitNeeded(borrow, layout),
+                        "borrow=" + borrow + " layout=" + layout);
+            }
+        }
+        assertFalse(GllessFrameTarget.facet$frameImageSamplingInitNeeded(false, Integer.MAX_VALUE));
+        assertFalse(GllessFrameTarget.facet$frameImageSamplingInitNeeded(true,
+                org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_UNDEFINED));
+    }
+
     /** The publication route calls the bootstrap after its refusals and before it takes the handles. */
     @Test
     void theFrameImageRouteInitializesBeforeItTakesTheImage() throws IOException {
