@@ -7,7 +7,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.Set;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -18,17 +20,30 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * Also verifies the lit {@code POSITION_NORMAL} vertex shaders forward {@code record.u_AlphaColour} (which
  * carries {@code alphaRef} in {@code .x}) to {@code v_Matte} instead of {@code record.u_TexPad} (which carries
  * {@code base.a} in {@code .x}).
+ *
+ * <p>Execution conversion (issue #451): the format classification is exercised exhaustively over every
+ * allocated id (and the ids just outside the range) against {@link VulkanImmediateFormats#usesCurrentColor}
+ * and cross-checked against {@link VulkanImmediateFormats#alphaOffset}. The shader half stays a documented
+ * structural pin: which record field a shader forwards is a property of the shipped shader text itself,
+ * and no device-free seat compiles these record shaders.
  */
 class ImmediateCurrentColorFormatContractTest {
 
+    /** The layouts that must snapshot the current GL colour: colourless ones plus ITEM, which modulates by it. */
+    private static final Set<Integer> CURRENT_COLOR_FORMATS = Set.of(
+            VulkanImmediateFormats.ITEM,
+            VulkanImmediateFormats.POSITION_TEX,
+            VulkanImmediateFormats.POSITION,
+            VulkanImmediateFormats.POSITION_TEX_NORMAL,
+            VulkanImmediateFormats.POSITION_NORMAL,
+            VulkanImmediateFormats.POSITION_TEX_NORMAL_FLOAT);
+
     @Test
     void colorlessAndItemFormatsUseCurrentColor() {
-        assertTrue(VulkanImmediateFormats.usesCurrentColor(VulkanImmediateFormats.ITEM));
-        assertTrue(VulkanImmediateFormats.usesCurrentColor(VulkanImmediateFormats.POSITION_TEX));
-        assertTrue(VulkanImmediateFormats.usesCurrentColor(VulkanImmediateFormats.POSITION));
-        assertTrue(VulkanImmediateFormats.usesCurrentColor(VulkanImmediateFormats.POSITION_TEX_NORMAL));
-        assertTrue(VulkanImmediateFormats.usesCurrentColor(VulkanImmediateFormats.POSITION_NORMAL));
-        assertTrue(VulkanImmediateFormats.usesCurrentColor(VulkanImmediateFormats.POSITION_TEX_NORMAL_FLOAT));
+        for (int id : CURRENT_COLOR_FORMATS) {
+            assertTrue(VulkanImmediateFormats.usesCurrentColor(id),
+                    "format " + id + " must track glColor4f as group state");
+        }
     }
 
     @Test
@@ -41,6 +56,31 @@ class ImmediateCurrentColorFormatContractTest {
         assertFalse(VulkanImmediateFormats.usesCurrentColor(VulkanImmediateFormats.POSITION_TEX_COLOR_NORMAL));
         assertFalse(VulkanImmediateFormats.usesCurrentColor(VulkanImmediateFormats.POSITION_COLOR_TEXGEN));
         assertFalse(VulkanImmediateFormats.usesCurrentColor(VulkanImmediateFormats.COMBINE4));
+    }
+
+    @Test
+    void classificationIsExhaustiveOverEveryAllocatedId() {
+        for (int id = -2; id <= VulkanImmediateFormats.COUNT + 2; id++) {
+            assertEquals(CURRENT_COLOR_FORMATS.contains(id),
+                    VulkanImmediateFormats.usesCurrentColor(id),
+                    "usesCurrentColor(" + id + ") must match the named set exactly");
+        }
+    }
+
+    @Test
+    void currentColorFormatsCarryNoPerVertexAlphaExceptItem() {
+        // The reason these layouts need the current colour: there is no colour element
+        // in the vertex to read alpha (or tint) from. ITEM is the one exception - it
+        // carries a colour element and additionally modulates by the current colour.
+        for (int id : CURRENT_COLOR_FORMATS) {
+            if (id == VulkanImmediateFormats.ITEM) {
+                assertEquals(15, VulkanImmediateFormats.alphaOffset(id),
+                        "ITEM carries its colour element after the position");
+            } else {
+                assertEquals(-1, VulkanImmediateFormats.alphaOffset(id),
+                        "format " + id + " has no per-vertex colour element");
+            }
+        }
     }
 
     @Test
