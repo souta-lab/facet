@@ -90,6 +90,32 @@ class LineWidthHonourContractTest {
                 "a NaN ask draws at 1.0");
     }
 
+    @Test
+    void theWidthPolicyIsMonotonicAndExactAtTheRangeEdges() {
+        float previous = 0.0F;
+        for (float asked = 0.0F; asked <= 16.0F; asked += 0.25F) {
+            float drawn = Lane2ImmediateRecorder.facet$effectiveLineWidth(asked, true, 1.0F, 8.0F);
+            assertTrue(drawn >= previous, "a wider ask never draws narrower: asked=" + asked);
+            assertTrue(drawn >= 1.0F && drawn <= 8.0F, "the drawn width stays in range: " + drawn);
+            previous = drawn;
+        }
+        assertEquals(1.0F, Lane2ImmediateRecorder.facet$effectiveLineWidth(1.0F, true, 1.0F, 8.0F));
+        assertEquals(8.0F, Lane2ImmediateRecorder.facet$effectiveLineWidth(8.0F, true, 1.0F, 8.0F));
+        assertEquals(8.0F, Lane2ImmediateRecorder.facet$effectiveLineWidth(
+                Float.POSITIVE_INFINITY, true, 1.0F, 8.0F),
+                "an infinite ask clamps to the max rather than reaching the rasterizer");
+        assertEquals(1.0F, Lane2ImmediateRecorder.facet$effectiveLineWidth(-2.0F, true, 1.0F, 8.0F));
+        assertEquals(1.0F, Lane2ImmediateRecorder.facet$effectiveLineWidth(
+                Float.NEGATIVE_INFINITY, true, 1.0F, 8.0F));
+        // Without wideLines every ask, however small, draws at exactly 1.0.
+        for (float asked : new float[] {0.5F, 1.0F, 2.0F, 100.0F}) {
+            assertEquals(1.0F, Lane2ImmediateRecorder.facet$effectiveLineWidth(asked, false, 1.0F, 8.0F));
+        }
+        // A degenerate single-width range pins every honoured ask to that width.
+        assertEquals(2.0F, Lane2ImmediateRecorder.facet$effectiveLineWidth(5.0F, true, 2.0F, 2.0F));
+        assertEquals(2.0F, Lane2ImmediateRecorder.facet$effectiveLineWidth(0.5F, true, 2.0F, 2.0F));
+    }
+
     // The width is dynamic state on the line variant only: one pipeline per drawing state serves
     // every honoured width, and the triangle/point variants do not declare a state they never set.
     @Test
