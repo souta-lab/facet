@@ -510,6 +510,17 @@ public final class TextureCopyService {
             this.textureCopiesReusedInFrame++;
             this.textureCopiesServed++;
             this.textureCopiesServedLastPresent++;
+            // #1202: the probe must fire on the route the copy actually takes. A cache serve returns before
+            // the native-blit probe below, so a menu frame whose copies are mostly cache hits printed no
+            // FACET_COPY_ORDER at all. The cached pixels are the ones served earlier in this same present at
+            // the same content marker, so this line names the route and the marker instead of re-reading.
+            if (COPY_ORDER_PROBE && this.copyOrderLogs < 40 && this.host.presentSerial() >= 50) {
+                this.copyOrderLogs++;
+                System.out.println("[Facet] FACET_COPY_ORDER present=" + this.host.presentSerial()
+                        + " call=" + (this.copiesThisPresent + 1)
+                        + " route=cache src=" + x + "," + y + " " + width + "x" + height
+                        + " corner=cached marker=" + copyMarker);
+            }
             return "served";
         }
         if (copyCacheIndex >= 0) {
@@ -843,10 +854,40 @@ public final class TextureCopyService {
             this.textureCopyWindowAlphaForced += forced;
             this.textureCopyWindowAlphaCopies++;
         }
+        // #1202: the host route is the other serving route the native-blit probe never reaches (it sits
+        // inside the blitRefusal==null branch). When the blit refuses, every menu copy lands here, and the
+        // probe printed nothing, leaving #1178's numeric alpha acceptance unmeasurable for three legs.
+        // The pixels are already in hand, so the line costs no extra readback: same shape as the native
+        // line, with route=host and the alpha the copy will actually serve (after the window-alpha rule).
+        if (COPY_ORDER_PROBE && this.copyOrderLogs < 40 && this.host.presentSerial() >= 50) {
+            this.copyOrderLogs++;
+            long sumR = 0L, sumG = 0L, sumB = 0L, sumA = 0L;
+            int bright = 0;
+            for (int pixel : pixels) {
+                sumR += (pixel >> 16) & 0xFF;
+                sumG += (pixel >> 8) & 0xFF;
+                sumB += pixel & 0xFF;
+                sumA += (pixel >>> 24) & 0xFF;
+                if (((pixel >> 16) & 0xFF) + ((pixel >> 8) & 0xFF) + (pixel & 0xFF) > 690) bright++;
+            }
+            int n = Math.max(1, pixels.length);
+            System.out.println("[Facet] FACET_COPY_ORDER present=" + this.host.presentSerial()
+                    + " call=" + this.copyCallsThisPresent
+                    + " route=host src=" + x + "," + y + " " + width + "x" + height
+                    + " corner=" + String.format(java.util.Locale.ROOT,
+                            "mean=%.1f rgb=%.1f,%.1f,%.1f alpha=%.1f bright=%.4f",
+                            Float.valueOf((float) ((double) (sumR + sumG + sumB) / (double) (n * 3))),
+                            Float.valueOf((float) ((double) sumR / (double) n)),
+                            Float.valueOf((float) ((double) sumG / (double) n)),
+                            Float.valueOf((float) ((double) sumB / (double) n)),
+                            Float.valueOf((float) ((double) sumA / (double) n)),
+                            Float.valueOf((float) bright / (float) n)));
+        }
         VulkanTextureRegistry registry = this.host.registry();
         int[][] levels = new int[1][];
         levels[0] = pixels;
-        if (this.textureCopySamples < 3 || this.textureCopyReadbacks % 40 == 0) {
+        if (this.textureCopySamples < 3 || this.textureCopyReadbacks % 40 == 0
+                || (this.host.presentSerial() >= 50 && this.textureCopySamples < 43)) {
             // What the copy actually served, bounded to three lines plus one every fortieth readback: the mean and the
             // opaque fraction of the rectangle are what tell "the source image holds the accumulated panorama" from
             // "it holds a cleared surface", which the destination mirror's own census cannot (it reports the mirror's
