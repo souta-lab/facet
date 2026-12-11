@@ -14,6 +14,11 @@ import org.junit.jupiter.api.Test;
 /**
  * Contract tests for unit-1 1x1 tint modulation on unlit {@code POSITION_TEX_COLOR} draws
  * (Forge {@code CloudRenderer.COLOR_TEX} night cloud tint, q-facet-v040-0715).
+ * <p>
+ * Issue #451 conversion: the decode, push-key and compiled-module halves execute; the
+ * tint expression inside the shipped vertex shaders remains a documented structural pin
+ * (AGENTS.md: the shipped shader's shape is the contract - no device-less test can run
+ * the vertex stage to observe the multiply).
  */
 class NightCloudUnit1TintContractTest {
 
@@ -45,6 +50,19 @@ class NightCloudUnit1TintContractTest {
             String src = Files.readString(findShader(name));
             assertTrue(src.contains("record.u_RecordPad3.x > 0.5 ? a_Color * record.u_RecordPad2 : a_Color"),
                     name + " must multiply a_Color by u_RecordPad2 only when u_RecordPad3.x > 0.5 (zero-safe)");
+        }
+    }
+
+    @Test
+    void unlitPositionTexColorModulesCompileAndLoad() {
+        for (String name : new String[] {
+                SpirvShaders.IMMEDIATE_TEX_COLOR_RECORDS_VERTEX,
+                SpirvShaders.IMMEDIATE_TEX_COLOR_ARRAY_VERTEX,
+                SpirvShaders.IMMEDIATE_TEX_COLOR_ARRAY_FALLBACK_VERTEX
+        }) {
+            java.nio.ByteBuffer code = SpirvShaders.load(name).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+            assertTrue(code.remaining() >= 4, name + " compiled to nothing");
+            assertEquals(0x07230203, code.getInt(0), name + " is not a SPIR-V module");
         }
     }
 
