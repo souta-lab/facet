@@ -6,6 +6,12 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
+import org.soutalab.facet.core.shader.Lane2CaptureLedger;
+import org.soutalab.facet.vulkan.FramePassTimings;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -20,6 +26,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * seat's section classification, the native path outside a capture untouched)
  * so a later refactor cannot quietly return model draws to the fallback that
  * registers nothing.
+ * <p>
+ * Execution half (issue #451): the section brackets the seat classifies by
+ * are driven directly (hand and block-entity depths open, nest and close
+ * independently), and the three input kinds are distinct ledger values.
+ * The registration-order pins remain structural: the capture seat is
+ * device-bound code shape, documented here per AGENTS.md.
  */
 class ModelCaptureRegistrationContractTest {
 
@@ -121,5 +133,46 @@ class ModelCaptureRegistrationContractTest {
         assertTrue(diagnostics.contains(
                         "\" lane2ModelCaptureRegistrations=\" + funnel.lane2ModelCaptureRegistrations()"),
                 "the verify summary reports registrations beside the refusals");
+    }
+
+    @Test
+    void handAndBlockEntitySectionsOpenNestAndCloseIndependently() {
+        assertFalse(FramePassTimings.handSectionActive());
+        assertFalse(FramePassTimings.blockEntitiesSectionActive());
+        FramePassTimings.begin("hand");
+        try {
+            assertTrue(FramePassTimings.handSectionActive());
+            assertFalse(FramePassTimings.blockEntitiesSectionActive(),
+                    "the hand bracket alone does not open the block-entity section");
+            FramePassTimings.begin("blockEntities");
+            try {
+                assertTrue(FramePassTimings.handSectionActive());
+                assertTrue(FramePassTimings.blockEntitiesSectionActive());
+                // Nested hand bracket: one close leaves the section open.
+                FramePassTimings.begin("hand");
+                FramePassTimings.end("hand");
+                assertTrue(FramePassTimings.handSectionActive());
+            } finally {
+                FramePassTimings.end("blockEntities");
+            }
+            assertFalse(FramePassTimings.blockEntitiesSectionActive());
+            assertTrue(FramePassTimings.handSectionActive(),
+                    "closing blockEntities does not disturb the hand section");
+        } finally {
+            FramePassTimings.end("hand");
+        }
+        assertFalse(FramePassTimings.handSectionActive());
+    }
+
+    @Test
+    void theThreeCaptureInputKindsAreDistinctLedgerValues() {
+        assertNotEquals(Lane2CaptureLedger.InputKind.HAND, Lane2CaptureLedger.InputKind.TESR);
+        assertNotEquals(Lane2CaptureLedger.InputKind.HAND, Lane2CaptureLedger.InputKind.MODEL);
+        assertNotEquals(Lane2CaptureLedger.InputKind.TESR, Lane2CaptureLedger.InputKind.MODEL);
+        assertEquals(3, java.util.stream.Stream.of(
+                        Lane2CaptureLedger.InputKind.HAND,
+                        Lane2CaptureLedger.InputKind.TESR,
+                        Lane2CaptureLedger.InputKind.MODEL)
+                .distinct().count());
     }
 }
