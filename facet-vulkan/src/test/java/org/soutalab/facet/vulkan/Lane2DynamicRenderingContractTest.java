@@ -11,6 +11,12 @@ import java.nio.file.Path;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.lwjgl.vulkan.VK10.*;
 
+/**
+ * Structural seats: the recorder routing pins (no render-pass calls, dynamic
+ * begin/end seats, masked-clear signature) read source text because issuing
+ * them needs a live command buffer; that shape is the contract there, per
+ * AGENTS.md. The rendering-info construction is executed directly.
+ */
 class Lane2DynamicRenderingContractTest {
     @Test
     void theWindowAndEmergencyCloseUseDynamicRendering() throws IOException {
@@ -87,6 +93,20 @@ class Lane2DynamicRenderingContractTest {
                     1, VK_FORMAT_D32_SFLOAT);
             assertEquals(VK_FORMAT_D32_SFLOAT, depthOnly.depthAttachmentFormat());
             assertEquals(VK_FORMAT_UNDEFINED, depthOnly.stencilAttachmentFormat());
+        }
+    }
+
+    @Test
+    void windowInfoCarriesColourAttachmentsAndExtent() {
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            var window = Lane2ImmediateRecorder.facet$windowRenderingInfo(stack, stack.longs(11, 12),
+                    21, VK_FORMAT_D32_SFLOAT, 640, 480, false);
+            assertEquals(2, window.colorAttachmentCount());
+            assertEquals(11, window.pColorAttachments().get(0).imageView());
+            assertEquals(12, window.pColorAttachments().get(1).imageView());
+            assertEquals(640, window.renderArea().extent().width());
+            assertEquals(480, window.renderArea().extent().height());
+            assertNull(window.pStencilAttachment(), "depth-only format has no stencil attachment");
         }
     }
 
