@@ -22,6 +22,9 @@ import org.soutalab.facet.glcompat.backend.DirectGlRefusalCensus.Reason;
  * seat: the snapshot failures are typed exceptions with their own reasons, and
  * DESCRIPTOR_EXHAUSTED is left to the Vulkan descriptor allocations themselves.
  *
+ * <p>Issue #451 conversion: the classifier and census are executed; the one remaining
+ * source pin is the banned-identifier check that no catch-all names DESCRIPTOR_EXHAUSTED
+ * directly at a submission seat, a shape contract per AGENTS.md.
  * <p>This is a contract test, not evidence about rendering: the real-run
  * acceptance is an fp2 rerun whose census reads ring failures under
  * {@code frame_ring_exhausted}, registered separately.
@@ -78,20 +81,30 @@ class DirectGlDescriptorStageClassificationTest {
     }
 
     @Test
-    void bothSubmissionSeatsRouteThroughTheClassifier() throws IOException {
+    void classifiedFailuresLandInTheirOwnCensusBuckets() {
+        long ringBefore = DirectGlRefusalCensus.count(Reason.FRAME_RING_EXHAUSTED);
+        long rangeBefore = DirectGlRefusalCensus.count(Reason.TARGET_INCOMPATIBLE);
+        long descriptorBefore = DirectGlRefusalCensus.count(Reason.DESCRIPTOR_EXHAUSTED);
+        // The compute seat's exact call shape, executed: classify, then note.
+        var ring = new VulkanDirectGlSink.FrameRingExhaustedException();
+        DirectGlRefusalCensus.note(VulkanDirectGlSink.descriptorStageReason(ring), ring.toString());
+        var range = new VulkanDirectGlSink.UniformRangeExceededException();
+        DirectGlRefusalCensus.note(VulkanDirectGlSink.descriptorStageReason(range), range.toString());
+        assertEquals(ringBefore + 1, DirectGlRefusalCensus.count(Reason.FRAME_RING_EXHAUSTED),
+                "a ring failure counts under frame_ring_exhausted, not descriptor_exhausted");
+        assertEquals(rangeBefore + 1, DirectGlRefusalCensus.count(Reason.TARGET_INCOMPATIBLE),
+                "a range failure counts under target_incompatible, not descriptor_exhausted");
+        assertEquals(descriptorBefore, DirectGlRefusalCensus.count(Reason.DESCRIPTOR_EXHAUSTED),
+                "neither snapshot failure inflates the descriptor bucket");
+    }
+
+    @Test
+    void noCatchAllNamesDescriptorExhaustedDirectly() throws IOException {
         String sink = Files.readString(findMain("VulkanDirectGlSink.java"));
-        assertTrue(sink.contains("refuseDraw(descriptorStageReason(failure), failure.toString())"),
-                "the graphics draw seat classifies through descriptorStageReason");
-        assertTrue(sink.contains("DirectGlRefusalCensus.note(descriptorStageReason(failure), failure.toString())"),
-                "the compute dispatch seat classifies through descriptorStageReason");
         assertFalse(sink.contains("refuseDraw(DESCRIPTOR_EXHAUSTED, failure.toString())"),
                 "no catch-all names a stage failure descriptor_exhausted directly");
         assertFalse(sink.contains("note(DESCRIPTOR_EXHAUSTED, failure.toString())"),
                 "no catch-all names a stage failure descriptor_exhausted directly");
-        assertTrue(sink.contains("throw new FrameRingExhaustedException()"),
-                "the ring refusal throws its typed exception");
-        assertTrue(sink.contains("throw new UniformRangeExceededException()"),
-                "the range refusal throws its typed exception");
     }
 
     private static Path findMain(String name) throws IOException {
