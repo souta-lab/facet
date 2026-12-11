@@ -1,12 +1,15 @@
 package org.soutalab.facet.vulkan.pack;
 
 import org.junit.jupiter.api.Test;
+import org.soutalab.facet.core.shader.PackDrawData;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -15,7 +18,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * copy and the per-draw descriptor allocation are gone, the draw record
  * SSBO and the material set stand in their place, the repack writes
  * straight into the staging chain, and the SSBO arena's buffers are
- * device-local with their zero fill recorded, not host-written.
+ * device-local with their zero fill recorded, not host-written. The
+ * record shape itself is pure and executed directly below; the remaining
+ * source pins are structural (device-bound seats), documented here per
+ * AGENTS.md.
  */
 class PackWindowDrawSupplyContractTest {
 
@@ -100,5 +106,45 @@ class PackWindowDrawSupplyContractTest {
                 "the window lowering does not emit the draw header");
         assertTrue(translator.contains("PackDrawData.BINDING"),
                 "the window lowering does not reserve the draw seat");
+    }
+
+    @Test
+    void theDrawRecordLayoutIsPackedWithoutOverlap() {
+        assertEquals(47, PackDrawData.BINDING);
+        assertEquals(8, PackDrawData.PUSH_OFFSET_BYTES);
+        assertEquals(9, PackDrawData.FIELDS.size());
+        int previousEnd = 0;
+        for (PackDrawData.Field field : PackDrawData.FIELDS) {
+            assertTrue(field.offsetBytes() >= previousEnd,
+                    field.planName() + " overlaps the previous field");
+            assertEquals(field.offsetBytes(), PackDrawData.offsetOf(field.planName()));
+            assertTrue(PackDrawData.isDrawField(field.planName()));
+            previousEnd = field.offsetBytes() + field.sizeBytes();
+        }
+        assertEquals(PackDrawData.STRIDE_BYTES, previousEnd,
+                "the last field ends exactly at the record stride");
+        assertEquals(-1, PackDrawData.offsetOf("notADrawField"));
+        assertEquals(-1, PackDrawData.offsetOf(null));
+        assertFalse(PackDrawData.isDrawField(null));
+        assertNull(PackDrawData.field("gbufferModelView"));
+    }
+
+    @Test
+    void theHeaderDeclaresTheRecordAndOnlyTheRequestedDefines() {
+        String whole = PackDrawData.headerGlsl();
+        assertTrue(whole.contains("layout(set = 0, binding = 47, std430)"));
+        assertTrue(whole.contains("layout(offset = 8) int facetDrawIndex;"));
+        for (PackDrawData.Field field : PackDrawData.FIELDS) {
+            assertTrue(whole.contains(field.glslType() + " " + field.member() + ";"),
+                    "struct member missing for " + field.planName());
+            assertTrue(whole.contains("#define " + field.planName()
+                    + " facetDrawData[facetDrawIndex]." + field.member()));
+        }
+        String restricted = PackDrawData.headerGlsl(java.util.Set.of("renderStage"));
+        assertTrue(restricted.contains("#define renderStage "));
+        assertFalse(restricted.contains("#define entityColor "),
+                "a field the program supplies itself must get no define");
+        assertTrue(restricted.contains("struct FacetDrawDataRecord"),
+                "the declaration part is always whole");
     }
 }
