@@ -1,5 +1,8 @@
 package org.soutalab.facet.vulkan;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -32,6 +35,12 @@ import org.junit.jupiter.api.Test;
  * creating lookup as the fallback, and only then the refusal - because the
  * behavioural half needs a live device and belongs to the confirmation leg
  * (the glprobe reshoot reading the checker family as a checkerboard).
+ * <p>
+ * Execution half: the registry answers the seat keys off are driven directly
+ * below - the non-creating lookup returns the held mirror and creates
+ * nothing for an unknown name, and the creating lookup refuses name 0. The
+ * source pins are the structural remainder per AGENTS.md: the order inside
+ * {@code resolveSamplers} is code shape behind a live device.
  */
 class DirectGlSamplerMaterializeContractTest {
 
@@ -62,6 +71,61 @@ class DirectGlSamplerMaterializeContractTest {
         assertTrue(occurrences == 1,
                 "the creating lookup is used only for guest sampler names; the sink's own"
                         + " texture records keep answering through the non-creating lookup");
+    }
+
+    @Test
+    void theNonCreatingLookupAnswersTheHeldMirrorAndCreatesNothing() throws Exception {
+        VulkanTextureRegistry registry = shellRegistry();
+        assertNull(registry.existing(4242),
+                "an unknown name has no mirror for the non-creating lookup to answer");
+        assertEquals(0, entriesOf(registry).size(),
+                "the non-creating lookup must not materialize an entry as a side effect");
+
+        VulkanGlTexture mirror = TestInstances.allocate(VulkanGlTexture.class);
+        entriesOf(registry).put(4242, newEntry(4242, mirror));
+        assertSame(mirror, registry.existing(4242),
+                "a held mirror is the non-creating lookup's first answer");
+        assertNull(registry.existing(4243), "a neighbouring unknown name still answers null");
+        assertEquals(1, entriesOf(registry).size(),
+                "answering held and unknown names alike creates nothing");
+    }
+
+    @Test
+    void theCreatingLookupRefusesNameZero() throws Exception {
+        VulkanTextureRegistry registry = shellRegistry();
+        assertNull(registry.get(0, true),
+                "name 0 is no texture: the creating lookup answers null, so the seat refuses");
+        assertNull(registry.get(0, false), "the refusal does not depend on the filter form");
+        assertEquals(0, entriesOf(registry).size(),
+                "refusing name 0 materializes nothing");
+    }
+
+    // A registry shell with only the entry table installed: existing() and the
+    // name-0 refusal read nothing else, and no device exists in this JVM.
+    private static VulkanTextureRegistry shellRegistry() throws Exception {
+        VulkanTextureRegistry registry = TestInstances.allocate(VulkanTextureRegistry.class);
+        var entries = VulkanTextureRegistry.class.getDeclaredField("entries");
+        entries.setAccessible(true);
+        entries.set(registry,
+                new it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<Object>());
+        return registry;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<Object> entriesOf(
+            VulkanTextureRegistry registry) throws Exception {
+        var entries = VulkanTextureRegistry.class.getDeclaredField("entries");
+        entries.setAccessible(true);
+        return (it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<Object>) entries.get(registry);
+    }
+
+    private static Object newEntry(int glId, VulkanGlTexture texture) throws Exception {
+        Class<?> entryClass = Class.forName(
+                "org.soutalab.facet.vulkan.VulkanTextureRegistry$Entry");
+        var constructor = entryClass.getDeclaredConstructor(
+                int.class, int.class, int.class, VulkanGlTexture.class);
+        constructor.setAccessible(true);
+        return constructor.newInstance(glId, 16, 16, texture);
     }
 
     // ------------------------------------------------------------ source access
