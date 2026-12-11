@@ -3,11 +3,6 @@ package org.soutalab.facet.vulkan.terrain.lane1;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.regex.Matcher;
@@ -51,35 +46,20 @@ final class Lane1NotStartedSummaryContractTest {
                 "the absence is named at the end instead of the keys missing: " + summary);
     }
 
+    /**
+     * The wiring, executed (issue #451 conversion; was a source-string pin): an adapter whose
+     * lane1 frontend never started prints the fixed key set at the head of its diagnostics
+     * summary, not a short form that drops the readers' keys. The adapter is allocated without
+     * its constructor - that needs a live VulkanContext - leaving lane1 null, which is exactly
+     * the not-started state under test; every other field the summary reads is a zero counter.
+     */
     @Test
-    void adapterNullBranchIsWiredToTheFixedForm() throws IOException {
-        String source = read("facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanBackendAdapter.java");
-
-        assertTrue(source.contains("Lane1TerrainFrontend.NOT_STARTED_SUMMARY"),
-                "the adapter's lane1 == null branch prints the fixed key set, "
-                        + "not a short form that drops the readers' keys");
-    }
-
-    // -- helpers ----------------------------------------------------------------
-
-    private static String read(String repoRelative) throws IOException {
-        return Files.readString(findRepoFile(repoRelative), StandardCharsets.UTF_8);
-    }
-
-    /** Test working directories differ between the module gate and a repo-root run; both shapes are tried. */
-    private static Path findRepoFile(String repoRelative) {
-        Path direct = Paths.get(repoRelative);
-        if (Files.exists(direct)) {
-            return direct;
-        }
-        Path fromModule = Paths.get("../..").resolve(repoRelative);
-        if (Files.exists(fromModule)) {
-            return fromModule;
-        }
-        Path fromRepoRootModule = Paths.get("..").resolve(repoRelative);
-        if (Files.exists(fromRepoRootModule)) {
-            return fromRepoRootModule;
-        }
-        throw new IllegalStateException("cannot locate " + repoRelative + " from " + Paths.get("").toAbsolutePath());
+    void adapterNullBranchPrintsTheFixedForm() throws Exception {
+        org.soutalab.facet.vulkan.VulkanBackendAdapter adapter =
+                org.soutalab.facet.vulkan.TestInstances.allocate(
+                        org.soutalab.facet.vulkan.VulkanBackendAdapter.class);
+        String summary = adapter.facet$lane1DiagnosticsSummary();
+        assertTrue(summary.startsWith(Lane1TerrainFrontend.NOT_STARTED_SUMMARY),
+                "the adapter's lane1 == null branch prints the fixed key set: " + summary);
     }
 }
