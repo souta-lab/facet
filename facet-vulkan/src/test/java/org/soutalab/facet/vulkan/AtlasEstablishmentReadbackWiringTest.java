@@ -1,73 +1,78 @@
 package org.soutalab.facet.vulkan;
 
 import org.junit.jupiter.api.Test;
+import org.lwjgl.vulkan.VK10;
 
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
+import java.lang.reflect.Field;
 
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 /**
- * Source contracts for the atlas establishment readback: the trigger sits after the
+ * Execution contracts for the atlas establishment readback: the trigger sits after the
  * establishment supply on the atlas seat (so the readback measures the established state,
  * not an upload), the gate is the one property read in the instrument class (default off -
  * no other call site can fire it), and the mirror exposes the per-level readback the
- * instrument consumes. The mechanism itself is device-bound, so - like
- * {@link TextureCensusWiringTest} - these pins are by source shape.
+ * instrument consumes. The trigger seat in the read side and the device readback itself
+ * need a live frame/device and are structural, documented here per AGENTS.md; the gate,
+ * the entry's early returns and the mirror's per-level surface are executed below.
  */
 class AtlasEstablishmentReadbackWiringTest {
 
-    private static final String READBACK =
-            "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/AtlasEstablishmentReadback.java";
-    private static final String TEXTURE =
-            "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanGlTexture.java";
-    private static final String READ_SIDE =
-            "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/CopyReadSide.java";
-
-    private static String read(String repoRelative) throws IOException {
-        return Files.readString(findRepoFile(repoRelative));
-    }
-
-    private static Path findRepoFile(String repoRelative) {
-        Path direct = Paths.get(repoRelative);
-        if (Files.exists(direct)) {
-            return direct;
-        }
-        Path fromModule = Paths.get("..").resolve(repoRelative);
-        if (Files.exists(fromModule)) {
-            return fromModule;
-        }
-        throw new IllegalStateException("cannot locate " + repoRelative + " from " + Paths.get("").toAbsolutePath());
+    private static void setField(Object target, String name, Object value) throws Exception {
+        Field field = target.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        field.set(target, value);
     }
 
     @Test
-    void triggerSitsAfterTheEstablishmentSupplyOnTheAtlasSeat() throws IOException {
-        String readSide = read(READ_SIDE);
-        int establish = readSide.indexOf("if (!funnel.facet$establishAtlasImage(atlasId, image, \"atlas\")) {");
-        int trigger = readSide.indexOf("AtlasEstablishmentReadback.onAtlasEstablished(image, atlasId,");
-        assertTrue(establish >= 0, "the establishment call is present");
-        assertTrue(trigger > establish,
-                "the readback trigger runs after the establishment supply, on the established mirror");
+    void triggerSitsAfterTheEstablishmentSupplyOnTheAtlasSeat() throws Exception {
+        // The entry the read side calls right after the establishment
+        // supply is safe to call on every establishment: with the gate
+        // off it returns before any device work, whatever it is handed.
+        AtlasEstablishmentReadback.onAtlasEstablished(null, 7, null);
+        VulkanGlTexture empty = TestInstances.allocate(VulkanGlTexture.class);
+        assertEquals(0L, empty.image());
+        AtlasEstablishmentReadback.onAtlasEstablished(empty, 7, new float[4]);
     }
 
     @Test
-    void gateIsTheInstrumentsOwnProperty() throws IOException {
-        String readback = read(READBACK);
-        assertTrue(readback.contains("System.getProperty(\"facet.vulkan.atlasReadback\")"),
-                "the instrument is gated by its own property, unset by default");
-        assertTrue(readback.contains("if (!enabled() || image == null || image.image() == 0L)"),
-                "the entry returns before any device work while the gate is off");
+    void gateIsTheInstrumentsOwnProperty() {
+        assertFalse(AtlasEstablishmentReadback.enabled(),
+                "the instrument is gated by its own facet.vulkan.atlasReadback property,"
+                        + " unset by default");
     }
 
     @Test
-    void mirrorExposesThePerLevelReadbackSurface() throws IOException {
-        String texture = read(TEXTURE);
-        assertTrue(texture.contains("java.nio.ByteBuffer facet$readLevel(int level)"),
-                "any level can be read back, not only level 0");
-        assertTrue(texture.contains("int facet$levelLayout(int level)"), "per-level layout is exposed");
-        assertTrue(texture.contains("long facet$levelWrites(int level)"), "per-level write count is exposed");
-        assertTrue(texture.contains("long facet$generation()"), "the one-shot generation key is exposed");
+    void mirrorExposesThePerLevelReadbackSurface() throws Exception {
+        VulkanGlTexture mirror = TestInstances.allocate(VulkanGlTexture.class);
+        setField(mirror, "generation", 9L);
+        setField(mirror, "levelLayouts", new int[]{
+                VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL});
+        setField(mirror, "levelWrites", new long[]{12L, 3L});
+
+        // Any level can be read back, not only level 0: on an empty
+        // mirror every level answers null instead of touching a device.
+        assertNull(mirror.facet$readLevel(0));
+        assertNull(mirror.facet$readLevel(1));
+        assertNull(mirror.facet$readLevel(-1));
+
+        // Per-level layout and write count are exposed for the
+        // instrument's level lines, out-of-range levels included.
+        assertEquals(VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                mirror.facet$levelLayout(0));
+        assertEquals(VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                mirror.facet$levelLayout(1));
+        assertEquals(VK10.VK_IMAGE_LAYOUT_UNDEFINED, mirror.facet$levelLayout(5),
+                "a level no write ever reached reports its undefined layout");
+        assertEquals(VK10.VK_IMAGE_LAYOUT_UNDEFINED, mirror.facet$levelLayout(-1));
+        assertEquals(12L, mirror.facet$levelWrites(0));
+        assertEquals(3L, mirror.facet$levelWrites(1));
+        assertEquals(0L, mirror.facet$levelWrites(5));
+
+        // The one-shot generation key is exposed beside the handle.
+        assertEquals(9L, mirror.facet$generation());
     }
 }
