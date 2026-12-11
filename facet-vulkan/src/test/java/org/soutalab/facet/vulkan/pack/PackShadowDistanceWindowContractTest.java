@@ -31,7 +31,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *
  * The window seat sits inside Vulkan recording, so its wiring is pinned at
  * the source seams in the idiom of {@link PackLane2WindowUniformContractTest};
- * the gate math itself is pinned behaviourally.
+ * the gate math, the multiplier resolution and the caster-kind table are
+ * executed directly. Only the recording-seat wiring remains a structural
+ * pin, per AGENTS.md.
  */
 class PackShadowDistanceWindowContractTest {
 
@@ -111,6 +113,56 @@ class PackShadowDistanceWindowContractTest {
     void distanceCulledIsItsOwnLedgerReason() {
         assertEquals("DISTANCE_CULLED",
                 Lane2CaptureLedger.SkipReason.DISTANCE_CULLED.name());
+    }
+
+    @Test
+    void everyInputKindIsClassifiedExactlyOnce() {
+        java.util.Set<Lane2CaptureLedger.InputKind> gated = java.util.EnumSet.of(
+                Lane2CaptureLedger.InputKind.ENTITY, Lane2CaptureLedger.InputKind.MODEL,
+                Lane2CaptureLedger.InputKind.BLOCK_ENTITY, Lane2CaptureLedger.InputKind.TESR);
+        for (Lane2CaptureLedger.InputKind kind : Lane2CaptureLedger.InputKind.values()) {
+            assertEquals(gated.contains(kind), PackLane2Windows.isEntityCaster(kind),
+                    kind + " classification");
+        }
+    }
+
+    @Test
+    void gateEdgesZeroShortMatrixAndExactDiagonal() {
+        assertTrue(PackLane2Windows.shadowDistanceCulled(modelViewAt(1, 0, 0), 0.0f),
+                "a zero gate culls anything off the eye");
+        assertFalse(PackLane2Windows.shadowDistanceCulled(modelViewAt(0, 0, 0), 0.0f),
+                "a caster at the eye is exactly at a zero gate and kept");
+        float[] fifteen = new float[15];
+        fifteen[12] = 6.0f;
+        fifteen[13] = 8.0f;
+        assertEquals(10.0f, PackLane2Windows.modelViewDistance(fifteen), 1.0e-6f,
+                "a 15-element matrix still carries the translation column");
+        assertFalse(PackLane2Windows.shadowDistanceCulled(fifteen, 10.0f));
+        assertTrue(PackLane2Windows.shadowDistanceCulled(fifteen, 9.99f));
+        assertEquals(-1.0f, PackLane2Windows.modelViewDistance(new float[14]));
+    }
+
+    @Test
+    void entityMultiplierResolvesAgainstTheBaseDistance() {
+        var neutral = shadowPass(1.0f);
+        assertEquals(-1.0f, neutral.entityCullDistance(160.0f),
+                "the neutral multiplier installs no gate");
+        assertEquals(80.0f, shadowPass(0.5f).entityCullDistance(160.0f), 1.0e-6f);
+        assertEquals(320.0f, shadowPass(2.0f).entityCullDistance(160.0f), 1.0e-6f);
+        assertEquals(0.0f, shadowPass(0.0f).entityCullDistance(160.0f), 1.0e-6f,
+                "a declared zero multiplier is a real zero gate, not the neutral state");
+        // The resolved gate feeds the window predicate unchanged.
+        float resolved = shadowPass(0.5f).entityCullDistance(10.0f);
+        assertTrue(PackLane2Windows.shadowDistanceCulled(modelViewAt(0, 0, -6), resolved));
+        assertFalse(PackLane2Windows.shadowDistanceCulled(modelViewAt(0, 0, -5), resolved));
+    }
+
+    private static org.soutalab.facet.core.shader.PackExecutionPlan.OrderedPass.ShadowPass
+            shadowPass(float entityMul) {
+        return new org.soutalab.facet.core.shader.PackExecutionPlan.OrderedPass.ShadowPass(
+                "shadow", java.util.List.of(), java.util.List.of(), java.util.List.of(),
+                org.soutalab.facet.core.shader.PackExecutionPlan.BarrierSpec.NONE,
+                true, true, -1.0f, false, entityMul);
     }
 
     // ------------------------------------------------------------ wiring pins
