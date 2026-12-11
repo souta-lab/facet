@@ -7,6 +7,9 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
+import org.lwjgl.system.MemoryUtil;
+
+import java.nio.ByteBuffer;
 
 /**
  * Guards the byte-for-byte contract between a draw record and the push block it stands in for.
@@ -18,6 +21,11 @@ import org.junit.jupiter.api.Test;
  * that is quietly a few bytes out of phase. The lit struct is checked the same way, and a third test holds the lit push
  * block's declared range to the last offset its vertex stage declares - the fog block at 224/240 is what made that block
  * 256 bytes, and a range shorter than the declaration is a pipeline-creation error rather than a wrong picture.
+ * <p>
+ * The shader-side pins are structural (the declared struct shape is itself
+ * the contract, per AGENTS.md); the host side is executed directly: records
+ * written through the store land one RECORD_BYTES stride apart with member
+ * bytes at their declared offsets.
  * <p>
  * This is a layout test, not evidence about rendering.
  */
@@ -84,6 +92,75 @@ class ImmediateDrawRecordAbiTest {
         assertEquals(256, widest, "the lit block ends at 256 bytes");
         assertEquals(256, VulkanImmediateItemRecordsPipeline.facet$pushBytesLit(),
                 "the pipeline's declared range must cover the whole block: a shorter range is a pipeline-creation error");
+    }
+
+    /** Executed: records land one stride apart; member offsets and tail zero-fill hold. */
+    @Test
+    void writtenRecordsLandOneStrideApartWithMembersAtDeclaredOffsets() {
+        ByteBuffer memory = MemoryUtil.memAlloc(1 << 20);
+        try {
+            long[] cursor = {0L};
+            InstanceDataStore.RingSource ring = new InstanceDataStore.RingSource() {
+                public int slots() { return 1; }
+                public long slotCapacity(int slot) { return 1L << 20; }
+                public long alloc(int slot, long size, long alignment) {
+                    long offset = (cursor[0] + alignment - 1) & ~(alignment - 1);
+                    if (offset + size > (1L << 20)) {
+                        return -1L;
+                    }
+                    cursor[0] = offset + size;
+                    return offset;
+                }
+                public long mappedAddress(int slot, long offset) {
+                    return MemoryUtil.memAddress(memory) + offset;
+                }
+                public long buffer(int slot) { return 0L; }
+                public long descriptorBase(int slot) { return 0L; }
+                public String kind() { return "test"; }
+                public long usedBytes(int slot) { return cursor[0]; }
+                public void beginSlot(int slot) { }
+                public void delete() { }
+            };
+            InstanceDataStore store = new InstanceDataStore(ring, 1L);
+            store.selectSlot(0);
+            // Full 256-byte lit block with distinct member markers.
+            ByteBuffer lit = ByteBuffer.allocateDirect(256);
+            for (int i = 0; i < 256; i++) {
+                lit.put(i, (byte) 0x11);
+            }
+            lit.put(224, (byte) 0xF0);
+            lit.put(240, (byte) 0xF1);
+            lit.put(255, (byte) 0xF2);
+            assertEquals(0, store.record(lit, 7, 9));
+            // Shorter 208-byte block: tail to 256 must be zero-filled, not stale.
+            ByteBuffer shortBlock = ByteBuffer.allocateDirect(208);
+            for (int i = 0; i < 208; i++) {
+                shortBlock.put(i, (byte) 0x22);
+            }
+            assertEquals(1, store.record(shortBlock, -1, -1));
+            long first = store.recordAddress(0);
+            long second = store.recordAddress(1);
+            assertEquals(InstanceDataStore.RECORD_BYTES, second - first,
+                    "consecutive records are exactly one stride apart");
+            assertEquals(0x11, MemoryUtil.memGetByte(first) & 0xFF);
+            assertEquals(0xF0, MemoryUtil.memGetByte(first + 224) & 0xFF, "fog colour offset");
+            assertEquals(0xF1, MemoryUtil.memGetByte(first + 240) & 0xFF, "fog params offset");
+            assertEquals(0xF2, MemoryUtil.memGetByte(first + 255) & 0xFF, "last record byte");
+            assertEquals(7, Float.floatToRawIntBits(MemoryUtil.memGetFloat(first + 216)),
+                    "bindless array index rides at offset 216 as float bits");
+            assertEquals(9, Float.floatToRawIntBits(MemoryUtil.memGetFloat(first + 220)),
+                    "lightmap array index rides at offset 220 as float bits");
+            assertEquals(0x22, MemoryUtil.memGetByte(second) & 0xFF);
+            assertEquals(0x22, MemoryUtil.memGetByte(second + 207) & 0xFF);
+            for (int i = 208; i < 256; i++) {
+                assertEquals(0, MemoryUtil.memGetByte(second + i) & 0xFF,
+                        "short block tail zero-filled at +" + i);
+            }
+            // A block under the minimum is refused, not truncated into the stride.
+            assertEquals(-1, store.record(ByteBuffer.allocateDirect(128), -1, -1));
+        } finally {
+            MemoryUtil.memFree(memory);
+        }
     }
 
     private static int count(String haystack, String needle) {
