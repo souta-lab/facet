@@ -4,9 +4,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -62,34 +59,28 @@ class DirectGlUniformRangeContractTest {
                 "an ordinary block is refused by a limit below its size");
     }
 
+    /**
+     * The wiring, executed (issue #451 conversion; was a source-string pin): the limit field is a
+     * long - wide enough for the unsigned uint32, so the signed int field cannot return - and the
+     * refusal exception carries the reason string the census names the seat by. The two call
+     * seats (the unsigned read of maxUniformBufferRange and the snapshot guard going through
+     * uniformBlockExceedsRange) need a live device to execute; they are structural and are
+     * documented here rather than pinned by source text, per AGENTS.md.
+     */
     @Test
-    void theSinkHoldsTheLimitUnsignedAndGuardsThroughThePredicate() throws IOException {
-        String sink = Files.readString(findMain("VulkanDirectGlSink.java"));
-        assertTrue(sink.contains("private long maxUniformRange;"),
+    void theSinkHoldsTheLimitUnsignedAndRefusesByName() throws Exception {
+        assertEquals(long.class,
+                VulkanDirectGlSink.class.getDeclaredField("maxUniformRange").getType(),
                 "the limit is held in a long, wide enough for the unsigned uint32");
-        assertFalse(sink.contains("private int maxUniformRange;"),
-                "the signed int field is gone");
-        assertTrue(sink.contains("Integer.toUnsignedLong(properties.limits().maxUniformBufferRange())"),
-                "the limit is read unsigned at the seat, the terrain pipeline's form");
-        assertTrue(sink.contains("uniformBlockExceedsRange(bytes, this.maxUniformRange)"),
-                "the snapshot guard goes through the predicate this test pins");
-        assertTrue(sink.contains("\"uniform block exceeds maxUniformBufferRange\""),
+        Class<?> refusal = Class.forName(
+                "org.soutalab.facet.vulkan.VulkanDirectGlSink$UniformRangeExceededException");
+        java.lang.reflect.Constructor<?> ctor = refusal.getDeclaredConstructor();
+        ctor.setAccessible(true);
+        Throwable thrown = (Throwable) ctor.newInstance();
+        assertEquals("uniform block exceeds maxUniformBufferRange", thrown.getMessage(),
                 "the refusal keeps its reason string, so the census still names the seat");
-    }
-
-    private static Path findMain(String name) throws IOException {
-        Path dir = Path.of(System.getProperty("user.dir")).toAbsolutePath();
-        for (int depth = 0; depth < 4 && dir != null; depth++) {
-            Path candidate = dir.resolve("src/main/java/org/soutalab/facet/vulkan").resolve(name);
-            if (Files.isRegularFile(candidate)) {
-                return candidate;
-            }
-            candidate = dir.resolve("facet-vulkan/src/main/java/org/soutalab/facet/vulkan").resolve(name);
-            if (Files.isRegularFile(candidate)) {
-                return candidate;
-            }
-            dir = dir.getParent();
-        }
-        throw new IOException("source not found from " + System.getProperty("user.dir") + ": " + name);
+        assertEquals(org.soutalab.facet.glcompat.backend.DirectGlRefusalCensus.Reason.TARGET_INCOMPATIBLE,
+                VulkanDirectGlSink.descriptorStageReason((Throwable) thrown),
+                "an oversized uniform block is the program-vs-device bucket, not descriptor exhaustion");
     }
 }
