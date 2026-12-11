@@ -7,6 +7,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -22,6 +24,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * is suppressed too); the rollback sits in a finally; and the original error is always the
  * one rethrown. The path needs a device to run, so it is pinned as a source contract over
  * the catch, the same shape as the other lifetime contract tests.
+ *
+ * <p>Execution half: the state the rollback restores is driven directly - a
+ * growth request that fits is a no-op leaving handle and size untouched, a
+ * deleted buffer refuses growth and writes before touching the device, range
+ * refusals name the size, and constructor validation fires before any native
+ * call. The recovery catch itself stays a source pin per AGENTS.md: it only
+ * runs on a device-lost copy failure.
  */
 class VulkanBufferGrowRecoveryContractTest {
 
@@ -93,5 +102,75 @@ class VulkanBufferGrowRecoveryContractTest {
             return fromModule;
         }
         throw new IllegalStateException("cannot locate " + repoRelative + " from " + Paths.get("").toAbsolutePath());
+    }
+
+    @Test
+    void growthThatFitsIsANoOpLeavingHandleAndSizeUntouched() throws Exception {
+        VulkanBuffer buffer = TestInstances.allocate(VulkanBuffer.class);
+        setField(buffer, "handle", 4242L);
+        setField(buffer, "size", 1024L);
+        buffer.ensureCapacity(1024L);
+        buffer.ensureCapacity(512L);
+        buffer.ensureCapacity(0L);
+        assertEquals(4242L, buffer.buffer(),
+                "a fitting request never replaces the handle the rollback would restore");
+        assertEquals(1024L, buffer.size(), "and never shrinks the recorded size");
+    }
+
+    @Test
+    void deletedBufferRefusesGrowthAndWritesBeforeTheDevice() throws Exception {
+        VulkanBuffer buffer = TestInstances.allocate(VulkanBuffer.class);
+        setField(buffer, "handle", 0L);
+        setField(buffer, "size", 1024L);
+        IllegalStateException growth = assertThrows(IllegalStateException.class,
+                () -> buffer.ensureCapacity(4096L),
+                "growth of a deleted buffer is refused, not resurrected");
+        assertTrue(growth.getMessage().contains("deleted"), growth.getMessage());
+        assertThrows(IllegalStateException.class, () -> buffer.write(0L, 0L, 4L),
+                "writes to a deleted buffer are refused the same way");
+        assertEquals(1024L, buffer.size(),
+                "refusals leave the recorded size exactly as the rollback left it");
+    }
+
+    @Test
+    void rangeRefusalsNameTheBufferSize() throws Exception {
+        VulkanBuffer buffer = TestInstances.allocate(VulkanBuffer.class);
+        setField(buffer, "handle", 4242L);
+        setField(buffer, "size", 256L);
+        assertThrows(IllegalArgumentException.class, () -> buffer.write(-4L, 0L, 4L));
+        assertThrows(IllegalArgumentException.class, () -> buffer.write(0L, 0L, -4L));
+        IllegalArgumentException overrun = assertThrows(IllegalArgumentException.class,
+                () -> buffer.write(252L, 0L, 8L),
+                "a write past the end is refused before any upload is queued");
+        assertTrue(overrun.getMessage().contains("256"),
+                "the refusal names the buffer size: " + overrun.getMessage());
+        buffer.write(256L, 0L, 0L);
+        buffer.write(0L, 0L, 0L);
+    }
+
+    @Test
+    void constructorValidationFiresBeforeAnyNativeCall() {
+        assertThrows(IllegalArgumentException.class,
+                () -> new VulkanBuffer(null, 1024L, 0),
+                "a null context is refused by name, not by a native crash");
+        VulkanContext context = null;
+        try {
+            context = TestInstances.allocate(VulkanContext.class);
+        } catch (Exception e) {
+            throw new AssertionError(e);
+        }
+        VulkanContext allocated = context;
+        assertThrows(IllegalArgumentException.class,
+                () -> new VulkanBuffer(allocated, 0L, 0),
+                "a zero size is refused before creation");
+        assertThrows(IllegalArgumentException.class,
+                () -> new VulkanBuffer(allocated, -16L, 0),
+                "a negative size is refused before creation");
+    }
+
+    private static void setField(Object target, String name, Object value) throws Exception {
+        java.lang.reflect.Field field = target.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        field.set(target, value);
     }
 }
