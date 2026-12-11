@@ -19,6 +19,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * GPU-side, so - following the house style of {@link PackTrapContractTest} -
  * their shape is pinned on the source: the seats are single and named, so
  * locating them is the mechanical form of the contract.
+ * <p>
+ * Execution half (issue #451): the grammar is swept exhaustively - every
+ * byte value in every channel round-trips, a non-hex character at any
+ * position disables, and the applied counter is driven directly. The
+ * executor pins remain structural: GPU-side code shape, documented here
+ * per AGENTS.md.
  */
 class PackFinalPoisonContractTest {
 
@@ -159,5 +165,49 @@ class PackFinalPoisonContractTest {
                 "each application is counted for the VERIFY reading");
         assertFalse(body.contains("vkCmdDraw"),
                 "the poison scope draws nothing");
+    }
+
+    @Test
+    void everyByteValueRoundTripsInEveryChannel() {
+        for (int channel = 0; channel < 4; channel++) {
+            for (int value = 0; value <= 0xFF; value++) {
+                int argb = value << (24 - 8 * channel);
+                String hex = String.format("%08X", argb);
+                PackFinalPoison.Spec spec = PackFinalPoison.parse(hex);
+                assertTrue(spec.enabled(), hex);
+                assertEquals(argb, spec.argb(), hex);
+                assertEquals(hex, spec.hex(), hex);
+                float[] rgba = spec.rgba();
+                // rgba order is R,G,B,A; argb channels are A,R,G,B.
+                int rgbaIndex = (channel + 3) % 4;
+                assertEquals(value / 255.0f, rgba[rgbaIndex], 1.0e-6f, hex);
+                for (int other = 0; other < 4; other++) {
+                    if (other != rgbaIndex) {
+                        assertEquals(0.0f, rgba[other], 0.0f, hex);
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    void aNonHexCharacterAtAnyPositionDisables() {
+        String valid = "FFFF00FF";
+        for (int i = 0; i < valid.length(); i++) {
+            String bad = valid.substring(0, i) + "G" + valid.substring(i + 1);
+            assertFalse(PackFinalPoison.parse(bad).enabled(),
+                    "non-hex at position " + i + " must disable: " + bad);
+            String signed = valid.substring(0, i) + "-" + valid.substring(i + 1);
+            assertFalse(PackFinalPoison.parse(signed).enabled(),
+                    "a sign at position " + i + " must disable: " + signed);
+        }
+    }
+
+    @Test
+    void appliedCounterCountsEachApplication() {
+        long before = PackFinalPoison.applied();
+        PackFinalPoison.noteApplied();
+        PackFinalPoison.noteApplied();
+        assertEquals(before + 2, PackFinalPoison.applied());
     }
 }
