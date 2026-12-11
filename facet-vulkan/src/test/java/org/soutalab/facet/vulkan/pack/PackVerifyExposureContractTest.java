@@ -2,6 +2,7 @@ package org.soutalab.facet.vulkan.pack;
 
 import org.junit.jupiter.api.Test;
 import org.soutalab.facet.core.shader.WorldPassEndFailures;
+import org.soutalab.facet.vulkan.TestInstances;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -17,6 +18,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * real upload count, and the last settled capture's shadow block-entity pair -
  * print on the FACET_VERIFY line, fed from the seats the pack names. Exposure
  * only: no reading here may steer the supply or the capture.
+ *
+ * <p>Structural seats: the settle-seat snapshot and diagnostics print-order
+ * pins read source text because both need a live frame/session to execute;
+ * that shape is the contract there. The supply seat is executed directly.
  */
 class PackVerifyExposureContractTest {
 
@@ -61,12 +66,18 @@ class PackVerifyExposureContractTest {
     }
 
     @Test
-    void centreDepthSupplySeatMirrorsTheValueWithZeroTextureUploads() throws IOException {
-        String textures = source("org/soutalab/facet/vulkan/pack/PackTextures.java");
-        int supply = textures.indexOf("void setCenterDepthSmooth(float value)");
-        assertTrue(supply >= 0, "supply seat not found");
-        assertTrue(textures.substring(supply, supply + 120).contains("lastCenterDepthSmooth = value;"),
-                "the supply seat mirrors the frame state's value for the summary");
+    void centreDepthSupplySeatMirrorsTheValueWithZeroTextureUploads() throws Exception {
+        float before = PackTextures.centerDepthSmoothValue();
+        try {
+            PackTextures textures = TestInstances.allocate(PackTextures.class);
+            textures.setCenterDepthSmooth(0.25f);
+            assertEquals(0.25f, PackTextures.centerDepthSmoothValue(),
+                    "the supply seat mirrors the frame state's value for the summary");
+            assertTrue(ShaderPackRuntime.verifySummary().contains(" packCenterDepthSmooth=0.25"),
+                    "the summary prints the supplied value");
+        } finally {
+            TestInstances.allocate(PackTextures.class).setCenterDepthSmooth(before);
+        }
         assertEquals(0L, PackTextures.centerDepthSmoothUploads(),
                 "P1-3 reads centerDepthSmooth from the std140 UBO directly (0 texture uploads)");
     }
