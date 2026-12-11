@@ -7,6 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -27,7 +28,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *   verification lines beside {@code prepareDescriptorFailures}.</li>
  * </ul>
  * Whether a real modpack run exercises the residue is a leg question; this test pins only the
- * decision and the wiring.
+ * decision and the wiring. The decision is executed over its full truth table below; the
+ * wiring pins are shape contracts - both gates are device-bound draw seats, so where the
+ * decision is consulted cannot be observed headless and the seats' shape itself is the
+ * contract (AGENTS.md).
  */
 class UnknownIdentityMirrorContractTest {
 
@@ -58,6 +62,23 @@ class UnknownIdentityMirrorContractTest {
     void decisionFailsForAnOrdinaryTexture() {
         assertFalse(Lane2ImmediateRecorder.facet$unknownIdentityMirror(0L, Long.MIN_VALUE, 0),
                 "no attachment record: an ordinary texture, whose mirror IS its content");
+    }
+
+    @Test
+    void decisionTruthTableIsExactlyTheThreeFacts() {
+        long[] published = {0L, 1L, -1L, 0x1234L};
+        long[] identity = {Long.MIN_VALUE, 0L, 42L, -7L};
+        int[] attachment = {0, 1, 7, -3};
+        for (long pub : published) {
+            for (long id : identity) {
+                for (int att : attachment) {
+                    boolean expected = pub == 0L && id == Long.MIN_VALUE && att != 0;
+                    assertEquals(expected,
+                            Lane2ImmediateRecorder.facet$unknownIdentityMirror(pub, id, att),
+                            "published=" + pub + " identity=" + id + " attachment=" + att);
+                }
+            }
+        }
     }
 
     @Test
