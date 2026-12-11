@@ -323,6 +323,8 @@ public final class TextureCopyService {
     private int formatRefusedReadLogs;
     private int copyOrderLogs;
     private int copyCallerLogs;
+    /** Bounded lines for the window-alpha predicate's live inputs (see {@link #windowAlphaSource(int, long)}). */
+    private int windowAlphaProbeLogs;
 
     public TextureCopyService(Host host) {
         if (host == null) {
@@ -2025,7 +2027,28 @@ public final class TextureCopyService {
         long frameImage = this.host.frameTarget() == null ? 0L : this.host.frameTarget().colorImage();
         GllessFrameTarget glless = this.host.offTargetTarget();
         long defaultPairImage = glless == null ? 0L : glless.offTargetColorImage();
-        return windowAlphaSource(readFbo, this.host.currentRenderTarget(), frameImage, defaultPairImage, image);
+        long currentRenderTarget = this.host.currentRenderTarget();
+        boolean window = windowAlphaSource(readFbo, currentRenderTarget, frameImage, defaultPairImage, image);
+        // #1178 seat A: the pure predicate above is only half the fact - the other half is what the live
+        // resolution actually handed it. Measured on the title screen (q-1385/q-1386): the jar carried the
+        // default-pair extension of this predicate and the copies still served alpha 109.9 with no opaque
+        // copy taken, so one of the live inputs differs from the form the static reading assumes. This line
+        // names every input and the verdict in one place, so a single menu leg separates "the resolved image
+        // is a third image" (the chain pair) from "readFbo is not 0" from "the pair image is 0 here".
+        if (COPY_ORDER_PROBE && this.windowAlphaProbeLogs < 40 && this.host.presentSerial() >= 50) {
+            this.windowAlphaProbeLogs++;
+            System.out.println("[Facet] FACET_COPY_PRED present=" + this.host.presentSerial()
+                    + " readFbo=" + readFbo
+                    + " target=0x" + Long.toHexString(currentRenderTarget)
+                    + " isMain=" + this.host.currentRenderTargetIsMain()
+                    + " image=0x" + Long.toHexString(image)
+                    + " frame=0x" + Long.toHexString(frameImage)
+                    + " defaultPair=0x" + Long.toHexString(defaultPairImage)
+                    + " chainPair=0x" + Long.toHexString(glless == null ? 0L
+                            : glless.chainPairColorImage(currentRenderTarget))
+                    + " window=" + window);
+        }
+        return window;
     }
 
     /**
