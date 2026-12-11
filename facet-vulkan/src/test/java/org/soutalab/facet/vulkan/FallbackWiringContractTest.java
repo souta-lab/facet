@@ -9,6 +9,8 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -19,6 +21,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * driven on a CPU-only instance; the wiring is pinned by source contracts in the shape
  * {@code LandedFixGuardContractTest} established, and the two new standard path names are
  * pinned behaviourally through the registry itself.
+ * <p>
+ * Execution half: the registry semantics both wiring sites stand on are
+ * driven directly below (shared handles, the verdict form, summary
+ * ordering and rates, unnamed-path rejection). The source pins are the
+ * structural remainder per AGENTS.md: the two decision points themselves
+ * are device-bound.
  */
 class FallbackWiringContractTest {
 
@@ -86,6 +94,72 @@ class FallbackWiringContractTest {
                 summary);
         assertTrue(summary.contains("ring.alloc:attempts=1,fast=0,fallback=1,fastRate=0.000"),
                 summary);
+    }
+
+
+    @Test
+    void registeringTheSamePathTwiceSharesOneHandle() {
+        FallbackPaths.Handle first = FallbackPaths.register(FallbackPaths.SYNC_TIMELINE);
+        FallbackPaths.Handle second = FallbackPaths.register(FallbackPaths.SYNC_TIMELINE);
+        assertSame(first, second,
+                "wiring sites each register their path without coordinating, over the same counts");
+        assertEquals(FallbackPaths.SYNC_TIMELINE, first.path());
+        FallbackPaths.attempt(FallbackPaths.SYNC_TIMELINE);
+        FallbackPaths.fast(FallbackPaths.SYNC_TIMELINE);
+        assertEquals(1L, first.attempts(), "the one-shot statics resolve the same shared handle");
+        assertEquals(1L, first.fastHits());
+        FallbackPaths.fallback(FallbackPaths.RING_ALLOC);
+        assertEquals(1L, FallbackPaths.register(FallbackPaths.RING_ALLOC).fallbacks());
+    }
+
+    @Test
+    void verdictRecordsExactlyOneSidePerAttempt() {
+        FallbackPaths.Handle ring = FallbackPaths.register(FallbackPaths.RING_ALLOC);
+        ring.attempt();
+        ring.verdict(true);
+        ring.attempt();
+        ring.verdict(false);
+        ring.attempt();
+        ring.verdict(false);
+        assertEquals(3L, ring.attempts());
+        assertEquals(1L, ring.fastHits(), "verdict(true) is the fast side, as the ring sites spell it");
+        assertEquals(2L, ring.fallbacks(), "verdict(false) is the fallback side");
+        assertEquals(ring.attempts(), ring.fastHits() + ring.fallbacks(),
+                "every attempt ends in exactly one verdict");
+    }
+
+    @Test
+    void summarySortsByAttemptsAndRatesTheFastShare() {
+        FallbackPaths.Handle quiet = FallbackPaths.register("test.quiet");
+        FallbackPaths.Handle busy = FallbackPaths.register("test.busy");
+        FallbackPaths.Handle idle = FallbackPaths.register("test.idle");
+        quiet.attempt();
+        quiet.fast();
+        for (int i = 0; i < 4; i++) {
+            busy.attempt();
+        }
+        busy.fast();
+        busy.fallback();
+        busy.fallback();
+        busy.fallback();
+        String summary = FallbackPaths.summary();
+        assertTrue(summary.startsWith("fallbackPaths=["), summary);
+        assertTrue(summary.indexOf("test.busy") < summary.indexOf("test.quiet"),
+                "the busiest decision point reads first: " + summary);
+        assertTrue(summary.contains("test.busy:attempts=4,fast=1,fallback=3,fastRate=0.250"),
+                summary);
+        assertTrue(summary.contains("test.idle:attempts=0,fast=0,fallback=0,fastRate=0.000"),
+                "an unattempted path rates 0.000 rather than dividing by zero: " + summary);
+        assertEquals(0L, idle.attempts());
+    }
+
+    @Test
+    void anUnnamedPathIsRejected() {
+        assertThrows(IllegalArgumentException.class, () -> FallbackPaths.register(null),
+                "an unnamed decision point would be invisible in the summary");
+        assertThrows(IllegalArgumentException.class, () -> FallbackPaths.register(""));
+        assertThrows(IllegalArgumentException.class, () -> FallbackPaths.attempt(null),
+                "the one-shot forms reject through the same registration");
     }
 
     /**
