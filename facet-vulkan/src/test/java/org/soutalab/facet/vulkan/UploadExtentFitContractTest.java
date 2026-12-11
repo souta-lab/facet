@@ -1,5 +1,6 @@
 package org.soutalab.facet.vulkan;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -21,6 +22,9 @@ import org.junit.jupiter.api.Test;
  * condition now lives in {@link VulkanGlTexture#level0UploadFits} so it can be pinned
  * behaviourally; the source half pins that the level-0 seat still refuses through the
  * predicate, by name, with the {@code FACET_UPLOAD_EXTENT} sighting printed beside it.
+ * The predicate is executed exhaustively below; the seat pin is a shape contract -
+ * the copy seat is device-bound, so that it refuses through the predicate cannot be
+ * observed headless and the seat's shape itself is the contract (AGENTS.md).
  */
 class UploadExtentFitContractTest {
 
@@ -60,6 +64,23 @@ class UploadExtentFitContractTest {
         assertFalse(VulkanGlTexture.level0UploadFits(
                 16, 16, Integer.MAX_VALUE - 8, 0, 256, 256),
                 "offset + extent is compared in long, so a near-max offset cannot wrap");
+    }
+
+    @Test
+    void fitPredicateMatchesLongArithmeticExhaustively() {
+        int[] dims = {0, 1, 15, 16, 17, 255, 256, 257, 4096};
+        for (int w : dims) {
+            for (int h : dims) {
+                for (int ox : dims) {
+                    for (int oy : dims) {
+                        boolean expected = (long) ox + w <= 256 && (long) oy + h <= 256;
+                        assertEquals(expected,
+                                VulkanGlTexture.level0UploadFits(w, h, ox, oy, 256, 256),
+                                w + "x" + h + " at " + ox + "," + oy);
+                    }
+                }
+            }
+        }
     }
 
     @Test
