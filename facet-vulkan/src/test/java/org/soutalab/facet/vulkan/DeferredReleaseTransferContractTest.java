@@ -13,6 +13,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * Contract test for W2-16 remainder (q-facet-v040-1032): the window path's release barrier pair is deferred
  * into an obligation on the target and discharged exactly once - at the frame boundary (main seat) or before
  * the next acquire of the same target (guard seat). Seat design: W216-TRANSFER-SEAT-EMPW6-2026-12-10.md.
+ * <p>
+ * Execution half (issue #451): the obligation lifecycle itself is driven on an unconstructed
+ * target shell - deferral sets it, the no-owed discharge is a no-op, dropping clears it.
+ * Recording the barrier pair needs a live command buffer, so the seat ordering pins below
+ * stay source-shape contracts per AGENTS.md.
  */
 class DeferredReleaseTransferContractTest {
 
@@ -35,6 +40,35 @@ class DeferredReleaseTransferContractTest {
             }
         }
         throw new AssertionError("unterminated method: " + signature);
+    }
+
+    @Test
+    void deferralSetsTheObligationAndDropClearsIt() throws Exception {
+        GllessFrameTarget target = TestInstances.allocate(GllessFrameTarget.class);
+        assertFalse(target.hasDeferredReleaseOwed(), "a fresh target owes nothing");
+        target.deferReleaseBarriers(true);
+        assertTrue(target.hasDeferredReleaseOwed(),
+                "deferring the window release records the obligation on the target");
+        target.deferReleaseBarriers(false);
+        assertTrue(target.hasDeferredReleaseOwed(),
+                "a second deferral keeps the single obligation owed");
+        target.dropDeferredRelease();
+        assertFalse(target.hasDeferredReleaseOwed(),
+                "dropping (discarded recording) clears the obligation without recording it");
+    }
+
+    @Test
+    void dischargeWithNothingOwedIsANoOp() throws Exception {
+        GllessFrameTarget target = TestInstances.allocate(GllessFrameTarget.class);
+        // Both discharge seats call unconditionally; with nothing owed the command
+        // buffer is never touched, so a null buffer proves the early return.
+        target.dischargeDeferredRelease(null);
+        assertFalse(target.hasDeferredReleaseOwed());
+        target.deferReleaseBarriers(false);
+        target.dropDeferredRelease();
+        target.dischargeDeferredRelease(null);
+        assertFalse(target.hasDeferredReleaseOwed(),
+                "after a drop the discharge seats stay no-ops");
     }
 
     @Test
