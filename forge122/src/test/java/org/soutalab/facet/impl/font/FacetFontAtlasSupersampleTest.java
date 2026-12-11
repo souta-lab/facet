@@ -9,13 +9,15 @@ import java.util.HashMap;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * The supersampled glyph atlas (q-facet-v040-1317, the SmoothFont replacement): the factor budget and the UV
  * geometry at a supersampled cell size. The rasteriser itself needs a resource manager, so what is pinned here
  * is the pure factor choice and the UV helpers' contract - scaled cell geometry, half-texel inset for the
- * linear filter, and advances untouched by the factor.
+ * linear filter, and advances untouched by the factor. The upload filter that follows the factor
+ * ({@code atlasLinearFilter}, issue #1179) is pinned here too: it is the same kind of pure choice.
  */
 class FacetFontAtlasSupersampleTest {
 
@@ -56,6 +58,23 @@ class FacetFontAtlasSupersampleTest {
         assertEquals(1, FacetFontAtlas.chooseSupersample(5120, 4608));
         // The texel budget binds even when both edges fit.
         assertEquals(2, FacetFontAtlas.chooseSupersample(2048, 2048));
+    }
+
+    @Test
+    void uploadFilterIsLinearOnlyWhileSupersampledOrWhenThePackAsks() {
+        // Factor 1: nothing was interpolated into the raster, so the upload samples unfiltered
+        // (nearest) like vanilla's font sheets - linear here is the #1179 blur.
+        assertFalse(FacetFontAtlas.atlasLinearFilter(1, false));
+        // A pack whose metrics ask for linear keeps it at any factor.
+        assertTrue(FacetFontAtlas.atlasLinearFilter(1, true));
+        // Supersampled rasters are built to be interpolated, pack request or not.
+        assertTrue(FacetFontAtlas.atlasLinearFilter(2, false));
+        assertTrue(FacetFontAtlas.atlasLinearFilter(4, false));
+        assertTrue(FacetFontAtlas.atlasLinearFilter(4, true));
+        // The measured real-world case behind #1179: the full vanilla unicode page set packs to a
+        // 3840x3968 source plan, the budget leaves factor 1, and the upload is therefore unfiltered.
+        assertEquals(1, FacetFontAtlas.chooseSupersample(3840, 3968));
+        assertFalse(FacetFontAtlas.atlasLinearFilter(FacetFontAtlas.chooseSupersample(3840, 3968), false));
     }
 
     @Test

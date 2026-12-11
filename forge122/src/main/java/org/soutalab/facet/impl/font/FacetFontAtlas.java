@@ -38,8 +38,11 @@ import org.soutalab.facet.core.DebugProps;
  * at a higher resolution - what fractional GUI scales need is a reconstruction filter instead of nearest-texel
  * stepping, which makes stroke widths alternate by a whole device pixel. The atlas therefore stores each sheet
  * bilinearly upscaled by {@link #supersample} (cell-clamped, so no neighbouring glyph bleeds into an edge texel)
- * and uploads with linear filtering; sampling the upscaled atlas at a fractional scale then interpolates the
- * glyph instead of snapping it, and at an exact integer scale the sample points land back on the source texels.
+ * and, while the factor is above 1, uploads with linear filtering; sampling the upscaled atlas at a fractional
+ * scale then interpolates the glyph instead of snapping it, and at an exact integer scale the sample points land
+ * back on the source texels. When the factor falls to 1 there is no upscaled raster to interpolate, so the
+ * upload is unfiltered like vanilla's sheets ({@link #atlasLinearFilter}) - linear magnification there only
+ * stretches each glyph edge across the GUI-scale factor in device pixels.
  * The factor adapts to the packed size ({@link #chooseSupersample}) so a full unicode pack or an HD font pack
  * keeps a bounded atlas - those already carry more texels per glyph than the vanilla sheets do.
  * <p>
@@ -92,6 +95,19 @@ public final class FacetFontAtlas {
             }
         }
         return 1;
+    }
+
+    /**
+     * {@return whether the atlas upload asks GL for linear filtering}. A supersampled atlas holds
+     * interpolated texels, so it samples linearly - that is what the factor is for. At factor 1 there
+     * is nothing to interpolate: linear magnification stretches every glyph edge across the GUI-scale
+     * factor in device pixels (a ~3px ramp at scale 3), which is the blur issue #1179 measured, so the
+     * upload stays unfiltered (nearest) exactly like vanilla's font sheets. A pack whose metrics ask
+     * for linear keeps it at any factor. Pure, so the filter contract is unit-testable without a
+     * resource manager.
+     */
+    static boolean atlasLinearFilter(int supersampleFactor, boolean packLinear) {
+        return supersampleFactor > 1 || packLinear;
     }
     private static ResourceLocation asciiSource = ASCII_LOCATION;
     private static boolean asciiLinear;
@@ -729,9 +745,10 @@ public final class FacetFontAtlas {
             org.soutalab.facet.vulkan.FontAtlasRegistry.invalidate();
             deleteGlTexture();
             this.getGlTextureId();
-            // Linear always: the supersampled atlas is built to be interpolated (fractional GUI scales), and
-            // a pack that asked for blur keeps it. Nearest would throw the supersampling away.
-            TextureUtil.uploadTextureImageAllocate(this.getGlTextureId(), this.content, true, false);
+            // The filter follows the raster (see atlasLinearFilter): linear while the atlas is
+            // supersampled or a pack asked for it, nearest at factor 1 like vanilla.
+            TextureUtil.uploadTextureImageAllocate(this.getGlTextureId(), this.content,
+                    atlasLinearFilter(supersample, asciiLinear), false);
             this.uploaded = true;
             atlasName = this.getGlTextureId();
             // The re-upload published a new GL name for the same atlas; the run keying's registrations must
