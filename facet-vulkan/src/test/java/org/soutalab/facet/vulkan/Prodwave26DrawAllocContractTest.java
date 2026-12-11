@@ -1,6 +1,8 @@
 package org.soutalab.facet.vulkan;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -19,6 +21,13 @@ import org.junit.jupiter.api.Test;
  * rely on are pinned too: the production sink clones the block-buffer array
  * before retaining it, and the sampler-set frame cache copies resolved values
  * into its key.
+ *
+ * <p>Execution half: the bounded diagnostics retention and the sampler-set
+ * key's copy isolation are driven directly, and the scratch seats are checked
+ * as live, reassignable array fields on their program records. The remaining
+ * pins (which seat reuses which scratch, the shared guest-name lookup, the
+ * lightmap change gate) connect device-bound draw paths a headless test
+ * cannot execute together, so they stay source-shape per AGENTS.md.
  */
 class Prodwave26DrawAllocContractTest {
 
@@ -101,5 +110,68 @@ class Prodwave26DrawAllocContractTest {
         String copy = read(COPY_READ_SIDE);
         assertTrue(copy.contains("lightmapId != lastLightmapRecordedId"),
                 "the per-frame lightmap line records on change only");
+    }
+
+    @Test
+    void diagnosticsRetentionDropsTheOldestLineAtTheBound() {
+        BackendDiagnostics diagnostics = new BackendDiagnostics();
+        for (int i = 0; i < 8192; i++) {
+            diagnostics.addLine("line-" + i);
+        }
+        assertEquals(8192, diagnostics.lines().size(),
+                "retention fills to the bound without dropping");
+        assertEquals("line-0", diagnostics.lines().get(0));
+        diagnostics.addLine("line-8192");
+        assertEquals(8192, diagnostics.lines().size(),
+                "one past the bound still retains exactly the bound");
+        assertEquals("line-1", diagnostics.lines().get(0),
+                "the oldest line is the one dropped, keeping recent failures");
+        assertEquals("line-8192", diagnostics.lines().get(8191));
+        diagnostics.addLine("line-8193");
+        assertEquals("line-2", diagnostics.lines().get(0),
+                "each further line drops exactly one oldest line");
+    }
+
+    @Test
+    void samplerSetKeyCopiesValuesOutOfTheScratchArray() throws Exception {
+        Class<?> keyType = Class.forName(
+                "org.soutalab.facet.vulkan.VulkanDirectGlSink$SamplerSetKey");
+        java.lang.reflect.Method copyOf = keyType.getDeclaredMethod(
+                "copyOf", VulkanDirectGlSink.ResolvedSampler[].class);
+        copyOf.setAccessible(true);
+        VulkanDirectGlSink.ResolvedSampler[] scratch = {
+                new VulkanDirectGlSink.ResolvedSampler(10L, 11L, 12L, 5),
+                new VulkanDirectGlSink.ResolvedSampler(20L, 21L, 22L, 6)};
+        Object key = copyOf.invoke(null, (Object) scratch);
+        Object sameValues = copyOf.invoke(null, (Object) new VulkanDirectGlSink.ResolvedSampler[]{
+                new VulkanDirectGlSink.ResolvedSampler(99L, 11L, 12L, 5),
+                new VulkanDirectGlSink.ResolvedSampler(98L, 21L, 22L, 6)});
+        assertEquals(key, sameValues,
+                "the key is the view/sampler/layout values, not the scratch identity");
+        assertEquals(key.hashCode(), sameValues.hashCode());
+        // The next draw overwrites the scratch: the retained key must not move.
+        scratch[0] = new VulkanDirectGlSink.ResolvedSampler(10L, 77L, 12L, 5);
+        Object mutated = copyOf.invoke(null, (Object) scratch);
+        assertNotEquals(key, mutated,
+                "overwriting the scratch after copyOf cannot disturb the retained key");
+        assertEquals(key, sameValues, "the retained key still equals its original values");
+    }
+
+    @Test
+    void scratchSeatsAreReassignableArrayFields() throws Exception {
+        java.lang.reflect.Field blockScratch = Class.forName(
+                        "org.soutalab.facet.glcompat.backend.DirectGlRecords$Program")
+                .getDeclaredField("blockBuffersScratch");
+        assertTrue(blockScratch.getType().isArray(),
+                "candidate 5 scratch is an array seat on the program record");
+        assertFalse(java.lang.reflect.Modifier.isFinal(blockScratch.getModifiers()),
+                "the scratch is resized in place when the block table grows");
+        java.lang.reflect.Field samplerScratch = Class.forName(
+                        "org.soutalab.facet.vulkan.VulkanDirectGlSink$ProgramRec")
+                .getDeclaredField("resolvedSamplersScratch");
+        assertEquals(VulkanDirectGlSink.ResolvedSampler[].class, samplerScratch.getType(),
+                "candidate 6 scratch holds resolved samplers on the sink program record");
+        assertFalse(java.lang.reflect.Modifier.isFinal(samplerScratch.getModifiers()),
+                "the sampler scratch is resized in place with the sampler count");
     }
 }
