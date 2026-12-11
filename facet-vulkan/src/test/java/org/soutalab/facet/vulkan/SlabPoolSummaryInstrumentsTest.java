@@ -2,11 +2,11 @@ package org.soutalab.facet.vulkan;
 
 import org.junit.jupiter.api.Test;
 
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -14,10 +14,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * BO convergence design §5.1 (2026-11-26): the slab pool summary gains the two readings the
  * convergence measurement turns on - every oversized slab's size next to its count, and the
  * terrain geometry allocator's row (device live slabs and used bytes against the logical
- * ledger's slab count and live bytes, with the host's shared slab buffer count). The device
- * side cannot be built without a GPU, so the wiring is pinned as source contracts, in the
- * style of {@link PackLiveWorkGateTest}; the size list's text form is a pure function and is
- * exercised directly.
+ * ledger's slab count and live bytes, with the host's shared slab buffer count).
+ * <p>
+ * Issue #451 conversion: the wiring was pinned as source contracts because the device side
+ * cannot be built without a GPU. The summary seats themselves need no device, so they are now
+ * executed on unconstructed allocator/context instances with only the summary's own seats
+ * initialised; the size list's text form remains exercised directly.
  */
 class SlabPoolSummaryInstrumentsTest {
 
@@ -29,71 +31,98 @@ class SlabPoolSummaryInstrumentsTest {
     }
 
     @Test
-    void oversizedSlabSizesReadsEveryHeldSlabsRecordSize() throws IOException {
-        String allocator = readSource(
-                "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/hal/SlabAllocator.java");
-        String getter = methodSlice(allocator, "public long[] oversizedSlabSizes()", 600);
-        assertTrue(getter.contains("this.oversizedSlabs.get(i).size"),
+    void oversizedSlabSizesReadsEveryHeldSlabsRecordSize() throws Exception {
+        org.soutalab.facet.vulkan.hal.SlabAllocator allocator = allocatorWithOversized(111L, 222L);
+        assertArrayEquals(new long[]{111L, 222L}, allocator.oversizedSlabSizes(),
                 "the sizes come from the held oversized slabs' records, in order");
+        assertEquals(2, allocator.oversizedSlabCount());
     }
 
     @Test
-    void poolSummaryAppendsOversizedSizesNextToTheCount() throws IOException {
-        String context = contextSource();
-        String append = methodSlice(context, "private static boolean appendSlabPoolSummary", 3200);
-        assertTrue(append.contains(".append(\",oversizedSlabs=\").append(allocator.oversizedSlabCount())"),
-                "the existing count key is unchanged");
-        assertTrue(append.contains(".append(\",oversizedSlabSizes=\")"),
-                "the sizes key is appended after the count");
-        assertTrue(append.contains("oversizedSlabSizesText(allocator.oversizedSlabSizes())"),
-                "the sizes are the allocator's own held oversized slabs");
+    void poolSummaryAppendsOversizedSizesNextToTheCount() throws Exception {
+        VulkanContext context = TestInstances.allocate(VulkanContext.class);
+        setField(context, "deviceLocalSlabsByType",
+                Map.of(3, allocatorWithOversized(111L, 222L)));
+        setField(context, "hostVisibleSlabsByType", Map.of());
+        setField(context, "deviceLocalImageSlabsByType", Map.of());
+        setField(context, "frameTargetImageSlabsByType", Map.of());
+        String summary = context.facet$slabPoolSummary();
+        assertTrue(summary.contains(",oversizedSlabs=2"),
+                "the existing count key is unchanged: " + summary);
+        assertTrue(summary.contains(",oversizedSlabSizes=[111,222]"),
+                "the sizes key follows the count with the allocator's own held sizes: " + summary);
     }
 
     @Test
-    void poolSummaryAppendsTheRegisteredTerrainEntry() throws IOException {
-        String context = contextSource();
-        String summary = methodSlice(context, "public String facet$slabPoolSummary()", 1600);
-        assertTrue(summary.contains("this.terrainSlabSummarySource"),
-                "the summary consults the registered terrain source");
-        assertTrue(summary.contains("terrainSource.get()"),
-                "the terrain entry is read from the source at summary time");
-        assertTrue(context.contains(
-                        "public void facet$setTerrainSlabSummarySource(java.util.function.Supplier<String> source)"),
-                "the registration setter exists for the terrain backend");
+    void poolSummaryAppendsTheRegisteredTerrainEntry() throws Exception {
+        VulkanContext context = TestInstances.allocate(VulkanContext.class);
+        setField(context, "deviceLocalSlabsByType", Map.of());
+        setField(context, "hostVisibleSlabsByType", Map.of());
+        setField(context, "deviceLocalImageSlabsByType", Map.of());
+        setField(context, "frameTargetImageSlabsByType", Map.of());
+        assertEquals("slabPools=[]", context.facet$slabPoolSummary(),
+                "no terrain entry before the backend registers its source");
+        context.facet$setTerrainSlabSummarySource(() -> "terrain(liveSlabs=4)");
+        assertEquals("slabPools=[terrain(liveSlabs=4)]", context.facet$slabPoolSummary(),
+                "the terrain entry is read from the registered source at summary time");
     }
 
-
-
-
-    private static String contextSource() throws IOException {
-        return readSource("facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanContext.java");
-    }
-
-    /** A slice of one method, from its signature, long enough to cover the lines this pin reads. */
-    private static String methodSlice(String source, String signature, int length) {
-        int start = source.indexOf(signature);
-        assertTrue(start >= 0, "cannot find " + signature);
-        return source.substring(start, Math.min(source.length(), start + length));
-    }
-
-    /**
-     * Reads a main source file with line endings normalised to LF: the pinned shapes span
-     * lines, and a CRLF checkout (the Windows default) must pin the same shapes as an LF one.
-     */
-    private static String readSource(String repoRelative) throws IOException {
-        return Files.readString(findRepoFile(repoRelative)).replace("\r\n", "\n");
-    }
-
-    /** Test working directories differ between the module gate and a repo-root run; both shapes are tried. */
-    private static Path findRepoFile(String repoRelative) {
-        Path direct = Paths.get(repoRelative);
-        if (Files.exists(direct)) {
-            return direct;
+    /** An allocator holding oversized records of the given sizes, no device behind it. */
+    private static org.soutalab.facet.vulkan.hal.SlabAllocator allocatorWithOversized(long... sizes)
+            throws Exception {
+        org.soutalab.facet.vulkan.hal.SlabAllocator allocator =
+                TestInstances.allocate(org.soutalab.facet.vulkan.hal.SlabAllocator.class);
+        setField(allocator, "pool", emptyCollections(
+                TestInstances.allocate(org.soutalab.facet.vulkan.hal.SlabPool.class)));
+        setField(allocator, "fixedPool", emptyCollections(
+                TestInstances.allocate(org.soutalab.facet.vulkan.hal.FixedPagePool.class)));
+        setField(allocator, "poolSlabs", new ArrayList<>());
+        setField(allocator, "fixedSlabs", new ArrayList<>());
+        Class<?> recordClass = Class.forName(
+                "org.soutalab.facet.vulkan.hal.SlabAllocator$SlabRecord");
+        java.lang.reflect.Constructor<?> ctor = recordClass.getDeclaredConstructor(
+                int.class, long.class, boolean.class, long.class, long.class);
+        ctor.setAccessible(true);
+        List<Object> oversized = new ArrayList<>();
+        for (int i = 0; i < sizes.length; i++) {
+            oversized.add(ctor.newInstance(i, sizes[i], true, 0L, 0L));
         }
-        Path fromModule = Paths.get("..").resolve(repoRelative);
-        if (Files.exists(fromModule)) {
-            return fromModule;
+        setField(allocator, "oversizedSlabs", oversized);
+        Class<?> censusClass = Class.forName(
+                "org.soutalab.facet.vulkan.hal.SlabAllocator$SiteCensus");
+        java.lang.reflect.Constructor<?> censusCtor = censusClass.getDeclaredConstructor();
+        censusCtor.setAccessible(true);
+        setField(allocator, "siteCensus", censusCtor.newInstance());
+        return allocator;
+    }
+
+    /** Initialises every collection/array field of an unconstructed pool to empty. */
+    private static Object emptyCollections(Object target) throws Exception {
+        for (java.lang.reflect.Field field : target.getClass().getDeclaredFields()) {
+            Class<?> type = field.getType();
+            Object empty = null;
+            if (java.util.List.class.isAssignableFrom(type)) {
+                empty = new ArrayList<>();
+            } else if (java.util.Set.class.isAssignableFrom(type)) {
+                empty = new java.util.HashSet<>();
+            } else if (java.util.Map.class.isAssignableFrom(type)) {
+                empty = new java.util.HashMap<>();
+            } else if (type == long[].class) {
+                empty = new long[64];
+            } else if (type == int[].class) {
+                empty = new int[64];
+            }
+            if (empty != null) {
+                field.setAccessible(true);
+                field.set(target, empty);
+            }
         }
-        throw new IllegalStateException("cannot locate " + repoRelative + " from " + Paths.get("").toAbsolutePath());
+        return target;
+    }
+
+    private static void setField(Object target, String name, Object value) throws Exception {
+        java.lang.reflect.Field field = target.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        field.set(target, value);
     }
 }
