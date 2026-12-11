@@ -88,7 +88,30 @@ class StaleFramePublicationTest {
                 "a depth name follows the shared depth store's key, not the frame image");
     }
 
-    // --- the wiring contracts ---
+    @Test
+    void theDecisionTableIsExhaustiveOverEveryInputSeat() {
+        long[] published = {0L, FRAME, OFF_TARGET, OLD_BORROW};
+        long[] pairOwners = {Long.MIN_VALUE, PAIR_OWNER};
+        long[] depthKeys = {0L, DEPTH_KEY};
+        for (long image : published) {
+            for (long pairOwner : pairOwners) {
+                for (long depthKey : depthKeys) {
+                    boolean expected = image != 0L && image != FRAME && image != OFF_TARGET
+                            && pairOwner == Long.MIN_VALUE && depthKey == 0L;
+                    assertEquals(expected, Lane2ImmediateRecorder.facet$staleFramePublication(
+                            image, FRAME, OFF_TARGET, pairOwner, depthKey),
+                            "image=" + image + " pairOwner=" + pairOwner + " depthKey=" + depthKey);
+                }
+            }
+        }
+        // Frame and off-target collapsing to one image (the bypass shape) keeps that image live.
+        assertFalse(Lane2ImmediateRecorder.facet$staleFramePublication(FRAME, FRAME, FRAME,
+                Long.MIN_VALUE, 0L));
+        assertTrue(Lane2ImmediateRecorder.facet$staleFramePublication(OFF_TARGET, FRAME, FRAME,
+                Long.MIN_VALUE, 0L));
+    }
+
+    // --- the wiring contracts (structural shape contract: device-bound acting sites) ---
 
     private static final String BACKEND =
             "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2ImmediateRecorder.java";
