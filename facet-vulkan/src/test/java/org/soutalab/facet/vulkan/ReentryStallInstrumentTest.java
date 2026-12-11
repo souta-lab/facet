@@ -7,6 +7,12 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -73,6 +79,51 @@ class ReentryStallInstrumentTest {
                 "a slow segment names itself under its marker");
         assertTrue(source.contains("took > 50_000_000L"),
                 "the bracket threshold is the frame boundary's 50 ms slow threshold");
+    }
+
+    /** A fast segment is silent and returns the instant the next segment starts from. */
+    @Test
+    void fastSegmentPrintsNothingAndReturnsAFreshStart() {
+        String printed = captureStdout(() -> {
+            long started = System.nanoTime();
+            long next = VulkanBackendAdapter.facet$deleteSegment("indirect", started);
+            assertTrue(next >= started, "the next segment starts no earlier than this one did");
+        });
+        assertFalse(printed.contains("FACET_DELETE_SETTLED_SLOW"),
+                "a segment under the threshold prints nothing");
+    }
+
+    /** A segment past the 50 ms threshold names itself under the marker, with its millis. */
+    @Test
+    void slowSegmentPrintsItsMarkerLine() {
+        String printed = captureStdout(() -> {
+            long started = System.nanoTime() - 60_000_000L;
+            long next = VulkanBackendAdapter.facet$deleteSegment("drawRecords", started);
+            assertTrue(next > started);
+        });
+        assertTrue(printed.contains("FACET_DELETE_SETTLED_SLOW segment=drawRecords millis="),
+                "the slow record names the segment: " + printed);
+    }
+
+    /** The slow-free threshold is the frame boundary's 50 ms, read from the constant itself. */
+    @Test
+    void slowFreeThresholdIsFiftyMillis() throws Exception {
+        java.lang.reflect.Field threshold =
+                VulkanContext.class.getDeclaredField("SLOW_FREE_MEMORY_NANOS");
+        threshold.setAccessible(true);
+        assertEquals(50_000_000L, threshold.getLong(null));
+    }
+
+    private static String captureStdout(Runnable body) {
+        PrintStream original = System.out;
+        ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+        System.setOut(new PrintStream(buffer, true, StandardCharsets.UTF_8));
+        try {
+            body.run();
+        } finally {
+            System.setOut(original);
+        }
+        return buffer.toString(StandardCharsets.UTF_8);
     }
 
     /** Test working directories differ between the module gate and a repo-root run; both shapes are tried. */
