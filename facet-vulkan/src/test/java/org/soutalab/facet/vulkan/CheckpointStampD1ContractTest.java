@@ -8,7 +8,12 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.lang.reflect.Field;
+import java.util.ArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * The checkpoint seats of T3 slice S2, pinned as source contracts in this
@@ -21,6 +26,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * watches {@code pendingRetirements} return to zero in steady state is the
  * integration window's; these tests keep the shape it stands on from
  * drifting.
+ * <p>
+ * Execution half: the checkpoint guard's own answers are driven directly
+ * below (an empty flush never fires the hook, the recording-open probe
+ * answers and fails safe, pending-batch state reads honestly, hook
+ * registration replaces). The source pin is the structural remainder per
+ * AGENTS.md: the success-tail seat itself needs a live device queue.
  */
 class CheckpointStampD1ContractTest {
 
@@ -51,6 +62,69 @@ class CheckpointStampD1ContractTest {
     }
 
     /** M1: the boundary fallback drains only when no batch is pending (the D1 hold leaves one). */
+
+    @Test
+    void anEmptyFlushNeverFiresTheCheckpointHook() throws Exception {
+        VulkanContext context = shellContext();
+        AtomicInteger fired = new AtomicInteger();
+        context.facet$setPostBatchFlushHook(fired::incrementAndGet);
+        assertFalse(context.facet$hasPendingBatchedSubmits(),
+                "no batch is pending before anything is queued");
+        context.facet$flushBatchedSubmits();
+        assertEquals(0, fired.get(),
+                "a flush with nothing submitted must not stamp a checkpoint");
+    }
+
+    @Test
+    void recordingOpenProbeAnswersAndFailsSafe() throws Exception {
+        VulkanContext context = shellContext();
+        assertFalse(context.facet$recordingOpen(),
+                "with no probe installed nothing is recording");
+        context.facet$setRecordingOpenProbe(() -> true);
+        assertTrue(context.facet$recordingOpen());
+        context.facet$setRecordingOpenProbe(() -> false);
+        assertFalse(context.facet$recordingOpen());
+        context.facet$setRecordingOpenProbe(() -> {
+            throw new IllegalStateException("probe cannot answer");
+        });
+        assertTrue(context.facet$recordingOpen(),
+                "a probe that cannot answer prefers the deferred path (INV-1b guard)");
+    }
+
+    @Test
+    void pendingBatchStateAndHookReplacementReadHonestly() throws Exception {
+        VulkanContext context = shellContext();
+        ArrayList<?> pending = pendingSubmits(context);
+        assertFalse(context.facet$hasPendingBatchedSubmits());
+        @SuppressWarnings({"unchecked", "rawtypes"})
+        ArrayList raw = pending;
+        raw.add(new Object());
+        assertTrue(context.facet$hasPendingBatchedSubmits(),
+                "one queued entry is a pending batch the checkpoint must wait for");
+        raw.clear();
+        assertFalse(context.facet$hasPendingBatchedSubmits());
+        AtomicInteger first = new AtomicInteger();
+        AtomicInteger second = new AtomicInteger();
+        context.facet$setPostBatchFlushHook(first::incrementAndGet);
+        context.facet$setPostBatchFlushHook(second::incrementAndGet);
+        context.facet$flushBatchedSubmits();
+        assertEquals(0, first.get(), "a replaced hook is never the one that fires");
+        assertEquals(0, second.get(), "and the replacement still waits for a real submission");
+    }
+
+    private static VulkanContext shellContext() throws Exception {
+        VulkanContext context = TestInstances.allocate(VulkanContext.class);
+        Field pending = VulkanContext.class.getDeclaredField("pendingBatchedSubmits");
+        pending.setAccessible(true);
+        pending.set(context, new ArrayList<>());
+        return context;
+    }
+
+    private static ArrayList<?> pendingSubmits(VulkanContext context) throws Exception {
+        Field pending = VulkanContext.class.getDeclaredField("pendingBatchedSubmits");
+        pending.setAccessible(true);
+        return (ArrayList<?>) pending.get(context);
+    }
 
     private static int countOccurrences(String text, String needle) {
         int count = 0;
