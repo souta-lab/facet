@@ -1,17 +1,88 @@
 package org.soutalab.facet.vulkan.terrain.lane4;
 
 import org.junit.jupiter.api.Test;
+import org.lwjgl.system.MemoryStack;
+import org.lwjgl.vulkan.VK10;
+import org.lwjgl.vulkan.VkPipelineRenderingCreateInfo;
+import org.soutalab.facet.vulkan.hal.VulkanDynamicRendering;
 
 import java.io.IOException;
+import java.lang.reflect.Constructor;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+/**
+ * Lane4 Option A records inside the caller's dynamic-rendering scope: its
+ * pipelines derive from colour/depth format, blend mode and depth convention
+ * (never a render pass), and the backend records it in the pack-off solid
+ * scope after the sky flush.
+ *
+ * <p>Execution conversion (issue #451): the depth-convention seats
+ * ({@link Lane4LodFrontend#farClearDepth} / {@link Lane4LodFrontend#lodDepthCompareOp}),
+ * the pipeline-key identity and the dynamic-rendering info struct are executed
+ * directly. The recording order inside the backend and the pre-pass is a
+ * device-bound seat, so those halves stay documented structural pins.
+ */
 class Lane4DynamicRenderingContractTest {
     private static final String VULKAN_SOURCES =
             "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/";
+
+    @Test
+    void farClearDepthMatchesTheDepthConvention() {
+        assertEquals(0.0f, Lane4LodFrontend.farClearDepth(true),
+                "reversed (zero-to-one) depth clears to the far value 0");
+        assertEquals(1.0f, Lane4LodFrontend.farClearDepth(false),
+                "forward depth clears to the far value 1");
+    }
+
+    @Test
+    void depthCompareOpIsTheTwinOfTheClearDepth() {
+        assertEquals(VK10.VK_COMPARE_OP_GREATER_OR_EQUAL,
+                Lane4LodFrontend.lodDepthCompareOp(true),
+                "reversed depth keeps fragments at or above the cleared far value");
+        assertEquals(VK10.VK_COMPARE_OP_LESS_OR_EQUAL,
+                Lane4LodFrontend.lodDepthCompareOp(false),
+                "forward depth keeps fragments at or below the cleared far value");
+    }
+
+    @Test
+    void pipelineKeySeparatesEveryComponent() throws Exception {
+        Class<?> keyType = Class.forName(
+                "org.soutalab.facet.vulkan.terrain.lane4.Lane4LodFrontend$VanillaPipelineKey");
+        Constructor<?> ctor = keyType.getDeclaredConstructor(
+                int.class, int.class, boolean.class, boolean.class);
+        ctor.setAccessible(true);
+        Object base = ctor.newInstance(44, 126, false, true);
+        assertEquals(base, ctor.newInstance(44, 126, false, true),
+                "identical colour/depth/blend/convention share one pipeline");
+        assertEquals(base.hashCode(), ctor.newInstance(44, 126, false, true).hashCode());
+        assertNotEquals(base, ctor.newInstance(43, 126, false, true),
+                "a different colour format is a different pipeline");
+        assertNotEquals(base, ctor.newInstance(44, 125, false, true),
+                "a different depth format is a different pipeline");
+        assertNotEquals(base, ctor.newInstance(44, 126, true, true),
+                "translucent blend is a different pipeline");
+        assertNotEquals(base, ctor.newInstance(44, 126, false, false),
+                "the depth convention is part of the pipeline identity");
+    }
+
+    @Test
+    void renderingInfoCarriesTheTargetFormats() {
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            VkPipelineRenderingCreateInfo info = VulkanDynamicRendering.pipelineRenderingInfo(
+                    stack, VK10.VK_FORMAT_B8G8R8A8_SRGB, 1, VK10.VK_FORMAT_D32_SFLOAT);
+            assertEquals(1, info.colorAttachmentCount());
+            assertEquals(VK10.VK_FORMAT_B8G8R8A8_SRGB, info.pColorAttachmentFormats().get(0));
+            assertEquals(VK10.VK_FORMAT_D32_SFLOAT, info.depthAttachmentFormat());
+            assertEquals(VK10.VK_FORMAT_UNDEFINED, info.stencilAttachmentFormat(),
+                    "a stencil-less depth format declares no stencil attachment");
+        }
+    }
 
     @Test
     void optionAPipelinesDeriveFromColorDepthAndBlendMode() throws IOException {
