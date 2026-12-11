@@ -32,6 +32,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * over a joined list fans the second batch around the FIRST batch's hub vertex; a line strip
  * draws the seam segment outright). These tests pin the mode classification, the bridging
  * mechanism itself at the emitter, and the two predicate terms in the source.
+ * <p>
+ * The two predicate terms are structural (the merge decision sits inside Vulkan
+ * recording, so its seat is a code-shape contract per AGENTS.md); the classification
+ * and every stream mode's seam behaviour are executed directly in this class.
  */
 class PrimitiveStreamGroupBoundaryContractTest {
 
@@ -101,6 +105,83 @@ class PrimitiveStreamGroupBoundaryContractTest {
                 "the merge census names the refusal exactly once");
         assertTrue(backend.indexOf(FAST_TERM) < backend.indexOf(SLOW_TERM),
                 "the fast predicate is decided before the slow path opens");
+    }
+
+    @Test
+    @DisplayName("classification is exhaustive over the GL primitive modes and refuses the rest")
+    void streamModeClassificationIsExhaustive() {
+        // GL11 mode values 0..9: only the six continuous streams classify.
+        boolean[] expected = {false, false, true, true, false, true, true, false, true, true};
+        for (int mode = 0; mode < expected.length; mode++) {
+            assertEquals(expected[mode], VulkanImmediateDrawer.isPrimitiveStreamMode(mode),
+                    "GL mode " + mode + " misclassified");
+        }
+        assertFalse(VulkanImmediateDrawer.isPrimitiveStreamMode(-1));
+        assertFalse(VulkanImmediateDrawer.isPrimitiveStreamMode(10));
+        assertFalse(VulkanImmediateDrawer.isPrimitiveStreamMode(Integer.MAX_VALUE));
+    }
+
+    @Test
+    @DisplayName("line strip and loop expanded over joined batches draw the seam; per batch they cannot")
+    void joinedLineExpansionDrawsTheSeam() {
+        int[] joinedStrip = expand(GL11.GL_LINE_STRIP, 10, 0);
+        assertTrue(hasSegment(joinedStrip, 4, 5),
+                "the joined strip draws the seam segment between the two batches");
+        int[] firstStrip = expand(GL11.GL_LINE_STRIP, 5, 0);
+        int[] secondStrip = expand(GL11.GL_LINE_STRIP, 5, 5);
+        assertFalse(hasSegment(firstStrip, 4, 5), "the first strip alone has no seam segment");
+        assertFalse(hasSegment(secondStrip, 4, 5), "the second strip alone has no seam segment");
+        assertEquals(firstStrip.length + secondStrip.length + 2, joinedStrip.length,
+                "joining adds exactly the one seam segment");
+        // A loop joins worse: the seam segment plus a closing segment from the second
+        // batch's last vertex back to the first batch's first.
+        int[] joinedLoop = expand(GL11.GL_LINE_LOOP, 10, 0);
+        assertTrue(hasSegment(joinedLoop, 4, 5), "the joined loop draws the seam segment");
+        assertTrue(hasSegment(joinedLoop, 9, 0),
+                "the joined loop closes from the second batch back to the first batch's hub");
+        int[] firstLoop = expand(GL11.GL_LINE_LOOP, 5, 0);
+        assertTrue(hasSegment(firstLoop, 4, 0), "a single loop closes on its own first vertex");
+        assertFalse(hasSegment(firstLoop, 9, 0), "a single loop never reaches the other batch");
+    }
+
+    @Test
+    @DisplayName("quad strip and polygon joined expansions bridge; independent modes concatenate cleanly")
+    void joinedQuadStripAndPolygonBridge() {
+        int[] joinedQuadStrip = expand(GL11.GL_QUAD_STRIP, 12, 0);
+        assertTrue(hasMixedTriangle(joinedQuadStrip, 6),
+                "the joined quad strip must contain a triangle spanning the seam");
+        assertFalse(hasMixedTriangle(expand(GL11.GL_QUAD_STRIP, 6, 0), 6));
+        assertFalse(hasMixedTriangle(expand(GL11.GL_QUAD_STRIP, 6, 6), 6));
+        int[] joinedPolygon = expand(GL11.GL_POLYGON, 10, 0);
+        assertTrue(hasMixedTriangle(joinedPolygon, 5),
+                "the joined polygon fans the second batch around the first hub");
+        // Independent modes: the joined expansion is exactly the concatenation.
+        for (int mode : new int[] {GL11.GL_TRIANGLES, GL11.GL_LINES, GL11.GL_POINTS, GL11.GL_QUADS}) {
+            int[] joined = expand(mode, 12, 0);
+            // Quads need a multiple of four per batch; use 8+4 there, 6+6 elsewhere.
+            int firstCount = mode == GL11.GL_QUADS ? 8 : 6;
+            int[] first = expand(mode, firstCount, 0);
+            int[] second = expand(mode, 12 - firstCount, firstCount);
+            assertEquals(first.length + second.length, joined.length,
+                    "mode " + mode + " concatenation adds no indices");
+            for (int i = 0; i < first.length; i++) {
+                assertEquals(first[i], joined[i], "mode " + mode + " first half verbatim");
+            }
+            for (int i = 0; i < second.length; i++) {
+                assertEquals(second[i], joined[first.length + i],
+                        "mode " + mode + " second half verbatim");
+            }
+        }
+    }
+
+    /** {@return whether the index pairs contain the segment {@code a}-{@code b} in order}. */
+    private static boolean hasSegment(int[] indices, int a, int b) {
+        for (int i = 0; i + 1 < indices.length; i += 2) {
+            if (indices[i] == a && indices[i + 1] == b) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** {@return whether any index triple touches both sides of the vertex boundary}. */
