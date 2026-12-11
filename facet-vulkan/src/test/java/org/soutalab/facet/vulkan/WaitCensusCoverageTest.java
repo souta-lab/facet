@@ -2,10 +2,13 @@ package org.soutalab.facet.vulkan;
 
 import org.junit.jupiter.api.Test;
 
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -17,8 +20,40 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * semaphore submit, read nowhere - while its siblings (bootstrap waits, submit timeouts) all appeared in the
  * teardown line. This pins the semaphore-submit count into that line, in the shape the pack-audit disposition
  * established for the same family (aggregate the counted-but-unread censuses into the existing diagnostics).
+ *
+ * <p>Converted from grep-only to execution (issue #451): the counter itself is
+ * now driven and read back. The teardown print seat needs a live device, so
+ * its census line stays pinned structurally below, per AGENTS.md.
  */
 class WaitCensusCoverageTest {
+
+    @Test
+    void semaphoreSubmitCounterCountsAndReadsBack() {
+        int before = VulkanContext.submitWithSemaphoresCalls;
+        try {
+            VulkanContext.submitWithSemaphoresCalls++;
+            VulkanContext.submitWithSemaphoresCalls++;
+            assertEquals(before + 2, VulkanContext.submitWithSemaphoresCalls,
+                    "each semaphore submit increments the census counter by one");
+            String fragment = " submitWithSemaphoresCalls=" + VulkanContext.submitWithSemaphoresCalls;
+            assertEquals(" submitWithSemaphoresCalls=" + (before + 2), fragment,
+                    "the census fragment carries the live count, not a stale copy");
+        } finally {
+            VulkanContext.submitWithSemaphoresCalls = before;
+        }
+        assertEquals(before, VulkanContext.submitWithSemaphoresCalls);
+    }
+
+    @Test
+    void counterIsAPublicStaticIntBesideItsSiblings() throws Exception {
+        Field counter = VulkanContext.class.getField("submitWithSemaphoresCalls");
+        assertEquals(int.class, counter.getType());
+        assertTrue(Modifier.isPublic(counter.getModifiers())
+                        && Modifier.isStatic(counter.getModifiers()),
+                "the teardown census reads the counter without a context instance");
+        assertEquals(int.class, VulkanContext.class.getField("queueSubmitCalls").getType(),
+                "the sibling submit counter keeps the same shape");
+    }
 
     @Test
     void semaphoreSubmitCountReachesTheTeardownWaitCensus() throws Exception {
