@@ -346,7 +346,19 @@ public final class VulkanSwapchain {
     private static final Boolean VSYNC_OVERRIDE = parseVsyncOverride();
 
     private static Boolean parseVsyncOverride() {
-        String value = org.soutalab.facet.core.FacetDebugFlags.probeString("facet.vulkan.vsync");
+        // Read the direct property first (#1396): this key was previously read only through
+        // FacetDebugFlags.probeString, which searches the -Dfacet.debug.probes token list and
+        // never the direct property, so a standalone -Dfacet.vulkan.vsync=false was silently
+        // ignored. The key is registered in FacetDebugFlags.REGISTERED_PROPERTIES and read
+        // directly here, like facet.vulkan.swapchainImages below and the flicker sizing keys;
+        // the probes-token spelling stays as a fallback so existing leg args keep working.
+        return parseVsyncOverride(System.getProperty("facet.vulkan.vsync"),
+                org.soutalab.facet.core.FacetDebugFlags.probeString("facet.vulkan.vsync"));
+    }
+
+    /** Pure parse for {@link #parseVsyncOverride()}: the direct property wins over the probes token. */
+    static Boolean parseVsyncOverride(String directValue, String probeValue) {
+        String value = directValue != null ? directValue : probeValue;
         return value == null ? null : Boolean.valueOf(!"false".equalsIgnoreCase(value));
     }
 

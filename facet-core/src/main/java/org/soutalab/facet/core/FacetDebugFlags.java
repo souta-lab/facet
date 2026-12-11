@@ -21,7 +21,12 @@ public final class FacetDebugFlags {
      * {@code FacetDebugFlagsContractTest} pins this literal to that formula. Manual
      * raises are abolished: registering a key past a 16-key boundary moves the ceiling
      * mechanically, and the basis (the registered count at the time) is recorded here.
-     * Current basis: 101 registered keys -> ceil(101 / 16) * 16 + 16 = 128.
+     * Current basis: 102 registered keys -> ceil(102 / 16) * 16 + 16 = 128.
+     * (The 102nd key is {@code facet.vulkan.vsync}, #1396: it was read only through
+     * {@link #probeString}, which searches the {@code facet.debug.probes} token list and
+     * never the direct property, so a standalone {@code -Dfacet.vulkan.vsync=false} was
+     * silently ignored. It is now registered and read directly in VulkanSwapchain,
+     * following the flicker-key precedent below.)
      * (The five GLSM diagnostic keys {@code facet.glDebug} /
      * {@code facet.glsm.verboseDrawLogs} / {@code facet.glsmFullClientArrayUpload} /
      * {@code facet.glsmHooksAlwaysActive} / {@code facet.glsmPerfDebug} were renamed
@@ -68,6 +73,7 @@ public final class FacetDebugFlags {
             "facet.vulkan.bindless",
             "facet.vulkan.frameSlots",
             "facet.vulkan.swapchainImages",
+            "facet.vulkan.vsync",
             "facet.vulkan.paceToRefresh",
             "facet.vulkan.presentTransferOnly",
             "facet.vulkan.packShadowRebuildBudget",
