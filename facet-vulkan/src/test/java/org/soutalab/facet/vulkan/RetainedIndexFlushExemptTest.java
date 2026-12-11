@@ -129,6 +129,40 @@ class RetainedIndexFlushExemptTest {
                 "a group without a mesh has no indices to count");
     }
 
+    @Test
+    void theCountingPredicateIsTheFullTruthTable() throws Exception {
+        // Exactly one of the eight (modelRun, exempt, mesh) combinations counts: the plain
+        // mesh-bearing group. Every other combination stands outside the recompute, and no
+        // combination is counted twice over by two rules disagreeing.
+        for (boolean modelRun : new boolean[] {false, true}) {
+            for (boolean exempt : new boolean[] {false, true}) {
+                for (boolean mesh : new boolean[] {false, true}) {
+                    ImmediateGroup group = group();
+                    if (modelRun) {
+                        group.modelRun = new VulkanModelInstances.Run(null, 0, 0L, 0L, 0L);
+                    }
+                    group.indexFlushExempt = exempt;
+                    if (!mesh) {
+                        group.mesh = null;
+                    }
+                    assertTrue(Lane2ImmediateRecorder.facet$countsTowardPendingIndices(group)
+                                    == (!modelRun && !exempt && mesh),
+                            "modelRun=" + modelRun + " exempt=" + exempt + " mesh=" + mesh);
+                }
+            }
+        }
+    }
+
+    @Test
+    void clearingTheStampRestoresCounting() throws Exception {
+        ImmediateGroup group = group();
+        group.indexFlushExempt = true;
+        assertFalse(Lane2ImmediateRecorder.facet$countsTowardPendingIndices(group));
+        group.indexFlushExempt = false;
+        assertTrue(Lane2ImmediateRecorder.facet$countsTowardPendingIndices(group),
+                "the predicate reads the stamp live, it does not latch the first verdict");
+    }
+
     /** A group with a real (device-free, shell) mesh, the shape the stamp tests need. */
     private static ImmediateGroup group() throws Exception {
         VulkanDynamicMesh mesh = TestInstances.allocate(VulkanDynamicMesh.class);
