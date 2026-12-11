@@ -9,6 +9,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -27,6 +28,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * decides it, in the shape {@code ImmediateMultiColorPassContractTest} established - plus a
  * pin that the warm set itself is untouched: the per-count standard sets of plan A2-2 are
  * deliberately not built.
+ * <p>
+ * Conversion (#451): the gate's two terms are executed directly - the target key's colour
+ * count round-trips for every count 1-8 and the composed fallback condition admits exactly
+ * the single-colour target - while the device-bound draw inside a multi-colour window
+ * remains a documented structural pin.
  */
 class PrewarmFallbackColorGateContractTest {
 
@@ -73,6 +79,43 @@ class PrewarmFallbackColorGateContractTest {
         assertEquals(1, count(source,
                         "facet$getOrCreateImmediatePipeline(format, key, state, targetKey) != null"),
                 "the startup warm set's creation action keeps its hard-coded one-colour build");
+    }
+
+    @Test
+    @DisplayName("executed gate: only the single-colour target key admits the fallback")
+    void executedGateAdmitsOnlySingleColorTargets() {
+        PipelinePrewarm prewarm = new PipelinePrewarm(key -> true);
+        long branchKey = 0x1234L;
+        assertTrue(prewarm.needsFallback(branchKey), "an uncompiled key needs the fallback");
+        for (int colorCount = 1; colorCount <= 8; colorCount++) {
+            long targetKey = Lane2ImmediateRecorder.facet$immediateTargetKey(44, colorCount, 126);
+            assertEquals(colorCount, Lane2ImmediateRecorder.facet$targetColorCount(targetKey),
+                    "the colour count round-trips through the target key");
+            assertEquals(44, Lane2ImmediateRecorder.facet$targetColorFormat(targetKey));
+            assertEquals(126, Lane2ImmediateRecorder.facet$targetDepthFormat(targetKey));
+            boolean admitted = prewarm.needsFallback(branchKey)
+                    && Lane2ImmediateRecorder.facet$targetColorCount(targetKey) == 1;
+            if (colorCount == 1) {
+                assertTrue(admitted, "single-colour targets may use the standard pipeline");
+            } else {
+                assertFalse(admitted,
+                        "a " + colorCount + "-colour target must never take the one-colour standard");
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("executed instrument: fallback draws are counted, needsFallback stays pure")
+    void fallbackDrawCounterExecutes() {
+        PipelinePrewarm prewarm = new PipelinePrewarm(key -> true);
+        assertEquals(0L, prewarm.fallbackDraws());
+        assertTrue(prewarm.needsFallback(7L));
+        assertTrue(prewarm.needsFallback(7L));
+        assertEquals(0L, prewarm.fallbackDraws(), "the query does not count");
+        prewarm.noteFallbackDraw();
+        prewarm.noteFallbackDraw();
+        assertEquals(2L, prewarm.fallbackDraws());
+        assertTrue(prewarm.summary().contains("prewarmFallbackDraws=2"));
     }
 
     /** The body of {@code facet$resolveImmediatePipeline}, from its signature to the next member. */
