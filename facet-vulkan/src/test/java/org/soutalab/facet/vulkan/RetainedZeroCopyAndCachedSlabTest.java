@@ -22,6 +22,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *       {@code VK_MEMORY_PROPERTY_HOST_CACHED_BIT} when selecting a {@code HOST_VISIBLE | HOST_COHERENT}
  *       memory type, avoiding uncached ReBAR/GTT WC slabs on dGPU (e.g. RADV RX 6400).</li>
  * </ol>
+ * The memory-type selection is a pure function and is executed below; the two
+ * wiring seats inside device-bound methods remain structural pins, documented
+ * here per AGENTS.md.
  */
 class RetainedZeroCopyAndCachedSlabTest {
 
@@ -101,6 +104,42 @@ class RetainedZeroCopyAndCachedSlabTest {
         String body = source.substring(start, end);
         assertTrue(body.contains("memoryTypeIndexPreferring(") && body.contains("VK_MEMORY_PROPERTY_HOST_CACHED_BIT"),
                 "facet$hostVisibleSlabs must prefer VK_MEMORY_PROPERTY_HOST_CACHED_BIT");
+    }
+
+    @Test
+    void preferredTypeMustStillCarryEveryRequiredProperty() {
+        int[] types = {
+                HOST_CACHED,                                   // preferred but not required-complete
+                HOST_VISIBLE,                                  // half the requirement
+                HOST_VISIBLE | HOST_COHERENT,                  // fallback
+                HOST_VISIBLE | HOST_COHERENT | HOST_CACHED     // desired
+        };
+        assertEquals(3, VulkanContext.selectMemoryTypeIndex(
+                0b1111, types, HOST_VISIBLE | HOST_COHERENT, HOST_CACHED));
+        // Without the desired type, the earliest required-complete type is the fallback,
+        // even though a later type carries the preferred bit alone.
+        int[] noDesired = {HOST_VISIBLE | HOST_COHERENT, HOST_CACHED, HOST_VISIBLE | HOST_COHERENT};
+        assertEquals(0, VulkanContext.selectMemoryTypeIndex(
+                0b111, noDesired, HOST_VISIBLE | HOST_COHERENT, HOST_CACHED));
+    }
+
+    @Test
+    void firstDesiredTypeWinsAndExtraPropertiesDoNotDisqualify() {
+        int[] types = {
+                DEVICE_LOCAL | HOST_VISIBLE | HOST_COHERENT | HOST_CACHED,
+                HOST_VISIBLE | HOST_COHERENT | HOST_CACHED
+        };
+        assertEquals(0, VulkanContext.selectMemoryTypeIndex(
+                0b11, types, HOST_VISIBLE | HOST_COHERENT, HOST_CACHED),
+                "extra properties (device-local ReBAR) do not disqualify the first desired type");
+        // No preference asked: the first required-complete type wins outright.
+        assertEquals(0, VulkanContext.selectMemoryTypeIndex(
+                0b11, types, HOST_VISIBLE | HOST_COHERENT, 0));
+        // Empty table and empty mask both answer -1 rather than throwing.
+        assertEquals(-1, VulkanContext.selectMemoryTypeIndex(
+                0b11, new int[0], HOST_VISIBLE, HOST_CACHED));
+        assertEquals(-1, VulkanContext.selectMemoryTypeIndex(
+                0, types, HOST_VISIBLE | HOST_COHERENT, HOST_CACHED));
     }
 
     private static Path findRepoFile(String relative) {
