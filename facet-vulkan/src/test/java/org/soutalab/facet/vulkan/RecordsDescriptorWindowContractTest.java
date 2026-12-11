@@ -7,7 +7,12 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
+import org.soutalab.facet.vulkan.hal.LinearRingAllocator;
+import org.soutalab.facet.vulkan.hal.RecordsRing;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -24,6 +29,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * The descriptor now names the slot's own window of the source's buffer - the source's
  * per-slot base and capacity - and the dynamic offset is the slice's offset within that
  * window, so base + dynamic offset names the same slice as before the change.
+ *
+ * <p>Execution half: the region-size clamp/override and the per-slot window allocator are
+ * driven directly below (slices never leave the window the descriptor names). The source
+ * pins are the structural remainder per AGENTS.md: the descriptor write itself is
+ * device-bound code shape.
  */
 class RecordsDescriptorWindowContractTest {
 
@@ -91,5 +101,44 @@ class RecordsDescriptorWindowContractTest {
         assertTrue(ring.contains("regionBytes * (slots + 1L)"),
                 "the records pool buffer must carry one tail region past the carved slots"
                         + " (VUID-01979)");
+    }
+
+    @Test
+    void regionSizeClampAndOverrideStayInsideOneToEightMiB() throws Exception {
+        java.lang.reflect.Method clamp = RecordsRing.class.getDeclaredMethod("clampRegionMiB", int.class);
+        clamp.setAccessible(true);
+        assertEquals(1, clamp.invoke(null, 0));
+        assertEquals(1, clamp.invoke(null, -3));
+        assertEquals(4, clamp.invoke(null, 4));
+        assertEquals(8, clamp.invoke(null, 99));
+        assertThrows(IllegalArgumentException.class, () -> new RecordsRing(null, 1024L));
+        try {
+            RecordsRing.setRegionBytesOverride(1L);
+            if (org.soutalab.facet.core.FacetDebugFlags.probeString("facet.vulkan.recordsRingSlotMiB") == null) {
+                assertEquals(1L << 20, RecordsRing.defaultRegionBytes());
+                RecordsRing.setRegionBytesOverride(64L << 20);
+                assertEquals(8L << 20, RecordsRing.defaultRegionBytes());
+            }
+        } finally {
+            RecordsRing.setRegionBytesOverride(null);
+        }
+    }
+
+    @Test
+    void windowAllocatorSlicesNeverLeaveTheDescriptorWindow() {
+        LinearRingAllocator window = new LinearRingAllocator(4096L);
+        assertEquals(4096L, window.capacity());
+        assertEquals(0L, window.alloc(1024L, 256L));
+        assertEquals(1024L, window.alloc(100L, 256L));
+        assertEquals(1280L, window.alloc(2816L, 256L), "exact fit to the window end is served");
+        assertEquals(-1L, window.alloc(1L, 1L), "past the window is refused, never wrapped");
+        assertEquals(4096L, window.used());
+        assertEquals(4096L, window.highWater());
+        window.reset();
+        assertEquals(0L, window.used());
+        assertEquals(0L, window.alloc(4096L, 1L), "after reset the whole window is reusable");
+        assertThrows(IllegalArgumentException.class, () -> new LinearRingAllocator(0L));
+        assertThrows(IllegalArgumentException.class, () -> window.alloc(0L, 1L));
+        assertThrows(IllegalArgumentException.class, () -> window.alloc(1L, 0L));
     }
 }
