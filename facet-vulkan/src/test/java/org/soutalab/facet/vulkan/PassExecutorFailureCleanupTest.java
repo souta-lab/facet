@@ -7,6 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -79,6 +80,80 @@ class PassExecutorFailureCleanupTest {
         assertTrue(noteGuard > passClosed && notePaid > noteGuard,
                 "the owed output layout note is paid on the failure path");
         assertTrue(refused > notePaid, "the refusal is noted after the cleanup");
+    }
+
+    // Execution half: with passes registered but no device/command buffer, executeStage
+    // refuses every pass in the stage (and only that stage) instead of recording anything.
+    @Test
+    void executeStageWithoutADeviceRefusesEveryPassInTheStage() {
+        RenderTargetRegistry targets = new RenderTargetRegistry();
+        targets.declareNamedTarget(RenderTargetRegistry.NamedTargetSpec.color("src",
+                RenderTargetRegistry.TargetFormatClass.RGBA8_UNORM,
+                RenderTargetRegistry.TargetSizing.scaled(1.0f),
+                RenderTargetRegistry.TargetClearPolicy.CLEAR_EACH_FRAME));
+        targets.declareNamedTarget(RenderTargetRegistry.NamedTargetSpec.color("dst",
+                RenderTargetRegistry.TargetFormatClass.RGBA8_UNORM,
+                RenderTargetRegistry.TargetSizing.scaled(1.0f),
+                RenderTargetRegistry.TargetClearPolicy.CLEAR_EACH_FRAME));
+        NativePassRegistry passes = new NativePassRegistry(targets);
+        passes.register(new NativePassRegistry.NativePassSpec("only_pass",
+                "#version 450\nlayout(location=0) in vec3 p; layout(location=1) in vec2 uv;"
+                        + " layout(location=0) out vec2 v; void main(){ v=uv; gl_Position=vec4(p,1.0); }",
+                "#version 450\nlayout(set=0,binding=0) uniform sampler2D u;"
+                        + " layout(location=0) in vec2 v; layout(location=0) out vec4 c;"
+                        + " void main(){ c=texture(u,v); }",
+                java.util.List.of("src"), "dst",
+                NativePassRegistry.PassState.opaqueFullscreen(),
+                NativePassRegistry.PassStage.BEFORE_PRESENT));
+        PassExecutor executor = new PassExecutor(null, targets, new PublishedFrameTextures(), passes);
+
+        assertEquals(0, executor.executeStage(NativePassRegistry.PassStage.AFTER_TERRAIN_SOLID,
+                null, 1280, 720, 1L, null), "an empty stage records nothing and refuses nothing");
+        assertEquals(0L, passes.executionRefusalCount());
+        assertEquals(0, executor.executeStage(NativePassRegistry.PassStage.BEFORE_PRESENT,
+                null, 1280, 720, 1L, null), "no device means no pass is recorded");
+        assertEquals(1L, passes.executionRefusalCount(), "the refusal is noted, not silent");
+        assertEquals(0L, passes.executionCount());
+    }
+
+    // Execution half: the dry run resolves inputs/outputs without a device - an unallocated
+    // input refuses the pass, and once both targets are allocated the same pass executes.
+    @Test
+    void dryRunRefusesUnallocatedTargetsAndExecutesOnceAllocated() {
+        RenderTargetRegistry targets = new RenderTargetRegistry();
+        targets.declareNamedTarget(RenderTargetRegistry.NamedTargetSpec.color("src",
+                RenderTargetRegistry.TargetFormatClass.RGBA8_UNORM,
+                RenderTargetRegistry.TargetSizing.scaled(1.0f),
+                RenderTargetRegistry.TargetClearPolicy.CLEAR_EACH_FRAME));
+        targets.declareNamedTarget(RenderTargetRegistry.NamedTargetSpec.color("dst",
+                RenderTargetRegistry.TargetFormatClass.RGBA8_UNORM,
+                RenderTargetRegistry.TargetSizing.scaled(1.0f),
+                RenderTargetRegistry.TargetClearPolicy.CLEAR_EACH_FRAME));
+        NativePassRegistry passes = new NativePassRegistry(targets);
+        NativePassRegistry.RegisteredPass pass = passes.register(new NativePassRegistry.NativePassSpec(
+                "only_pass",
+                "#version 450\nlayout(location=0) in vec3 p; layout(location=1) in vec2 uv;"
+                        + " layout(location=0) out vec2 v; void main(){ v=uv; gl_Position=vec4(p,1.0); }",
+                "#version 450\nlayout(set=0,binding=0) uniform sampler2D u;"
+                        + " layout(location=0) in vec2 v; layout(location=0) out vec4 c;"
+                        + " void main(){ c=texture(u,v); }",
+                java.util.List.of("src"), "dst",
+                NativePassRegistry.PassState.opaqueFullscreen(),
+                NativePassRegistry.PassStage.BEFORE_PRESENT));
+        assertTrue(pass.compiled(), () -> "valid GLSL compiles: " + pass.compileFailure());
+        PassExecutor executor = new PassExecutor(null, targets, new PublishedFrameTextures(), passes);
+
+        assertEquals(0, executor.dryRunStageForTest(NativePassRegistry.PassStage.BEFORE_PRESENT),
+                "unallocated targets cannot execute");
+        assertEquals(1L, passes.executionRefusalCount());
+        assertEquals(0L, passes.executionCount());
+
+        targets.noteNamedTargetAllocated("src", 1L, 11L, 21L, 1280, 720, 0);
+        targets.noteNamedTargetAllocated("dst", 2L, 12L, 22L, 1280, 720, 0);
+        assertEquals(1, executor.dryRunStageForTest(NativePassRegistry.PassStage.BEFORE_PRESENT),
+                "allocated input and output execute");
+        assertEquals(1L, passes.executionCount());
+        assertEquals(1L, passes.executionRefusalCount(), "no new refusal once allocated");
     }
 
     /** A slice of one method, from its signature, long enough to cover the lines this pin reads. */
