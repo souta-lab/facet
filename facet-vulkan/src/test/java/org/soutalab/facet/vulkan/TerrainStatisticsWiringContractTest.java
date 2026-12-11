@@ -26,7 +26,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * zero - and this test used to certify them by assigning the slots directly. The counters and
  * their columns are removed; the snapshot that remains (the charge) is written by
  * endTerrainStatistics itself from a live accumulator, and the last test pins the dead
- * counters against reintroduction.
+ * counters against reintroduction. The layer-seat bracket is device-bound, so that wiring pin
+ * remains structural per AGENTS.md; the pass naming, accumulation and report shape below execute.
  */
 class TerrainStatisticsWiringContractTest {
 
@@ -125,5 +126,59 @@ class TerrainStatisticsWiringContractTest {
             assertTrue(!coordinator.contains(dead),
                     "FrameCoordinator must not read the writer-less counter " + dead);
         }
+    }
+
+    @Test
+    void lane1PassNamesCoverExactlyTheMainKinds() {
+        assertEquals("lane1_solid", Lane2ImmediateRecorder.facet$lane1PassTimingName(
+                org.soutalab.facet.core.shader.TerrainPassKind.MAIN_SOLID));
+        assertEquals("lane1_cutout", Lane2ImmediateRecorder.facet$lane1PassTimingName(
+                org.soutalab.facet.core.shader.TerrainPassKind.MAIN_CUTOUT));
+        assertEquals("lane1_translucent", Lane2ImmediateRecorder.facet$lane1PassTimingName(
+                org.soutalab.facet.core.shader.TerrainPassKind.MAIN_TRANSLUCENT));
+        for (org.soutalab.facet.core.shader.TerrainPassKind kind
+                : org.soutalab.facet.core.shader.TerrainPassKind.values()) {
+            if (kind.isShadow()) {
+                assertEquals(null, Lane2ImmediateRecorder.facet$lane1PassTimingName(kind),
+                        kind + ": shadow kinds file no lane1 statistics bracket");
+            }
+        }
+    }
+
+    @Test
+    void accumulationAddsSamplesAndIgnoresUnfiledSlots() throws Exception {
+        FrameCoordinator coordinator = new FrameCoordinator(null, null);
+        Lane2ImmediateRecorder funnel = TestInstances.allocate(Lane2ImmediateRecorder.class);
+        setField(funnel, Lane2ImmediateRecorder.class, "statisticsTotals", new LinkedHashMap<String, long[]>());
+        setField(coordinator, FrameCoordinator.class, "funnel", funnel);
+        coordinator.statisticsSlotPasses[0][0] = "lane1_cutout";
+        coordinator.statisticsSlotCharges[0][0] = 100L;
+        long[] values = new long[TerrainStatisticsReport.VALUES];
+        values[TerrainStatisticsReport.IA_VERTICES] = 10L;
+        coordinator.accumulateStatistics(0, 0, values);
+        coordinator.accumulateStatistics(0, 0, values);
+        coordinator.accumulateStatistics(0, 1, values);
+        assertEquals(2L, coordinator.statisticsSamples,
+                "two filed samples count; the unfiled slot is ignored, not counted");
+        long[] totals = funnel.statisticsTotals.get("lane1_cutout");
+        assertEquals(20L, totals[TerrainStatisticsReport.IA_VERTICES],
+                "counters accumulate across samples");
+        assertEquals(200L, totals[TerrainStatisticsReport.BUDGET_CHARGE],
+                "the record-time charge accumulates beside the counters");
+        assertEquals(20L, coordinator.statisticsWindowTotals.get("lane1_cutout")
+                        [TerrainStatisticsReport.IA_VERTICES],
+                "the window totals fold the same samples");
+    }
+
+    @Test
+    void theReportShapeIsCountersPlusCharge() {
+        assertEquals(TerrainStatisticsReport.COUNTERS + 1, TerrainStatisticsReport.VALUES,
+                "one accumulated set is the counters plus the budget charge");
+        assertEquals(TerrainStatisticsReport.COUNTERS + 1,
+                TerrainStatisticsReport.RESULT_LONGS_PER_QUERY,
+                "one readback query is the counters plus availability");
+        int bits = Integer.bitCount(TerrainStatisticsReport.STATISTICS_MASK);
+        assertEquals(TerrainStatisticsReport.COUNTERS, bits,
+                "the query mask counts exactly the counters the report decodes");
     }
 }
