@@ -64,6 +64,29 @@ class AndroidSurfaceEglReleaseContractTest {
     }
 
     @Test
+    void releaseDecisionIsExactAcrossResultsAndHandles() {
+        int[] results = {VK_SUCCESS, VK_ERROR_NATIVE_WINDOW_IN_USE_KHR, -1, -2, -3, -4, -5,
+                -1000000000, -1000001004, Integer.MIN_VALUE, Integer.MAX_VALUE};
+        long[] handles = {0L, 1L, -1L, 0x718c7f7100L, Long.MAX_VALUE};
+        for (int result : results) {
+            for (long handle : handles) {
+                boolean expected = result == VK_ERROR_NATIVE_WINDOW_IN_USE_KHR && handle != 0L;
+                assertTrue(VulkanSwapchain.androidEglReleaseApplies(result, handle) == expected,
+                        "result " + result + " handle " + handle);
+            }
+        }
+        // Repeated consultation answers identically: no latch, no history, in any order.
+        for (int i = 0; i < 3; i++) {
+            assertTrue(VulkanSwapchain.androidEglReleaseApplies(
+                    VK_ERROR_NATIVE_WINDOW_IN_USE_KHR, 0x1234L));
+            assertFalse(VulkanSwapchain.androidEglReleaseApplies(VK_SUCCESS, 0x1234L));
+            assertTrue(VulkanSwapchain.androidEglReleaseApplies(
+                    VK_ERROR_NATIVE_WINDOW_IN_USE_KHR, 0x1234L),
+                    "a later in-use attempt releases again - SDL may have re-attached");
+        }
+    }
+
+    @Test
     void releaseDecisionCarriesNoLatch() throws IOException {
         // The 2026-12-03 12:51 regression: a process-global "already destroyed" latch made the
         // release one-shot, so the surface-lost recreation looped on the in-use result forever.
