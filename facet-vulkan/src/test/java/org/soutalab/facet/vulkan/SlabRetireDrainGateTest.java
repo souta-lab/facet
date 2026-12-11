@@ -85,7 +85,35 @@ class SlabRetireDrainGateTest {
         assertEquals(0L, VulkanContext.facet$clampRetireSequence(0L, 0L));
     }
 
-    /** The gated drain is driven from the frame boundary, beside the retired-cleanup drain. */
+    @Test
+    void repeatedDrainsAdvanceOnlyAsTheCompletedSequencePassesEachTag() {
+        List<VulkanContext.RetiredSlabBuffer> entries = new ArrayList<VulkanContext.RetiredSlabBuffer>();
+        entries.add(entry(1L, 5L));
+        entries.add(entry(2L, 6L));
+        entries.add(entry(3L, 6L));
+        List<Long> destroyed = new ArrayList<Long>();
+        for (long completed = 4L; completed <= 7L; completed++) {
+            VulkanContext.facet$drainEligibleSlabPrefix(entries, completed,
+                    e -> destroyed.add(Long.valueOf(e.handle)));
+            long expectedDestroyed = completed <= 5L ? 0L : completed == 6L ? 1L : 3L;
+            assertEquals(expectedDestroyed, destroyed.size(), "completed=" + completed);
+        }
+        assertTrue(entries.isEmpty());
+        assertEquals(java.util.Arrays.asList(1L, 2L, 3L), destroyed);
+    }
+
+    @Test
+    void theRetireTagClampIsTheMaximumOverTheWholeTable() {
+        long[] values = {0L, 1L, 5L, 9L, 100L};
+        for (long current : values) {
+            for (long floor : values) {
+                assertEquals(Math.max(current, floor),
+                        VulkanContext.facet$clampRetireSequence(current, floor));
+            }
+        }
+    }
+
+    /** Structural shape contract (device-bound drive point): the gated drain is driven from the frame boundary, beside the retired-cleanup drain. */
     @Test
     void theGatedDrainIsDrivenFromTheFrameBoundary() throws IOException {
         String source = Files.readString(findRepoFile(
