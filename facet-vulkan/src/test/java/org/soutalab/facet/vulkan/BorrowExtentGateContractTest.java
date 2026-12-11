@@ -7,6 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -23,6 +24,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * borrow seat, in the format gate's shape (GllessFrameTarget): while the extents disagree the
  * frame keeps its own image and takes the composed present, and the borrow resumes on its own
  * once the target has been remade at the generation's extent.
+ *
+ * The gate predicate is executed exhaustively below. The two seat pins are
+ * shape contracts: the borrow seat is device-bound (swapchain acquire), so
+ * where the gate stands in that seat cannot be observed headless and the
+ * seat's shape itself is the contract (AGENTS.md).
  */
 class BorrowExtentGateContractTest {
 
@@ -54,6 +60,23 @@ class BorrowExtentGateContractTest {
         assertTrue(PresentSwapchain.facet$extentAllowsBorrow(800, 600, 800, 600),
                 "the same generation against the remade target is allowed: the gate reads the"
                         + " target's current extent per attempt, so nothing has to be unlatched");
+    }
+
+    /** Exhaustive small-extent table: borrow iff both dimensions agree. */
+    @Test
+    void extentGateIsExactEqualityOnBothAxes() {
+        int[] extents = {0, 1, 600, 720, 800, 1024, 1280, 3840};
+        for (int genW : extents) {
+            for (int genH : extents) {
+                for (int targetW : extents) {
+                    for (int targetH : extents) {
+                        assertEquals(genW == targetW && genH == targetH,
+                                PresentSwapchain.facet$extentAllowsBorrow(genW, genH, targetW, targetH),
+                                genW + "x" + genH + " vs " + targetW + "x" + targetH);
+                    }
+                }
+            }
+        }
     }
 
     /** The gate stands at the borrow seat: after the full ensure, before the borrow is taken. */
