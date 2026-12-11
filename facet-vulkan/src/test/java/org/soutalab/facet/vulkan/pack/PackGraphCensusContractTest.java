@@ -18,7 +18,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * one line per pack registration with the program and seat counts, the
  * widest ping-pong selection, and the identity of every program the
  * abolished phase cap would have excluded (k &gt;= 5) - the breakdown the
- * aggregate {@code phaseOverflowSeats} counter could never provide.
+ * aggregate {@code phaseOverflowSeats} counter could never provide. The
+ * formatter is executed directly; the constructor/census wiring is
+ * device-bound, so that seat remains a structural source pin per AGENTS.md.
  */
 class PackGraphCensusContractTest {
 
@@ -45,6 +47,29 @@ class PackGraphCensusContractTest {
                 "[Facet] FACET_GRAPH_CENSUS programs=3 seats=18 maxK=2 kGt4=0"
                         + " dist=0x1,2x2 kGt4Programs=",
                 PackFrameExecutor.formatGraphCensusSummary(3, 18, 2, 0, "0x1,2x2", ""));
+    }
+
+    @Test
+    @DisplayName("format: empty pack renders zero counts with empty distribution and list")
+    void formatEmptyPack() {
+        assertEquals(
+                "[Facet] FACET_GRAPH_CENSUS programs=0 seats=0 maxK=0 kGt4=0 dist= kGt4Programs=",
+                PackFrameExecutor.formatGraphCensusSummary(0, 0, 0, 0, "", ""));
+    }
+
+    @Test
+    @DisplayName("format: boundary k=5 program is listed and counts render without grouping")
+    void formatBoundaryAndLargeCounts() {
+        assertEquals(
+                "[Facet] FACET_GRAPH_CENSUS programs=1000 seats=123456 maxK=5 kGt4=1"
+                        + " dist=5x1 kGt4Programs=edge:5",
+                PackFrameExecutor.formatGraphCensusSummary(
+                        1000, 123456, 5, 1, "5x1", "edge:5"));
+        // Every program wide: kGt4 equals programs and the list carries them all.
+        assertEquals(
+                "[Facet] FACET_GRAPH_CENSUS programs=2 seats=40 maxK=12 kGt4=2"
+                        + " dist=8x1,12x1 kGt4Programs=a:8,b:12",
+                PackFrameExecutor.formatGraphCensusSummary(2, 40, 12, 2, "8x1,12x1", "a:8,b:12"));
     }
 
     @Test
