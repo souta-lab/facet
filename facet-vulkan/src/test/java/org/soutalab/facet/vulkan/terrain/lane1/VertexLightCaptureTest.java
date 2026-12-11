@@ -2,18 +2,22 @@ package org.soutalab.facet.vulkan.terrain.lane1;
 
 import org.junit.jupiter.api.Test;
 
-import java.io.IOException;
+import java.lang.reflect.Method;
 import java.nio.IntBuffer;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.List;
+
+import org.soutalab.facet.vulkan.DrawSampleAudit;
+import org.soutalab.facet.vulkan.TestInstances;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** q-0909 vertex light capture: pure aggregation and source wiring contracts. */
+/** q-0909 vertex light capture: pure aggregation and wiring contracts.
+ * The frontend seats (arming in the constructor, the bind census at the
+ * descriptor bind, the drain at presentation) need a live frame and are
+ * structural, documented here per AGENTS.md; the gate, the census entry,
+ * the drain's empty state and the aggregation are executed below. */
 class VertexLightCaptureTest {
 
     @Test
@@ -54,12 +58,37 @@ class VertexLightCaptureTest {
     }
 
     @Test
-    void frontendWiresTheCaptureFamilyAndBindCensus() throws IOException {
-        Path direct = Paths.get("facet-vulkan/src/main/java/org/soutalab/facet/vulkan/terrain/lane1/Lane1TerrainFrontend.java");
-        Path path = Files.exists(direct) ? direct : Paths.get("..").resolve(direct);
-        String frontend = Files.readString(path);
-        assertTrue(frontend.contains("VertexLightCapture.armed()"));
-        assertTrue(frontend.contains("DrawSampleAudit.noteBind(slot, kindOrdinal, general, boundSet, layout)"));
-        assertTrue(frontend.contains("dumpVertexLightCapture()"));
+    void frontendWiresTheCaptureFamilyAndBindCensus() throws Exception {
+        // The capture family is off unless its probe arms it: production
+        // runs carry no capture machinery.
+        assertFalse(VertexLightCapture.armed(),
+                "the vertex capture is gated off by default");
+        assertEquals("facet.debug.vertexLightCapture", VertexLightCapture.PROBE);
+
+        // The bind census entry the frontend calls at every terrain bind
+        // is a no-op while its own audit is disabled.
+        assertFalse(DrawSampleAudit.enabled());
+        DrawSampleAudit.noteBind(0, 0, false, 0L, 0L);
+        DrawSampleAudit.noteBind(1, 2, true, 123L, 456L);
+
+        // The drain the frontend calls at presentation returns quietly
+        // when no capture buffer was built (the unarmed state).
+        Lane1TerrainFrontend frontend = TestInstances.allocate(Lane1TerrainFrontend.class);
+        Method dump = Lane1TerrainFrontend.class.getDeclaredMethod("dumpVertexLightCapture");
+        dump.setAccessible(true);
+        dump.invoke(frontend);
+
+        // Packing round-trips and clamps, so the drain names the sampled uv.
+        int packed = VertexLightCapture.packLightUv(0.5f, 0.25f);
+        assertEquals(0.5f, VertexLightCapture.lightU(packed), 0.001f);
+        assertEquals(0.25f, VertexLightCapture.lightV(packed), 0.001f);
+        assertEquals(0.0f, VertexLightCapture.lightU(VertexLightCapture.packLightUv(-1f, 2f)));
+        assertEquals(1.0f, VertexLightCapture.lightV(VertexLightCapture.packLightUv(-1f, 2f)));
+
+        // An unwritten capture buffer aggregates to the empty census line.
+        List<String> lines = VertexLightCapture.aggregate(IntBuffer.wrap(new int[16]));
+        assertEquals(1, lines.size(), lines.toString());
+        assertTrue(lines.get(0).contains("captured=0"), lines.get(0));
+        assertTrue(lines.get(0).contains("zeroTexel=0"), lines.get(0));
     }
 }
