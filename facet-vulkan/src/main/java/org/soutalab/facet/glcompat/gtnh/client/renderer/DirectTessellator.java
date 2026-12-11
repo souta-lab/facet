@@ -72,13 +72,14 @@ public class DirectTessellator {
 
     public DirectTessellator(ByteBuffer initial, boolean deleteAfter) {
         this.baseBuffer = initial;
-
-        this.baseAddress = memAddress0(initial);
-        this.startPtr = baseAddress;
-        this.writePtr = startPtr;
-        this.endPtr = startPtr + initial.capacity();
-
         this.deleteAfter = deleteAfter;
+
+        // All three cursors start at the base of the initial buffer.
+        final long base = memAddress0(initial);
+        this.baseAddress = base;
+        this.startPtr = base;
+        this.writePtr = base;
+        this.endPtr = base + initial.capacity();
     }
 
     public int draw() {
@@ -93,21 +94,19 @@ public class DirectTessellator {
 
     /** Back to a clean slate for the next batch; a grown buffer is freed. */
     public void reset() {
-        this.vertexCount = 0;
-        this.isDrawing = false;
-        this.hasNormals = false;
-        this.hasColor = false;
-        this.hasTexture = false;
-        this.hasBrightness = false;
-        this.isColorDisabled = false;
+        vertexCount = 0;
+        isDrawing = false;
+        isColorDisabled = false;
+        hasNormals = hasColor = hasTexture = hasBrightness = false;
 
-        this.format = null;
-        this.preDefinedFormat = null;
+        format = null;
+        preDefinedFormat = null;
 
         if (isResized()) {
+            // Return to the never-resized base buffer.
             nmemFree(startPtr);
             startPtr = baseAddress;
-            endPtr = startPtr + baseBuffer.capacity();
+            endPtr = baseAddress + baseBuffer.capacity();
         }
 
         writePtr = startPtr;
@@ -122,25 +121,23 @@ public class DirectTessellator {
     }
 
     private void ensureCapacity(int bytes) {
-        if (bufferRemaining() >= bytes) {
-            return;
-        }
+        if (bufferRemaining() >= bytes) return;
 
         final long used = bufferLimit();
+        final long required = used + bytes;
 
-        int newCapacity = bufferCapacity() * 2;
-        long required = used + bytes;
-
-        while (newCapacity < required) {
+        // Grow geometrically until the request fits.
+        int newCapacity = bufferCapacity();
+        do {
             newCapacity *= 2;
-        }
+        } while (newCapacity < required);
 
-        if (!isResized()) {
-            long newPtr = nmemAllocChecked(newCapacity);
-            memCopy(startPtr, newPtr, used);
-            startPtr = newPtr;
-        } else {
+        if (isResized()) {
             startPtr = nmemReallocChecked(startPtr, newCapacity);
+        } else {
+            final long fresh = nmemAllocChecked(newCapacity);
+            memCopy(startPtr, fresh, used);
+            startPtr = fresh;
         }
 
         writePtr = startPtr + used;
@@ -238,10 +235,12 @@ public class DirectTessellator {
     }
 
     public final IVertexArrayObject uploadToVBO(VertexBufferType bufferType) {
-        if (this.drawMode == GL11.GL_QUADS) {
-            return VertexOptimizer.optimizeQuads(bufferType, format, vertexCount, getWriteBuffer());
+        final ByteBuffer written = getWriteBuffer();
+        // Quads detour through the optimiser, which expands them to triangles.
+        if (this.drawMode != GL11.GL_QUADS) {
+            return bufferType.allocate(this.format, this.drawMode, written, vertexCount);
         }
-        return bufferType.allocate(this.format, this.drawMode, getWriteBuffer(), vertexCount);
+        return VertexOptimizer.optimizeQuads(bufferType, format, vertexCount, written);
     }
 
     /** Re-upload into an already allocated VBO; may throw {@link UnsupportedOperationException}. */
@@ -261,7 +260,12 @@ public class DirectTessellator {
     }
 
     public ByteBuffer getWriteBuffer() {
-        ByteBuffer buffer = isResized() ? memByteBuffer(startPtr, bufferCapacity()) : this.baseBuffer;
+        final ByteBuffer buffer;
+        if (isResized()) {
+            buffer = memByteBuffer(startPtr, bufferCapacity());
+        } else {
+            buffer = this.baseBuffer;
+        }
         buffer.limit(bufferLimit());
         return buffer;
     }
@@ -270,7 +274,8 @@ public class DirectTessellator {
     public final ByteBuffer allocateBufferCopy() {
         final int size = bufferLimit();
         final ByteBuffer copy = memAlloc(size);
-        memCopy(startPtr, memAddress0(copy), size);
+        final long copyAddress = memAddress0(copy);
+        memCopy(startPtr, copyAddress, size);
         return copy;
     }
 
@@ -283,20 +288,20 @@ public class DirectTessellator {
         final int vertexCount = this.vertexCount;
         final int newBufferSize = vertexCount * newFormat.getVertexSize();
 
-        ByteBuffer temp = memAlloc(newBufferSize);
-        long tempPtr = memAddress0(temp);
+        final ByteBuffer temp = memAlloc(newBufferSize);
+        final long tempPtr = memAddress0(temp);
 
-        long readPtr = startPtr;
-        long writePtrTemp = tempPtr;
+        long readCursor = startPtr;
+        long writeCursor = tempPtr;
+        int remaining = vertexCount;
+        while (remaining-- > 0) {
+            final float x = memGetFloat(readCursor);
+            final float y = memGetFloat(readCursor + 4);
+            final float z = memGetFloat(readCursor + 8);
+            readCursor += 12;
 
-        for (int i = 0; i < vertexCount; i++) {
-            float x = memGetFloat(readPtr);
-            float y = memGetFloat(readPtr + 4);
-            float z = memGetFloat(readPtr + 8);
-            readPtr += 12;
-
-            readPtr = oldFormat.readFromBuffer0(readPtr, this);
-            writePtrTemp = newFormat.writeToBuffer0(writePtrTemp, this, x, y, z);
+            readCursor = oldFormat.readFromBuffer0(readCursor, this);
+            writeCursor = newFormat.writeToBuffer0(writeCursor, this, x, y, z);
         }
 
         ensureCapacity(newBufferSize);
@@ -317,10 +322,11 @@ public class DirectTessellator {
         }
         this.preDefinedFormat = format;
         this.format = format;
-        this.hasTexture = format.hasTexture();
-        this.hasNormals = format.hasNormals();
-        this.hasBrightness = format.hasBrightness();
+        // Mirror the format's attribute set into the admission flags.
         this.hasColor = format.hasColor();
+        this.hasBrightness = format.hasBrightness();
+        this.hasNormals = format.hasNormals();
+        this.hasTexture = format.hasTexture();
     }
 
     protected final int bufferCapacity() {

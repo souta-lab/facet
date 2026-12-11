@@ -20,105 +20,89 @@ import org.soutalab.facet.glcompat.gtnh.client.renderer.vertex.VertexFormat;
 public interface IVertexBuffer {
 
     /**
-     * Binds this vertex buffer to the current OpenGL {@code GL_ARRAY_BUFFER} target.
+     * Binds this buffer as the current {@code GL_ARRAY_BUFFER}.
      */
     void bind();
 
     /**
-     * Unbinds any vertex buffer from the {@code GL_ARRAY_BUFFER} target.
+     * Detaches whatever buffer is bound to {@code GL_ARRAY_BUFFER}.
      */
     void unbind();
 
     /**
-     * Allocates or reallocates storage for this vertex buffer and uploads initial data.
+     * (Re)creates the storage for this buffer and uploads the initial data.
      * <p>
-     * This call defines the size of the buffer and replaces any existing contents. Any previous storage associated with
-     * this buffer is discarded.
-     * </p>
-     * <p>
-     * Note that some implementations may not allow more than 1 allocate() call per VertexBuffer (see more under
-     * {@link org.soutalab.facet.glcompat.gtnh.client.renderer.vao.VertexBufferType}
+     * The call fixes the buffer's size and drops whatever contents it held
+     * before. Some implementations accept only a single allocate() call per
+     * buffer; see
+     * {@link org.soutalab.facet.glcompat.gtnh.client.renderer.vao.VertexBufferType}.
      * </p>
      *
-     * @param buffer the vertex data to upload; its remaining bytes determine the buffer size
+     * @param buffer the vertex data to upload; its remaining bytes set the size
      */
     void allocate(ByteBuffer buffer, int vertexCount);
 
     default void allocate(ByteBuffer buffer) {
-        allocate(buffer, getVertexFormat().getVertexCount(buffer));
+        final int count = getVertexFormat().getVertexCount(buffer);
+        allocate(buffer, count);
     }
 
     /**
-     * Updates a subrange of this vertex buffer's contents.
+     * Overwrites part of this buffer's contents in place.
      * <p>
-     * Note that some implementations may throw a {@link UnsupportedOperationException} (see more under
-     * {@link org.soutalab.facet.glcompat.gtnh.client.renderer.vao.VertexBufferType}
+     * Some implementations refuse mutation and throw
+     * {@link UnsupportedOperationException}; see
+     * {@link org.soutalab.facet.glcompat.gtnh.client.renderer.vao.VertexBufferType}.
      * </p>
      *
-     * @param offset byte offset into the buffer at which to start writing
+     * @param offset byte offset at which writing starts
      *
-     * @throws UnsupportedOperationException If the buffer does not allow data mutations
+     * @throws UnsupportedOperationException if the buffer forbids mutation
      */
     void update(ByteBuffer buffer, long offset);
 
     default void update(ByteBuffer buffer) {
-        update(buffer, 0);
+        update(buffer, 0L);
     }
 
     /**
-     * Configures the vertex attribute state required to interpret this buffer's data.
-     * <p>
-     * This method typically enables and specifies vertex attribute pointers according to the associated
-     * {@link VertexFormat}.
-     * </p>
-     *
-     * <p>
-     * The buffer will be bound as part of this call.
-     * </p>
+     * Sets up the vertex attribute state needed to read this buffer's data —
+     * normally the attribute pointers implied by the associated
+     * {@link VertexFormat}. The buffer is bound as part of the call.
      */
     void setupState();
 
     /**
-     * Resets or disables the vertex attribute state configured by {@link #setupState()}.
-     * <p>
-     * Implementations should restore OpenGL state such that subsequent draw calls are not affected by this buffer's
-     * attribute configuration.
-     * </p>
+     * Tears down the attribute state installed by {@link #setupState()}, so
+     * later draws are unaffected by this buffer's attribute layout.
      */
     void cleanupState();
 
     /**
-     * Issues a draw call using the entire contents of this vertex buffer.
-     * <p>
-     * The draw mode and vertex count are implementation-defined.
-     * </p>
+     * Draws the buffer's full contents; mode and vertex count come from the
+     * implementation.
      */
     void draw();
 
     /**
-     * Issues a draw call using a subset of this vertex buffer.
+     * Draws a subset of the buffer's vertices.
      */
     void draw(int first, int count);
 
     void draw(int drawMode, int first, int count);
 
     /**
-     * Deletes the underlying GPU buffer and releases any associated resources.
-     * <p>
-     * After calling this method, the buffer is no longer valid and must not be used.
-     * </p>
+     * Releases the GPU buffer. The buffer must not be used afterwards.
      */
     void delete();
 
     /**
-     * Returns the vertex format describing the layout of the data stored in this buffer.
+     * The format describing this buffer's vertex layout.
      */
     VertexFormat getVertexFormat();
 
     /**
-     * Returns the OpenGL object ID of the underlying vertex buffer.
-     *
-     * @return the OpenGL buffer ID, or a negative value if the buffer has been deleted
+     * The GL name of the underlying buffer, or a negative value once deleted.
      */
     int getId();
 
@@ -134,9 +118,12 @@ public interface IVertexBuffer {
 
     default void draw(FloatBuffer matrix) {
         GL11.glPushMatrix();
-        GL11.glLoadIdentity();
-        GL11.glMultMatrixf(matrix);
-        draw();
-        GL11.glPopMatrix();
+        try {
+            GL11.glLoadIdentity();
+            GL11.glMultMatrixf(matrix);
+            draw();
+        } finally {
+            GL11.glPopMatrix();
+        }
     }
 }

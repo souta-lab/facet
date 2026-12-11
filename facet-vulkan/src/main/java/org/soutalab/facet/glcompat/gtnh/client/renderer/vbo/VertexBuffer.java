@@ -100,12 +100,17 @@ public class VertexBuffer implements IVertexBuffer {
 
     @Override
     public void update(ByteBuffer buffer, long offset) {
-        if (storageFlags >= 0 && (this.storageFlags & GL44.GL_DYNAMIC_STORAGE_BIT) == 0) {
+        // Immutable storage (created without the dynamic bit) rejects updates.
+        final boolean immutable = storageFlags >= 0 && (storageFlags & GL44.GL_DYNAMIC_STORAGE_BIT) == 0;
+        if (immutable) {
             throw new UnsupportedOperationException("Cannot call update() on an immutable buffer!");
         }
-        this.bindVBO();
-        GL15.glBufferSubData(GL15.GL_ARRAY_BUFFER, offset, buffer);
-        this.unbindVBO();
+        bindVBO();
+        try {
+            GL15.glBufferSubData(GL15.GL_ARRAY_BUFFER, offset, buffer);
+        } finally {
+            unbindVBO();
+        }
     }
 
     public VertexBuffer upload(ByteBuffer buffer) {
@@ -123,7 +128,8 @@ public class VertexBuffer implements IVertexBuffer {
     }
 
     /**
-     * GL_DYNAMIC_DRAW is more efficient for buffers that have their values constantly updated and read multiple times.
+     * Upload hint for data that is rewritten often and consumed many times
+     * (GL_DYNAMIC_DRAW).
      */
     public void uploadDynamic(ByteBuffer buffer, int vertexCount) {
         upload(buffer, vertexCount, GL15.GL_DYNAMIC_DRAW);
@@ -134,8 +140,9 @@ public class VertexBuffer implements IVertexBuffer {
     }
 
     /**
-     * GL_STREAM_DRAW is more efficient for buffers that have their values constantly updated and read at most a few
-     * times (example: uploading a set of vertices that only get used a few times at most)
+     * Upload hint for data that is rewritten often but consumed only a handful
+     * of times before being replaced (GL_STREAM_DRAW) — for example a vertex
+     * set drawn a few times at most.
      */
     public void uploadStream(ByteBuffer buffer, int vertexCount) {
         upload(buffer, vertexCount, GL15.GL_STREAM_DRAW);
@@ -147,21 +154,22 @@ public class VertexBuffer implements IVertexBuffer {
 
     @Override
     public void delete() {
-        if (id > 0) {
-            GL15.glDeleteBuffers(this.id);
-            id = -1;
-        }
+        if (id <= 0) return;
+        GL15.glDeleteBuffers(id);
+        id = -1;
     }
 
     @Override
     public void setupState() {
         bindVBO();
-        format.setupBufferState(0L);
+        final VertexFormat fmt = format;
+        fmt.setupBufferState(0L);
     }
 
     @Override
     public void cleanupState() {
-        format.clearBufferState();
+        final VertexFormat fmt = format;
+        fmt.clearBufferState();
         unbindVBO();
     }
 
