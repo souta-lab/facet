@@ -7,6 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -15,7 +16,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * live frame path - the draw stage's emission loop, the frontend's descriptor writes
  * and cull readback, the census print seat - and the poison door fires from the atlas
  * refresh after the establishment mark. A refactor that drops one of these notes
- * silently blinds the discriminator, so each seat is pinned here.
+ * silently blinds the discriminator, so each seat is pinned here. The
+ * census instrument itself (watch gate, issued-command and atlas-bind
+ * notes, summary rendering) is executed below; only the live-frame wiring
+ * seats remain structural pins, per AGENTS.md.
  */
 class R125DiscriminatorWiringTest {
 
@@ -63,6 +67,53 @@ class R125DiscriminatorWiringTest {
         assertTrue(start >= 0, "start marker not found: " + startMarker);
         assertTrue(end > start, "end marker not found after start: " + endMarker);
         return text.substring(start, end);
+    }
+
+    @Test
+    void watchSpecParsingSkipsMalformedEntries() {
+        // Pure parse only: mutating the live watch list here would race
+        // SectionQuadCensusTest's own watch-list tests in a parallel run.
+        java.util.List<Long> parsed =
+                SectionQuadCensus.parseWatched("9101,4,-9102; bogus; 1,2; 9103, 5, 6 ;x,y,z");
+        assertEquals(2, parsed.size());
+        assertEquals(SectionQuadCensus.key(9101, 4, -9102), parsed.get(0).longValue());
+        assertEquals(SectionQuadCensus.key(9103, 5, 6), parsed.get(1).longValue());
+        assertTrue(SectionQuadCensus.parseWatched(null).isEmpty());
+        assertTrue(SectionQuadCensus.parseWatched("").isEmpty());
+        assertTrue(SectionQuadCensus.parseWatched("1,2,3,4").isEmpty());
+    }
+
+    @Test
+    void issuedCommandsReplacePerLayerAndStream() throws Exception {
+        // Unique, unwatched coordinates: recording must not disturb the
+        // summary readings SectionQuadCensusTest asserts for its sections.
+        SectionQuadCensus.noteIssuedCommand(9201, 7, 9202, 2, 0, 100, 40, 1, false);
+        SectionQuadCensus.noteIssuedCommand(9201, 7, 9202, 2, 1, 200, 9, 1, false);
+        SectionQuadCensus.noteIssuedCommand(9201, 7, 9202, 2, 0, 300, 41, 0, true);
+        java.lang.reflect.Field commandsField =
+                SectionQuadCensus.class.getDeclaredField("COMMANDS");
+        commandsField.setAccessible(true);
+        java.util.Map<?, ?> commands = (java.util.Map<?, ?>) commandsField.get(null);
+        java.util.Map<?, ?> mine =
+                (java.util.Map<?, ?>) commands.get(SectionQuadCensus.key(9201, 7, 9202));
+        assertEquals(2, mine.size(), "axis and general streams keep separate entries");
+        long[] axis = (long[]) mine.get(4);
+        assertEquals(300L, axis[0], "the later frame's issuance replaces the axis entry");
+        assertEquals(41L, axis[1]);
+        assertEquals(0L, axis[2]);
+        long[] general = (long[]) mine.get(5);
+        assertEquals(200L, general[0]);
+        assertEquals(9L, general[1]);
+    }
+
+    @Test
+    void aggregationKeyPacksTextureAndCellWithoutOverlap() {
+        long key = SectionQuadCensus.aggKey(7, 3, 5);
+        assertEquals(7, (int) (key >> 32));
+        assertEquals(3, (int) key & 0xFFFF);
+        assertEquals(5, (int) key >>> 16);
+        assertTrue(SectionQuadCensus.aggKey(7, 3, 5) != SectionQuadCensus.aggKey(7, 5, 3));
+        assertTrue(SectionQuadCensus.key(1, 2, 3) != SectionQuadCensus.key(3, 2, 1));
     }
 
     @Test
