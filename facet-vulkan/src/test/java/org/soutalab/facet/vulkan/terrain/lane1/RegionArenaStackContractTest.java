@@ -2,6 +2,8 @@ package org.soutalab.facet.vulkan.terrain.lane1;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.lang.reflect.Field;
@@ -23,7 +25,9 @@ import org.junit.jupiter.api.Test;
  * offsets, byte accounting, page eviction - matches a simple reference model of
  * the ledger semantics over randomized churn scripts (allocate, deferred release,
  * collect). The safety invariants themselves (disjoint, aligned, accounted) are
- * covered independently by {@link RegionArenaTest}.
+ * covered independently by {@link RegionArenaTest}. The no-boxing seat is a
+ * banned-identifier shape contract (checked by reflection plus source shape,
+ * per AGENTS.md); everything else here executes the arena directly.
  */
 class RegionArenaStackContractTest {
 
@@ -47,6 +51,44 @@ class RegionArenaStackContractTest {
         String source = read(ARENA);
         assertFalse(source.contains("ArrayDeque"), "the ledger source carries no ArrayDeque");
         assertFalse(source.contains("Integer"), "the ledger source never boxes an index");
+    }
+
+    @Test
+    void refusalsAndExactCapacityBoundariesExecute() {
+        assertThrows(IllegalArgumentException.class, () -> new RegionArena(0L));
+        assertThrows(IllegalArgumentException.class, () -> new RegionArena(-1L));
+        RegionArena arena = new RegionArena(RegionArena.PAGE_BYTES);
+        assertEquals(RegionArena.PAGE_BYTES, arena.capacity());
+        assertEquals(RegionArena.PAGE_BYTES, arena.freeBytes());
+        assertThrows(IllegalArgumentException.class, () -> arena.allocate(0L, 1L));
+        assertThrows(IllegalArgumentException.class, () -> arena.allocate(16L, 0L));
+        assertEquals(-1L, arena.allocate(RegionArena.PAGE_BYTES + 1L, 1L),
+                "an allocation larger than the whole arena is refused, not thrown");
+        long offset = arena.allocate(RegionArena.PAGE_BYTES, RegionArena.PAGE_BYTES);
+        assertEquals(0L, offset, "an exact-capacity allocation lands at the region start");
+        assertEquals(RegionArena.PAGE_BYTES, arena.usedBytes());
+        assertEquals(0L, arena.freeBytes());
+        assertEquals(-1L, arena.allocate(1L, 1L), "a full arena refuses further allocations");
+    }
+
+    @Test
+    void deferredReleaseWaitsForItsTimelineValue() {
+        RegionArena arena = new RegionArena(2L * RegionArena.PAGE_BYTES);
+        long offset = arena.allocate(4096L, 256L);
+        assertTrue(offset >= 0L && offset % 256L == 0L, "the offset honours the alignment");
+        arena.releaseDeferred(offset, 4096L, 10L);
+        assertEquals(1, arena.pendingFreeCount());
+        arena.collectCompleted(9L);
+        assertEquals(1, arena.pendingFreeCount(),
+                "a release tagged ahead of the completed value stays pending");
+        assertEquals(4096L, arena.usedBytes());
+        arena.collectCompleted(10L);
+        assertEquals(0, arena.pendingFreeCount());
+        assertEquals(0L, arena.usedBytes(), "collecting at the tag returns the bytes");
+        assertThrows(IllegalArgumentException.class,
+                () -> arena.releaseDeferred(-1L, 16L, 0L));
+        assertThrows(IllegalArgumentException.class,
+                () -> arena.releaseDeferred(0L, 3L * RegionArena.PAGE_BYTES, 0L));
     }
 
     @Test
