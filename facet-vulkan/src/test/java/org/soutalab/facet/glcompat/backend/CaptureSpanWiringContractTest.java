@@ -1,5 +1,6 @@
 package org.soutalab.facet.glcompat.backend;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -18,6 +19,10 @@ import org.junit.jupiter.api.Test;
  * comparison runs at the LightLevelDump seat in the assembler on the same
  * span; and the arming follows the R-352 probes-switch form rather than
  * adding a direct {@code -Dfacet.*} property.
+ *
+ * <p>Execution half: the census's bucket-key packing and line formatting are driven
+ * directly below. The source pins are the structural remainder per AGENTS.md: hook
+ * placement at the capture funnels is code shape a headless test cannot observe.
  */
 final class CaptureSpanWiringContractTest {
 
@@ -84,5 +89,44 @@ final class CaptureSpanWiringContractTest {
             return fromModule;
         }
         throw new IllegalStateException("cannot locate " + repoRelative + " from " + Paths.get("").toAbsolutePath());
+    }
+
+    @Test
+    void bucketKeyRoundTripsThroughTheTableLines() {
+        java.util.Map<Long, long[]> table = new java.util.HashMap<>();
+        table.put(CaptureSpanDump.key(7, -1), new long[11]);
+        table.put(CaptureSpanDump.key(7, 3), new long[11]);
+        table.put(CaptureSpanDump.key(9, 0), new long[11]);
+        java.util.List<String> lines = CaptureSpanDump.tableLines(42L, table, 2, 1024L, 1L);
+        assertEquals(4, lines.size());
+        assertEquals("CSNAPSHOT draws=42 buckets=3 snapBuffers=2 snapBytes=1024 snapSkipped=1",
+                lines.get(0));
+        assertTrue(lines.get(1).startsWith("prog=7 pass=-1 "), lines.get(1));
+        assertTrue(lines.get(2).startsWith("prog=7 pass=3 "), lines.get(2));
+        assertTrue(lines.get(3).startsWith("prog=9 pass=0 "), lines.get(3));
+        assertTrue(CaptureSpanDump.key(7, -1) != CaptureSpanDump.key(7, 3));
+        assertTrue(CaptureSpanDump.key(7, 3) != CaptureSpanDump.key(8, 3));
+    }
+
+    @Test
+    void detailAndTableLinesCarryEveryReading() {
+        long[] cmp = new long[9];
+        cmp[CaptureSpanDump.S_SCANNED] = 100;
+        cmp[CaptureSpanDump.S_LATEDARK] = 5;
+        cmp[CaptureSpanDump.S_DIFF] = 3;
+        cmp[CaptureSpanDump.S_NOSNAP] = 2;
+        assertEquals("prog=7 pass=3 buffer=11 spanOff=256 lastSeq=9 verts=100 lateDark=5"
+                + " diffVerts=3 noSnap=2", CaptureSpanDump.detailLine(7, 3, 11, 256L, 9L, cmp));
+        long[] bucket = new long[11];
+        bucket[0] = 4;    // draws
+        bucket[1] = 200;  // verts
+        bucket[2] = 50;   // snapDark
+        bucket[3] = 25;   // shadDark
+        String line = CaptureSpanDump.tableLine(7, 3, bucket);
+        assertTrue(line.contains("draws=4 verts=200 snapDark=50 snapDarkPct=25.0"), line);
+        assertTrue(line.contains("shadDark=25 shadDarkPct=12.5"), line);
+        String empty = CaptureSpanDump.tableLine(7, 3, new long[11]);
+        assertTrue(empty.contains("snapDarkPct=n/a"), empty);
+        assertTrue(empty.contains("shadDarkPct=n/a"), empty);
     }
 }
