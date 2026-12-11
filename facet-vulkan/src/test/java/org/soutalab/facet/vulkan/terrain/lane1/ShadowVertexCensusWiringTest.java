@@ -8,6 +8,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -18,6 +19,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * {@code FACET_DRAWS}', and the test-only reset seam is never called from
  * production code. The counting behaviour itself is covered by
  * {@link ShadowVertexCensusTest}.
+ * <p>
+ * Execution half: the census seats and report cadence are driven directly
+ * below (sink/stage/GPU-cull notes split shadow from main, the permanent
+ * line formats its counters, reporting fires only on cadence and once per
+ * frame, reset returns every counter to zero). The source pins are the
+ * structural remainder per AGENTS.md: the call seats themselves live inside
+ * device-bound draw recording.
  */
 class ShadowVertexCensusWiringTest {
 
@@ -90,6 +98,77 @@ class ShadowVertexCensusWiringTest {
     void reportMarkerIsThePermanentLine() throws IOException {
         String census = read(CENSUS);
         assertTrue(census.contains("\"[Facet] FACET_PASS_VERTICES frame=\""), census);
+    }
+
+    @Test
+    void censusSeatsSplitShadowFromMain() {
+        ShadowVertexCensus.resetForTest();
+        try {
+            ShadowVertexCensus.noteSinkDraw(true, 3, 240L);
+            ShadowVertexCensus.noteSinkDraw(false, 5, 600L);
+            ShadowVertexCensus.noteStagePass(true, 3, 60L);
+            ShadowVertexCensus.noteStagePass(false, 5, 150L);
+            ShadowVertexCensus.noteGpuCullDraw(true);
+            ShadowVertexCensus.noteGpuCullDraw(true);
+            ShadowVertexCensus.noteGpuCullDraw(false);
+            assertEquals(240L, ShadowVertexCensus.shadowVertices());
+            assertEquals(3L, ShadowVertexCensus.shadowCommands());
+            assertEquals(60L, ShadowVertexCensus.shadowQuads());
+            assertEquals(600L, ShadowVertexCensus.mainVertices());
+            assertEquals(150L, ShadowVertexCensus.mainQuads());
+            assertEquals(2L, ShadowVertexCensus.gpuCullShadowDraws());
+            assertEquals(4L, ShadowVertexCensus.shadowVertices() / ShadowVertexCensus.shadowQuads(),
+                    "the S-2 verdict ratio: indexed drawing submits 4 vertices per quad");
+        } finally {
+            ShadowVertexCensus.resetForTest();
+        }
+    }
+
+    @Test
+    void permanentLineFormatsTheCountersItCarries() {
+        ShadowVertexCensus.resetForTest();
+        try {
+            ShadowVertexCensus.noteSinkDraw(true, 2, 96L);
+            ShadowVertexCensus.noteStagePass(true, 2, 24L);
+            ShadowVertexCensus.noteSinkDraw(false, 1, 48L);
+            ShadowVertexCensus.noteStagePass(false, 1, 12L);
+            ShadowVertexCensus.noteGpuCullDraw(true);
+            String line = ShadowVertexCensus.formatLine(200L, 200L, 96L);
+            assertTrue(line.startsWith("[Facet] FACET_PASS_VERTICES frame=200"), line);
+            assertTrue(line.contains("shadowVertices=96"), line);
+            assertTrue(line.contains("shadowCommands=2"), line);
+            assertTrue(line.contains("shadowQuads=24"), line);
+            assertTrue(line.contains("mainVertices=48"), line);
+            assertTrue(line.contains("mainQuads=12"), line);
+            assertTrue(line.contains("gpuCullShadowDraws=1"), line);
+            assertTrue(line.contains("gpuCullMainDraws=0"), line);
+        } finally {
+            ShadowVertexCensus.resetForTest();
+        }
+    }
+
+    @Test
+    void reportingFiresOnlyOnCadenceAndOncePerFrame() {
+        ShadowVertexCensus.resetForTest();
+        try {
+            assertFalse(ShadowVertexCensus.reportPassVerticesIfDue(0L),
+                    "frame zero never reports");
+            assertFalse(ShadowVertexCensus.reportPassVerticesIfDue(199L),
+                    "off-cadence frames stay silent");
+            assertTrue(ShadowVertexCensus.reportPassVerticesIfDue(200L),
+                    "the cadence frame reports");
+            assertFalse(ShadowVertexCensus.reportPassVerticesIfDue(200L),
+                    "the same frame never reports twice");
+            assertTrue(ShadowVertexCensus.reportPassVerticesIfDue(400L));
+            assertFalse(ShadowVertexCensus.reportShadowPassIfDue(400L),
+                    "no completed GPU shadow sample, no shadow-pass line");
+        } finally {
+            ShadowVertexCensus.resetForTest();
+        }
+        assertEquals(0L, ShadowVertexCensus.shadowVertices(),
+                "reset returns the census to its zero state");
+        assertEquals(0L, ShadowVertexCensus.mainQuads());
+        assertEquals(0L, ShadowVertexCensus.gpuCullShadowDraws());
     }
 
     @Test
