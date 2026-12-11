@@ -9,6 +9,8 @@ import org.junit.jupiter.api.Test;
 import org.lwjgl.vulkan.VkCommandBuffer;
 import org.lwjgl.vulkan.VkDevice;
 
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -35,6 +37,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * converter seat; (3) the sink the funnel constructs is the sink registered
  * at that seat. What this does not prove: that a real device accepts the
  * resulting stream - that is the fp2 rerun's evidence, not a unit test's.
+ * <p>
+ * The entrance-order pins are structural (recording order inside a live
+ * instance needs a device, so it is a code-shape contract per AGENTS.md);
+ * the bridge registration, the null seats, and the held-state drop are
+ * executed directly in this class.
  */
 class DirectGlInstanceBoundaryContractTest {
 
@@ -111,6 +118,71 @@ class DirectGlInstanceBoundaryContractTest {
         VulkanContext context = constructor.newInstance();
         DirectGlFrameBridge.registerConverterSink(new VulkanDirectGlSink(context, null, null));
         DirectGlFrameBridge.closeConverterRendering(dummyCommandBuffer());
+    }
+
+    @Test
+    void theBridgeCloseReachesOnlyTheCurrentlyRegisteredSink() throws Exception {
+        VkCommandBuffer buffer = dummyCommandBuffer();
+        VulkanDirectGlSink first = newSink();
+        VulkanDirectGlSink second = newSink();
+        setHeld(first, buffer);
+        setHeld(second, buffer);
+        // Registration replaces: closing through the bridge drops the second
+        // sink's held state and leaves the first sink's untouched. The held
+        // target is null in both, so no native end records on the dummy.
+        DirectGlFrameBridge.registerConverterSink(first);
+        DirectGlFrameBridge.registerConverterSink(second);
+        DirectGlFrameBridge.closeConverterRendering(buffer);
+        assertNull(held(second), "the registered sink's held state is dropped");
+        assertSame(buffer, held(first), "a replaced sink is no longer reached by the bridge");
+        // Re-registering the first sink makes it reachable again.
+        DirectGlFrameBridge.registerConverterSink(first);
+        DirectGlFrameBridge.closeConverterRendering(buffer);
+        assertNull(held(first), "the re-registered sink's held state is dropped");
+    }
+
+    @Test
+    void nullSeatsAndForeignBuffersDropHeldStateSilently() throws Exception {
+        VkCommandBuffer buffer = dummyCommandBuffer();
+        VkCommandBuffer foreign = dummyCommandBuffer();
+        VulkanDirectGlSink sink = newSink();
+        DirectGlFrameBridge.registerConverterSink(sink);
+        // A null buffer never reaches the sink: held state survives.
+        setHeld(sink, buffer);
+        DirectGlFrameBridge.closeConverterRendering(null);
+        assertSame(buffer, held(sink), "a null buffer close is a no-op");
+        // A foreign buffer drops the held state without recording an end
+        // into a recording that never opened the instance.
+        DirectGlFrameBridge.closeConverterRendering(foreign);
+        assertNull(held(sink), "a foreign buffer drops the held state silently");
+        // The sink's own null seat is equally silent, held state included:
+        // closeHeldMainRendering(null) flushes pending compute only.
+        setHeld(sink, buffer);
+        sink.closeHeldMainRendering(null);
+        assertSame(buffer, held(sink), "the sink's null close leaves held state alone");
+        // Unregistering restores the no-sink silence, invalidate included.
+        DirectGlFrameBridge.registerConverterSink(null);
+        DirectGlFrameBridge.closeConverterRendering(buffer);
+        DirectGlFrameBridge.invalidateConverterDynamicState();
+        assertSame(buffer, held(sink), "no registered sink means no close reaches it");
+    }
+
+    private static VulkanDirectGlSink newSink() throws Exception {
+        var constructor = VulkanContext.class.getDeclaredConstructor();
+        constructor.setAccessible(true);
+        return new VulkanDirectGlSink(constructor.newInstance(), null, null);
+    }
+
+    private static void setHeld(VulkanDirectGlSink sink, VkCommandBuffer buffer) throws Exception {
+        var field = VulkanDirectGlSink.class.getDeclaredField("openMainCmd");
+        field.setAccessible(true);
+        field.set(sink, buffer);
+    }
+
+    private static Object held(VulkanDirectGlSink sink) throws Exception {
+        var field = VulkanDirectGlSink.class.getDeclaredField("openMainCmd");
+        field.setAccessible(true);
+        return field.get(sink);
     }
 
     // -- helpers ----------------------------------------------------------------
