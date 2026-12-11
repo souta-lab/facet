@@ -85,6 +85,34 @@ class AndroidSurfaceRecreationContractTest {
     }
 
     @Test
+    void aFreshOutcomeCarriesNeitherWaitAndTheFlagsAreIndependent() {
+        VulkanSwapchain.CreationOutcome outcome = new VulkanSwapchain.CreationOutcome();
+        assertFalse(outcome.windowInUse, "a fresh outcome must not claim the window is in use");
+        assertFalse(outcome.awaitingSurfaceSize, "a fresh outcome must not claim a size wait");
+        outcome.windowInUse = true;
+        assertFalse(outcome.awaitingSurfaceSize,
+                "the in-use wait and the surface-size wait are distinct seats");
+        outcome.awaitingSurfaceSize = true;
+        outcome.windowInUse = false;
+        assertTrue(outcome.awaitingSurfaceSize,
+                "clearing the in-use flag must not clear the size wait");
+        // The classification reads only the in-use seat, whichever way the size seat stands.
+        assertTrue(VulkanSwapchain.creationWaitsForWindow(true, true));
+        assertFalse(VulkanSwapchain.creationWaitsForWindow(outcome.windowInUse, true),
+                "with the in-use flag clear, a pending recreation alone never waits");
+    }
+
+    @Test
+    void theWaitDecisionIsPureAndStableUnderRepetition() {
+        for (int i = 0; i < 8; i++) {
+            assertTrue(VulkanSwapchain.creationWaitsForWindow(true, true));
+            assertFalse(VulkanSwapchain.creationWaitsForWindow(true, false));
+            assertFalse(VulkanSwapchain.creationWaitsForWindow(false, true));
+            assertFalse(VulkanSwapchain.creationWaitsForWindow(false, false));
+        }
+    }
+
+    @Test
     void theOutcomeCarriesTheInUseResultOutOfTheAndroidCreation() throws IOException {
         String source = read(SWAPCHAIN);
         assertTrue(source.contains("public boolean windowInUse;"),
