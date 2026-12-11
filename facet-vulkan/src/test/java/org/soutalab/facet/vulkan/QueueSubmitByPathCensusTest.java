@@ -39,22 +39,24 @@ class QueueSubmitByPathCensusTest {
 
     @Test
     void uploadSummaryCarriesTheCensus() throws Exception {
-        // uploadBatchSummary needs a live context, so the wiring is checked on the source level:
-        // the run-end line is built from uploadBatchSummary, and it must embed queueSubmitByPath.
-        String source = java.nio.file.Files.readString(findRepoFile(
-                "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanContext.java"));
-        assertTrue(source.contains("queueSubmitByPath=[\" + queueSubmitByPathSummary() + \"]"), "wiring");
+        // The wiring, executed (issue #451 conversion; was a source-string pin): an unconstructed
+        // context - no live device - with only the summary's array/list seats initialised must
+        // embed the census in its run-end upload line, exactly as a live run's line does.
+        VulkanContext context = TestInstances.allocate(VulkanContext.class);
+        setField(context, "flushBatchedSubmitCallers", new long[8]);
+        setField(context, "uploadBytesByKind", new long[2]);
+        setField(context, "uploadCopiesByKind", new long[2]);
+        setField(context, "pendingUploads", new java.util.ArrayList<>());
+        setField(context, "pendingBatchedSubmits", new java.util.ArrayList<>());
+        String summary = context.uploadBatchSummary();
+        assertTrue(summary.contains(
+                        "queueSubmitByPath=[" + VulkanContext.queueSubmitByPathSummary() + "]"),
+                "the run-end line embeds the census: " + summary);
     }
 
-    private static java.nio.file.Path findRepoFile(String repoRelative) {
-        java.nio.file.Path direct = java.nio.file.Paths.get(repoRelative);
-        if (java.nio.file.Files.exists(direct)) {
-            return direct;
-        }
-        java.nio.file.Path fromModule = java.nio.file.Paths.get("..").resolve(repoRelative);
-        if (java.nio.file.Files.exists(fromModule)) {
-            return fromModule;
-        }
-        throw new IllegalStateException("cannot locate " + repoRelative);
+    private static void setField(Object target, String name, Object value) throws Exception {
+        java.lang.reflect.Field field = target.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        field.set(target, value);
     }
 }
