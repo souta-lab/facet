@@ -35,6 +35,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *       on a device without the feature falls back to attachment 0's state on
  *       every attachment - the one shape that is valid there.</li>
  * </ul>
+ * <p>
+ * Issue #451 conversion: the spec-resolution half executes against
+ * {@code PackPipelineFactory.effectiveBlendSpec}; the device-creation wiring
+ * (query-and-enable seat in {@code VulkanContext}, single factory gate) remains
+ * a documented structural pin (AGENTS.md: no device-less test can create a
+ * VkDevice to observe the enabled feature set).
  */
 class PackIndependentBlendContractTest {
 
@@ -76,6 +82,19 @@ class PackIndependentBlendContractTest {
         assertNull(PackPipelineFactory.effectiveBlendSpec(null, false),
                 "a null spec keeps the factory's opaque default");
         assertNull(PackPipelineFactory.effectiveBlendSpec(null, true));
+    }
+
+    @Test
+    void differingSpecIsNotUniformAndFallbackIsIdempotent() {
+        BlendStateSpec declared = differingSpec();
+        assertTrue(!declared.uniformAcrossAttachments(),
+                "the yardstick shape really differs per attachment, so the gate has work to do");
+        BlendStateSpec flattened = PackPipelineFactory.effectiveBlendSpec(declared, false);
+        assertSame(flattened, PackPipelineFactory.effectiveBlendSpec(flattened, false),
+                "resolving an already-flattened spec is a no-op, so double resolution cannot drift");
+        BlendStateSpec single = new BlendStateSpec(List.of(AttachmentBlendSpec.alphaBlend()));
+        assertSame(single, PackPipelineFactory.effectiveBlendSpec(single, false),
+                "a single attachment is trivially uniform and needs no fallback");
     }
 
     // ------------------------------------------------------------------
