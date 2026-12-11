@@ -23,7 +23,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * and its caching are driven behaviourally through the window's seam; the
  * no-allocation shape of the patch itself is pinned at the source seams,
  * in the idiom of {@link PackLane2WindowUniformContractTest}, because the
- * patch sits inside Vulkan recording.
+ * patch sits inside Vulkan recording. That pin is structural (allocation
+ * shape inside recording is a code-shape contract per AGENTS.md); the
+ * composition algebra and cache discipline are executed directly here.
  */
 class PackLane2ShadowRebaseContractTest {
 
@@ -102,6 +104,60 @@ class PackLane2ShadowRebaseContractTest {
         assertArrayEquals(perDrawComposition(SHADOW_VIEW_2, FRAME_VIEW_2), recomposed, 0.0f);
         assertEquals(2, windows.shadowRebaseComputations(),
                 "the new frame did not recompose its rebase");
+    }
+
+    @Test
+    void identityAndEqualViewsComposeToTheExpectedRebase() {
+        float[] identity = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+        // Identity frame view: the rebase is the shadow view itself.
+        assertArrayEquals(SHADOW_VIEW,
+                windows().composeShadowRebase(SHADOW_VIEW.clone(), identity.clone()), 0.0f);
+        // Equal views: shadow * inverse(shadow) is the identity.
+        assertArrayEquals(identity,
+                windows().composeShadowRebase(FRAME_VIEW.clone(), FRAME_VIEW.clone()), 1.0e-6f);
+        // Identity shadow view: the rebase is the frame view's inverse.
+        float[] inverse = new float[16];
+        assertTrue(PackMatrixMath.invert(FRAME_VIEW, inverse));
+        assertArrayEquals(inverse,
+                windows().composeShadowRebase(identity.clone(), FRAME_VIEW.clone()), 0.0f);
+    }
+
+    @Test
+    void theRebaseCarriesFrameSpaceBackToShadowSpace() {
+        // The defining property: rebase * frameView == shadowView, for both
+        // fixture frames, so a point the frame view produced lands where the
+        // shadow view would have put it.
+        for (float[][] pair : new float[][][] {{SHADOW_VIEW, FRAME_VIEW},
+                {SHADOW_VIEW_2, FRAME_VIEW_2}}) {
+            float[] rebase = windows().composeShadowRebase(pair[0].clone(), pair[1].clone());
+            float[] roundTrip = new float[16];
+            PackMatrixMath.multiply(rebase, pair[1], roundTrip);
+            assertArrayEquals(pair[0], roundTrip, 1.0e-5f);
+        }
+    }
+
+    @Test
+    void mutatingTheInputsAfterComposingDoesNotMoveTheCachedRebase() {
+        PackLane2Windows windows = windows();
+        float[] shadow = SHADOW_VIEW.clone();
+        float[] frame = FRAME_VIEW.clone();
+        float[] settled = windows.composeShadowRebase(shadow, frame).clone();
+        java.util.Arrays.fill(shadow, 99.0f);
+        java.util.Arrays.fill(frame, -99.0f);
+        assertArrayEquals(settled, windows.composeShadowRebase(shadow, frame), 0.0f,
+                "the cached rebase is a value, not a view of the caller's arrays");
+        assertEquals(1, windows.shadowRebaseComputations());
+    }
+
+    @Test
+    void bindAlsoClearsAnUnavailableSettlement() {
+        PackLane2Windows windows = windows();
+        assertNull(windows.composeShadowRebase(SHADOW_VIEW, new float[16]));
+        windows.bind(null, 0, null, true, true, -1.0f);
+        // The next frame is not poisoned by the last frame's singular view.
+        assertArrayEquals(perDrawComposition(SHADOW_VIEW, FRAME_VIEW),
+                windows.composeShadowRebase(SHADOW_VIEW, FRAME_VIEW), 0.0f);
+        assertEquals(2, windows.shadowRebaseComputations());
     }
 
     // ------------------------------------------------------------ source pins
