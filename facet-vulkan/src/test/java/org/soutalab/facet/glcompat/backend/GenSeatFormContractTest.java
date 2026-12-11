@@ -1,7 +1,9 @@
 package org.soutalab.facet.glcompat.backend;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -32,6 +34,11 @@ import org.soutalab.facet.vulkan.GlsmNameLedger;
  *   it the renderer's own textures answered {@code glIsTexture} false while
  *   alive, and {@code forgetTexture} is the retiring door.</li>
  * </ul>
+ * <p>
+ * Execution half: the ledger registration/retirement the registry seat owes
+ * is driven directly below (kind tagging, retirement, the generate/query
+ * kind tables). The source pin is the structural remainder per AGENTS.md:
+ * {@code createTexture2d} itself needs a live device to mint its texture.
  */
 class GenSeatFormContractTest {
 
@@ -81,6 +88,71 @@ class GenSeatFormContractTest {
         String forget = window(registry, "public void forgetTexture(int glTextureId)", 2600);
         assertTrue(forget.contains("GlsmNameLedger.current().removeName(glTextureId)"),
                 "forgetTexture retires the name in the name ledger");
+    }
+
+    @Test
+    void aMintedTextureNameIsLiveTaggedAndRetiredByRemoval() {
+        GlsmNameLedger ledger = GlsmNameLedger.current();
+        int id = 0x6E51_0001;
+        ledger.removeName(id);
+        try {
+            assertFalse(ledger.isLive(id), "the name starts unregistered");
+            ledger.addName(id, GlsmNameLedger.NameKind.TEXTURE);
+            assertTrue(ledger.isLive(id),
+                    "a registered minted name answers live, as glIsTexture must");
+            assertEquals(GlsmNameLedger.NameKind.TEXTURE, ledger.kindOf(id),
+                    "the registration carries the texture kind for kind-aware answers");
+            assertTrue(ledger.removeName(id), "retiring a live name reports it was live");
+            assertFalse(ledger.isLive(id), "a retired name no longer answers live");
+            assertEquals(GlsmNameLedger.NameKind.UNKNOWN, ledger.kindOf(id),
+                    "retirement drops the kind tag with the name");
+            assertFalse(ledger.removeName(id),
+                    "retiring an already-retired name is the GL no-op it must be");
+        } finally {
+            ledger.removeName(id);
+        }
+    }
+
+    @Test
+    void generateAndQueryKindTablesClassifyTheTextureSeats() {
+        assertEquals(GlsmNameLedger.NameKind.TEXTURE,
+                GlsmNameLedger.kindForGenerateName("glGenTextures"));
+        assertEquals(GlsmNameLedger.NameKind.TEXTURE,
+                GlsmNameLedger.kindForGenerateName("glCreateTextures"));
+        assertEquals(GlsmNameLedger.NameKind.TEXTURE,
+                GlsmNameLedger.kindForGenerateName("glGenTexturesEXT"),
+                "extension suffixes classify as their base seat");
+        assertEquals(GlsmNameLedger.NameKind.BUFFER,
+                GlsmNameLedger.kindForGenerateName("glCreateBuffersARB"));
+        assertNull(GlsmNameLedger.kindForGenerateName("glGenLists"),
+                "display lists live in the GLSM allocator's space, never this ledger");
+        assertNull(GlsmNameLedger.kindForGenerateName(null));
+        assertEquals(GlsmNameLedger.NameKind.TEXTURE,
+                GlsmNameLedger.kindForQueryName("glIsTexture"));
+        assertEquals(GlsmNameLedger.NameKind.PROGRAM,
+                GlsmNameLedger.kindForQueryName("glIsProgram"));
+        assertNull(GlsmNameLedger.kindForQueryName("glIsList"),
+                "glIsList answers from the allocator's space, not the ledger");
+        assertNull(GlsmNameLedger.kindForQueryName("glIsSync"),
+                "sync objects live in the 64-bit set, not the int ledger");
+    }
+
+    @Test
+    void anUntaggedOrUnknownKindRegistrationLeavesNoTag() {
+        GlsmNameLedger ledger = GlsmNameLedger.current();
+        int id = 0x6E51_0002;
+        ledger.removeName(id);
+        try {
+            ledger.addName(id, GlsmNameLedger.NameKind.TEXTURE);
+            ledger.addName(id, GlsmNameLedger.NameKind.UNKNOWN);
+            assertTrue(ledger.isLive(id), "re-registering keeps the name live");
+            assertEquals(GlsmNameLedger.NameKind.UNKNOWN, ledger.kindOf(id),
+                    "an UNKNOWN re-registration clears the earlier tag rather than leaving it stale");
+            ledger.addName(id, null);
+            assertEquals(GlsmNameLedger.NameKind.UNKNOWN, ledger.kindOf(id));
+        } finally {
+            ledger.removeName(id);
+        }
     }
 
     // ------------------------------------------------------- helpers
