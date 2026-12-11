@@ -69,6 +69,7 @@ class FacetFontAtlasSupersampleTest {
         assertTrue(FacetFontAtlas.atlasLinearFilter(1, true));
         // Supersampled rasters are built to be interpolated, pack request or not.
         assertTrue(FacetFontAtlas.atlasLinearFilter(2, false));
+        assertTrue(FacetFontAtlas.atlasLinearFilter(2, true));
         assertTrue(FacetFontAtlas.atlasLinearFilter(4, false));
         assertTrue(FacetFontAtlas.atlasLinearFilter(4, true));
         // The measured real-world case behind #1179: the full vanilla unicode page set packs to a
