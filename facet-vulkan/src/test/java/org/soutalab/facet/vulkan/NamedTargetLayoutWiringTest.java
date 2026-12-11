@@ -21,6 +21,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * commits it where it commits the foreign-image one - the one point both submission shapes pass
  * after the queue accepted. The semantics themselves are pinned behaviourally in
  * {@link NamedTargetLayoutRecordingTest}; this contract pins that the production paths use them.
+ * The registry discipline is also executed directly below; the remaining source pins are
+ * structural (which production seat calls it), documented here per AGENTS.md.
  */
 class NamedTargetLayoutWiringTest {
 
@@ -69,6 +71,49 @@ class NamedTargetLayoutWiringTest {
         assertTrue(foreign >= 0, "the foreign-image recording is committed in the submission bookkeeping");
         assertTrue(named > foreign,
                 "the named-target recording is committed at the same acceptance point");
+    }
+
+
+    @Test
+    void recordedLayoutsSettleAcrossRecordings() {
+        RenderTargetRegistry registry = new RenderTargetRegistry();
+        registry.declareNamedTarget(RenderTargetRegistry.NamedTargetSpec.color(
+                "scene_color", RenderTargetRegistry.TargetFormatClass.RGBA8_UNORM,
+                RenderTargetRegistry.TargetSizing.scaled(1.0f),
+                RenderTargetRegistry.TargetClearPolicy.CLEAR_ON_CREATE));
+        registry.noteNamedTargetAllocated("scene_color", 101L, 201L, 301L, 64, 64,
+                org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_UNDEFINED);
+        RenderTargetRegistry.NamedTargetState state =
+                registry.namedTargetState("scene_color");
+        long cbA = 0x4000L;
+        long cbB = 0x5000L;
+        registry.beginNamedTargetLayoutRecording(cbA);
+        registry.noteNamedTargetLayout(cbA, "scene_color",
+                org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+        assertEquals(org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                state.recordedLayout());
+        assertEquals(org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_UNDEFINED, state.layout(),
+                "the confirmed layout does not move at recording time");
+        registry.beginNamedTargetLayoutRecording(cbB);
+        registry.noteNamedTargetLayout(cbB, "scene_color",
+                org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        assertEquals(org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                state.recordedLayout());
+        // Abandoning the newer recording falls back to the older open one,
+        // not to the confirmed layout.
+        registry.abandonNamedTargetLayoutRecording(cbB);
+        assertEquals(org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                state.recordedLayout());
+        registry.commitNamedTargetLayoutRecording(cbA);
+        assertEquals(org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                state.layout());
+        assertEquals(state.layout(), state.recordedLayout());
+        // Unknown targets are dropped, never recorded.
+        registry.noteNamedTargetLayout(cbA, "no_such_target",
+                org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_GENERAL);
+        registry.commitNamedTargetLayoutRecording(cbA);
+        assertEquals(org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                state.layout());
     }
 
     private static int countOccurrences(String text, String needle) {
