@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -11,6 +12,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * growth contract minus the copy: existing segments keep their offset, their length and their bytes
  * when the arena grows. The arena cannot be constructed without a device, so the equivalence is
  * pinned at the level the implementation is built from - the page resolution
+ * (executed exhaustively below, including the count bound and the fragmentation
+ * combination identity; the growth-copy absence is a banned-shape structural pin,
+ * documented here per AGENTS.md because a deleted method cannot be executed) -
  * ({@link VulkanArena#pageIndexFor}) over bases accumulated from
  * {@link VulkanArena#pageCapacityBytes} - plus the source contracts that keep the copy path out,
  * and the per-page fragmentation readings' combination.
@@ -76,6 +80,76 @@ class VulkanArenaPagingTest {
         assertEquals(combined.capacity,
                 combined.usedBytes + combined.holeBytes + combined.tailBytes,
                 "used + holes + tail == capacity survives the combination");
+    }
+
+    @Test
+    void pageResolutionMatchesALinearReferenceForEveryOffset() {
+        int[] bases = {0, 100, 250, 251, 4096};
+        for (int offset = -10; offset <= 5000; offset++) {
+            int expected = 0;
+            for (int i = 0; i < bases.length; i++) {
+                if (bases[i] <= offset) {
+                    expected = i;
+                }
+            }
+            assertEquals(expected, VulkanArena.pageIndexFor(bases, bases.length, offset),
+                    "offset " + offset);
+        }
+        // Bases past the live page count are scratch from a grown array, never pages.
+        assertEquals(1, VulkanArena.pageIndexFor(bases, 2, 5000),
+                "only the first pageCount bases resolve");
+        assertEquals(0, VulkanArena.pageIndexFor(bases, 1, 5000));
+    }
+
+    @Test
+    void fragmentationSummaryIgnoresScratchAndRejectsBrokenSnapshots() {
+        // Entries past count are caller scratch: a stale free tail there must not
+        // be promoted into this page's tail.
+        VulkanArena.Fragmentation f = VulkanArena.summarizeFragmentation(100,
+                new int[]{0, 60, 60}, new int[]{60, 40, 40},
+                new boolean[]{false, false, true}, 2);
+        assertEquals(100L, f.usedBytes);
+        assertEquals(0L, f.tailBytes);
+        assertEquals(0, f.holeCount);
+        assertEquals("FACET_ARENA_FRAGMENTATION capacity=100 used=100 holes=0 holeBytes=0"
+                + " largestHole=0 tailBytes=0 largestFreeRun=0", f.line());
+        assertThrows(IllegalArgumentException.class, () ->
+                VulkanArena.summarizeFragmentation(100, null, new int[0], new boolean[0], 0));
+        assertThrows(IllegalArgumentException.class, () ->
+                VulkanArena.summarizeFragmentation(100, new int[1], new int[1], new boolean[1], 2));
+        assertThrows(IllegalArgumentException.class, () ->
+                VulkanArena.summarizeFragmentation(100, new int[1], new int[2], new boolean[1]));
+        // An empty page is all tail when its one free range reaches the end.
+        VulkanArena.Fragmentation empty = VulkanArena.summarizeFragmentation(64,
+                new int[]{0}, new int[]{64}, new boolean[]{true}, 1);
+        assertEquals(64L, empty.tailBytes);
+        assertEquals(64L, empty.largestFreeRunBytes);
+        assertEquals(0L, empty.usedBytes);
+    }
+
+    @Test
+    void fragmentationCombineIsAssociativeAndKeepsTheIdentity() {
+        VulkanArena.Fragmentation a = VulkanArena.summarizeFragmentation(100,
+                new int[]{0, 60}, new int[]{60, 40}, new boolean[]{false, true}, 2);
+        VulkanArena.Fragmentation b = VulkanArena.summarizeFragmentation(50,
+                new int[]{0, 10, 40}, new int[]{10, 30, 10},
+                new boolean[]{true, false, false}, 3);
+        VulkanArena.Fragmentation c = VulkanArena.summarizeFragmentation(30,
+                new int[]{0}, new int[]{30}, new boolean[]{false}, 1);
+        VulkanArena.Fragmentation left = VulkanArena.Fragmentation.combine(
+                VulkanArena.Fragmentation.combine(a, b), c);
+        VulkanArena.Fragmentation right = VulkanArena.Fragmentation.combine(a,
+                VulkanArena.Fragmentation.combine(b, c));
+        assertEquals(left.capacity, right.capacity);
+        assertEquals(left.usedBytes, right.usedBytes);
+        assertEquals(left.holeBytes, right.holeBytes);
+        assertEquals(left.holeCount, right.holeCount);
+        assertEquals(left.tailBytes, right.tailBytes);
+        assertEquals(left.largestFreeRunBytes, right.largestFreeRunBytes);
+        assertEquals(180, left.capacity);
+        assertEquals(left.capacity, left.usedBytes + left.holeBytes + left.tailBytes);
+        assertEquals(40L, left.largestFreeRunBytes,
+                "the largest run is a page's own run, never a sum across pages");
     }
 
     @Test
