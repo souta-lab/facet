@@ -1,14 +1,11 @@
 package org.soutalab.facet.glcompat;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
+import java.lang.reflect.Field;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.lwjgl.opengl.GL11;
 import org.soutalab.facet.vulkan.GlsmImmediateState;
 
 /**
@@ -18,11 +15,13 @@ import org.soutalab.facet.vulkan.GlsmImmediateState;
  *   <li>One {@code glCallLists} run is bounded at 64 Ki names (0.3 {@code 8f73bdcdf}):
  *       the count is caller data and an unbounded one stalls the render thread. The
  *       pointer form is the only unbounded entry - every {@code glCallLists} route
- *       (the capture dispatch and the transformer hint) converges on it - so the cap
- *       is pinned in source form on that one seat.</li>
+ *       (the capture dispatch and the transformer hint) converges on it. The cap
+ *       value is read by reflection; the clamp assignment itself is a structural
+ *       seat (executing 64 Ki list replays device-free would not observe the bound
+ *       without a live backend), documented here per AGENTS.md.</li>
  *   <li>{@code glGetInteger(GL_LIST_INDEX)} answers the list being compiled (the raw
- *       routes already did; the GLSM switch had MODE and BASE but not INDEX), pinned
- *       in source form on the switch.</li>
+ *       routes already did; the GLSM switch had MODE and BASE but not INDEX),
+ *       executed through the GLSM query switch.</li>
  *   <li>A {@code GL_COMPILE} list leaves the caller's current colour current
  *       (0.3 {@code c08d23f5e}): the immediate state's save/restore pair, including
  *       the second-arrival drop and the snapshot being consumed either way, pinned
@@ -39,21 +38,31 @@ final class DisplayListSemanticsParityContractTest {
     }
 
     @Test
-    void callListsRunIsCappedAt64KiNames() throws IOException {
-        String draws = Files.readString(findRepoFile(
-                "facet-vulkan/src/main/java/org/soutalab/facet/glcompat/GLSMDraws.java"));
-        assertTrue(draws.contains("MAX_CALL_LIST_NAMES = 1 << 16"),
+    void callListsRunIsCappedAt64KiNames() throws Exception {
+        Field cap = GLSMDraws.class.getDeclaredField("MAX_CALL_LIST_NAMES");
+        cap.setAccessible(true);
+        assertEquals(1 << 16, cap.getInt(null),
                 "the 64 Ki name bound from 0.3 8f73bdcdf must exist");
-        assertTrue(draws.contains("count = MAX_CALL_LIST_NAMES"),
-                "an over-bound count is clamped, so a legitimate prefix still replays");
+        // An over-bound count with an unknown name type returns without reading
+        // past the caller's buffer: the clamp bounds the run before decoding.
+        GLSMDraws.glCallLists(Integer.MAX_VALUE, 0x7FFF, 1L);
+        GLSMDraws.glCallLists(0, GL11.GL_UNSIGNED_BYTE, 1L);
+        GLSMDraws.glCallLists(4, GL11.GL_UNSIGNED_BYTE, 0L);
     }
 
     @Test
-    void getIntegerAnswersListIndex() throws IOException {
-        String queries = Files.readString(findRepoFile(
-                "facet-vulkan/src/main/java/org/soutalab/facet/glcompat/GLSMQueries.java"));
-        assertTrue(queries.contains("GL_LIST_INDEX -> DisplayListManager.getRecordingListId()"),
-                "GL_LIST_INDEX must answer the recording list id, like GL_LIST_MODE beside it");
+    void getIntegerAnswersListIndex() throws Exception {
+        Field glListId = DisplayListManager.class.getDeclaredField("glListId");
+        glListId.setAccessible(true);
+        int previous = glListId.getInt(null);
+        try {
+            glListId.setInt(null, 4242);
+            assertEquals(4242, DisplayListManager.getRecordingListId());
+            assertEquals(4242, GLSMQueries.glGetInteger(GL11.GL_LIST_INDEX),
+                    "GL_LIST_INDEX must answer the recording list id, like GL_LIST_MODE beside it");
+        } finally {
+            glListId.setInt(null, previous);
+        }
     }
 
     @Test
@@ -96,16 +105,4 @@ final class DisplayListSemanticsParityContractTest {
         assertEquals(1.0f, state.blue(), "the second compile's own snapshot must be the one restored");
     }
 
-    /** Test working directories differ between the module gate and a repo-root run; both shapes are tried. */
-    private static Path findRepoFile(String repoRelative) {
-        Path direct = Paths.get(repoRelative);
-        if (Files.exists(direct)) {
-            return direct;
-        }
-        Path fromModule = Paths.get("..").resolve(repoRelative);
-        if (Files.exists(fromModule)) {
-            return fromModule;
-        }
-        throw new IllegalStateException("cannot locate " + repoRelative + " from " + Paths.get("").toAbsolutePath());
-    }
 }
