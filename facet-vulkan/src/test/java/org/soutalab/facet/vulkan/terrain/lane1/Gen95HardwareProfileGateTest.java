@@ -4,14 +4,12 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
 import org.junit.jupiter.api.Test;
 import org.lwjgl.vulkan.VK10;
+import org.soutalab.facet.core.frame.CameraPose;
+import org.soutalab.facet.core.frame.FrustumPlanes;
 import org.soutalab.facet.vulkan.shader.ModShaderCompiler;
 
 /**
@@ -21,16 +19,11 @@ import org.soutalab.facet.vulkan.shader.ModShaderCompiler;
  * compute cull path - this one included - is ever armed there; the gate is a resolver of
  * its own and never rewrites the K3 gpuCull / hiZ resolution. The two new shaders must
  * also stay out of the flat and PR-4 programs and compile through the production shaderc
- * route.
+ * route. The indirect-dispatch seat in the frontend needs a live frame and is
+ * structural, documented here per AGENTS.md; the probe flags, gate and CPU
+ * two-tier walk are executed below.
  */
 final class Gen95HardwareProfileGateTest {
-
-    private static final String STORE =
-            "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/terrain/lane1/TerrainSectionStore.java";
-    private static final String FRONTEND =
-            "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/terrain/lane1/Lane1TerrainFrontend.java";
-    private static final String DRAW_STAGE =
-            "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/terrain/lane1/TerrainDrawStage.java";
 
     @Test
     void twoStageArmsOnlyForDiscreteClassDevicesWithTheWholeChainOn() {
@@ -84,44 +77,44 @@ final class Gen95HardwareProfileGateTest {
     }
 
     @Test
-    void probeSeatsAndGateWiringStayInPlace() throws IOException {
-        String store = read(STORE);
-        assertFalse(store.contains("probeBool(\"facet.terrain.regionHierarchy\")"));
-        assertTrue(store.contains("REGION_HIERARCHY ? new RegionArena(capacityBytes)"
-                + " : new SlabRegion(capacityBytes)"),
-                "the store picks the arena ledger behind the hierarchy probe only");
+    void probeSeatsAndGateWiringStayInPlace() {
+        // The redesign probes are settled constants, not runtime probe reads.
+        assertTrue(TerrainSectionStore.REGION_HIERARCHY,
+                "the store picks the arena ledger behind the hierarchy flag");
+        assertTrue(TerrainSectionStore.LOGICAL_REGIONS);
+        int discrete = VK10.VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
+        int integrated = VK10.VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
+        assertTrue(Lane1TerrainFrontend.facet$twoStageCullArmed(
+                TerrainSectionStore.REGION_HIERARCHY, true,
+                TerrainSectionStore.LOGICAL_REGIONS, discrete));
+        assertFalse(Lane1TerrainFrontend.facet$twoStageCullArmed(
+                TerrainSectionStore.REGION_HIERARCHY, true,
+                TerrainSectionStore.LOGICAL_REGIONS, integrated),
+                "Gen9.5-class integrated parts never arm the two-stage cull");
 
-        String frontend = read(FRONTEND);
-        assertFalse(frontend.contains("probeBool(\"facet.terrain.twoStageGpuCull\")"));
-        assertTrue(frontend.contains(
-                "facet$twoStageCullArmed(boolean regionHierarchy, boolean twoStageProbe,"));
-        assertTrue(frontend.contains(
-                "deviceType != VK10.VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU"));
-        assertTrue(frontend.contains("VK10.vkCmdDispatchIndirect(commandBuffer,"
-                + " cullDispatchArgs[slot].buffer(), 0L);"));
-        assertTrue(frontend.contains("Lane1Shaders.REGION_CULL_COMPUTE"));
-        assertTrue(frontend.contains("Lane1Shaders.CULL_COMPUTE_TWO_STAGE"));
-
-        String drawStage = read(DRAW_STAGE);
-        assertTrue(drawStage.contains("TerrainSectionStore.REGION_HIERARCHY"));
-        assertTrue(drawStage.contains("TerrainCullStage.regionVisible(frustum, pose,"),
-                "the Gen9.5 primary path: the CPU two-tier walk in the draw stage");
-    }
-
-    private static String read(String repoRelative) throws IOException {
-        return Files.readString(findRepoFile(repoRelative)).replace("\r\n", "\n");
-    }
-
-    private static Path findRepoFile(String repoRelative) {
-        Path direct = Paths.get(repoRelative);
-        if (Files.exists(direct)) {
-            return direct;
-        }
-        Path fromModule = Paths.get("..").resolve(repoRelative);
-        if (Files.exists(fromModule)) {
-            return fromModule;
-        }
-        throw new IllegalStateException("cannot locate " + repoRelative + " from "
-                + Paths.get("").toAbsolutePath());
+        // The Gen9.5 primary path: the CPU two-tier walk keeps the camera's region.
+        CameraPose pose = new CameraPose(100.0, 64.0, -50.0, 0.0f, 0.0f);
+        float[] c = new float[FrustumPlanes.FLOAT_COUNT];
+        c[0] = 1.0f;
+        c[3] = 96.0f;
+        c[4] = -1.0f;
+        c[7] = 96.0f;
+        c[9] = 1.0f;
+        c[11] = 96.0f;
+        c[12] = -1.0f;
+        c[15] = 96.0f;
+        c[18] = 1.0f;
+        c[19] = 96.0f;
+        c[20] = -1.0f;
+        c[23] = 96.0f;
+        FrustumPlanes frustum = FrustumPlanes.of(c);
+        int camSX = (int) Math.floor(pose.x() / 16.0);
+        int camSY = (int) Math.floor(pose.y() / 16.0);
+        int camSZ = (int) Math.floor(pose.z() / 16.0);
+        assertTrue(TerrainCullStage.regionVisible(frustum, pose,
+                        RegionSlotAllocator.regionOriginX(camSX),
+                        RegionSlotAllocator.regionOriginY(camSY),
+                        RegionSlotAllocator.regionOriginZ(camSZ)),
+                "the CPU two-tier walk in the draw stage keeps the camera's region");
     }
 }
