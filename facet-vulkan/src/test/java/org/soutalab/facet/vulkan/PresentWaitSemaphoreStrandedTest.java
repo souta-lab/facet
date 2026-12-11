@@ -82,6 +82,23 @@ class PresentWaitSemaphoreStrandedTest {
     }
 
     @Test
+    void exactlyFiveResultsLeaveTheSemaphoreOwned() {
+        // Exhaustive over the plausible VkResult range: the two successes and the three
+        // classified verdicts are the ONLY results that do not strand the wait semaphore.
+        // Any other code - known, extension, or future - must fall through to replacement,
+        // because no verdict owns its disposal.
+        java.util.Set<Integer> owned = java.util.Set.of(VK_SUCCESS, VK_SUBOPTIMAL_KHR,
+                VK_ERROR_OUT_OF_DATE_KHR, VK_ERROR_SURFACE_LOST_KHR, VK_ERROR_DEVICE_LOST);
+        for (int presented = -200; presented <= 200; presented++) {
+            assertEquals(!owned.contains(presented),
+                    VulkanSwapchain.presentWaitSemaphoreStranded(presented),
+                    "result " + presented + " classification");
+        }
+        assertTrue(VulkanSwapchain.presentWaitSemaphoreStranded(Integer.MIN_VALUE));
+        assertTrue(VulkanSwapchain.presentWaitSemaphoreStranded(Integer.MAX_VALUE));
+    }
+
+    @Test
     void everyPresentPathReplacesTheStrandedSemaphore() throws IOException {
         String source = read(SWAPCHAIN);
         assertEquals(3, count(source, "presentWaitSemaphoreStranded(presented)"),
