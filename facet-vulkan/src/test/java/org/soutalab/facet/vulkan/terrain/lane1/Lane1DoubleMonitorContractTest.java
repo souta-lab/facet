@@ -3,6 +3,9 @@ package org.soutalab.facet.vulkan.terrain.lane1;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -19,8 +22,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * builds and requirement-arms the replacement store while unpublished,
  * taking the frontend monitor only for the swap and state reset. The store
  * reference and the remembered vertex requirements are volatile so the swap
- * is safely published to the lock-free readers. The frontend seats are
- * device-bound, so the wiring is pinned by source contract.
+ * is safely published to the lock-free readers. The volatile/synchronized
+ * modifiers are executed by reflection below; the lock ordering inside the
+ * device-bound frontend seats remains a structural source pin per AGENTS.md.
  */
 class Lane1DoubleMonitorContractTest {
 
@@ -62,6 +66,24 @@ class Lane1DoubleMonitorContractTest {
         assertTrue(source.contains("private volatile TerrainSectionStore store;"));
         assertTrue(source.contains(
                 "private volatile org.soutalab.facet.core.shader.TerrainVertexRequirements appliedRequirements"));
+    }
+
+    @Test
+    void volatileAndSynchronizedModifiersHoldByReflection() throws Exception {
+        Field store = Lane1TerrainFrontend.class.getDeclaredField("store");
+        assertTrue(Modifier.isVolatile(store.getModifiers()),
+                "store is volatile for lock-free readers");
+        assertTrue(Modifier.isPrivate(store.getModifiers()));
+        Field requirements = Lane1TerrainFrontend.class.getDeclaredField("appliedRequirements");
+        assertTrue(Modifier.isVolatile(requirements.getModifiers()),
+                "appliedRequirements is volatile for lock-free readers");
+        Method remove = Lane1TerrainFrontend.class.getMethod(
+                "removeSection", int.class, int.class, int.class, long.class);
+        assertFalse(Modifier.isSynchronized(remove.getModifiers()),
+                "removeSection must not hold the frontend monitor for the whole call");
+        Method clear = Lane1TerrainFrontend.class.getMethod("clearWorld");
+        assertFalse(Modifier.isSynchronized(clear.getModifiers()),
+                "clearWorld must not hold the frontend monitor for the whole call");
     }
 
     @Test
