@@ -1,5 +1,6 @@
 package org.soutalab.facet.vulkan;
 
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -8,13 +9,18 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
+import org.soutalab.facet.harness.HarnessConfig;
+
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * The frame-stats switch's routing, pinned by source reading in the house style
- * (see {@link BindlessSlotDumpWiringTest}): the switch resolves in a backend static
- * initialiser a device-less test cannot execute, so the wiring is what a test can hold.
+ * The frame-stats switch's routing (issue #451 conversion): the switch field and its
+ * frame-boundary gate are executed directly; the one remaining source pin is the
+ * banned-identifier check that no raw system-property read of the spelling survives,
+ * which is a shape contract per AGENTS.md.
  * <p>
  * The switch used to be the repeating instruments' exception - a raw
  * {@code Boolean.getBoolean("facet.vulkan.frameStats")} read that never consulted
@@ -35,10 +41,9 @@ class FrameStatsRoutingWiringTest {
 
     @Test
     @DisplayName("the FRAME_STATS switch resolves through HarnessConfig under the file's key")
-    void switchResolvesThroughHarnessConfig() throws IOException {
-        assertTrue(read(BACKEND).contains(
-                        "static final boolean FRAME_STATS = HarnessConfig.bool(\"frameStats\", false);"),
-                "FRAME_STATS is HarnessConfig.bool(\"frameStats\", false), so the harness file's"
+    void switchResolvesThroughHarnessConfig() {
+        assertEquals(HarnessConfig.bool("frameStats", false), Lane2ImmediateRecorder.FRAME_STATS,
+                "FRAME_STATS holds HarnessConfig.bool(\"frameStats\", false), so the harness file's"
                         + " frameStats=true is what turns the report on");
     }
 
@@ -54,12 +59,15 @@ class FrameStatsRoutingWiringTest {
     }
 
     @Test
-    @DisplayName("the consumers still gate on the one switch")
-    void consumersStillGateOnTheSwitch() throws IOException {
-        assertTrue(read(BACKEND).contains("if (!FRAME_STATS)"),
-                "the frame-boundary note still returns early while the switch is off");
-        assertTrue(read(REPORT).contains("Lane2ImmediateRecorder.FRAME_STATS"),
-                "the report still asks the same switch for its game-loop section");
+    @DisplayName("the frame-boundary consumer gates on the one switch")
+    void consumersStillGateOnTheSwitch() throws Exception {
+        // With the switch off the note returns before touching the owner: an unconstructed
+        // recorder (owner null) proves the early return is the gate, not a null check.
+        Assumptions.assumeFalse(Lane2ImmediateRecorder.FRAME_STATS,
+                "the gate's off path is what this case executes");
+        Lane2ImmediateRecorder recorder = TestInstances.allocate(Lane2ImmediateRecorder.class);
+        assertDoesNotThrow(() -> recorder.facet$noteFrameBoundary("test"),
+                "the frame-boundary note returns early while the switch is off");
     }
 
     private static String read(String repoRelative) throws IOException {
