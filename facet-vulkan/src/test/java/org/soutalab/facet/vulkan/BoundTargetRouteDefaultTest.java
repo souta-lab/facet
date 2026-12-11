@@ -2,11 +2,7 @@ package org.soutalab.facet.vulkan;
 
 import org.junit.jupiter.api.Test;
 
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
-
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -23,7 +19,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * explicitly. The chain's own switch had already graduated to the mod-programs rule (on unless the value reads
  * "false"); this pins the terrain route to the same rule, in the value table and in the field's wiring.
  * <p>
- * What this proves: the parse rule and the call site's shape. It does not prove a frame's mask reaches the
+ * What this proves: the parse rule and the field's wiring, both executed (issue #451 conversion:
+ * the wiring was a source-string pin; it now reads the field the route consults). It does not prove a frame's mask reaches the
  * chain's sample; that is the acceptance leg's presented-image measurement, run with no switch set.
  */
 class BoundTargetRouteDefaultTest {
@@ -48,29 +45,18 @@ class BoundTargetRouteDefaultTest {
         assertFalse(Lane2ImmediateRecorder.facet$terrainToBoundTargetEnabled("False"));
     }
 
-    /** The wiring: the field reads the property through the pure rule with "true" as the absent value. */
+    /**
+     * The wiring, executed: the field the route actually consults holds the pure rule applied to
+     * the live property with "true" as the absent value. If the field went back to an opt-in read
+     * (Boolean.getBoolean, default false), the absent-property case would read false here while the
+     * rule says true, and this fails - the gate item 644 removes cannot return silently.
+     */
     @Test
-    void theFieldReadsThePropertyThroughTheRule() throws IOException {
-        String source = Files.readString(findRepoFile(
-                "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2ImmediateRecorder.java"));
-        assertTrue(source.contains(
-                        "facet$terrainToBoundTargetEnabled(System.getProperty("
-                                + "\"facet.vulkan.terrainToBoundTarget\", \"true\"))"),
+    void theFieldHoldsTheRuleAppliedToTheLiveProperty() {
+        boolean expected = Lane2ImmediateRecorder.facet$terrainToBoundTargetEnabled(
+                System.getProperty("facet.vulkan.terrainToBoundTarget", "true"));
+        assertEquals(expected, Lane2ImmediateRecorder.TERRAIN_TO_BOUND_TARGET,
                 "the field is initialised through the pure rule with the default on");
-        assertFalse(source.contains("Boolean.getBoolean(\"facet.vulkan.terrainToBoundTarget\")"),
-                "the opt-in read is gone: Boolean.getBoolean defaults to false, which is the gate item 644 removes");
     }
 
-    /** Test working directories differ between the module gate and a repo-root run; both shapes are tried. */
-    private static Path findRepoFile(String repoRelative) {
-        Path direct = Paths.get(repoRelative);
-        if (Files.exists(direct)) {
-            return direct;
-        }
-        Path fromModule = Paths.get("..").resolve(repoRelative);
-        if (Files.exists(fromModule)) {
-            return fromModule;
-        }
-        throw new IllegalStateException("cannot locate " + repoRelative + " from " + Paths.get("").toAbsolutePath());
-    }
 }
