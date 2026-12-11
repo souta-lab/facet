@@ -21,12 +21,9 @@ public final class VertexOptimizer {
 
     public static IVertexArrayObject optimizeQuads(VertexBufferType type, VertexFormat format, int vertexCount,
             ByteBuffer data) {
-
-        return type.allocate(
-                format,
-                GL11.GL_TRIANGLES,
-                data,
-                vertexCount / 4 * 6,
-                IndexBuffer.convertQuadsToTrigs(vertexCount));
+        // Each quad becomes two triangles, i.e. six indices.
+        final int indexCount = vertexCount / 4 * 6;
+        final IndexBuffer indices = IndexBuffer.convertQuadsToTrigs(vertexCount);
+        return type.allocate(format, GL11.GL_TRIANGLES, data, indexCount, indices);
     }
 }

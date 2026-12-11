@@ -19,19 +19,19 @@ public final class PositionVertexAttributeWriter implements IVertexAttributeWrit
 
     @Override
     public int writeAttribute(long pointer, int[] data, int index) {
-        memPutInt(pointer, data[index | X_INDEX]);
-        memPutInt(pointer + 4, data[index | Y_INDEX]);
-        memPutInt(pointer + 8, data[index | Z_INDEX]);
+        // The position is three consecutive raw int slots in the source array.
+        for (int component = 0; component < 3; component++) {
+            memPutInt(pointer + component * 4L, data[index + component]);
+        }
         return 12;
     }
 
     @Override
     public int writeAttributeTransformed(long pointer, int[] data, int index, Matrix4fc m, Vector3f v) {
-        v.set(
-                Float.intBitsToFloat(data[index | X_INDEX]),
-                Float.intBitsToFloat(data[index | Y_INDEX]),
-                Float.intBitsToFloat(data[index | Z_INDEX]));
-        v.mulPosition(m);
+        final float x = Float.intBitsToFloat(data[index | X_INDEX]);
+        final float y = Float.intBitsToFloat(data[index | Y_INDEX]);
+        final float z = Float.intBitsToFloat(data[index | Z_INDEX]);
+        v.set(x, y, z).mulPosition(m);
         memPutFloat(pointer, v.x);
         memPutFloat(pointer + 4, v.y);
         memPutFloat(pointer + 8, v.z);

@@ -25,14 +25,21 @@ public final class NormalVertexAttributeWriter implements IVertexAttributeWriter
 
     @Override
     public int writeAttributeTransformed(long pointer, int[] data, int index, Matrix4fc m, Vector3f n) {
-        int packed = data[index | NORMAL_INDEX];
-        n.set((byte) (packed) / 127f, (byte) (packed >> 8) / 127f, (byte) (packed >> 16) / 127f);
+        // Unpack the three signed bytes, run them through the direction
+        // transform, then quantise back into the same packed layout.
+        final int packed = data[index | NORMAL_INDEX];
+        n.set((byte) packed, (byte) (packed >>> 8), (byte) (packed >>> 16)).div(127f);
         n.mulDirection(m).normalize();
 
-        memPutInt(
-                pointer,
-                ((byte) (n.x * 127)) & 0xFF | (((byte) (n.y * 127)) & 0xFF) << 8 | (((byte) (n.z * 127)) & 0xFF) << 16);
+        int repacked = quantise(n.x);
+        repacked |= quantise(n.y) << 8;
+        repacked |= quantise(n.z) << 16;
+        memPutInt(pointer, repacked);
         return 4;
+    }
+
+    private static int quantise(float component) {
+        return ((byte) (component * 127f)) & 0xFF;
     }
 
     @Override
