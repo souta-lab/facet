@@ -2,6 +2,8 @@ package org.soutalab.facet.glcompat;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -36,10 +38,16 @@ import org.soutalab.facet.glcompat.recording.CommandRecorder;
  * try/finally, mirroring the indexed build below it. The store half of the seat (a
  * buffer fed through the executor holds a record and a shadow, read back without the
  * draw gate's lazy sync) is pinned by GlProbeDiscriminatorLogTest.
+ * <p>
+ * Execution half: the pause/resume mechanism itself is driven directly below
+ * (both record modes, nested pauses, pausing with no list open). The source
+ * pin is the structural remainder per AGENTS.md: the builder seat inside
+ * {@code glEndListBody} is code shape a headless test cannot observe.
  */
 final class DisplayListBufferBuildPauseContractTest {
 
     private static final int GL_COMPILE = 0x1300;
+    private static final int GL_COMPILE_AND_EXECUTE = 0x1301;
 
     private LightStateRegister register;
 
@@ -82,6 +90,57 @@ final class DisplayListBufferBuildPauseContractTest {
         }
         assertEquals(DisplayListManager.RecordMode.NONE, DisplayListManager.getRecordMode(),
                 "after glEndList the recording is over");
+    }
+
+    @Test
+    void pausingWithNoListOpenHandsBackNothingAndResumingNullStaysIdle() {
+        assertNull(DisplayListManager.pauseRecording(),
+                "no list open: there is no recorder to pause");
+        assertEquals(DisplayListManager.RecordMode.NONE, DisplayListManager.getRecordMode());
+        DisplayListManager.resumeRecording(null);
+        assertEquals(DisplayListManager.RecordMode.NONE, DisplayListManager.getRecordMode(),
+                "resuming the null a no-op pause handed back does not invent a recording");
+        assertFalse(DisplayListManager.isRecording());
+    }
+
+    @Test
+    void aSecondPauseHandsBackNullAndTheFirstRecorderStillResumes() {
+        DisplayListManager.glNewList(22, GL_COMPILE);
+        try {
+            CommandRecorder paused = DisplayListManager.pauseRecording();
+            assertNull(DisplayListManager.pauseRecording(),
+                    "already paused: a nested pause (the indexed build's, say) finds no live recorder");
+            assertEquals(DisplayListManager.RecordMode.NONE, DisplayListManager.getRecordMode());
+            DisplayListManager.resumeRecording(paused);
+            assertEquals(DisplayListManager.RecordMode.COMPILE, DisplayListManager.getRecordMode(),
+                    "the first pause's recorder is the one that resumes");
+            CommandRecorder again = DisplayListManager.pauseRecording();
+            assertSame(paused, again, "pause/resume cycles hand back the same recorder, not a fresh one");
+            DisplayListManager.resumeRecording(again);
+        } finally {
+            DisplayListManager.glEndList();
+        }
+    }
+
+    @Test
+    void compileAndExecutePausesAndResumesToItsOwnMode() {
+        DisplayListManager.glNewList(23, GL_COMPILE_AND_EXECUTE);
+        try {
+            assertEquals(DisplayListManager.RecordMode.COMPILE_AND_EXECUTE,
+                    DisplayListManager.getRecordMode());
+            assertTrue(DisplayListManager.isCompileAndExecute());
+            CommandRecorder paused = DisplayListManager.pauseRecording();
+            assertEquals(DisplayListManager.RecordMode.NONE, DisplayListManager.getRecordMode(),
+                    "paused compile-and-execute also executes against the store");
+            assertFalse(DisplayListManager.isRecording());
+            DisplayListManager.resumeRecording(paused);
+            assertEquals(DisplayListManager.RecordMode.COMPILE_AND_EXECUTE,
+                    DisplayListManager.getRecordMode(),
+                    "resume restores compile-and-execute, not plain compile");
+        } finally {
+            DisplayListManager.glEndList();
+        }
+        assertEquals(DisplayListManager.RecordMode.NONE, DisplayListManager.getRecordMode());
     }
 
     @Test
