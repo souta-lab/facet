@@ -7,7 +7,12 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_GENERAL;
+import static org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+import static org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_UNDEFINED;
 
 /**
  * Source contracts for q-facet-v040-0904: the binding-7 device readback must
@@ -17,6 +22,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * level out of its sampling layout for the diagnostic. The behavioural proof
  * is the readback leg itself (FACET_BINDING7_READBACK nonzeroTexels against
  * the CPU census's 256/256).
+ *
+ * <p>Execution half: the instrument is opt-in - disabled without its probe
+ * flag, and its refresh seat is a no-op that never touches the mirror (or a
+ * missing one) while disabled; the layout naming the census line reports is
+ * driven for the sampling layout and the layouts it must distinguish from
+ * it. The seat pins are the structural remainder per AGENTS.md.
  */
 class LightmapDeviceReadbackContractTest {
 
@@ -54,6 +65,26 @@ class LightmapDeviceReadbackContractTest {
                 "levels outside the sampling layout are reported, not transitioned");
         assertTrue(body.contains("FACET_BINDING7_READBACK"),
                 "the instrument prints its census line under its own name");
+    }
+
+    @Test
+    void theInstrumentIsOptInAndItsSeatIsInertWhileDisabled() throws Exception {
+        assertFalse(LightmapDeviceReadback.enabled(),
+                "without -Dfacet.debug.probes=facet.debug.binding7Readback the probe is off");
+        // Neither call may throw into the frame it measures, mirror or not.
+        LightmapDeviceReadback.noteRefresh(null);
+        LightmapDeviceReadback.noteRefresh(TestInstances.allocate(VulkanGlTexture.class));
+    }
+
+    @Test
+    void theCensusLineNamesTheSamplingLayoutDistinctly() {
+        assertEquals("SHADER_READ",
+                VulkanGlTexture.facet$layoutName(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL),
+                "the layout the readback accepts is named as the sampling layout");
+        assertEquals("UNDEFINED", VulkanGlTexture.facet$layoutName(VK_IMAGE_LAYOUT_UNDEFINED));
+        assertEquals("GENERAL", VulkanGlTexture.facet$layoutName(VK_IMAGE_LAYOUT_GENERAL));
+        assertEquals("999", VulkanGlTexture.facet$layoutName(999),
+                "an unknown layout is reported numerically, never dressed as a known one");
     }
 
     private static Path findRepoFile(String repoRelative) {
