@@ -20,6 +20,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * (e.g. Flan's Mod 3D guns via {@link VulkanDirectGlSink}), {@link VulkanDirectGlSink#ensureMainRendering}
  * must consume and apply that deferred depth clear inside the main rendering pass before the
  * Lane 3 draw executes; otherwise the draw tests against the uncleared world depth buffer.
+ * <p>
+ * Conversion (#451): the bridge consumer seat is executed directly (registration,
+ * replacement, null withdrawal, exact depth values, unbind); the sink's native
+ * vkCmdClearAttachments recording and coordinator wiring, which need a live device/frame,
+ * remain documented structural pins.
  */
 class Lane3DeferredDepthClearContractTest {
 
@@ -58,6 +63,29 @@ class Lane3DeferredDepthClearContractTest {
         pending.set(true);
         assertTrue(Double.isNaN(DirectGlFrameBridge.consumeDeferredMainDepthClear()),
                 "unbindFrame must clear the registered consumer");
+    }
+
+    @Test
+    void bridgeReplacementNullWithdrawalAndExactDepths() {
+        assertEquals(0L, DirectGlFrameBridge.frameGeneration(), "unbound frame has no generation");
+
+        DirectGlFrameBridge.registerDeferredMainDepthClearConsumer(() -> 0.25D);
+        assertEquals(0.25D, DirectGlFrameBridge.consumeDeferredMainDepthClear(), 0.0D,
+                "the registered consumer's exact depth is returned");
+
+        DirectGlFrameBridge.registerDeferredMainDepthClearConsumer(() -> 0.75D);
+        assertEquals(0.75D, DirectGlFrameBridge.consumeDeferredMainDepthClear(), 0.0D,
+                "a later registration replaces the earlier consumer");
+
+        DirectGlFrameBridge.registerDeferredMainDepthClearConsumer(null);
+        assertTrue(Double.isNaN(DirectGlFrameBridge.consumeDeferredMainDepthClear()),
+                "registering null withdraws the consumer");
+
+        DirectGlFrameBridge.registerDeferredMainDepthClearConsumer(() -> 0.0D);
+        assertEquals(0.0D, DirectGlFrameBridge.consumeDeferredMainDepthClear(), 0.0D,
+                "a zero depth clear is a real clear, not absence");
+        DirectGlFrameBridge.unbindFrame();
+        assertTrue(Double.isNaN(DirectGlFrameBridge.consumeDeferredMainDepthClear()));
     }
 
     @Test
