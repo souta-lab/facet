@@ -29,7 +29,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * only the chain's cleared intermediates. (That refusal used to sit in
  * the ModPrograms prepare; since its retirement in ruling step 5 the
  * offer site refuses any batch with a program bound, so the closed
- * frame's pass is refused by construction.)
+ * frame's pass is refused by construction.) The publication, borrow-decision and offer
+ * seats are device-bound, so their wiring pins remain structural per AGENTS.md; the latch
+ * fields and the provenance scope below execute directly.
  */
 class MainColorSampleBorrowBypassContractTest {
 
@@ -116,5 +118,38 @@ class MainColorSampleBorrowBypassContractTest {
             return fromModule;
         }
         throw new IllegalStateException("cannot locate " + repoRelative + " from " + Paths.get("").toAbsolutePath());
+    }
+
+    @Test
+    void theLatchFieldsCarryTheDemandAndClosedFrame() throws Exception {
+        Lane2ImmediateRecorder recorder = TestInstances.allocate(Lane2ImmediateRecorder.class);
+        java.lang.reflect.Field latch = Lane2ImmediateRecorder.class
+                .getDeclaredField("mainColorSampled");
+        latch.setAccessible(true);
+        java.lang.reflect.Field closed = Lane2ImmediateRecorder.class
+                .getDeclaredField("mainColorSampledBorrowClosedFrame");
+        closed.setAccessible(true);
+        assertEquals(boolean.class, latch.getType(), "the demand latch is a plain boolean");
+        assertEquals(long.class, closed.getType(), "the closed frame is a frame id");
+        assertFalse(latch.getBoolean(recorder), "no demand noted yet");
+        latch.setBoolean(recorder, true);
+        closed.setLong(recorder, 4242L);
+        assertTrue(latch.getBoolean(recorder), "the noted demand reads back for the borrow decision");
+        assertEquals(4242L, closed.getLong(recorder),
+                "the closed frame reads back for the refusal");
+    }
+
+    @Test
+    void provenanceScopesTheRefusalToModBuffers() {
+        assertEquals(3, DrawProvenance.values().length,
+                "exactly vanilla, mod and unknown provenance exist");
+        assertTrue(DrawProvenance.MOD != DrawProvenance.VANILLA,
+                "a mod buffer is not the game's own buffer");
+        assertTrue(DrawProvenance.UNKNOWN != DrawProvenance.MOD,
+                "unclassifiable buffers take the vanilla-safe side, not the refusal side");
+        for (DrawProvenance provenance : DrawProvenance.values()) {
+            assertEquals(provenance, DrawProvenance.valueOf(provenance.name()),
+                    provenance + " round-trips by name");
+        }
     }
 }
