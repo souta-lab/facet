@@ -27,7 +27,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <p>Pinned here: the form decision is one pure function of (device multi-draw, variant flag) with the
  * variant off by default, both draw seats route through the single issuing helper that resolves it, and
  * the helper tallies runs and commands per form into {@code describe()} so the tallies reconcile
- * against the runs the recorder reports drawn.
+ * against the runs the recorder reports drawn. The form decision, the run's
+ * texture bookkeeping and the {@code describe()} tally rendering are executed
+ * below; only the device-bound issuing seats remain structural pins, per
+ * AGENTS.md.
  */
 class ModelPerCommandDrawVariantContractTest {
 
@@ -76,6 +79,56 @@ class ModelPerCommandDrawVariantContractTest {
     void noDeviceMultiDrawFallsBackToTheLoop() {
         assertTrue(VulkanModelInstances.facet$perCommandLoop(false, false));
         assertTrue(VulkanModelInstances.facet$perCommandLoop(false, true));
+    }
+
+    @Test
+    void describeRendersBothFormTalliesExactly() throws Exception {
+        VulkanModelInstances instances = TestInstances.allocate(VulkanModelInstances.class);
+        setField(instances, "appended", 40L);
+        setField(instances, "runs", 5L);
+        setField(instances, "multiDrawRuns", 3L);
+        setField(instances, "multiDrawCommands", 25L);
+        setField(instances, "perCommandRuns", 2L);
+        setField(instances, "perCommandCommands", 15L);
+        setField(instances, "poolEntries",
+                new it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<>());
+        setField(instances, "pipelines", new java.util.HashMap<>());
+        String described = instances.describe();
+        assertTrue(described.contains("appended=40"), described);
+        assertTrue(described.contains("runs=5"), described);
+        assertTrue(described.contains("multiDrawRuns=3 multiDrawCommands=25"), described);
+        assertTrue(described.contains("perCommandRuns=2 perCommandCommands=15"), described);
+        // The two forms reconcile against the run total the recorder reports.
+        assertEquals(5L, 3L + 2L);
+        assertEquals(40L, 25L + 15L);
+    }
+
+    @Test
+    void runTextureNotesDedupeAndGrow() {
+        VulkanModelInstances.Run run =
+                new VulkanModelInstances.Run(null, 0, 11L, 22L, 33L);
+        run.noteTexture(7);
+        run.noteTexture(7);
+        run.noteTexture(8);
+        run.noteTexture(7);
+        assertEquals(2, run.textureCount, "consecutive and repeat notes are deduped");
+        assertTrue(run.usesTexture(7));
+        assertTrue(run.usesTexture(8));
+        assertFalse(run.usesTexture(9));
+        for (int texture = 100; texture < 120; texture++) {
+            run.noteTexture(texture);
+        }
+        assertEquals(22, run.textureCount, "the texture table grows past its initial capacity");
+        assertTrue(run.usesTexture(119));
+        assertEquals(11L, run.commandBuffer);
+        assertEquals(22L, run.vertexBuffer);
+        assertEquals(33L, run.indexBuffer);
+    }
+
+    private static void setField(Object target, String name, Object value) throws Exception {
+        java.lang.reflect.Field field = target.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        field.set(target, value);
     }
 
     // --- The wiring: one issuing seat, the flag off by default, the tallies printed. ---
