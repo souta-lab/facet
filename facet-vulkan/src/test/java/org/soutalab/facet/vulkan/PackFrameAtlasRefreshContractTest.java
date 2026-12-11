@@ -33,6 +33,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * establishment guard reads the field for null, and the reallocation seat
  * zeroes the cadence countdown as it nulls the field, so the next frame's
  * refresh is never blocked by the 400-frame cadence).
+ * <p>
+ * Conversion (#451): the refresh cadence is executed at its zero boundary
+ * below as well as mid-countdown. The remaining source pins cover the
+ * device-bound establishment seat, whose shape is the contract a CPU gate
+ * can reach, per AGENTS.md.
  */
 class PackFrameAtlasRefreshContractTest {
 
@@ -125,6 +130,24 @@ class PackFrameAtlasRefreshContractTest {
                 "each pack frame opening refreshes exactly once");
         assertEquals(3L, longField(funnel, Lane2ImmediateRecorder.class, "lightmapRefreshCountdown"),
                 "each pack frame opening refreshes exactly once");
+    }
+
+    @Test
+    void zeroCadenceStillTicksOncePerPackFrameWithoutNames() throws Exception {
+        // The reallocation seat zeroes the countdown; with no names installed
+        // the next refresh must still run (and tick past zero, the state the
+        // establishment guard reads as due), never cadence-skip or throw.
+        LightmapIdSource.installAtlasId(() -> 0);
+        LightmapIdSource.install(() -> -1);
+        Lane2ImmediateRecorder funnel = funnelWithCadence(0L, 0L);
+        VulkanBackendAdapter backend = backendWithRecordingFrame(funnel);
+
+        backend.facet$beginPackFrame();
+
+        assertEquals(-1L, longField(funnel, Lane2ImmediateRecorder.class, "atlasRefreshCountdown"),
+                "a zero atlas cadence is due, and the refresh ticks it past zero");
+        assertEquals(-1L, longField(funnel, Lane2ImmediateRecorder.class, "lightmapRefreshCountdown"),
+                "a zero lightmap cadence is due, and the refresh ticks it past zero");
     }
 
     @Test
