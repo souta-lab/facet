@@ -1,10 +1,11 @@
 package org.soutalab.facet.vulkan.pack;
 
 import org.junit.jupiter.api.Test;
+import org.soutalab.facet.vulkan.TestInstances;
 
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
+import java.lang.reflect.Field;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -19,53 +20,66 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * sampler with an unconditional {@code maxLod(16.0f)} and level-0 behaviour
  * rested on each bound view happening to stay single-level. A target with a
  * generated chain keeps the full reach.
+ * <p>
+ * Execution form: the pin decision and the attachments' chain-state answer
+ * (the value every executor seat feeds the pin - a render target's own chain
+ * state, chainless custom/comparison seats passing {@code false}, a
+ * standalone binding resolving by name) are driven directly. The
+ * vkCreateSampler seat consuming the decision, and the executor seats
+ * themselves, need a live device / pack frame and are structural,
+ * documented here per AGENTS.md.
  */
 class PackSamplerLodPinContractTest {
 
     @Test
     void lodReachIsPinnedForChainlessImages() {
-        assertEquals(0.0f, PackTextures.samplerMaxLod(false));
-        assertEquals(16.0f, PackTextures.samplerMaxLod(true));
+        assertEquals(0.0f, PackTextures.samplerMaxLod(false),
+                "a chainless image's sampler pins to level 0");
+        assertEquals(16.0f, PackTextures.samplerMaxLod(true),
+                "a target with a generated chain keeps the full reach");
     }
 
     @Test
-    void samplerCreationReadsThePinNotALiteral() throws IOException {
-        String textures = source("org/soutalab/facet/vulkan/pack/PackTextures.java");
-        assertTrue(textures.contains(".maxLod(samplerMaxLod(mipChain))"),
-                "vkCreateSampler's maxLod comes from the pin decision");
-        assertFalse(textures.contains(".maxLod(16.0f)"),
-                "no unconditional 16-level reach remains at the creation seat");
-        assertTrue(textures.contains("sampler(filtering, false, mipLevels > 1)"),
-                "an uploaded texture's sampler reach follows its own chain length");
-    }
+    void attachmentsChainStateIsTheTargetsOwnLevels() throws Exception {
+        PackAttachments attachments = TestInstances.allocate(PackAttachments.class);
+        Map<String, Object> targets = new LinkedHashMap<>();
+        targets.put("colortex0", targetWithLevels(1));
+        targets.put("colortex1", targetWithLevels(5));
+        setField(attachments, "targets", targets);
 
-    @Test
-    void executorSeatsPassTheBindingsOwnChainState() throws IOException {
-        String executor = source("org/soutalab/facet/vulkan/pack/PackFrameExecutor.java");
-        assertTrue(executor.contains("attachments.hasMipChain(name) && mipRequested(resolvingProgramKey, name))"),
-                "a render target's sampler reach is the target's own chain state");
-        assertTrue(executor.contains("shadowSampler, false)"),
-                "a custom image is single-level by construction and pins to level 0");
-        assertTrue(executor.contains("sampler(false, true, true, false)"),
-                "the fallback's comparison sampler pins to level 0");
-        assertTrue(executor.contains("samplerMipChain(name, info.textureStage)"),
-                "a standalone sampler binding resolves its reach by name");
-    }
-
-    @Test
-    void attachmentsChainStateIsTheTargetsOwnLevels() throws IOException {
-        String attachments = source("org/soutalab/facet/vulkan/pack/PackAttachments.java");
-        int seat = attachments.indexOf("boolean hasMipChain(String name)");
-        assertTrue(seat >= 0, "PackAttachments exposes the chain state");
-        assertTrue(attachments.indexOf("target.mipLevels > 1", seat) > seat,
+        assertFalse(attachments.hasMipChain("colortex0"),
+                "a single-level target is chainless and its sampler pins");
+        assertTrue(attachments.hasMipChain("colortex1"),
                 "the chain state reads the target's own mip level count");
+        assertFalse(attachments.hasMipChain("depthtex0"),
+                "an unknown / chainless binding name pins to level 0");
+        assertEquals(0.0f, PackTextures.samplerMaxLod(attachments.hasMipChain("colortex0")));
+        assertEquals(16.0f, PackTextures.samplerMaxLod(attachments.hasMipChain("colortex1")));
     }
 
-    private static String source(String relative) throws IOException {
-        Path direct = Path.of("src/main/java").resolve(relative);
-        if (Files.isRegularFile(direct)) {
-            return Files.readString(direct);
-        }
-        return Files.readString(Path.of("facet-vulkan").resolve(direct));
+    @Test
+    void aliasedShadowTex1InheritsShadowTex0ChainState() throws Exception {
+        PackAttachments attachments = TestInstances.allocate(PackAttachments.class);
+        Map<String, Object> targets = new LinkedHashMap<>();
+        targets.put("shadowtex0", targetWithLevels(4));
+        setField(attachments, "targets", targets);
+        setField(attachments, "shadowTex1AliasedToShadowTex0", true);
+
+        assertTrue(attachments.hasMipChain("shadowtex1"),
+                "the aliased shadowtex1 seat answers with shadowtex0's chain state");
+    }
+
+    private static Object targetWithLevels(int mipLevels) throws Exception {
+        Class<?> targetClass = Class.forName(
+                "org.soutalab.facet.vulkan.pack.PackAttachments$Target");
+        Object target = TestInstances.allocate(targetClass);
+        setField(target, "mipLevels", mipLevels);
+        return target;
+    }
+
+    private static void setField(Object target, String name, Object value) throws Exception {
+        Field field = target.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        field.set(target, value);
     }
 }
