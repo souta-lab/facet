@@ -30,6 +30,10 @@ import org.soutalab.facet.vulkan.BufferStorageRecord;
  * sink copy at the gate; and the wiring (shadow readiness for all attributes,
  * the sink sync only on the canonical branch and the element seat) holds in
  * source.
+ * <p>
+ * Conversion (#451): the canonical indexed seat is executed below too - its
+ * element buffer gets a sink copy at the gate while the repack path creates
+ * none. The remaining source pin covers the gate wiring shape, per AGENTS.md.
  */
 final class DirectGlDrawAssemblerSinkGateContractTest {
 
@@ -171,6 +175,44 @@ final class DirectGlDrawAssemblerSinkGateContractTest {
         assertEquals(96, sinkCopy.capacity(),
                 "the canonical span binds the source buffer's own sink copy, created at the gate");
         assertEquals(51f, sinkCopy.getFloat(60), "the sink copy holds the adopted bytes");
+    }
+
+    @Test
+    void canonicalIndexedDrawSyncsItsElementBufferAtTheGate() {
+        FakeSink sink = new FakeSink();
+        // Uploads before the sink connects hold shadows only, so any sink
+        // copy at the draw is the gate's doing.
+        DirectGlExecutor executor = new DirectGlExecutor();
+        int vao = executor.genVertexArrays();
+        executor.bindVertexArray(vao);
+        executor.bindBuffer(GL_ARRAY_BUFFER, CANONICAL_VBO);
+        executor.vertexAttribPointer(0, 3, GL_FLOAT, false, 12, 0);
+        executor.enableVertexAttribArray(0);
+        int element = executor.genBuffers();
+        executor.bindBuffer(GL_ELEMENT_ARRAY_BUFFER, element);
+        ByteBuffer indexData = ByteBuffer.allocateDirect(3 * 4).order(ByteOrder.nativeOrder());
+        indexData.putInt(0, 0);
+        indexData.putInt(4, 1);
+        indexData.putInt(8, 2);
+        executor.bufferData(GL_ELEMENT_ARRAY_BUFFER, indexData, GL_STATIC_DRAW);
+
+        executor.setSink(sink);
+        executor.useProgram(linkProgram(executor, "vec3"));
+        mirrorUpload(CANONICAL_VBO, positionBytes(8));
+        executor.drawElements(GL_TRIANGLES, 3, GL_UNSIGNED_INT, 0L);
+        assertEquals(0, executor.droppedDraws(), "the canonical indexed draw submits");
+        assertEquals(1, sink.draws.size());
+        boolean elementCopy = false;
+        boolean vertexCopy = false;
+        for (ByteBuffer sinkBuffer : sink.bufferBytes.values()) {
+            elementCopy |= sinkBuffer.capacity() == 12
+                    && sinkBuffer.getInt(0) == 0 && sinkBuffer.getInt(4) == 1
+                    && sinkBuffer.getInt(8) == 2;
+            vertexCopy |= sinkBuffer.capacity() == 96;
+        }
+        assertTrue(elementCopy,
+                "the canonical indexed path syncs the element buffer at its own seat");
+        assertTrue(vertexCopy, "the canonical span binds the source buffer's sink copy");
     }
 
     /** The wiring in source: shadow readiness for all, sink sync only where a span binds it. */
