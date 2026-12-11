@@ -14,6 +14,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * Item 537, the terrain shadow lookup: the pure rules the backend applies before a non-routed terrain pass samples
  * the frame's shadow capture, and the uniform-block offsets the shaders and {@code TerrainRenderer} must agree on.
  * A wrong offset reads a neighbour's bytes with no Vulkan error, so the numbers are pinned against the sources.
+ * <p>
+ * Execution conversion (issue #451): the refusal rule is executed over its full input
+ * table (every combination of switch, route, capture frame, depth name and publication,
+ * asserting the first failing seat names the refusal) and the darkness parser over its
+ * boundary spellings. The shader member offsets are an ABI shape contract - the code's
+ * shape itself is the contract - so they stay a documented structural pin.
  */
 class TerrainShadowLookupTest {
 
@@ -44,6 +50,50 @@ class TerrainShadowLookupTest {
         assertEquals(0.0f, Lane2ImmediateRecorder.facet$shadowDarkness("-1"));
         assertEquals(1.0f, Lane2ImmediateRecorder.facet$shadowDarkness("3"));
         assertEquals(0.6f, Lane2ImmediateRecorder.facet$shadowDarkness("0.6"));
+    }
+
+    @Test
+    void everyRefusalCombinationNamesTheFirstFailingSeat() {
+        // Full table: the refusal is whichever seat fails first in switch, route,
+        // capture-frame, depth-name, publication order; only the all-pass row samples.
+        for (boolean enabled : new boolean[] {false, true}) {
+            for (boolean route : new boolean[] {false, true}) {
+                for (boolean thisFrame : new boolean[] {false, true}) {
+                    for (boolean hasDepth : new boolean[] {false, true}) {
+                        for (boolean published : new boolean[] {false, true}) {
+                            String expected = !enabled ? "switch-off"
+                                    : !route ? "route-off"
+                                    : !thisFrame ? "no-capture-this-frame"
+                                    : !hasDepth ? "no-depth-texture"
+                                    : !published ? "depth-not-published"
+                                    : null;
+                            assertEquals(expected, Lane2ImmediateRecorder.facet$terrainShadowRefusal(
+                                    enabled, route, thisFrame ? 7L : 6L, 7L,
+                                    hasDepth ? 5 : 0, published),
+                                    "enabled=" + enabled + " route=" + route
+                                            + " thisFrame=" + thisFrame + " hasDepth=" + hasDepth
+                                            + " published=" + published);
+                        }
+                    }
+                }
+            }
+        }
+        // Negative depth names refuse like the absent name; frame zero is a real frame.
+        assertEquals("no-depth-texture",
+                Lane2ImmediateRecorder.facet$terrainShadowRefusal(true, true, 0L, 0L, -3, true));
+        assertNull(Lane2ImmediateRecorder.facet$terrainShadowRefusal(true, true, 0L, 0L, 1, true));
+    }
+
+    @Test
+    void darknessBoundariesAndMalformedSpellings() {
+        assertEquals(0.0f, Lane2ImmediateRecorder.facet$shadowDarkness("0"));
+        assertEquals(1.0f, Lane2ImmediateRecorder.facet$shadowDarkness("1"));
+        assertEquals(0.25f, Lane2ImmediateRecorder.facet$shadowDarkness(" 0.25 "));
+        assertEquals(1.0f, Lane2ImmediateRecorder.facet$shadowDarkness("Infinity"));
+        assertEquals(0.0f, Lane2ImmediateRecorder.facet$shadowDarkness("-Infinity"));
+        assertEquals(0.45f, Lane2ImmediateRecorder.facet$shadowDarkness("0,5"));
+        assertEquals(0.45f, Lane2ImmediateRecorder.facet$shadowDarkness(""));
+        assertEquals(0.001f, Lane2ImmediateRecorder.facet$shadowDarkness("1e-3"));
     }
 
     @Test
