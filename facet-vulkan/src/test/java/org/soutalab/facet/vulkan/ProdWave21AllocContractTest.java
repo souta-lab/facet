@@ -20,6 +20,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * record's value semantics, the lane-1 frontend routes its per-frame segments
  * through the cached mapped() helper, and the backend adapter caches the
  * per-pass ActiveRenderTargets record keyed on its six defining values.
+ *
+ * <p>Structural seat: the mapped()-cache routing and adapter cache-key pins
+ * below read source text because both seats need a live Vulkan device /
+ * mapped buffers to execute; that shape is the contract there. The segment
+ * sizes and pooled-light semantics those pins rely on are executed directly.
  */
 class ProdWave21AllocContractTest {
 
@@ -40,6 +45,27 @@ class ProdWave21AllocContractTest {
                 new LightGridBuilder.PointLight(8, 64, 8, 12f, 1f, 0.5f, 0.25f, 2f);
         assertEquals(same, light);
         assertEquals(same.hashCode(), light.hashCode());
+    }
+
+    @Test
+    void segmentSizesMatchTheMappedCacheContract() {
+        assertEquals(2048, LightGridBuilder.UBO_BYTES);
+        assertEquals(16384, LightGridBuilder.CLUSTER_MASK_BYTES);
+        assertTrue(LightGridBuilder.UBO_BYTES > 0 && LightGridBuilder.CLUSTER_MASK_BYTES > 0);
+    }
+
+    @Test
+    void pooledLightReuseAcrossFramesKeepsNoStaleFields() {
+        java.util.List<LightGridBuilder.PointLight> lights = new java.util.ArrayList<>();
+        lights.add(new LightGridBuilder.PointLight(1, 2, 3, 4f, 1f, 0f, 0f, 1f));
+        lights.add(new LightGridBuilder.PointLight(5, 6, 7, 8f, 0f, 1f, 0f, 1f));
+        // Next frame: one light, rewritten in place, list truncated.
+        lights.get(0).set(10, 20, 30, 6f, 0f, 0f, 1f, 3f);
+        while (lights.size() > 1) {
+            lights.remove(lights.size() - 1);
+        }
+        assertEquals(1, lights.size());
+        assertEquals(new LightGridBuilder.PointLight(10, 20, 30, 6f, 0f, 0f, 1f, 3f), lights.get(0));
     }
 
     @Test
