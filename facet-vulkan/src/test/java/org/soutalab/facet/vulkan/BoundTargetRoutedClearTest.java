@@ -27,6 +27,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * guard is the per-identity rule the consume has already passed, and the shared rule's "key 0 answers false"
  * must not strip a private depth's clear.
  * <p>
+ * Issue #451 conversion: the allowance rule executes as a full table; that the
+ * consume consults it remains a documented structural pin (AGENTS.md: the consume
+ * seat is inside the device-bound terrain pass).
+ * <p>
  * What this proves: the allowance table and the call site's shape. It does not prove a frame's mask survives to
  * the chain's sample; that needs a device and the frame-granular patch instrument of item 384's follow-up leg.
  */
@@ -60,6 +64,17 @@ class BoundTargetRoutedClearTest {
     @Test
     void aSharedDepthClearedInAnEarlierFrameMayClearAgain() {
         assertTrue(Lane2ImmediateRecorder.facet$routedDepthClearAllowed(0x2aL, 41L, 42L));
+    }
+
+    /** Distinct shared depths guard independently: one depth's clear never blocks another's. */
+    @Test
+    void distinctSharedDepthsDoNotBlockEachOther() {
+        assertTrue(Lane2ImmediateRecorder.facet$routedDepthClearAllowed(0x2bL, -1L, 41L),
+                "a different shared depth, never cleared, may clear in the same frame");
+        assertFalse(Lane2ImmediateRecorder.facet$routedDepthClearAllowed(0x2bL, 41L, 41L),
+                "its own same-frame clear is the only thing that refuses it");
+        assertTrue(Lane2ImmediateRecorder.facet$routedDepthClearAllowed(0x2aL, 40L, 41L),
+                "last frame's clear of another depth does not carry over");
     }
 
     /**
