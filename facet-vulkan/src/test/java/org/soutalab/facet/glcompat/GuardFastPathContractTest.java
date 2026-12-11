@@ -1,75 +1,116 @@
 package org.soutalab.facet.glcompat;
 
 import org.junit.jupiter.api.Test;
+import org.soutalab.facet.glcompat.hooks.BatchStateGuard;
 
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
+import java.lang.reflect.Field;
+import java.util.concurrent.atomic.AtomicInteger;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Source contracts for the per-GL-call guard fast path (e257, gate conditions
+ * Execution contracts for the per-GL-call guard fast path (e257, gate conditions
  * 2/3, modpack residual): every uncaptured state setter in a modpack frame
  * passes rejectExitCapture and beforeUncapturedStateChange, so the guards'
- * steady-state cost is multiplied by thousands of calls per frame. Two
- * redundant costs are pinned out: the exit-capture gate's volatile read
- * (the gate only has to answer for the calling thread's own context, whose
- * open is program-order visible to a plain read) and the batch drain's
- * re-checks when no drain is installed (the generation bump attrib-stack
- * restore reads stays unconditional).
+ * steady-state behaviour is multiplied by thousands of calls per frame. The
+ * exit-capture gate answers from the open-capture count (kept atomic for
+ * concurrent contexts; the plain read itself is the documented hot-path
+ * choice in {@code ExitStateCapture.anyOpen}), and the batch drain runs only
+ * when one is installed while the generation bump attrib-stack restore reads
+ * stays unconditional.
  */
 class GuardFastPathContractTest {
 
-    private static String read(String repoRelative) throws IOException {
-        Path direct = Paths.get(repoRelative);
-        if (Files.exists(direct)) {
-            return Files.readString(direct);
-        }
-        Path fromModule = Paths.get("..").resolve(repoRelative);
-        if (Files.exists(fromModule)) {
-            return Files.readString(fromModule);
-        }
-        throw new IllegalStateException("cannot locate " + repoRelative);
-    }
-
-    private static String methodBody(String text, String anchor, String nextAnchor) {
-        int start = text.indexOf(anchor);
-        assertTrue(start >= 0, "anchor is present: " + anchor);
-        int end = text.indexOf(nextAnchor, start + anchor.length());
-        assertTrue(end > start, "the following anchor is present: " + nextAnchor);
-        return text.substring(start, end);
+    private static AtomicInteger openCaptures() throws Exception {
+        Field field = ExitStateCapture.class.getDeclaredField("openCaptures");
+        field.setAccessible(true);
+        return (AtomicInteger) field.get(null);
     }
 
     @Test
-    void theExitCaptureGateReadsPlainButCountsAtomically() throws IOException {
-        String capture = read(
-                "facet-vulkan/src/main/java/org/soutalab/facet/glcompat/ExitStateCapture.java");
-        String gate = methodBody(capture, "static boolean anyOpen()", "private static boolean blendWritesReachVanilla()");
-        assertTrue(gate.contains("openCaptures.getPlain() != 0"),
-                "the hot gate reads the open count plainly");
-        assertFalse(gate.contains("openCaptures.get()"),
-                "no volatile read returns to the per-call gate");
-        assertTrue(capture.contains("openCaptures.incrementAndGet()")
-                        && capture.contains("openCaptures.decrementAndGet()"),
-                "open/close stay atomic so concurrent contexts lose no increment");
+    void theExitCaptureGateTracksTheOpenCount() throws Exception {
+        AtomicInteger open = openCaptures();
+        int before = open.get();
+        try {
+            open.set(0);
+            assertFalse(ExitStateCapture.anyOpen(), "no open capture, gate closed");
+            open.incrementAndGet();
+            assertTrue(ExitStateCapture.anyOpen(), "one open capture opens the gate");
+            open.incrementAndGet();
+            open.decrementAndGet();
+            assertTrue(ExitStateCapture.anyOpen(),
+                    "closing one of two captures keeps the gate open");
+            open.decrementAndGet();
+            assertFalse(ExitStateCapture.anyOpen(), "the last close shuts the gate");
+        } finally {
+            open.set(before);
+        }
     }
 
     @Test
-    void theUncapturedChangeGuardSkipsTheAbsentDrainButKeepsTheGeneration() throws IOException {
-        String manager = read(
-                "facet-vulkan/src/main/java/org/soutalab/facet/glcompat/GLStateManager.java");
-        String guard = methodBody(manager, "public static void beforeUncapturedStateChange()",
-                "public static void beforeUncapturedCapabilityChange(int cap)");
-        assertTrue(guard.contains("if (BatchStateGuard.hasFlush()) BatchStateGuard.beforeChange();"),
-                "the drain runs only when one is installed");
-        assertTrue(guard.contains("ctx().batchStateGeneration++;"),
-                "the generation bump attrib-stack restore reads stays unconditional");
-        String batchGuard = read(
-                "facet-vulkan/src/main/java/org/soutalab/facet/glcompat/hooks/BatchStateGuard.java");
-        assertTrue(batchGuard.contains("public static boolean hasFlush() { return flush != null; }"),
-                "the installed-drain probe is a plain field read");
+    void hasFlushIsAPlainInstalledDrainProbe() {
+        Runnable previous = BatchStateGuard.flush;
+        try {
+            BatchStateGuard.flush = null;
+            assertFalse(BatchStateGuard.hasFlush(), "no drain installed");
+            BatchStateGuard.flush = () -> { };
+            assertTrue(BatchStateGuard.hasFlush(), "a drain is installed");
+        } finally {
+            BatchStateGuard.flush = previous;
+        }
+    }
+
+    @Test
+    void theUncapturedChangeGuardRunsTheInstalledDrainAndBumpsTheGeneration() {
+        Runnable previous = BatchStateGuard.flush;
+        AtomicInteger drains = new AtomicInteger();
+        try {
+            BatchStateGuard.flush = drains::incrementAndGet;
+            int generation = GLStateManager.ctx().batchStateGeneration;
+            GLStateManager.beforeUncapturedStateChange();
+            assertEquals(1, drains.get(), "the installed drain runs before the state change");
+            assertEquals(generation + 1, GLStateManager.ctx().batchStateGeneration,
+                    "the generation bump attrib-stack restore reads stays unconditional");
+        } finally {
+            BatchStateGuard.flush = previous;
+        }
+    }
+
+    @Test
+    void theUncapturedChangeGuardSkipsTheAbsentDrainButKeepsTheGeneration() {
+        Runnable previous = BatchStateGuard.flush;
+        try {
+            BatchStateGuard.flush = null;
+            int generation = GLStateManager.ctx().batchStateGeneration;
+            GLStateManager.beforeUncapturedStateChange();
+            assertEquals(generation + 1, GLStateManager.ctx().batchStateGeneration,
+                    "with no drain installed the generation still bumps");
+        } finally {
+            BatchStateGuard.flush = previous;
+        }
+    }
+
+    @Test
+    void aSuspendedGuardNeitherDrainsNorBumps() {
+        Runnable previous = BatchStateGuard.flush;
+        AtomicInteger drains = new AtomicInteger();
+        try {
+            BatchStateGuard.flush = drains::incrementAndGet;
+            int generation = GLStateManager.ctx().batchStateGeneration;
+            BatchStateGuard.suspend();
+            try {
+                GLStateManager.beforeUncapturedStateChange();
+            } finally {
+                BatchStateGuard.resume();
+            }
+            assertEquals(0, drains.get(), "a suspended guard does not drain");
+            assertEquals(generation, GLStateManager.ctx().batchStateGeneration,
+                    "a suspended guard does not bump the generation");
+            assertFalse(BatchStateGuard.isSuspended(), "the suspension is restored");
+        } finally {
+            BatchStateGuard.flush = previous;
+        }
     }
 }
