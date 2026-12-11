@@ -87,6 +87,90 @@ class ImmediateBranchPassKeyContractTest {
                 "the line and triangle entries stay separate under one pass");
     }
 
+    /** The target key packs and unpacks losslessly, field by field. */
+    @Test
+    void theTargetKeyPacksAndUnpacksLosslessly() {
+        for (int colorCount = 1; colorCount <= 8; colorCount++) {
+            long target = Lane2ImmediateRecorder.facet$immediateTargetKey(
+                    44, colorCount, 126);
+            assertEquals(44, Lane2ImmediateRecorder.facet$targetColorFormat(target));
+            assertEquals(colorCount, Lane2ImmediateRecorder.facet$targetColorCount(target));
+            assertEquals(126, Lane2ImmediateRecorder.facet$targetDepthFormat(target));
+        }
+        // Each field moves the key on its own: no field aliases another.
+        long base = Lane2ImmediateRecorder.facet$immediateTargetKey(44, 1, 126);
+        assertNotEquals(base, Lane2ImmediateRecorder.facet$immediateTargetKey(45, 1, 126));
+        assertNotEquals(base, Lane2ImmediateRecorder.facet$immediateTargetKey(44, 2, 126));
+        assertNotEquals(base, Lane2ImmediateRecorder.facet$immediateTargetKey(44, 1, 127));
+        assertNotEquals(base, Lane2ImmediateRecorder.facet$immediateTargetKey(44, 1, 0),
+                "a depthless target is a different pass from a depth target");
+    }
+
+    /** Every accept-path flag bit survives the fold, alone and combined, and none is invented. */
+    @Test
+    void everyFlagBitSurvivesThePassFold() {
+        long[] flags = {Lane2ImmediateRecorder.LINE_KEY_BIT,
+                Lane2ImmediateRecorder.POINT_KEY_BIT,
+                Lane2ImmediateRecorder.ITEM_LIGHTMAP_KEY_BIT};
+        for (int mask = 0; mask < 8; mask++) {
+            long key = 424242L;
+            for (int bit = 0; bit < flags.length; bit++) {
+                if ((mask & (1 << bit)) != 0) {
+                    key |= flags[bit];
+                }
+            }
+            long folded = Lane2ImmediateRecorder.facet$immediateBranchKey(2, key, CURRENT_TARGET);
+            assertEquals(key & Lane2ImmediateRecorder.KEY_FLAG_BITS,
+                    folded & Lane2ImmediateRecorder.KEY_FLAG_BITS,
+                    "flag mask " + mask + " must survive the fold exactly");
+        }
+    }
+
+    /** The particle family's blend fold keeps it apart from the same key in another family. */
+    @Test
+    void theParticleFoldSeparatesFromOtherFamilies() {
+        long key = 777001L;
+        long particle = Lane2ImmediateRecorder.facet$immediateBranchKey(
+                VulkanImmediateFormats.PARTICLE, key, CURRENT_TARGET);
+        for (int format : new int[] {1, 2, 4, 8}) {
+            assertNotEquals(particle,
+                    Lane2ImmediateRecorder.facet$immediateBranchKey(format, key, CURRENT_TARGET),
+                    "format " + format + " must not read the particle entry");
+        }
+        assertEquals(particle, Lane2ImmediateRecorder.facet$immediateBranchKey(
+                VulkanImmediateFormats.PARTICLE, key, CURRENT_TARGET),
+                "the particle fold is deterministic");
+        assertNotEquals(particle, Lane2ImmediateRecorder.facet$immediateBranchKey(
+                VulkanImmediateFormats.PARTICLE, key, PROVISIONAL_TARGET),
+                "the particle entry is still pass-keyed");
+    }
+
+    /** The standard key follows the batch's lit bit and keeps its flag bits. */
+    @Test
+    void theStandardKeyFollowsLitAndFlags() throws Exception {
+        Lane2ImmediateRecorder recorder = TestInstances.allocate(Lane2ImmediateRecorder.class);
+        int[] litState = new int[16];
+        litState[8] = 1;
+        int[] unlitState = new int[16];
+        long flagged = 12345L | Lane2ImmediateRecorder.LINE_KEY_BIT;
+        // ITEM carries a normal: lit and unlit standards are different entries.
+        long litStandard = recorder.facet$immediateStandardKey(4, flagged, litState);
+        long unlitStandard = recorder.facet$immediateStandardKey(4, flagged, unlitState);
+        assertNotEquals(litStandard, unlitStandard,
+                "a lit batch must not be served the unlit standard (BH-29)");
+        assertTrue((litStandard & Lane2ImmediateRecorder.LINE_KEY_BIT) != 0,
+                "the standard key keeps the batch's flag bits");
+        assertTrue((unlitStandard & Lane2ImmediateRecorder.LINE_KEY_BIT) != 0);
+        // A family without a normal ignores the lit seat entirely.
+        assertEquals(recorder.facet$immediateStandardKey(2, flagged, litState),
+                recorder.facet$immediateStandardKey(2, flagged, unlitState),
+                "a normal-less family's standard does not split on lighting");
+        // A short state array cannot claim lit either.
+        assertEquals(unlitStandard,
+                recorder.facet$immediateStandardKey(4, flagged, new int[4]),
+                "a truncated state reads as unlit, never throws");
+    }
+
     /**
      * Every branch cache read - the resolver's exact read, its standard (fallback) read and the
      * synchronous build path - goes through the one pass-keyed shape, so no read can hand back
