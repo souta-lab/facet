@@ -1,12 +1,18 @@
 package org.soutalab.facet.vulkan.pack;
 
 import org.junit.jupiter.api.Test;
+import org.lwjgl.system.MemoryStack;
+import org.lwjgl.vulkan.VK10;
+import org.lwjgl.vulkan.VkRenderingAttachmentInfo;
+
+import java.lang.reflect.Field;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -31,6 +37,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *       pack-owned attachments are transitioned to that layout before they are
  *       rendered into ({@code PackAttachments.transitionWriteToAttachment}).</li>
  * </ul>
+ *
+ * The seat pins below are structural (which layout each seat declares needs a
+ * live command buffer to execute, so it is a code-shape contract per
+ * AGENTS.md); the layout constants and the attachment-info struct seat are
+ * executed directly in this class.
  *
  * The independentBlend half of T1-4 (VUID-00605) is not this contract's
  * subject: it was already resolved by the R-140 landing and is pinned by
@@ -109,5 +120,37 @@ class PackFinalLayoutContractTest {
         assertTrue(body.contains(
                         "beginRendering(cmd, stack, targets, clearColors, FRAME_TARGET_COLOR_LAYOUT);"),
                 "the poison scope renders into the same target and declares the same layout");
+    }
+
+    /** Executed: both layout constants resolve to attachment-optimal, never GENERAL. */
+    @Test
+    void layoutConstantsExecuteToAttachmentOptimal() throws Exception {
+        Field frame = Class.forName("org.soutalab.facet.vulkan.GllessFrameTarget")
+                .getDeclaredField("COLOR_RENDER_LAYOUT");
+        frame.setAccessible(true);
+        Field executor = PackFrameExecutor.class.getDeclaredField("FRAME_TARGET_COLOR_LAYOUT");
+        executor.setAccessible(true);
+        assertEquals(VK10.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, frame.getInt(null));
+        assertEquals(frame.getInt(null), executor.getInt(null),
+                "declaration layout must equal the layout the image sits in");
+        assertNotEquals(VK10.VK_IMAGE_LAYOUT_GENERAL, frame.getInt(null));
+        assertNotEquals(VK10.VK_IMAGE_LAYOUT_GENERAL, executor.getInt(null));
+    }
+
+    /** Executed: the attachment-info struct carries the declared layout verbatim. */
+    @Test
+    void attachmentInfoStructCarriesDeclaredLayout() throws Exception {
+        Field executor = PackFrameExecutor.class.getDeclaredField("FRAME_TARGET_COLOR_LAYOUT");
+        executor.setAccessible(true);
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            VkRenderingAttachmentInfo info = VkRenderingAttachmentInfo.calloc(stack)
+                    .sType$Default()
+                    .imageView(0x1234L)
+                    .imageLayout(executor.getInt(null))
+                    .loadOp(VK10.VK_ATTACHMENT_LOAD_OP_LOAD)
+                    .storeOp(VK10.VK_ATTACHMENT_STORE_OP_STORE);
+            assertEquals(VK10.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, info.imageLayout());
+            assertEquals(0x1234L, info.imageView());
+        }
     }
 }
