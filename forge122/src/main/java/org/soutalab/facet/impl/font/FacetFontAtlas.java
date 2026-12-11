@@ -269,9 +269,12 @@ public final class FacetFontAtlas {
         float scale = asciiDim / 128.0F;
         float left = (index % 16 * 8) * scale;
         float top = asciiOriginY() + (index / 16 * 8) * scale;
-        // Keep linear samples inside the glyph cell, including the last row of a page. The atlas always
-        // uploads linear now (supersampling), so the inset is unconditional.
-        float inset = 0.5F;
+        // No half-texel inset (issue #1179): the probe leg facet-fontsep1380-1212 showed every captured
+        // pack-path vertex sat half a texel inside its cell, so LINEAR filtering blended every glyph edge
+        // with its neighbour texel and the presentation blurred while the atlas itself stayed sharp.
+        // Sample the full cell at its boundaries, as vanilla does on its own sheet; if neighbour bleed
+        // ever needs handling, pad the cells in the atlas instead of moving the UV window.
+        float inset = 0.0F;
         out[0] = (left + inset) / atlasW;
         out[1] = (top + inset) / atlasH;
         out[2] = (left + Math.max(inset, ink * scale - inset)) / atlasW;
