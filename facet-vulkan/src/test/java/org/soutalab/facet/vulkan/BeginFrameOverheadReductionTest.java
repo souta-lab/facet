@@ -24,6 +24,9 @@ import static org.junit.jupiter.api.Assertions.*;
  *       {@code growPresentAcquirePool()} and hoisting {@code FrameCoordinator}'s per-frame
  *       {@code terrainDriver} lambda to a field.</li>
  * </ol>
+ * The two decision predicates and the cached reflection lookup are executed
+ * directly; the call-site wiring inside device-bound frame methods stays a
+ * source-shape pin, the code's shape being the contract there (AGENTS.md).
  */
 class BeginFrameOverheadReductionTest {
 
@@ -98,6 +101,35 @@ class BeginFrameOverheadReductionTest {
         Method first = PresentSwapchain.cachedDisplayGetWindowMethod();
         Method second = PresentSwapchain.cachedDisplayGetWindowMethod();
         assertSame(first, second, "cached reflection lookup must return the same Method (or null) without re-resolving");
+    }
+
+    @Test
+    void statisticsResetDecisionIsExhaustiveOverItsInputs() {
+        for (boolean enabled : new boolean[] {false, true}) {
+            for (int written : new int[] {0, 1, 2, 17}) {
+                for (boolean alreadyReset : new boolean[] {false, true}) {
+                    boolean expected = written > 0 || (enabled && !alreadyReset);
+                    assertEquals(expected,
+                            FrameCoordinator.shouldResetStatisticsQueryPool(enabled, written, alreadyReset),
+                            "enabled=" + enabled + " written=" + written
+                                    + " alreadyReset=" + alreadyReset);
+                }
+            }
+        }
+    }
+
+    @Test
+    void presentAcquirePoolDecisionIsExhaustiveOverItsInputs() {
+        for (int target = -1; target <= 6; target++) {
+            for (int length = 0; length <= 8; length++) {
+                for (int imageCount = -1; imageCount <= 6; imageCount++) {
+                    boolean expected = imageCount > 0 && target == imageCount && length >= imageCount;
+                    assertEquals(expected,
+                            GllessFrameTarget.presentAcquirePoolSatisfies(target, length, imageCount),
+                            "target=" + target + " length=" + length + " imageCount=" + imageCount);
+                }
+            }
+        }
     }
 
     @Test
