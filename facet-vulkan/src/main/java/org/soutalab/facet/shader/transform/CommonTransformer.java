@@ -13,15 +13,20 @@ import java.util.Set;
 public class CommonTransformer {
 
 	public static void transform(Transformer root, Parameters parameters, boolean core, int glslVersion) {
+		boolean isVertex = parameters.type == ShaderType.VERTEX;
+		boolean isFragment = parameters.type == ShaderType.FRAGMENT;
+
+		// Fog distance is a fixed-function builtin in legacy GLSL; carry it
+		// across stages as an explicit varying instead.
 		root.rename("gl_FogFragCoord", "iris_FogFragCoord");
-		if (parameters.type == ShaderType.VERTEX) {
+		if (isVertex) {
 			root.injectVariable("out float iris_FogFragCoord;");
 			root.prependMain("iris_FogFragCoord = 0.0f;");
-		} else if (parameters.type == ShaderType.FRAGMENT) {
+		} else if (isFragment) {
 			root.injectVariable("in float iris_FogFragCoord;");
 		}
 
-		if (parameters.type == ShaderType.VERTEX) {
+		if (isVertex) {
 			root.injectVariable("out vec4 iris_FrontColor;");
 			root.rename("gl_FrontColor", "iris_FrontColor");
 			// Legacy packs read gl_Color in the composite vertex stage (e.g. Sildur's
@@ -33,32 +38,13 @@ public class CommonTransformer {
 				root.rename("gl_Color", "iris_FrontColor");
 			}
 			root.prependMain("iris_FrontColor = vec4(1.0);");
-		} else if (parameters.type == ShaderType.FRAGMENT) {
+		} else if (isFragment) {
 			root.injectVariable("in vec4 iris_FrontColor;");
 			root.rename("gl_Color", "iris_FrontColor");
 		}
 
-		if (parameters.type == ShaderType.FRAGMENT) {
-			if (root.containsCall("gl_FragColor")) {
-				root.replaceExpression("gl_FragColor", "gl_FragData[0]");
-			}
-
-			if (core) {
-				// Core profile: gl_FragData doesn't exist. Flatten gl_FragData[N] → iris_FragDataN with layout-qualified out declarations.
-				Set<Integer> found = new HashSet<>();
-				root.renameArray("gl_FragData", "iris_FragData", found);
-
-				for (Integer i : found) {
-					root.injectVariable("layout (location = " + i + ") out vec4 iris_FragData" + i + ";");
-				}
-
-				// Core profile: GL_ALPHA_TEST is removed. 1.7.10 engine relies on alpha test to discard transparent fragments. Inject
-				// runtime discard using the GLSM-tracked alpha reference value.
-				if (found.contains(0) && parameters.patch != Patch.COMPOSITE && parameters.patch != Patch.COMPUTE) {
-					root.injectVariable("uniform float iris_currentAlphaTest;");
-					root.appendMain("if (iris_FragData0.a <= iris_currentAlphaTest) discard;");
-				}
-			}
+		if (isFragment) {
+			flattenFragmentOutputs(root, parameters, core);
 		}
 
 		if (root.containsCall("texture") && root.hasVariable("texture")) {
@@ -120,6 +106,29 @@ public class CommonTransformer {
 		StringBuilder clip = new StringBuilder("{ vec4 _cp_ep = iris_ModelViewMatrix * iris_Vertex; ");
 		clip.append("// native gl_ClipDistance\n");
 		return clip.append('}').toString();
+	}
+
+	private static void flattenFragmentOutputs(Transformer root, Parameters parameters, boolean core) {
+		if (root.containsCall("gl_FragColor")) {
+			root.replaceExpression("gl_FragColor", "gl_FragData[0]");
+		}
+		if (!core) {
+			return;
+		}
+		// Core profile has no gl_FragData array: split it into one
+		// layout-qualified output per used index.
+		Set<Integer> found = new HashSet<>();
+		root.renameArray("gl_FragData", "iris_FragData", found);
+		for (Integer i : found) {
+			root.injectVariable("layout (location = " + i + ") out vec4 iris_FragData" + i + ";");
+		}
+		// Core profile also dropped GL_ALPHA_TEST. The 1.7.10 engine relies on
+		// alpha test to discard transparent fragments, so re-create the discard
+		// from the GLSM-tracked alpha reference value.
+		if (found.contains(0) && parameters.patch != Patch.COMPOSITE && parameters.patch != Patch.COMPUTE) {
+			root.injectVariable("uniform float iris_currentAlphaTest;");
+			root.appendMain("if (iris_FragData0.a <= iris_currentAlphaTest) discard;");
+		}
 	}
 
 	private static void injectClipDistances(Transformer root, AttributeParameters parameters) {

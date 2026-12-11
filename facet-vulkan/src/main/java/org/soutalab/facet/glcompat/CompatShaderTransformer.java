@@ -30,22 +30,16 @@ import java.util.regex.Pattern;
 import static org.soutalab.facet.glcompat.backend.DirectGlExecutor.EXECUTOR;
 
 /**
- * Compat transformation for mod shaders running under core profile.
+ * Rewrites legacy (compatibility-profile) mod shaders so they compile as
+ * 330-core GLSL under Facet's Vulkan pipeline.
  *
- * <p>Handles:
- * <ul>
- *   <li>Matrix builtin replacement (gl_ModelViewMatrix, gl_ProjectionMatrix, etc.)</li>
- *   <li>Vertex attribute replacement (gl_Vertex, gl_Color, gl_MultiTexCoord0/1, gl_Normal)</li>
- *   <li>gl_TexCoord[N] varying array → per-index in/out declarations</li>
- *   <li>Texture function renames (texture2D → texture, etc.), including pre-parse renames for
- *   the legacy builtins the grammar rejects in call position (textureCube, texture1D, …)</li>
- *   <li>Fragment output handling (gl_FragColor → layout-qualified out declarations)</li>
- *   <li>Fog builtins (gl_Fog, gl_FogFragCoord)</li>
- *   <li>gl_FrontColor → local variable in vertex shaders</li>
- *   <li>shadow1D/shadow2D family → texture/textureLod/textureProj with vec4 wrapping</li>
- *   <li>Version upgrade to 330 core minimum</li>
- *   <li>Reserved word pre-parse renaming (texture-as-variable, sample, etc.)</li>
- * </ul>
+ * <p>The pass covers the fixed-function surface such shaders rely on:
+ * matrix and vertex-attribute builtins, the {@code gl_TexCoord[]} varying
+ * array (split into per-index declarations), legacy texture entry points
+ * (including the spellings the GLSL grammar refuses in call position),
+ * fragment outputs, fog, {@code gl_FrontColor}, and the shadow-sampler
+ * family. Sources below 330 are version-bumped, and words that became
+ * reserved in core profile are renamed before parsing.
  */
 public class CompatShaderTransformer {
 
@@ -82,12 +76,11 @@ public class CompatShaderTransformer {
 
     /** Compat builtins that trigger AST transformation. */
     private static final Set<String> COMPAT_BUILTINS = Set.of(
-        "gl_ModelView", "gl_Projection", "gl_NormalMatrix", "gl_TextureMatrix",
-        "gl_FragColor", "gl_Fog", "gl_FrontColor", "gl_Color",
-        "gl_Vertex", "gl_MultiTexCoord", "gl_TexCoord", "gl_Normal", "ftransform",
-        "texture2D", "texture3D", "texelFetch2D", "texelFetch3D", "textureSize2D",
-        "shadow2D", "texture1D", "textureCube", "shadow1D", "gl_FrontLightModelProduct",
-        "gl_LightSource", "gl_FrontMaterial"
+        "gl_ModelView", "gl_Projection", "gl_NormalMatrix", "gl_TextureMatrix", "gl_FragColor",
+        "gl_Fog", "gl_FrontColor", "gl_Color", "gl_Vertex", "gl_MultiTexCoord",
+        "gl_TexCoord", "gl_Normal", "ftransform", "texture2D", "texture3D",
+        "texelFetch2D", "texelFetch3D", "textureSize2D", "shadow2D", "texture1D",
+        "textureCube", "shadow1D", "gl_FrontLightModelProduct", "gl_LightSource", "gl_FrontMaterial"
     );
 
     private static final Pattern NEEDS_TRANSFORM_PATTERN = Pattern.compile(
@@ -138,37 +131,37 @@ public class CompatShaderTransformer {
      * re-emission remains a follow-up for the WP that ships the natives.
      */
     public static String transform(String source, boolean isFragment) {
-        final boolean needsTransform = needsTransformation(source);
-        String result;
-        if (!needsTransform) {
-            result = fixupVersion(source);
-        } else {
-            final CacheKey key = new CacheKey(source, isFragment);
-            final String cached = cache.get(key);
-            if (cached != null) {
-                dumpShader(source, cached, isFragment, needsTransform);
-                return cached;
-            }
-
-            final ShaderDiskCache.Key dk = ShaderDiskCache.isEnabled() ? diskKey(source, isFragment) : null;
-            final String disk = dk != null ? ShaderDiskCache.getString(dk) : null;
-            if (disk != null) {
-                result = disk;
-                cache.put(key, result);
-            } else {
-                try {
-                    result = transformInternal(source, isFragment);
-                    cache.put(key, result);
-                    if (dk != null) ShaderDiskCache.putString(dk, result);
-                } catch (Exception e) {
-                    LOGGER.warn("CompatShaderTransformer: AST transformation failed, falling back to version fixup only", e);
-                    result = fixupVersion(source);
-                }
-            }
+        if (!needsTransformation(source)) {
+            String result = fixupVersion(source);
+            dumpShader(source, result, isFragment, false);
+            return result;
         }
-
-        dumpShader(source, result, isFragment, needsTransform);
+        String result = transformCached(source, isFragment);
+        dumpShader(source, result, isFragment, true);
         return result;
+    }
+
+    private static String transformCached(String source, boolean isFragment) {
+        final CacheKey key = new CacheKey(source, isFragment);
+        final String cached = cache.get(key);
+        if (cached != null) {
+            return cached;
+        }
+        final ShaderDiskCache.Key dk = ShaderDiskCache.isEnabled() ? diskKey(source, isFragment) : null;
+        final String disk = dk != null ? ShaderDiskCache.getString(dk) : null;
+        if (disk != null) {
+            cache.put(key, disk);
+            return disk;
+        }
+        try {
+            String result = transformInternal(source, isFragment);
+            cache.put(key, result);
+            if (dk != null) ShaderDiskCache.putString(dk, result);
+            return result;
+        } catch (Exception e) {
+            LOGGER.warn("CompatShaderTransformer: AST transformation failed, falling back to version fixup only", e);
+            return fixupVersion(source);
+        }
     }
 
     private static int minGlslVersion() {
@@ -184,22 +177,19 @@ public class CompatShaderTransformer {
     private static boolean needsTransformation(String source) {
         // Shaders already at 330+ core don't need compat transformation
         final Matcher vm = VERSION_PATTERN.matcher(source);
-        if (vm.find()) {
-            final int version = Integer.parseInt(vm.group(1));
-            if (version >= 330 && "core".equals(vm.group(2))) return false;
+        if (vm.find() && Integer.parseInt(vm.group(1)) >= 330 && "core".equals(vm.group(2))) {
+            return false;
         }
-
         return NEEDS_TRANSFORM_PATTERN.matcher(source).find();
     }
 
-    private static String transformInternal(String source, boolean isFragment) {
-        final Matcher versionMatcher = VERSION_PATTERN.matcher(source);
-        int declaredVersion = 110;
-        if (versionMatcher.find()) {
-            declaredVersion = Integer.parseInt(versionMatcher.group(1));
-        }
+    private static int declaredVersion(String source) {
+        final Matcher vm = VERSION_PATTERN.matcher(source);
+        return vm.find() ? Integer.parseInt(vm.group(1)) : 110;
+    }
 
-        final int targetVersion = Math.max(declaredVersion, minGlslVersion());
+    private static String transformInternal(String source, boolean isFragment) {
+        final int targetVersion = Math.max(declaredVersion(source), minGlslVersion());
 
         source = stripGlesPrecisionGuards(source);
         final SeparatedSource separatedSource = separatePreprocessorPreamble(source, targetVersion);
@@ -229,12 +219,10 @@ public class CompatShaderTransformer {
             transformer.injectVariable(qualifier + " vec4 glsm_TexCoord" + i + ";");
         }
 
-        // Fragment output handling + alpha test discard
         if (isFragment) {
             transformFragmentOutputs(transformer);
         }
-
-        // texture-as-variable collision handling
+        // A pack variable named "texture" shadows the builtin; move it aside.
         if (transformer.containsCall("texture") && transformer.hasVariable("texture")) {
             transformer.rename("texture", "gtexture");
         }
@@ -1090,9 +1078,7 @@ public class CompatShaderTransformer {
         int directiveOffset
     ) {}
 
-    /**
-     * Inject matrix uniforms and rename compat builtins.
-     */
+    /** Declares the matrix uniforms and rewrites the matrix/attribute builtins onto them. */
     // ---- cleanroom helpers (q-1337): table-driven families, own expression ----
 
     private static void renameIfDeclared(Transformer transformer, String from, String to) {
@@ -1141,14 +1127,12 @@ public class CompatShaderTransformer {
         }
     }
 
-    /**
-     * Transform fragment outputs for core profile.
-     */
+    /** Splits gl_FragData into per-index core outputs and restores the alpha-test discard. */
     private static void transformFragmentOutputs(Transformer transformer) {
+        // gl_FragColor is sugar for the first entry of the legacy output array.
         if (transformer.containsCall("gl_FragColor")) {
             transformer.replaceExpression("gl_FragColor", "gl_FragData[0]");
         }
-
         final Set<Integer> found = new HashSet<>();
         transformer.renameArray("gl_FragData", "glsm_FragData", found);
 
@@ -1196,9 +1180,7 @@ public class CompatShaderTransformer {
                 + "1.0 / (glsm_FogEnd - glsm_FogStart));");
     }
 
-    /**
-     * Replace removed FFP vertex attributes with explicit {@code in} declarations at core profile attribute locations.
-     */
+    /** Gives each used legacy vertex attribute an explicit {@code in} declaration at its fixed location. */
     private static void transformVertexAttributes(Transformer transformer, String source) {
         // Each legacy attribute, when mentioned, gets an explicit in declaration at its
         // fixed-function location and is renamed onto it. gl_Vertex is also pulled in by
@@ -1238,10 +1220,12 @@ public class CompatShaderTransformer {
         final String suffix = isFragment ? ".frag.glsl" : ".vert.glsl";
         try {
             Files.createDirectories(DUMP_DIR);
-            final String caller = identifyCaller();
-            final String header = "// Compat shader dump #" + id + " (" + (isFragment ? "fragment" : "vertex") + ")"
-                + "\n// Transformed: " + wasTransformed
-                + "\n// Caller: " + caller + "\n\n";
+            final String header = new StringBuilder()
+                .append("// Compat shader dump #").append(id)
+                .append(" (").append(isFragment ? "fragment" : "vertex").append(")\n")
+                .append("// Transformed: ").append(wasTransformed).append("\n")
+                .append("// Caller: ").append(identifyCaller()).append("\n\n")
+                .toString();
             Files.writeString(DUMP_DIR.resolve(id + "_original" + suffix), header + original, StandardCharsets.UTF_8);
             Files.writeString(DUMP_DIR.resolve(id + "_transformed" + suffix), header + transformed, StandardCharsets.UTF_8);
         } catch (IOException e) {
@@ -1250,21 +1234,22 @@ public class CompatShaderTransformer {
     }
 
     private static String identifyCaller() {
-        for (StackTraceElement frame : Thread.currentThread().getStackTrace()) {
-            final String cls = frame.getClassName();
-            if (!cls.startsWith("org.soutalab.facet.glcompat.")
-                && !cls.startsWith("java.")
-                && !cls.equals("org.lwjgl.opengl.GL20")) {
-                return cls + "." + frame.getMethodName() + ":" + frame.getLineNumber();
-            }
-        }
-        return "unknown";
+        return java.util.Arrays.stream(Thread.currentThread().getStackTrace())
+            .filter(frame -> {
+                String cls = frame.getClassName();
+                return !cls.startsWith("org.soutalab.facet.glcompat.")
+                    && !cls.startsWith("java.")
+                    && !cls.equals("org.lwjgl.opengl.GL20");
+            })
+            .findFirst()
+            .map(frame -> frame.getClassName() + "." + frame.getMethodName() + ":" + frame.getLineNumber())
+            .orElse("unknown");
     }
 
     private static final Pattern ATTRIBUTE_PATTERN = Pattern.compile("\\battribute\\b");
     private static final Pattern VARYING_PATTERN = Pattern.compile("\\bvarying\\b");
 
-    /** Replace legacy storage qualifiers removed in core profile. Safe on AST-serialized output (no comments). */
+    /** Maps the removed {@code attribute}/{@code varying} qualifiers onto in/out. Only run on AST-serialized output (comment-free). */
     public static String fixupQualifiers(String source, boolean isFragment) {
         source = ATTRIBUTE_PATTERN.matcher(source).replaceAll("in");
         source = VARYING_PATTERN.matcher(source).replaceAll(isFragment ? "in" : "out");
@@ -1276,9 +1261,7 @@ public class CompatShaderTransformer {
     private static final Pattern FRAG_IN_TEXCOORD = Pattern.compile("\\bin\\s+vec4\\s+glsm_TexCoord(\\d+)\\b");
     private static final Pattern FRAG_IN_FOGCOORD = Pattern.compile("\\bin\\s+float\\s+glsm_FogFragCoord\\b");
 
-    /**
-     * Generate a passthrough vertex shader for a fragment-only program.
-     */
+    /** Builds the matching vertex stage for a fragment-only program, forwarding the varyings it reads. */
     public static String generatePassthroughVertexShader(String fragmentSource) {
         final StringBuilder sb = new StringBuilder(512);
         // Version, position attribute, and the matrix uniforms for the position transform.
@@ -1336,21 +1319,17 @@ public class CompatShaderTransformer {
         return sb.toString();
     }
 
-    /** Ensure #version is at least 330 core, strip 'compatibility' profile. */
+    /** Raises a #version directive to at least 330 core, dropping the 'compatibility' profile. */
     private static String fixupVersion(String source) {
         final Matcher m = VERSION_PATTERN.matcher(source);
         if (!m.find()) {
             return "#version 330 core\n" + source;
         }
-
         final int version = Integer.parseInt(m.group(1));
         final String profile = m.group(2);
-
-        if (version >= 330 && !"compatibility".equals(profile)) {
-            if ("core".equals(profile)) return source;
-            return m.replaceFirst("#version " + version + " core");
+        if (version >= 330 && "core".equals(profile)) {
+            return source;
         }
-
         final int targetVersion = Math.max(version, 330);
         return m.replaceFirst("#version " + targetVersion + " core");
     }
