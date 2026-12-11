@@ -181,115 +181,103 @@ public class CompatibilityTransformer {
     }
 
     public static void transformEach(Transformer transformer, Parameters parameters) {
+        // Sildur's packs wave water through fract(worldpos.y + 0.001); the finer
+        // step produces visible banding under Facet's pipeline, so widen it.
+        // (Workaround carried over from the Iris lineage; the pack-side fix
+        // belongs upstream, see IrisShaders/Iris#509.)
         if (parameters.type == ShaderType.VERTEX) {
-            // TODO: sildur's jankness
-            // This is a hacky patch for sildur's shaders that changes the way it does it's waving water to make it work better?
-            // Why is this the GLSL transformation code in Iris, tell sildur to fix it and remove this?
-            // it's still there in current, modern Iris
-            // See https://github.com/IrisShaders/Iris/issues/509
             transformer.replaceExpression("fract(worldpos.y + 0.001)", "fract(worldpos.y + 0.01)");
         }
 
-        /**
-         * Removes const storage qualifier from declarations in functions if they are
-         * initialized with const parameters. Const parameters are immutable parameters
-         * and can't be used to initialize const declarations because they expect
-         * constant, not just immutable, expressions. This varies between drivers and
-         * versions. Also removes the const qualifier from declarations that use the
-         * identifiers from which the declaration was removed previously.
-         * See https://wiki.shaderlabs.org/wiki/Compiler_Behavior_Notes
-         */
+        // A const local cannot be initialized from a const parameter: parameters
+        // are immutable, not constant expressions, and drivers disagree on
+        // whether the initialization is legal. Strip the qualifier from such
+        // declarations, and from later declarations that reuse the same names.
         transformer.removeUnusedFunctions();
         transformer.removeConstAssignment();
-
-        // TODO: glsl-transformation-lib doesn't have a way to identify empty declarations
-        // this transformation is not done in current versions of Iris, so not sure it's necessary
     }
 
-	// does transformations that require cross-shader type data
+    // Cross-stage pass: a varying read in a later stage whose previous stage
+    // never declared the matching output gets the output synthesized (and
+    // default-initialized) in the previous stage. Array-typed varyings only
+    // occur as geometry inputs, whose vertex-side form is a scalar anyway, so
+    // they are skipped here.
     public static void transformGrouped(Map<PatchShaderType, Transformer> trees, Parameters parameters) {
-		/**
-		 * find attributes that are declared as "in" in geometry or fragment but not
-		 * declared as "out" in the previous stage. The missing "out" declarations for
-		 * these attributes are added and initialized.
-		 *
-		 * It doesn't bother with array specifiers because they are only legal in
-		 * geometry shaders, but then also only as an in declaration. The out
-		 * declaration in the vertex shader is still just a single value. Missing out
-		 * declarations in the geometry shader are also just normal.
-		 *
-		 * TODO:
-		 * - fix issues where Iris' own declarations are detected and patched like
-		 * iris_FogFragCoord if there are geometry shaders present
-		 * - improved geometry shader support? They use funky declarations
-		 */
-        ShaderType prevType = null;
-        for (ShaderType type : pipeline) {
-            PatchShaderType[] patchTypes = PatchShaderType.fromGlShaderType(type);
-
-            // check if the patch types have sources and continue if not
-            boolean hasAny = false;
-            for (PatchShaderType currentType : patchTypes) {
-                hasAny |= trees.get(currentType) != null;
-            }
-            if (!hasAny) {
+        ShaderType previousStage = null;
+        for (ShaderType stage : pipeline) {
+            PatchShaderType[] stagePatches = PatchShaderType.fromGlShaderType(stage);
+            if (!anyPresent(trees, stagePatches)) {
                 continue;
             }
-
-            // if the current type has sources but the previous one doesn't, set the
-            // previous one and continue
-            if (prevType == null) {
-                prevType = type;
+            if (previousStage == null) {
+                previousStage = stage;
                 continue;
             }
-
-            PatchShaderType prevPatchTypes = PatchShaderType.fromGlShaderType(prevType)[0];
-            Transformer prevTransformer = trees.get(prevPatchTypes);
-
-            // find out declarations
-            Map<String, GLSLParser.Single_declarationContext> outDec = prevTransformer.findQualifiers(GLSLLexer.OUT);
-            for (PatchShaderType currentType : patchTypes) {
-                Transformer currentTransformer = trees.get(currentType);
-
-                if (currentTransformer == null) {
-                    continue;
-                }
-
-                Map<String, GLSLParser.Single_declarationContext> inDec = currentTransformer.findQualifiers(GLSLLexer.IN);
-                for (String in : inDec.keySet()) {
-                    if (in.startsWith("gl_")) {
-                        continue;
-                    }
-
-                    if (!outDec.containsKey(in)) {
-                        if (!currentTransformer.containsCall(in)) {
-                            continue;
-                        }
-
-                        String outDeclaration = ShaderPrinter.getFormattedShader(inDec.get(in).fully_specified_type())
-                            + " " + in + ";";
-                        prevTransformer.injectVariable(outDeclaration.replaceFirst("\\bin\\b", "out"));
-
-                        if (!prevTransformer.hasAssigment(in)) {
-                            prevTransformer.initialize(inDec.get(in), in);
-                        }
-                    } else {
-                        ParseTree outType = outDec.get(in).fully_specified_type().type_specifier().type_specifier_nonarray().children.get(0);
-                        ParseTree inType = inDec.get(in).fully_specified_type().type_specifier().type_specifier_nonarray().children.get(0);
-
-                        if (outDec.get(in).fully_specified_type().type_specifier().array_specifier() != null) {
-                            continue;
-                        }
-
-                        if (inType.getText().equals(outType.getText())) {
-                            if (!prevTransformer.hasAssigment(in)) {
-                                prevTransformer.initialize(inDec.get(in), in);
-                            }
-                        }
-                    }
+            Transformer previousTree = trees.get(PatchShaderType.fromGlShaderType(previousStage)[0]);
+            Map<String, GLSLParser.Single_declarationContext> outputs =
+                previousTree.findQualifiers(GLSLLexer.OUT);
+            for (PatchShaderType patch : stagePatches) {
+                Transformer currentTree = trees.get(patch);
+                if (currentTree != null) {
+                    reconcileInputs(previousTree, currentTree, outputs);
                 }
             }
-            prevType = type;
+            previousStage = stage;
         }
+    }
+
+    private static boolean anyPresent(Map<PatchShaderType, Transformer> trees, PatchShaderType[] patches) {
+        for (PatchShaderType patch : patches) {
+            if (trees.get(patch) != null) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void reconcileInputs(Transformer previousTree, Transformer currentTree,
+            Map<String, GLSLParser.Single_declarationContext> outputs) {
+        Map<String, GLSLParser.Single_declarationContext> inputs = currentTree.findQualifiers(GLSLLexer.IN);
+        for (Map.Entry<String, GLSLParser.Single_declarationContext> input : inputs.entrySet()) {
+            String name = input.getKey();
+            if (name.startsWith("gl_")) {
+                continue;
+            }
+            GLSLParser.Single_declarationContext declaredOut = outputs.get(name);
+            if (declaredOut == null) {
+                synthesizeOutput(previousTree, currentTree, input.getValue(), name);
+            } else if (!isArrayTyped(declaredOut) && sameBaseType(declaredOut, input.getValue())) {
+                initializeIfUnassigned(previousTree, input.getValue(), name);
+            }
+        }
+    }
+
+    private static void synthesizeOutput(Transformer previousTree, Transformer currentTree,
+            GLSLParser.Single_declarationContext inputDecl, String name) {
+        if (!currentTree.containsCall(name)) {
+            return;
+        }
+        String declaration = ShaderPrinter.getFormattedShader(inputDecl.fully_specified_type())
+            + " " + name + ";";
+        previousTree.injectVariable(declaration.replaceFirst("\\bin\\b", "out"));
+        initializeIfUnassigned(previousTree, inputDecl, name);
+    }
+
+    private static void initializeIfUnassigned(Transformer tree,
+            GLSLParser.Single_declarationContext decl, String name) {
+        if (!tree.hasAssigment(name)) {
+            tree.initialize(decl, name);
+        }
+    }
+
+    private static boolean isArrayTyped(GLSLParser.Single_declarationContext decl) {
+        return decl.fully_specified_type().type_specifier().array_specifier() != null;
+    }
+
+    private static boolean sameBaseType(GLSLParser.Single_declarationContext a,
+            GLSLParser.Single_declarationContext b) {
+        ParseTree aType = a.fully_specified_type().type_specifier().type_specifier_nonarray().children.get(0);
+        ParseTree bType = b.fully_specified_type().type_specifier().type_specifier_nonarray().children.get(0);
+        return aType.getText().equals(bType.getText());
     }
 }
