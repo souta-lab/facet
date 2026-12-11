@@ -9,6 +9,8 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -25,6 +27,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * that exit path, under the owner's BOUNDARY disposition (D7: endNativeFrame
  * on every exit path). The closed-attempt census and the refusal warn stay in
  * place as the regression detectors; no seat reopen or retry is introduced.
+ * The seat-order pins below are structural (the seats are device-bound, so
+ * wiring order is a code-shape contract per AGENTS.md); the close-reason
+ * disposition and the gate's named refusals are executed directly.
  */
 class PackSeatReadbackCloseContractTest {
 
@@ -99,6 +104,50 @@ class PackSeatReadbackCloseContractTest {
                 "public boolean finishSeatedCapture(FrameContext ctx, PackFrameEnvironment env)");
         assertTrue(finish.contains("beginPackRecording refused"),
                 "a refused consumption still warns with the sink's reason instead of failing silently");
+    }
+
+    /** Executed: BOUNDARY is its own disposition, distinct from stall/abandon/guard. */
+    @Test
+    void boundaryDispositionIsDistinct() {
+        ShaderPackRuntime.SeatCloseReason[] reasons = ShaderPackRuntime.SeatCloseReason.values();
+        assertEquals(4, reasons.length);
+        assertNotEquals(ShaderPackRuntime.SeatCloseReason.BOUNDARY,
+                ShaderPackRuntime.SeatCloseReason.STALL);
+        assertNotEquals(ShaderPackRuntime.SeatCloseReason.BOUNDARY,
+                ShaderPackRuntime.SeatCloseReason.ABANDON);
+        assertNotEquals(ShaderPackRuntime.SeatCloseReason.BOUNDARY,
+                ShaderPackRuntime.SeatCloseReason.NEXT_BEGIN_GUARD);
+        assertEquals(ShaderPackRuntime.SeatCloseReason.BOUNDARY,
+                ShaderPackRuntime.SeatCloseReason.valueOf("BOUNDARY"));
+    }
+
+    /** Executed: the gate refuses by name, seat C's closed-buffer case included, in order. */
+    @Test
+    void gateRefusalsExecuteByName() throws Exception {
+        Class<?> coordinatorType = Class.forName("org.soutalab.facet.vulkan.FrameCoordinator");
+        Object coordinator = org.soutalab.facet.vulkan.TestInstances.allocate(coordinatorType);
+        java.lang.reflect.Method begin = coordinatorType.getMethod("beginPackRecording", long.class);
+        java.lang.reflect.Method rejection = coordinatorType.getMethod("lastPackRecordingRejection");
+        setField(coordinatorType, coordinator, "frameId", 41L);
+        // Wrong frame refuses first, naming both ids.
+        assertFalse((Boolean) begin.invoke(coordinator, 40L));
+        assertEquals("frame 40 is not the current frame 41", rejection.invoke(coordinator));
+        // Stalled GPU refuses next.
+        setField(coordinatorType, coordinator, "gpuStalled", true);
+        assertFalse((Boolean) begin.invoke(coordinator, 41L));
+        assertEquals("the gpu is stalled", rejection.invoke(coordinator));
+        // Seat C's detector: buffer finished out of band (not open) refuses by name.
+        setField(coordinatorType, coordinator, "gpuStalled", false);
+        setField(coordinatorType, coordinator, "frameBufferOpen", false);
+        assertFalse((Boolean) begin.invoke(coordinator, 41L));
+        assertEquals("the frame buffer is not open", rejection.invoke(coordinator));
+    }
+
+    private static void setField(Class<?> type, Object target, String name, Object value)
+            throws Exception {
+        java.lang.reflect.Field field = type.getDeclaredField(name);
+        field.setAccessible(true);
+        field.set(target, value);
     }
 
     /** Test working directories differ between the module gate and a repo-root run; both shapes are tried. */
