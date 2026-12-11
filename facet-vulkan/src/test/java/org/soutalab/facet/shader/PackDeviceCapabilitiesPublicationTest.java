@@ -22,6 +22,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * creation (the {@code GlComputeLimits} pattern) and the activation reads
  * them through {@link PackCompilerCapabilities#deviceOrDefault()}. The
  * publication is process-wide static state, so every test here clears it.
+ *
+ * <p>Structural seat: the production-seat wiring pin reads source text
+ * because device creation/activation need a live device; that shape is the
+ * contract there, per AGENTS.md. Publication semantics are executed.
  */
 class PackDeviceCapabilitiesPublicationTest {
 
@@ -61,6 +65,20 @@ class PackDeviceCapabilitiesPublicationTest {
         assertFalse(device.supportsTesselation());
         assertEquals(450, device.maxGlslVersion());
         assertTrue(device.supportsGeometryShader());
+    }
+
+    @Test
+    void republicationReplacesAndClearingRestoresTheFloor() {
+        PackCompilerCapabilities first = PackCompilerCapabilities.forDevice(true, 8, 8, 8);
+        PackCompilerCapabilities second = PackCompilerCapabilities.forDevice(false, 2, 2, 4);
+        PackCompilerCapabilities.publishDevice(first);
+        assertSame(first, PackCompilerCapabilities.deviceOrDefault());
+        PackCompilerCapabilities.publishDevice(second);
+        assertSame(second, PackCompilerCapabilities.deviceOrDefault(),
+                "a recreated device republishes over the previous publication");
+        PackCompilerCapabilities.publishDevice(null);
+        assertSame(PackCompilerCapabilities.DEFAULT_VULKAN_13,
+                PackCompilerCapabilities.deviceOrDefault());
     }
 
     @Test
