@@ -30,6 +30,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * itself, without a device, on entries built reflectively: the rule the migration had to preserve from
  * {@code facet$timelineValueForFence} - an unsubmitted batch resolves to its (zero) value, an untracked
  * token resolves to nothing.
+ * <p>
+ * Execution half: the resolution rule is driven directly below beyond T3's
+ * table (first match in submission order, negative tokens, resolution after
+ * a reclaim removes the head). The source pins are the structural remainder
+ * per AGENTS.md: the borrow gate and the poll's branch shape are
+ * device-bound code shape.
  */
 class DeferredBatchTokenContractTest {
 
@@ -93,6 +99,51 @@ class DeferredBatchTokenContractTest {
                 "a submitted batch resolves to the value its submission signals");
         assertEquals(0x22L, fenceOf(resolve(entries, 9L)),
                 "the fallback resolution reads the same batch's fence");
+    }
+
+
+    /** The first tracked batch with the serial wins; later duplicates never shadow it. */
+    @Test
+    void duplicateSerialsResolveToTheFirstTrackedBatch() throws Exception {
+        Object first = newEntry(newBatch(5L, 50L, 0x51L));
+        Object duplicate = newEntry(newBatch(5L, 99L, 0x52L));
+        ArrayDeque<Object> entries = new ArrayDeque<Object>();
+        entries.add(first);
+        entries.add(duplicate);
+        assertSame(batchOf(first), resolve(entries, 5L),
+                "resolution walks in submission order and stops at the first match");
+        assertEquals(50L, timelineValueOf(resolve(entries, 5L)));
+    }
+
+    /** Serials are pre-incremented from 1; 0 and negative tokens name nothing. */
+    @Test
+    void zeroAndNegativeTokensResolveNothingEvenWhenTracked() throws Exception {
+        ArrayDeque<Object> entries = new ArrayDeque<Object>();
+        entries.add(newEntry(newBatch(0L, 10L, 0x60L)));
+        entries.add(newEntry(newBatch(1L, 30L, 0x62L)));
+        assertNull(resolve(entries, 0L),
+                "token 0 keeps the 'no submission' meaning even if a batch somehow carries it");
+        assertNull(resolve(entries, -3L),
+                "a negative token names no tracked batch: the sequence issues only positive serials");
+        assertEquals(30L, timelineValueOf(resolve(entries, 1L)),
+                "the first issued serial, 1, resolves normally");
+    }
+
+    /** After the poll reclaims the head, its token stops resolving and the rest still do. */
+    @Test
+    void reclaimingTheHeadRetiresOnlyItsToken() throws Exception {
+        Object head = newEntry(newBatch(11L, 110L, 0x71L));
+        Object next = newEntry(newBatch(12L, 120L, 0x72L));
+        ArrayDeque<Object> entries = new ArrayDeque<Object>();
+        entries.add(head);
+        entries.add(next);
+        assertSame(batchOf(head), resolve(entries, 11L));
+        entries.pollFirst();
+        assertNull(resolve(entries, 11L),
+                "a reclaimed batch's token resolves to nothing, so a stale wait reads value 0");
+        assertSame(batchOf(next), resolve(entries, 12L),
+                "the surviving batch's token is unaffected by the head's reclaim");
+        assertEquals(0x72L, fenceOf(resolve(entries, 12L)));
     }
 
     /** T3's delegation pin: both public resolutions go through the one matching rule. */
