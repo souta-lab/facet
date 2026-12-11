@@ -7,6 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -20,7 +21,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * lives inside a device-bound method: destinations are resolved once up front, visited in
  * first-appearance order, copies within one destination keep their record order, deleted
  * destinations are still skipped and counted, and the 64-region chunk limit still applies
- * per recorded call.
+ * per recorded call. The regrouping seats inside the device-bound method remain
+ * structural pins (documented here per AGENTS.md); the upload-ring slot selection
+ * they feed is a pure function and is executed exhaustively below.
  */
 class UploadCopyGroupingContractTest {
 
@@ -110,4 +113,42 @@ class UploadCopyGroupingContractTest {
         int nextFree = VulkanContext.facet$selectWritableSlot(1, free, cursor, slotBytes, 64 * 1024);
         org.junit.jupiter.api.Assertions.assertEquals(2, nextFree);
     }
+    @Test
+    void uploadRingSelectionWrapsExactFitsAndRefusesWhenNothingFits() {
+        long slotBytes = 1000L;
+        boolean[] free = {true, true, true, true};
+        long[] cursor = {1000, 999, 0, 500};
+        // Exact fit counts: cursor + bytes == slotBytes is writable.
+        assertEquals(1, VulkanContext.facet$selectWritableSlot(0, free, cursor, slotBytes, 1));
+        assertEquals(3, VulkanContext.facet$selectWritableSlot(3, free, cursor, slotBytes, 500));
+        // Wrap-around: starting past the last usable slot cycles to the first free fit.
+        assertEquals(2, VulkanContext.facet$selectWritableSlot(3, free, cursor, slotBytes, 501));
+        // An out-of-range current slot restarts the scan at slot 0.
+        assertEquals(2, VulkanContext.facet$selectWritableSlot(99, free, cursor, slotBytes, 501));
+        assertEquals(1, VulkanContext.facet$selectWritableSlot(-5, free, cursor, slotBytes, 1));
+        // Nothing fits an oversize copy, and nothing is chosen when every slot is in flight.
+        assertEquals(-1, VulkanContext.facet$selectWritableSlot(0, free, cursor, slotBytes, 1001));
+        boolean[] busy = {false, false, false, false};
+        assertEquals(-1, VulkanContext.facet$selectWritableSlot(0, busy, cursor, slotBytes, 1));
+        // A zero-byte copy still needs a free slot, and packs into the current one.
+        assertEquals(3, VulkanContext.facet$selectWritableSlot(3, free, cursor, slotBytes, 0));
+        // Selection is a pure query: cursors and free flags are untouched.
+        assertEquals(999L, cursor[1]);
+        assertTrue(free[1]);
+    }
+
+    @Test
+    void uploadRingSelectionPrefersCurrentThenEarliestFreeFit() {
+        boolean[] free = {true, false, true, true};
+        long[] cursor = {0, 0, 0, 0};
+        for (int current = 0; current < 4; current++) {
+            int chosen = VulkanContext.facet$selectWritableSlot(current, free, cursor, 100L, 10L);
+            int expected = current;
+            while (!free[expected]) {
+                expected = (expected + 1) % 4;
+            }
+            assertEquals(expected, chosen, "current slot " + current);
+        }
+    }
+
 }
