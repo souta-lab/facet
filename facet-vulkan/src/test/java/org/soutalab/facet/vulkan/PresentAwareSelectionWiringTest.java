@@ -7,7 +7,12 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.lwjgl.vulkan.VK10.VK_QUEUE_COMPUTE_BIT;
+import static org.lwjgl.vulkan.VK10.VK_QUEUE_GRAPHICS_BIT;
+import static org.lwjgl.vulkan.VK10.VK_QUEUE_TRANSFER_BIT;
 
 /**
  * BH-19 wiring pins: the pure policy in {@link PresentAwareSelectionContractTest} only matters if the
@@ -16,6 +21,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * the device loop passes over probed non-presenting candidates, device creation chooses through the
  * policy, the bootstrap delegates in its unprobed form, and the swapchain's build-time check remains
  * as the guard for contexts that could not probe.
+ *
+ * <p>Execution half: the policy the wiring consults is driven directly below across the
+ * present tri-state and the dedicated-compute rule. The source pins are the structural
+ * remainder per AGENTS.md: which seat consults the policy is device-bound code shape.
  */
 class PresentAwareSelectionWiringTest {
 
@@ -85,5 +94,60 @@ class PresentAwareSelectionWiringTest {
                 "the BH-19 refusal counter must have the shared incrementer both seats count into");
         assertTrue(source.contains("static long createProbeSurface(VulkanContext context, long window, List<String> reasons)"),
                 "the probe entry must exist beside the dispatch it reuses");
+    }
+
+    private static final int GRAPHICS_TRANSFER = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_TRANSFER_BIT;
+
+    @Test
+    void policyPrefersSupportedThenUnknownAndNeverUnsupported() {
+        int[] flags = {GRAPHICS_TRANSFER, GRAPHICS_TRANSFER, GRAPHICS_TRANSFER};
+        int[] counts = {1, 1, 1};
+        assertEquals(0, QueueFamilySelection.chooseQueueFamily(flags, counts, null),
+                "unprobed reproduces historical first-fit");
+        assertEquals(2, QueueFamilySelection.chooseQueueFamily(flags, counts, new int[] {
+                QueueFamilySelection.PRESENT_UNSUPPORTED, QueueFamilySelection.PRESENT_UNKNOWN,
+                QueueFamilySelection.PRESENT_SUPPORTED}));
+        assertEquals(1, QueueFamilySelection.chooseQueueFamily(flags, counts, new int[] {
+                QueueFamilySelection.PRESENT_UNSUPPORTED, QueueFamilySelection.PRESENT_UNKNOWN,
+                QueueFamilySelection.PRESENT_UNSUPPORTED}),
+                "unknown outranks a driver's no");
+        assertEquals(-1, QueueFamilySelection.chooseQueueFamily(flags, counts, new int[] {
+                QueueFamilySelection.PRESENT_UNSUPPORTED, QueueFamilySelection.PRESENT_UNSUPPORTED,
+                QueueFamilySelection.PRESENT_UNSUPPORTED}));
+        assertEquals(-1, QueueFamilySelection.chooseQueueFamily(
+                new int[] {VK_QUEUE_GRAPHICS_BIT, GRAPHICS_TRANSFER}, new int[] {1, 0}, null),
+                "graphics without transfer, and a zero queue count, never qualify");
+        assertTrue(QueueFamilySelection.qualifies(GRAPHICS_TRANSFER, 1));
+        assertFalse(QueueFamilySelection.qualifies(VK_QUEUE_TRANSFER_BIT, 1));
+        assertFalse(QueueFamilySelection.qualifies(GRAPHICS_TRANSFER, 0));
+    }
+
+    @Test
+    void dedicatedComputePolicyAndFlagParsingExecute() {
+        int[] flags = {GRAPHICS_TRANSFER, VK_QUEUE_COMPUTE_BIT,
+                VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT, VK_QUEUE_COMPUTE_BIT | VK_QUEUE_GRAPHICS_BIT};
+        int[] counts = {1, 1, 1, 1};
+        assertEquals(2, QueueFamilySelection.chooseDedicatedComputeQueueFamily(flags, counts, 0),
+                "transfer-capable compute-only family is preferred");
+        assertEquals(1, QueueFamilySelection.chooseDedicatedComputeQueueFamily(
+                new int[] {GRAPHICS_TRANSFER, VK_QUEUE_COMPUTE_BIT}, new int[] {1, 1}, 0));
+        assertEquals(-1, QueueFamilySelection.chooseDedicatedComputeQueueFamily(
+                new int[] {GRAPHICS_TRANSFER}, new int[] {1}, 0));
+        assertEquals(-1, QueueFamilySelection.chooseDedicatedComputeQueueFamily(null, counts, 0));
+        assertTrue(QueueFamilySelection.isAsyncComputeEnabledFlag(null));
+        assertTrue(QueueFamilySelection.isAsyncComputeEnabledFlag("  "));
+        assertTrue(QueueFamilySelection.isAsyncComputeEnabledFlag("true"));
+        for (String off : new String[] {"false", "OFF", "0"}) {
+            assertFalse(QueueFamilySelection.isAsyncComputeEnabledFlag(off), off);
+        }
+        assertTrue(QueueFamilySelection.shouldUseDedicatedCompute(2, true, null));
+        assertFalse(QueueFamilySelection.shouldUseDedicatedCompute(2, false, null));
+        assertFalse(QueueFamilySelection.shouldUseDedicatedCompute(-1, true, null));
+        assertEquals("dedicated", QueueFamilySelection.asyncComputeFallbackReason(2, true, null));
+        assertEquals("disabled-by-flag", QueueFamilySelection.asyncComputeFallbackReason(2, true, "off"));
+        assertEquals("no-dedicated-compute-family",
+                QueueFamilySelection.asyncComputeFallbackReason(-1, true, null));
+        assertEquals("no-timeline-semaphore",
+                QueueFamilySelection.asyncComputeFallbackReason(2, false, null));
     }
 }
