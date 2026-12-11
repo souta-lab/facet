@@ -68,6 +68,40 @@ class SamplerRecreateFailureTest {
     }
 
     @Test
+    void aReachAtOrBelowTheCurrentOneNeverAttemptsARecreate() throws Exception {
+        VulkanGlTexture texture = VulkanGlTexture.uncreatedForTest();
+        setMipLevels(texture, 8);
+        // wanted <= current returns before any device call, so even device-free
+        // these complete silently and leave reach and sampler untouched.
+        texture.forceSamplerReach(1);
+        texture.forceSamplerReach(0);
+        texture.forceSamplerReach(-5);
+        assertEquals(1, texture.samplerMaxLod());
+        assertEquals(0L, texture.sampler());
+    }
+
+    @Test
+    void theReachIsClampedToTheChainBeforeTheRecreateIsAttempted() throws Exception {
+        // A one-level chain clamps every request to reach 0, below the default 1:
+        // no recreate is attempted however large the request.
+        VulkanGlTexture shallow = VulkanGlTexture.uncreatedForTest();
+        setMipLevels(shallow, 1);
+        shallow.forceSamplerReach(100);
+        assertEquals(1, shallow.samplerMaxLod(), "the default reach is never lowered here");
+        // An over-large request on a deep chain clamps to the chain top (7 of 8
+        // levels) and attempts exactly that recreate: it fails device-free and
+        // the reach stays at the live sampler's value, retry armed at the clamp.
+        VulkanGlTexture deep = VulkanGlTexture.uncreatedForTest();
+        setMipLevels(deep, 8);
+        assertThrows(RuntimeException.class, () -> deep.forceSamplerReach(100));
+        assertEquals(1, deep.samplerMaxLod());
+        assertThrows(RuntimeException.class, () -> deep.forceSamplerReach(7),
+                "the clamped retry is the same attempt, not a concluded one");
+        assertEquals(1, deep.samplerMaxLod());
+        assertEquals(0L, deep.sampler());
+    }
+
+    @Test
     void theParameterRebuildRestoresItsFieldsWhenTheCreateFails() throws IOException {
         String source = Files.readString(findRepoFile(
                 "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanGlTexture.java"));
