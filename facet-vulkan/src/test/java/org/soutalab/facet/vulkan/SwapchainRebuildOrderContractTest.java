@@ -21,8 +21,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * frame's draws spanned two generations (VUID-vkCmdDrawIndexed-renderPass-02684). Both were
  * measured at one event per generation change on the vanilla flight legs.
  * <p>
- * The mechanism lives inside device-bound methods and cannot be driven on a CPU-only instance,
- * so the ordering is pinned by shape, the form {@code LandedFixGuardContractTest} established.
+ * Conversion (#451): the rebuild verdict decision and the null-swapchain
+ * consumption no-op are executed below. The ordering mechanism itself lives
+ * inside device-bound methods and cannot be driven on a CPU-only instance,
+ * so the ordering is pinned by shape, the form {@code LandedFixGuardContractTest} established,
+ * per AGENTS.md.
  * The design record is OVERHAUL-R06-DISPOSITION-2026-11-26.md section 2; the confirmation leg
  * (both VUIDs at zero events on the standard terrain flight leg) is the landing window's, not
  * this test's.
@@ -109,6 +112,36 @@ class SwapchainRebuildOrderContractTest {
         int borrow = body.indexOf("borrowNextPresentImage(");
         assertTrue(borrow > ensure,
                 "the borrow is taken after the ensure has applied any pending rebuild");
+    }
+
+    @Test
+    void rebuildVerdictDecisionIsExhaustiveAndSurfaceLossWins() {
+        assertEquals("keep", VulkanSwapchain.rebuildDecision(false, false));
+        assertEquals("rebuild", VulkanSwapchain.rebuildDecision(false, true));
+        assertEquals("recreate-surface", VulkanSwapchain.rebuildDecision(true, false));
+        // The stronger verdict is decided first: a lost surface must not be
+        // handed to the next swapchain even when a rebuild was also asked.
+        assertEquals("recreate-surface", VulkanSwapchain.rebuildDecision(true, true));
+    }
+
+    @Test
+    void consumingARebuildWithNoSwapchainIsANoOp() throws Exception {
+        // Idempotent drops: a verdict whose swapchain is already gone (the
+        // second consumption in the same frame) consumes nothing and throws
+        // nothing, whichever entry reaches it.
+        Lane2ImmediateRecorder funnel = TestInstances.allocate(Lane2ImmediateRecorder.class);
+        PresentSwapchain present = new PresentSwapchain(null, funnel);
+        java.lang.reflect.Method consume =
+                PresentSwapchain.class.getDeclaredMethod("consumeSwapchainRebuild");
+        consume.setAccessible(true);
+        consume.invoke(present);
+        consume.invoke(present);
+        java.lang.reflect.Method verdicts =
+                PresentSwapchain.class.getDeclaredMethod("consumeSwapchainRebuildVerdicts");
+        verdicts.setAccessible(true);
+        verdicts.invoke(present);
+        org.junit.jupiter.api.Assertions.assertNull(funnel.swapchain,
+                "no swapchain is created by consuming a rebuild");
     }
 
     /** Test working directories differ between the module gate and a repo-root run; both shapes are tried. */
