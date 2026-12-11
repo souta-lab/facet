@@ -6,6 +6,10 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
+import org.soutalab.facet.vulkan.VulkanRetireQueue;
+
+import java.util.concurrent.atomic.AtomicInteger;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -18,6 +22,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * consumes. Source-shape assertions follow the house style of
  * {@link PackLaneBoundaryTest}: the seats are single and named, so counting them
  * is the mechanical form of the contract.
+ *
+ * <p>Execution half: the retire queue the failure path hands destruction to is driven
+ * directly below (deferred, device-scoped, droppable without running). The source pins
+ * are the structural remainder per AGENTS.md: the frame-failure seat is device-bound.
  */
 class PackTrapContractTest {
 
@@ -85,5 +93,42 @@ class PackTrapContractTest {
                 "state transitions print the FACET_PACK_STATE line");
         assertTrue(runtime.contains("facet.vulkan.packFaultInject"),
                 "the fault-injection property seat exists");
+    }
+
+    @Test
+    void retiredDestructionWaitsAndDrainsOnlyForItsDevice() {
+        long deviceA = 0xFACE_4510L;
+        long deviceB = 0xFACE_4511L;
+        AtomicInteger ranA = new AtomicInteger();
+        AtomicInteger ranB = new AtomicInteger();
+        try {
+            VulkanRetireQueue.retire(deviceA, ranA::incrementAndGet);
+            VulkanRetireQueue.retire(deviceA, ranA::incrementAndGet);
+            VulkanRetireQueue.retire(deviceB, ranB::incrementAndGet);
+            assertEquals(0, ranA.get(), "retired destruction must not run synchronously");
+            assertEquals(2, VulkanRetireQueue.flushFor(deviceA));
+            assertEquals(2, ranA.get());
+            assertEquals(0, ranB.get(), "another device's entries stay queued");
+            assertEquals(0, VulkanRetireQueue.flushFor(deviceA), "drained queue stays drained");
+            assertEquals(1, VulkanRetireQueue.dropFor(deviceB),
+                    "dropping counts without running (dead-device disposition)");
+            assertEquals(0, ranB.get());
+        } finally {
+            VulkanRetireQueue.dropFor(deviceA);
+            VulkanRetireQueue.dropFor(deviceB);
+        }
+    }
+
+    @Test
+    void verifySummaryValuesAreNumericReadings() {
+        String summary = ShaderPackRuntime.verifySummary();
+        for (String key : new String[] {"packActivations=", "packCompileFailures=",
+                "packFrameFailures=", "packRetries=", "packFrames="}) {
+            int at = summary.indexOf(key);
+            assertTrue(at >= 0, key + " in: " + summary);
+            int end = at + key.length();
+            assertTrue(end < summary.length() && Character.isDigit(summary.charAt(end)),
+                    key + " carries a numeric reading in: " + summary);
+        }
     }
 }
