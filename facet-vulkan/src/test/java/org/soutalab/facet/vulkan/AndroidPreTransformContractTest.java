@@ -130,6 +130,58 @@ class AndroidPreTransformContractTest {
     }
 
     @Test
+    void everyTransformCombinationFollowsThePlatformRule() {
+        int[] transforms = {
+                SwapchainCreateArguments.TRANSFORM_IDENTITY,
+                SwapchainCreateArguments.TRANSFORM_ROTATE_90,
+                SwapchainCreateArguments.TRANSFORM_ROTATE_180,
+                SwapchainCreateArguments.TRANSFORM_ROTATE_270,
+                SwapchainCreateArguments.TRANSFORM_HORIZONTAL_MIRROR,
+                SwapchainCreateArguments.TRANSFORM_HORIZONTAL_MIRROR_ROTATE_90,
+                SwapchainCreateArguments.TRANSFORM_HORIZONTAL_MIRROR_ROTATE_180,
+                SwapchainCreateArguments.TRANSFORM_HORIZONTAL_MIRROR_ROTATE_270,
+                SwapchainCreateArguments.TRANSFORM_INHERIT,
+        };
+        for (int current : transforms) {
+            for (boolean android : new boolean[] {false, true}) {
+                // Identity offered alongside the current transform.
+                SwapchainCreateArguments.Result offered = select(surface(android,
+                        SwapchainCreateArguments.TRANSFORM_IDENTITY | current, current));
+                assertNull(offered.refusal, offered.describe());
+                assertEquals(android ? SwapchainCreateArguments.TRANSFORM_IDENTITY : current,
+                        offered.preTransform,
+                        "android=" + android + " current=0x" + Integer.toHexString(current));
+                // Identity not offered: both platforms declare the current transform.
+                if (current != SwapchainCreateArguments.TRANSFORM_IDENTITY) {
+                    SwapchainCreateArguments.Result notOffered = select(surface(android, current, current));
+                    assertNull(notOffered.refusal, notOffered.describe());
+                    assertEquals(current, notOffered.preTransform,
+                            "no IDENTITY on offer, android=" + android
+                                    + " current=0x" + Integer.toHexString(current));
+                    assertTrue(notOffered.transformNote.contains(
+                                    android ? "IDENTITY is not offered" : "desktop path"),
+                            notOffered.transformNote);
+                }
+            }
+        }
+    }
+
+    @Test
+    void theDecisionIsPureAcrossRepeatedSelections() {
+        SwapchainCreateArguments.Surface surface = surface(true,
+                SwapchainCreateArguments.TRANSFORM_IDENTITY
+                        | SwapchainCreateArguments.TRANSFORM_ROTATE_270,
+                SwapchainCreateArguments.TRANSFORM_ROTATE_270);
+        SwapchainCreateArguments.Result first = select(surface);
+        SwapchainCreateArguments.Result second = select(surface);
+        assertEquals(first.preTransform, second.preTransform);
+        assertEquals(first.transformNote, second.transformNote);
+        assertTrue(first.transformNote.contains("ROTATE_270"), first.transformNote);
+        assertEquals(SwapchainCreateArguments.TRANSFORM_ROTATE_270, surface.currentTransform,
+                "selection must not mutate the surface offer it read");
+    }
+
+    @Test
     void creationConsumesTheDecisionAndTheOfferLineCarriesBothNumbers() throws IOException {
         String source = read(SWAPCHAIN);
         assertTrue(source.contains(".preTransform(choice.preTransform)"),
