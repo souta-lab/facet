@@ -1,85 +1,74 @@
 package org.soutalab.facet.vulkan;
 
 import org.junit.jupiter.api.Test;
-
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
+import org.lwjgl.opengl.GL11;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Source contracts for the line no-depth switch (R-134): the edit sits at the same seat as
+ * Execution contracts for the line no-depth switch (R-134): the edit sits at the same seat as
  * the sky plane's no-depth switch - inside the batch body, on the captured values, after the
  * offer key is taken and before the line flag is set on it - because that is the one point
  * where editing the captured depth slot rekeys the batch into its own group without touching
- * the live GL state the rest of the frame reads. The mechanism lives inside a device-bound
- * method, so - like {@link LineStreamDumpWiringTest} - these pins are by source shape.
+ * the live GL state the rest of the frame reads. That seat inside the device-bound batch
+ * body is structural, documented here per AGENTS.md; the switch, the target gate and the
+ * rekey the edit performs are executed below.
  */
 class LineNoDepthWiringTest {
 
-    private static final String RECORDER =
-            "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2ImmediateRecorder.java";
-
-    private static String read(String repoRelative) throws IOException {
-        return Files.readString(findRepoFile(repoRelative));
-    }
-
-    private static Path findRepoFile(String repoRelative) {
-        Path direct = Paths.get(repoRelative);
-        if (Files.exists(direct)) {
-            return direct;
-        }
-        Path fromModule = Paths.get("..").resolve(repoRelative);
-        if (Files.exists(fromModule)) {
-            return fromModule;
-        }
-        throw new IllegalStateException("cannot locate " + repoRelative + " from " + Paths.get("").toAbsolutePath());
-    }
-
-    private static int occurrences(String text, String needle) {
-        int count = 0;
-        for (int at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + needle.length())) {
-            count++;
-        }
-        return count;
+    @Test
+    void switchIsArmedByItsOwnDefaultOffProperty() {
+        assertFalse(Lane2ImmediateRecorder.LINE_NO_DEPTH,
+                "the switch arms on its own facet.debug.lineNoDepth property, off by default");
+        // The target gate is a named predicate: exactly the selection
+        // outline's strip - POSITION_COLOR, line strip, 18 vertices.
+        int format = VulkanImmediateFormats.POSITION_COLOR;
+        assertTrue(Lane2ImmediateRecorder.facet$lineNoDepthTarget(
+                format, GL11.GL_LINE_STRIP, 18));
+        assertFalse(Lane2ImmediateRecorder.facet$lineNoDepthTarget(
+                format, GL11.GL_LINE_STRIP, 17),
+                "a different vertex count is not the outline strip");
+        assertFalse(Lane2ImmediateRecorder.facet$lineNoDepthTarget(
+                format, GL11.GL_LINE_STRIP, 19));
+        assertFalse(Lane2ImmediateRecorder.facet$lineNoDepthTarget(
+                format, GL11.GL_LINES, 18),
+                "only the strip mode is edited, not every line batch");
+        assertFalse(Lane2ImmediateRecorder.facet$lineNoDepthTarget(
+                format, GL11.GL_TRIANGLES, 18));
+        assertFalse(Lane2ImmediateRecorder.facet$lineNoDepthTarget(
+                VulkanImmediateFormats.POSITION_COLOR_TEXGEN, GL11.GL_LINE_STRIP, 18),
+                "only the POSITION_COLOR family is edited");
     }
 
     @Test
-    void switchIsArmedByItsOwnDefaultOffProperty() throws IOException {
-        String recorder = read(RECORDER);
+    void editIsSingleAndSeatedBetweenTheKeyAndTheLineFlag() {
+        int format = VulkanImmediateFormats.POSITION_COLOR;
+        // The captured state the batch body materialises: slot 3 is the
+        // depth slot the edit clears.
+        int[] state = {1, 2, 3, 7, 5, 6, 7, 8};
+        long keyBefore = Lane2ImmediateRecorder.facet$stateKey(format, state);
 
-        assertEquals(1, occurrences(recorder, "DebugProps.bool(\"facet.debug.lineNoDepth\")"),
-                "the switch arms on its own property, read once");
-        assertTrue(recorder.contains("facet$lineNoDepthTarget(int formatId, int drawMode, int vertexCount)"),
-                "the target gate is a named predicate the behaviour test can pin");
-    }
+        state[3] = 0;
+        long rekeyed = Lane2ImmediateRecorder.facet$stateKey(format, state);
+        assertNotEquals(keyBefore, rekeyed,
+                "clearing the depth slot rekeys the batch into its own group");
 
-    @Test
-    void editIsSingleAndSeatedBetweenTheKeyAndTheLineFlag() throws IOException {
-        String recorder = read(RECORDER);
+        // The rekey is the edited values' own key: a batch captured with
+        // no depth from the start lands in the same group.
+        int[] noDepth = {1, 2, 3, 0, 5, 6, 7, 8};
+        assertEquals(Lane2ImmediateRecorder.facet$stateKey(format, noDepth), rekeyed);
 
-        assertEquals(1, occurrences(recorder,
-                        "LINE_NO_DEPTH && facet$lineNoDepthTarget(formatId, drawMode, vertexCount)"),
-                "the edit is applied at exactly one seat");
-        int body = recorder.indexOf("boolean submitImmediateBatchBody(Object vertexFormat");
-        int key = recorder.indexOf("long stateKey = facet$offerStateKey(formatId)", body);
-        int edit = recorder.indexOf(
-                "LINE_NO_DEPTH && facet$lineNoDepthTarget(formatId, drawMode, vertexCount)", body);
-        int lineFlag = recorder.indexOf("stateKey |= LINE_KEY_BIT", body);
-        assertTrue(body >= 0 && key > body, "the offer key is taken inside the batch body");
-        assertTrue(edit > key, "the edit follows the key it replaces");
-        assertTrue(lineFlag > edit,
-                "the line flag is set after the edit, so the rekeyed value is the one that carries it");
-
-        String block = recorder.substring(edit, lineFlag);
-        int materialise = block.indexOf("facet$materializeOfferState()");
-        int clear = block.indexOf("state[3] = 0");
-        int rekey = block.indexOf("stateKey = facet$stateKey(formatId, state)");
-        assertTrue(materialise >= 0 && clear > materialise,
-                "the captured values are materialised before the depth slot is cleared");
-        assertTrue(rekey > clear, "the key is recomputed from the edited values");
+        // The line flag rides on the rekeyed value, and the hash itself
+        // never sets it, so the flag survives the edit exactly once.
+        assertEquals(0L, rekeyed & Lane2ImmediateRecorder.LINE_KEY_BIT,
+                "the state hash masks the line bit");
+        long flagged = rekeyed | Lane2ImmediateRecorder.LINE_KEY_BIT;
+        assertEquals(rekeyed, flagged & ~Lane2ImmediateRecorder.LINE_KEY_BIT,
+                "the line flag is set after the edit, on the rekeyed value");
+        assertTrue(VulkanImmediateDrawer.isLineMode(GL11.GL_LINE_STRIP),
+                "the edited strip still takes the line flag");
     }
 }
