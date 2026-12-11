@@ -8,6 +8,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -32,6 +33,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * of the frame set, so the census undercounted exactly when the cache
  * worked. The resolution's notes are now stored beside its snapshot and
  * replayed on a hit, restoring the per-resolution counting.
+ * <p>
+ * Conversion (#451): the census the replay feeds is executed directly - replaying a
+ * resolution's stored notes counts each fall again, split by reason, with the first
+ * falling frame sticky - while the executor seats that need a live device remain
+ * documented structural pins.
  */
 class PackCacheHitSideEffectsContractTest {
 
@@ -89,6 +95,43 @@ class PackCacheHitSideEffectsContractTest {
         int resolve = body.indexOf("resolveWrites(programKey, slot, env, slice)");
         assertTrue(hit >= 0 && replay > hit && resolve > replay,
                 "the cache-hit branch replays the stored notes before returning");
+    }
+
+    @Test
+    @DisplayName("K-13 executed: replaying stored notes counts each fall again, by reason")
+    void replayedNotesCountPerResolution() {
+        long totalBefore = PackTextures.fallbackTotal();
+        long nullBefore = PackTextures.fallbackNullSupply();
+        long unresolvedBefore = PackTextures.fallbackNameUnresolved();
+        long otherBefore = PackTextures.fallbackOther();
+        long firstFrameBefore = PackTextures.fallbackFirstFrame();
+
+        // One resolution's captured notes, then the cache-hit replay of the same notes:
+        // per-resolution counting means the second pass counts exactly as the first.
+        PackTextures.FallbackReason[] notes = {
+                PackTextures.FallbackReason.NULL_SUPPLY,
+                PackTextures.FallbackReason.NAME_UNRESOLVED,
+                PackTextures.FallbackReason.NAME_UNRESOLVED,
+                PackTextures.FallbackReason.OTHER};
+        for (PackTextures.FallbackReason reason : notes) {
+            PackTextures.noteFallback(reason, 4242L);
+        }
+        for (PackTextures.FallbackReason reason : notes) {
+            PackTextures.noteFallback(reason, 4243L);
+        }
+
+        assertEquals(totalBefore + 8, PackTextures.fallbackTotal(),
+                "the replay restores the falls the cache hit would have skipped");
+        assertEquals(nullBefore + 2, PackTextures.fallbackNullSupply());
+        assertEquals(unresolvedBefore + 4, PackTextures.fallbackNameUnresolved());
+        assertEquals(otherBefore + 2, PackTextures.fallbackOther());
+        if (firstFrameBefore < 0L) {
+            assertEquals(4242L, PackTextures.fallbackFirstFrame(),
+                    "the first falling frame is recorded once and stays");
+        } else {
+            assertEquals(firstFrameBefore, PackTextures.fallbackFirstFrame(),
+                    "later falls never move the first falling frame");
+        }
     }
 
     // ------------------------------------------------------------ source helpers
