@@ -203,6 +203,15 @@ public final class GllessFrameTarget implements FrameImageTarget {
     private boolean frameOpen;
     private boolean deleted;
     private boolean firstAcquire = true;
+    /**
+     * Whether this frame's colour image has already been given alpha 1 across its whole extent - by a
+     * colour clear (which writes 1 there on the default-framebuffer rule) or by {@link #pinFrameAlpha}.
+     * Reset at {@link #beginFrame} and when a fresh present borrow is taken: a new frame, and a newly
+     * borrowed swapchain image, both start with whatever alpha their previous content left behind.
+     */
+    private boolean frameAlphaPinned;
+    /** Alpha pins recorded so far (see {@link #pinFrameAlpha}). */
+    private int alphaPins;
     /** The first acquire clears both images whatever the game asked: their content starts undefined. */
     private boolean neverCleared = true;
 
@@ -561,6 +570,7 @@ public final class GllessFrameTarget implements FrameImageTarget {
             this.lastAbandonReason = "beginFrame found the previous frame open";
         }
         this.frameOpen = true;
+        this.frameAlphaPinned = false;
     }
 
     @Override
@@ -813,6 +823,9 @@ public final class GllessFrameTarget implements FrameImageTarget {
         this.colorImageLayout = borrowed.initialLayout();
         this.presentAcquireSemaphoreUsed = acquireSemaphore;
         this.presentAcquireWaitPending = true;
+        // A fresh borrow hands this frame an image whose alpha is whatever its previous
+        // presentation left in it: the pin is owed again for this image.
+        this.frameAlphaPinned = false;
         return true;
     }
 
@@ -1079,6 +1092,42 @@ public final class GllessFrameTarget implements FrameImageTarget {
             this.depthImageLayout = DEPTH_RENDER_LAYOUT;
         }
         applyGameClears(commandBuffer);
+        if (frameImageAttached && !this.frameAlphaPinned) {
+            pinFrameAlpha(commandBuffer);
+        }
+    }
+
+    /**
+     * Records the alpha pin this image is owed as the default framebuffer: alpha 1 across the whole
+     * colour image, with RGB untouched.
+     * <p>
+     * GL's default framebuffer has no alpha bits, so its alpha is not state: every read of it - a copy
+     * into a texture, a shader sampling the framebuffer colour - yields 1 whatever was drawn. This
+     * image has real alpha bits, and the rule is currently kept only where a colour clear lands (the
+     * clear paths write 1 there). A frame whose game clear names no colour - the main menu, whose
+     * {@code GlStateManager.clear(256)} is depth only - never takes those paths, so the alpha an
+     * earlier phase wrote stays in the image and a copy out of the window reads it as its source
+     * alpha. Measured on the title screen (issue #1178): the frame image's alpha sat at 111.6 through
+     * the whole menu, the residue of the loading phase, while every window draw masked alpha out and
+     * nothing rewrote it. The pin is the masked-clear form with only the alpha channel named, so it
+     * costs one alpha-only draw at the frame's first attached acquire and leaves the accumulated
+     * colour - the panorama feedback loop {@link #clearOffTarget} protects - exactly as it was.
+     */
+    private void pinFrameAlpha(VkCommandBuffer command) {
+        recordMaskedColorPreBarrier(command);
+        try (MemoryStack stack = stackPush()) {
+            facet$maskedClearDraw().recordDynamic(command, stack, new long[] {colorView()},
+                    this.colorFormat, COLOR_RENDER_LAYOUT, 8, new float[] {0.0f, 0.0f, 0.0f, 1.0f},
+                    this.width, this.height);
+        }
+        recordMaskedFrameClearToAttachment(command, false);
+        this.frameAlphaPinned = true;
+        this.alphaPins++;
+    }
+
+    /** {@return how many alpha pins have been recorded} (see {@link #pinFrameAlpha}). */
+    public int alphaPinCount() {
+        return this.alphaPins;
     }
 
     /**
@@ -1105,6 +1154,7 @@ public final class GllessFrameTarget implements FrameImageTarget {
     public static final class RecordingSnapshot {
         private boolean firstAcquire;
         private boolean neverCleared;
+        private boolean frameAlphaPinned;
         private int colorImageLayout;
         private int depthImageLayout;
         // GLSM stage 2 (S2-2): the frame latch's ClearState record, and the applied count its
@@ -1132,6 +1182,7 @@ public final class GllessFrameTarget implements FrameImageTarget {
         }
         snapshot.firstAcquire = this.firstAcquire;
         snapshot.neverCleared = this.neverCleared;
+        snapshot.frameAlphaPinned = this.frameAlphaPinned;
         snapshot.colorImageLayout = this.colorImageLayout;
         snapshot.depthImageLayout = this.depthImageLayout;
         if (this.glsmFrameState != null) {
@@ -1176,6 +1227,7 @@ public final class GllessFrameTarget implements FrameImageTarget {
         }
         this.firstAcquire = snapshot.firstAcquire;
         this.neverCleared = snapshot.neverCleared;
+        this.frameAlphaPinned = snapshot.frameAlphaPinned;
         this.colorImageLayout = snapshot.colorImageLayout;
         this.depthImageLayout = snapshot.depthImageLayout;
         if (snapshot.glsmSnapshot && this.glsmFrameState != null) {
@@ -1579,6 +1631,14 @@ public final class GllessFrameTarget implements FrameImageTarget {
             }
             if (color) {
                 this.colourClears++;
+                // Both colour forms write alpha 1 across the whole image - the native clear
+                // unconditionally, the masked draw where its mask names alpha - so the frame's
+                // alpha pin (see {@link #pinFrameAlpha}) is already recorded for this frame. A
+                // masked clear whose mask leaves alpha out writes nothing there and the pin
+                // is still owed.
+                if (!maskedColor || (channelMask & 8) != 0) {
+                    this.frameAlphaPinned = true;
+                }
             }
         }
     }
