@@ -155,4 +155,38 @@ class FastMergedTexGenContractTest {
         assertTrue(Arrays.equals(layerOne, layerOneAgain),
                 "the same rows compare equal - no over-splitting of unmoved texgen batches");
     }
+
+    @Test
+    void aPureTranslationAlsoMovesTheRows() {
+        // Rotation is not the only mover: the eye plane is fixed under the model view at
+        // the glTexGen call, so a layer drawn from a translated viewpoint carries
+        // different rows even at the same angle - the fast gate must split there too.
+        float[] here = portalEyeRows(affine(37.0, 3.5f, -2.0f, 11.0f));
+        float[] shifted = portalEyeRows(affine(37.0, 4.5f, -2.0f, 11.0f));
+        assertFalse(Arrays.equals(here, shifted),
+                "a one-unit translation moves the eye rows");
+    }
+
+    @Test
+    void togglingACoordinateChangesTheRows() {
+        // The compared rows encode which coordinates generate: disabling S zeroes its
+        // row, so an enable toggle between batches is a row change the term catches,
+        // not a state the merge may silently carry across.
+        NativeTexGen texGen = new NativeTexGen();
+        float[] modelView = affine(0.0, 0.0f, 0.0f, 0.0f);
+        texGen.setPlane(NativeTexGen.S, NativeTexGen.GL_EYE_PLANE, 1, 0, 0, 0, modelView);
+        texGen.setPlane(NativeTexGen.T, NativeTexGen.GL_EYE_PLANE, 0, 1, 0, 0, modelView);
+        texGen.setEnabled(NativeTexGen.S, true);
+        texGen.setEnabled(NativeTexGen.T, true);
+        float[] both = new float[12];
+        texGen.eyeRows(null, both);
+        texGen.setEnabled(NativeTexGen.S, false);
+        float[] sOff = new float[12];
+        texGen.eyeRows(null, sOff);
+        assertFalse(Arrays.equals(both, sOff), "disabling S changes the compared rows");
+        assertTrue(sOff[0] == 0.0f && sOff[1] == 0.0f && sOff[2] == 0.0f && sOff[3] == 0.0f,
+                "the disabled coordinate's row is zero, not its last plane");
+        assertTrue(Arrays.equals(Arrays.copyOfRange(both, 4, 12), Arrays.copyOfRange(sOff, 4, 12)),
+                "the still-enabled rows are untouched by the toggle");
+    }
 }
