@@ -7,6 +7,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -22,6 +24,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * handed, and a riding batch has no stamp until its reclaim, so a seat that may wait
  * never rides. The mechanism lives inside device-bound methods, so - like
  * {@link TextureUploadWiringContractTest} - these pins are by source shape.
+ * <p>
+ * Conversion (#451): the coalesced form's ledger is executed directly through
+ * {@link TextureUploadService} - a FRAME_RIDING submit leaves slices unstamped and
+ * unretirable until the carrying batch's reclaim resolves them - while the device-bound
+ * recording seats in VulkanContext remain documented structural pins.
  */
 class TextureStandaloneCoalesceContractTest {
 
@@ -86,6 +93,68 @@ class TextureStandaloneCoalesceContractTest {
                         + " only a frame entry's");
         assertTrue(reclaim.contains("resolveFrameRiding(textureSlices[i], stamp)"),
                 "the resolution stamps each slice with the carrying batch's identity");
+    }
+
+    private static TextureUploadService.UploadRequest request(long image, long bytes) {
+        return new TextureUploadService.UploadRequest(image, 0, 7, false,
+                TextureUploadService.Urgency.IMMEDIATE,
+                new TextureUploadService.Region(0, 0, 1, 0, 0, 0, 1, 1, 1), 0x1000L, bytes);
+    }
+
+    // Execution half: the coalesced submit reports FRAME_RIDING, so the service marks the
+    // slices frame-riding - no stamp exists, releaseCompleted can never retire them early,
+    // and only the reclaim's resolveFrameRiding stamps them for ordinary retirement.
+    @Test
+    void frameRidingSlicesStayUnstampedUntilTheReclaimResolvesThem() {
+        TextureUploadService service = new TextureUploadService(4096L, 1L);
+        service.enqueue(request(11L, 100L));
+        service.enqueue(request(12L, 200L));
+        long[] offsets = new long[2];
+        TextureUploadService.FlushResult result = service.flush(0L, batch -> {
+            for (int i = 0; i < batch.size(); i++) {
+                offsets[i] = batch.get(i).stagingOffset;
+            }
+            return TextureUploadService.BatchSubmitter.FRAME_RIDING;
+        });
+        assertEquals(1, result.batchesSubmitted());
+        assertEquals(2, result.requestsSubmitted());
+        assertEquals(0, service.pendingRequests());
+        TextureStagingPool pool = service.stagingPool();
+        assertTrue(pool.hasFrameRiding(), "riding slices are marked, not stamped");
+        assertEquals(0L, pool.oldestInFlightValue(), "a riding slice names no timeline value");
+        assertEquals(300L, pool.usedBytes());
+
+        pool.releaseCompleted(Long.MAX_VALUE);
+        assertEquals(300L, pool.usedBytes(),
+                "releaseCompleted never retires an unresolved riding slice");
+        assertTrue(pool.hasOutstanding());
+
+        pool.resolveFrameRiding(offsets[0], 42L);
+        pool.resolveFrameRiding(offsets[1], 42L);
+        assertFalse(pool.hasFrameRiding());
+        assertEquals(42L, pool.oldestInFlightValue(),
+                "the reclaim stamps slices with the carrying batch's identity");
+        pool.releaseCompleted(41L);
+        assertEquals(300L, pool.usedBytes(), "not retired before the carrying stamp completes");
+        pool.releaseCompleted(42L);
+        assertEquals(0L, pool.usedBytes(), "retired once the carrying batch completes");
+        assertFalse(pool.hasOutstanding());
+    }
+
+    // Execution half, the drain form's contrast: a stamped submit retires by its own
+    // timeline value with no reclaim resolution involved.
+    @Test
+    void stampedSlicesRetireByTheirOwnTimelineValue() {
+        TextureUploadService service = new TextureUploadService(4096L, 1L);
+        service.enqueue(request(11L, 100L));
+        service.flush(0L, batch -> 7L);
+        TextureStagingPool pool = service.stagingPool();
+        assertFalse(pool.hasFrameRiding());
+        assertEquals(7L, pool.oldestInFlightValue());
+        pool.releaseCompleted(6L);
+        assertEquals(100L, pool.usedBytes());
+        pool.releaseCompleted(7L);
+        assertEquals(0L, pool.usedBytes());
     }
 
     /** Test working directories differ between the module gate and a repo-root run; both shapes are tried. */
