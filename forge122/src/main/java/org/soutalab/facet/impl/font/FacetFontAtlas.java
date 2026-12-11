@@ -78,8 +78,16 @@ public final class FacetFontAtlas {
     /** Widest/tallest atlas edge the supersampler will produce, whatever the pack ships. */
     static final int MAX_ATLAS_DIM = 8192;
 
-    /** Texel budget for the supersampled atlas (gray+alpha: twice this many heap bytes, transiently). */
-    static final long MAX_ATLAS_TEXELS = 33_554_432L;
+    /**
+     * Texel budget for the supersampled atlas (gray+alpha: twice this many heap bytes, transiently). The budget
+     * is the largest raster the edge cap can ever produce ({@code MAX_ATLAS_DIM} squared): pricing by a smaller
+     * area budget made the factor collapse to 1 exactly for a full unicode page set (222 shipped pages packing
+     * to 3840x3968, issue #1179), whose per-glyph resolution is vanilla's 16px cell - page count is language
+     * coverage, not per-glyph detail, so it must not price the factor away. What still steps the factor down is
+     * the edge cap: a pack whose sheets are already larger per glyph (an HD pack, or every page at a bigger
+     * sheet size) overflows 8192 at 2x and stays at 1, because its texels are already there.
+     */
+    static final long MAX_ATLAS_TEXELS = 67_108_864L;
 
     /**
      * {@return the supersample factor for a packed atlas of {@code atlasW x atlasH} source pixels}: 4 for the
