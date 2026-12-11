@@ -6,6 +6,8 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -17,6 +19,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * hold the ordering (registration first, short-circuit immediately after) at
  * each seat the ruling names, so a later refactor cannot quietly re-admit a
  * sweep draw to the fixed path.
+ *
+ * <p>Execution half: the session bracket itself is driven - captures inside
+ * the sweep register shadow-only in the ledger, captures outside register as
+ * main-pass inputs, and a session reset closes a sweep left open. The seat
+ * ordering pins are the structural remainder per AGENTS.md.
  */
 class R176ShadowSupplyContractTest {
 
@@ -75,5 +82,48 @@ class R176ShadowSupplyContractTest {
         assertTrue(capture > seat && sweep > capture && instances > sweep,
                 "the sweep short-circuit sits between the model capture registration"
                         + " and the fixed-path instance route");
+    }
+
+    private static Lane2CaptureSession.Payload payload() {
+        var layout = org.soutalab.facet.core.shader.GlVertexLayout.layout(1);
+        int stride = layout == null ? 0 : layout.strideBytes();
+        return new Lane2CaptureSession.Payload(new byte[4 * stride], 1, 7,
+                new float[16], new float[16], 0L, 0L, 0,
+                org.soutalab.facet.core.shader.PackVertexRepack.DrawConstants.NONE,
+                false, -1);
+    }
+
+    @Test
+    void capturesInsideTheSweepRegisterShadowOnly() {
+        Lane2CaptureSession session = new Lane2CaptureSession(1L);
+        assertFalse(session.shadowSupplySweepActive(), "a fresh session starts outside the sweep");
+        long mainId = session.capture(
+                org.soutalab.facet.core.shader.Lane2CaptureLedger.InputKind.ENTITY,
+                false, false, 0, false,
+                org.soutalab.facet.core.shader.Lane2CaptureLedger.SkySubStage.NONE, payload());
+        session.beginShadowSupplySweep();
+        assertTrue(session.shadowSupplySweepActive());
+        long sweepId = session.capture(
+                org.soutalab.facet.core.shader.Lane2CaptureLedger.InputKind.ENTITY,
+                false, false, 0, false,
+                org.soutalab.facet.core.shader.Lane2CaptureLedger.SkySubStage.NONE, payload());
+        session.endShadowSupplySweep();
+        assertFalse(session.shadowSupplySweepActive(), "the bracket closes");
+        var inputs = session.ledger().inputs();
+        assertEquals(2, inputs.size());
+        assertFalse(inputs.get((int) mainId - 1).shadowOnly(),
+                "outside the sweep a capture is a main-pass input");
+        assertTrue(inputs.get((int) sweepId - 1).shadowOnly(),
+                "inside the sweep the same capture registers shadow-only");
+    }
+
+    @Test
+    void resetClosesASweepLeftOpen() {
+        Lane2CaptureSession session = new Lane2CaptureSession(1L);
+        session.beginShadowSupplySweep();
+        session.reset(2L);
+        assertFalse(session.shadowSupplySweepActive(),
+                "a reused session never inherits an open sweep");
+        assertEquals(2L, session.frameId());
     }
 }
