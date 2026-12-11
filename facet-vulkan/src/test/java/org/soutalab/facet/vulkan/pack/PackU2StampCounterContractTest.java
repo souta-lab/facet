@@ -14,7 +14,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * Contract and formatting tests for the U-2 descriptor resolution stamp
  * hit/miss telemetry instrument ({@code FACET_U2_STAMP}) in
- * {@link PackFrameExecutor}.
+ * {@link PackFrameExecutor}. The formatter and cadence are executed
+ * directly; the bindSet/executeFrame counter wiring is device-bound, so
+ * that one seat remains a structural source pin per AGENTS.md.
  */
 class PackU2StampCounterContractTest {
 
@@ -38,6 +40,30 @@ class PackU2StampCounterContractTest {
                 line);
         assertTrue(line.startsWith("[Facet] FACET_U2_STAMP hits="),
                 "line starts with the [Facet] FACET_U2_STAMP tag prefix for FacetLogLimiter");
+    }
+
+    @Test
+    @DisplayName("format: all hits renders 100.0% and all misses renders 0.0%")
+    void formatExtremes() {
+        assertEquals(
+                "[Facet] FACET_U2_STAMP hits=7 misses=0 hitRate=100.0% uncacheable=0 frames=300",
+                PackFrameExecutor.formatU2StampSummary(7L, 0L, 0L, 300L));
+        assertEquals(
+                "[Facet] FACET_U2_STAMP hits=0 misses=7 hitRate=0.0% uncacheable=3 frames=600",
+                PackFrameExecutor.formatU2StampSummary(0L, 7L, 3L, 600L));
+    }
+
+    @Test
+    @DisplayName("format: hit rate rounds to one decimal and uncacheable stays out of the rate")
+    void formatRoundingAndUncacheableExcluded() {
+        // 2/3 = 66.66..% -> 66.7%; the 1000 uncacheable calls must not move it.
+        assertEquals(
+                "[Facet] FACET_U2_STAMP hits=2 misses=1 hitRate=66.7% uncacheable=1000 frames=1",
+                PackFrameExecutor.formatU2StampSummary(2L, 1L, 1000L, 1L));
+        // 1/8 = 12.5% exactly; large counts render without grouping separators.
+        assertEquals(
+                "[Facet] FACET_U2_STAMP hits=125000 misses=875000 hitRate=12.5% uncacheable=0 frames=900",
+                PackFrameExecutor.formatU2StampSummary(125000L, 875000L, 0L, 900L));
     }
 
     @Test
