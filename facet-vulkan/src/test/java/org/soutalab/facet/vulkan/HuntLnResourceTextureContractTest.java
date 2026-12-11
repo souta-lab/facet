@@ -13,6 +13,11 @@ import static org.junit.jupiter.api.Assertions.*;
  * and the source-level wiring pins for the executor seats that need a GPU
  * device to exercise directly (the house pattern for such seats: see
  * PackTextureResolutionContractTest).
+ * <p>
+ * Conversion (#451): the bridge itself is executed directly (absent provider, last
+ * installation wins, runtime and linkage failures counted and answered as absence);
+ * the parse-time/executor wiring seats that need a live game or GPU device remain
+ * documented structural pins below.
  */
 class HuntLnResourceTextureContractTest {
 
@@ -43,6 +48,50 @@ class HuntLnResourceTextureContractTest {
                 "a failing provider must answer like an absent one, not throw");
         assertEquals(failuresBefore + 1, ResourceTextureSource.providerFailures());
         assertNotNull(ResourceTextureSource.firstProviderFailure());
+    }
+
+    @Test
+    void bridgeAbsenceReplacementAndLinkageFailureAreExecuted() {
+        ResourceTextureSource.resetProviderFailuresForTest();
+        try {
+            ResourceTextureSource.install(null);
+            assertNull(ResourceTextureSource.load("somepack", "textures/foo.png"),
+                    "no provider answers null");
+            assertEquals(0L, ResourceTextureSource.providerFailures(),
+                    "absence is not a provider failure");
+            assertNull(ResourceTextureSource.firstProviderFailure());
+
+            ResourceTextureSource.install((namespace, location) ->
+                    new ResourceTextureSource.ResourceTexture(new byte[]{9}, false, true));
+            ResourceTextureSource.install((namespace, location) ->
+                    new ResourceTextureSource.ResourceTexture(new byte[]{7, 7}, true, true));
+            ResourceTextureSource.ResourceTexture resolved =
+                    ResourceTextureSource.load("anypack", "textures/bar.png");
+            assertNotNull(resolved);
+            assertArrayEquals(new byte[]{7, 7}, resolved.pngBytes(),
+                    "the last installation wins");
+            assertTrue(resolved.blur() && resolved.clamp());
+
+            ResourceTextureSource.install((namespace, location) -> {
+                throw new NoClassDefFoundError("missing provider class");
+            });
+            assertNull(ResourceTextureSource.load("somepack", "textures/foo.png"),
+                    "a linkage failure answers like absence, not a throw");
+            assertEquals(1L, ResourceTextureSource.providerFailures());
+            assertTrue(ResourceTextureSource.firstProviderFailure().contains("missing provider class"));
+
+            ResourceTextureSource.install((namespace, location) -> {
+                throw new IllegalStateException("second boom");
+            });
+            assertNull(ResourceTextureSource.load("somepack", "textures/foo.png"));
+            assertEquals(2L, ResourceTextureSource.providerFailures(),
+                    "every provider failure is counted");
+            assertTrue(ResourceTextureSource.firstProviderFailure().contains("missing provider class"),
+                    "the first failure description is kept");
+        } finally {
+            ResourceTextureSource.install(null);
+            ResourceTextureSource.resetProviderFailuresForTest();
+        }
     }
 
     /** The repo-root-relative read the other source-pinning contract tests use. */
