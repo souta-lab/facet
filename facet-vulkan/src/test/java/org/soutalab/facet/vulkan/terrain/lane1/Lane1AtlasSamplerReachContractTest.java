@@ -29,6 +29,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * wiring. The frontend seats are device-bound, so the wiring is pinned by source
  * contracts in the shape K3RetreatContractTest established; the reach rule itself is a
  * pure function and is exercised directly.
+ * <p>
+ * Execution half (issue #451): the reach and staleness rules are swept
+ * exhaustively over their input ranges. The wiring pins remain structural:
+ * device-bound code shape, documented here per AGENTS.md.
  */
 class Lane1AtlasSamplerReachContractTest {
 
@@ -140,5 +144,34 @@ class Lane1AtlasSamplerReachContractTest {
                 "the clamp changes only the reach: texel NEAREST with LINEAR mip blending "
                         + "stays, so the seam is removed by never reading the unwritten "
                         + "levels, not by widening the filter to smear them");
+    }
+
+    @Test
+    void reachSweepClampsEveryNegativeAndPassesEveryDepthThrough() {
+        for (int depth = -64; depth < 0; depth++) {
+            assertEquals(0, Lane1TerrainFrontend.atlasSamplerMaxLodFor(depth),
+                    "negative depth " + depth + " reaches level 0 only");
+        }
+        for (int depth = 0; depth <= 64; depth++) {
+            assertEquals(depth, Lane1TerrainFrontend.atlasSamplerMaxLodFor(depth),
+                    "depth " + depth + " is followed exactly, no frontend cap");
+        }
+        assertEquals(0, Lane1TerrainFrontend.atlasSamplerMaxLodFor(Integer.MIN_VALUE));
+        assertEquals(Integer.MAX_VALUE,
+                Lane1TerrainFrontend.atlasSamplerMaxLodFor(Integer.MAX_VALUE));
+    }
+
+    @Test
+    void stalenessSweepIsExactlyReachInequality() {
+        for (int current = -2; current <= 16; current++) {
+            for (int supplied = -2; supplied <= 16; supplied++) {
+                // The built reach is compared as built; only the supplied
+                // depth is clamped through the reach rule.
+                boolean expected = current
+                        != Lane1TerrainFrontend.atlasSamplerMaxLodFor(supplied);
+                assertEquals(expected, Lane1TerrainFrontend.atlasSamplerStale(current, supplied),
+                        "stale(" + current + ", " + supplied + ") is reach inequality");
+            }
+        }
     }
 }
