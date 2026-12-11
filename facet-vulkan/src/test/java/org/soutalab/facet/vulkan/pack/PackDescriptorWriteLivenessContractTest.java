@@ -23,7 +23,8 @@ import org.soutalab.facet.vulkan.pack.PackDescriptorManager.Write;
  * destroyed image at the draw, which is the device-lost shape of the original rc.4 defect.
  * The behavioural half pins the predicate kind by kind; the source half pins that
  * {@code writeSet} consults it before issuing the update, because the issuing half needs
- * a live device and belongs to the confirmation leg.
+ * a live device and belongs to the confirmation leg (structural seat:
+ * that shape is the contract there, per AGENTS.md).
  */
 class PackDescriptorWriteLivenessContractTest {
 
@@ -57,6 +58,16 @@ class PackDescriptorWriteLivenessContractTest {
     void bufferWritesAreNotThePredicatesConcern() {
         assertTrue(PackDescriptorManager.imageWriteIsLive(Write.uniformBuffer(0, 111L, 0L, 64L)));
         assertTrue(PackDescriptorManager.imageWriteIsLive(Write.storageBuffer(1, 111L, 0L, 64L)));
+    }
+
+    @Test
+    void predicateBoundariesAreExact() {
+        assertFalse(PackDescriptorManager.imageWriteIsLive(Write.combinedImage(0, 0L, 0L)));
+        assertTrue(PackDescriptorManager.imageWriteIsLive(Write.combinedImage(0, 1L, 1L)),
+                "any non-zero handle pair is live; zero is the destroyed sentinel");
+        assertTrue(PackDescriptorManager.imageWriteIsLive(Write.uniformBuffer(0, 0L, 0L, 0L)),
+                "buffer writes bypass the image predicate even with zero handles");
+        assertTrue(PackDescriptorManager.imageWriteIsLive(Write.storageBuffer(1, 0L, 0L, 0L)));
     }
 
     @Test
