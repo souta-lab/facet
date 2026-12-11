@@ -6,7 +6,9 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import org.soutalab.facet.core.frame.CameraPose;
 
 /**
  * q-facet-v040-0705: the opaque emission plan must stay equivalent to the
@@ -32,6 +34,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * copied into the shared packed buffer first - the sink's read is
  * synchronous and non-retaining, the same contract the packed buffer
  * already relies on, so the issued command stream is unchanged.
+ * <p>
+ * Execution half (issue #451): the shadow keep mask the plan derives from
+ * the build pose, and the axis-run evaluation that mask drives, are executed
+ * directly across cardinal and diagonal poses. The plan-wiring pins remain
+ * structural: arming/lazy-build/fallback seats inside the draw stage are
+ * device-bound code shape, documented here per AGENTS.md.
  */
 class OpaqueEmissionPlanContractTest {
 
@@ -124,5 +132,45 @@ class OpaqueEmissionPlanContractTest {
         assertTrue(body.indexOf("noteIssuedCommand") >= 0
                         && body.indexOf("noteIssuedCommand") < body.indexOf("int g = generalIdx[e];"),
                 "axis census notes must precede the general note, as in the walk");
+    }
+
+    @Test
+    void shadowKeepMaskExecutesAcrossPoses() {
+        // Yaw 0: dirZ > 0, so only bit 5 is kept.
+        assertEquals(32, ShadowCullGpuParams.faceKeepMask(new CameraPose(0, 0, 0, 0.0f, 0.0f)));
+        // Yaw 180: dirZ < 0, so only bit 4 is kept.
+        assertEquals(16, ShadowCullGpuParams.faceKeepMask(new CameraPose(0, 0, 0, 180.0f, 0.0f)));
+        // Yaw 90: dirX = -sin(90) < 0 keeps +X-opposing bit 0; dirZ is exactly zero at the cardinal.
+        assertEquals(1, ShadowCullGpuParams.faceKeepMask(new CameraPose(0, 0, 0, 90.0f, 0.0f)));
+        // Yaw -90 keeps bit 1 only.
+        assertEquals(2, ShadowCullGpuParams.faceKeepMask(new CameraPose(0, 0, 0, -90.0f, 0.0f)));
+        // Pitch 90 looks straight down (dirY < 0, bit 2); horizontal components vanish.
+        assertEquals(4, ShadowCullGpuParams.faceKeepMask(new CameraPose(0, 0, 0, 0.0f, 90.0f)));
+        // Pitch -90 looks straight up (bit 3).
+        assertEquals(8, ShadowCullGpuParams.faceKeepMask(new CameraPose(0, 0, 0, 0.0f, -90.0f)));
+        // A diagonal pose keeps exactly one face per axis.
+        int diagonal = ShadowCullGpuParams.faceKeepMask(new CameraPose(0, 0, 0, 45.0f, 30.0f));
+        assertEquals(3, Integer.bitCount(diagonal));
+        // Wrap-around poses agree with their canonical equivalents.
+        assertEquals(ShadowCullGpuParams.faceKeepMask(new CameraPose(0, 0, 0, 45.0f, 30.0f)),
+                ShadowCullGpuParams.faceKeepMask(new CameraPose(0, 0, 0, 405.0f, 390.0f)));
+    }
+
+    @Test
+    void axisRunsFollowTheKeepMaskInSlabOrder() {
+        int[] counts = {2, 3, 0, 4, 5, 6};
+        // Keep faces 0,1 and 4: two runs, cursor advancing past dropped faces.
+        var runs = ShadowCullGpuParams.evaluateFaceRuns(0b010011, counts, 100);
+        assertEquals(2, runs.size());
+        assertEquals(100, runs.get(0).firstQuad());
+        assertEquals(5, runs.get(0).quadCount());
+        assertEquals(109, runs.get(1).firstQuad());
+        assertEquals(5, runs.get(1).quadCount());
+        // Keep nothing: no runs. Keep everything: one merged run over all quads.
+        assertTrue(ShadowCullGpuParams.evaluateFaceRuns(0, counts, 0).isEmpty());
+        var all = ShadowCullGpuParams.evaluateFaceRuns(0b111111, counts, 7);
+        assertEquals(1, all.size());
+        assertEquals(7, all.get(0).firstQuad());
+        assertEquals(20, all.get(0).quadCount());
     }
 }
