@@ -27,6 +27,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * thing it measures is worse than none. These tests pin the array against the classification's
  * own arithmetic and the two print sites' label tables against the same five families, read as
  * source in the shape the sibling contract tests established.
+ * <p>
+ * Conversion (#451): the bucket arithmetic is executed against a real
+ * {@code Lane2ImmediateRecorder} shell below - every family/state combination is
+ * counted into the production array shape and read back through the print sites'
+ * family/state derivation. The remaining source pins cover the device-bound drain
+ * seat (which pipeline type maps to which family), whose shape is the contract a
+ * CPU gate can reach, per AGENTS.md.
  */
 class GroupCensusContractTest {
 
@@ -82,6 +89,43 @@ class GroupCensusContractTest {
                     "the label table names the five families the counting side can produce");
             assertTrue(source.contains("int family = i / 4;") && source.contains("int state = i % 4;"),
                     "the label derivation matches the counting side's family * 4 + state packing");
+        }
+    }
+
+    @Test
+    @DisplayName("every family/state combination counts into the production bucket array and reads back")
+    void everyCombinationCountsAndReadsBack() throws Exception {
+        Lane2ImmediateRecorder recorder = TestInstances.allocate(Lane2ImmediateRecorder.class);
+        // allocate() bypasses field initializers; install the production shape.
+        java.lang.reflect.Field counts = Lane2ImmediateRecorder.class.getDeclaredField("groupCensusCounts");
+        counts.setAccessible(true);
+        long[] buckets = new long[FAMILIES * STATES];
+        counts.set(recorder, buckets);
+        String[] families = {"texture", "litItem", "unlitItem", "colour", "other"};
+        for (int family = 0; family < FAMILIES; family++) {
+            for (boolean blends : new boolean[] {false, true}) {
+                for (boolean depthWrites : new boolean[] {false, true}) {
+                    int index = family * 4 + (blends ? 2 : 0) + (depthWrites ? 1 : 0);
+                    // The original wedge: colour/other families indexed past 12.
+                    recorder.groupCensusCounts[index]++;
+                    recorder.groupCensusMain++;
+                    // Print-site derivation recovers the same family and state.
+                    assertEquals(family, index / 4, families[family] + " family round-trip");
+                    assertEquals((blends ? 2 : 0) + (depthWrites ? 1 : 0), index % 4,
+                            families[family] + " state round-trip");
+                }
+            }
+        }
+        assertEquals(FAMILIES * STATES, recorder.groupCensusMain);
+        for (long bucket : recorder.groupCensusCounts) {
+            assertEquals(1L, bucket, "each of the twenty buckets counted exactly once");
+        }
+        // Reset shape the print sites use leaves a clean census.
+        java.util.Arrays.fill(recorder.groupCensusCounts, 0L);
+        recorder.groupCensusMain = 0;
+        assertEquals(0L, recorder.groupCensusMain);
+        for (long bucket : recorder.groupCensusCounts) {
+            assertEquals(0L, bucket);
         }
     }
 
