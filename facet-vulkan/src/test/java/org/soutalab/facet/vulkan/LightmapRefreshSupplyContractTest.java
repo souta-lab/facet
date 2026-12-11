@@ -7,6 +7,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -21,6 +24,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * pins are by source shape. The behavioural proof is the remeasure leg: with the fix, the
  * FACET_LIGHTMAP_CENSUS seats stay as measured (ownerSupply nonzero=0 at establishment,
  * announce/ownerCurrent nonzero=256/256) while the vanilla blackFraction leaves 0.813.
+ *
+ * <p>Execution half: the owner's current array is read through the installed
+ * supplier at supply time (a changed owner array is what the next supply
+ * sees - the frozen-zeros defect in miniature) and the ARGB-to-RGBA
+ * conversion the unconditional door uploads is driven byte for byte. The
+ * seat-ordering pins are the structural remainder per AGENTS.md.
  */
 class LightmapRefreshSupplyContractTest {
 
@@ -70,6 +79,36 @@ class LightmapRefreshSupplyContractTest {
         int delegate = body.indexOf("return uploadFromImage(pixelWidth, pixelHeight, rgba);");
         assertTrue(invalidate >= 0 && delegate > invalidate,
                 "the cache invalidation precedes the delegated upload, so the hash skip cannot answer");
+    }
+
+    @Test
+    void theSupplyReadsTheOwnersCurrentArrayNotAStaleCopy() {
+        int[][] owner = {new int[256]};
+        LightmapIdSource.installPixels(() -> owner[0]);
+        try {
+            assertSame(owner[0], LightmapIdSource.lightmapPixels());
+            int[] relit = new int[256];
+            java.util.Arrays.fill(relit, 0xFFFFFFFF);
+            owner[0] = relit;
+            assertSame(relit, LightmapIdSource.lightmapPixels(),
+                    "the refresh supply sees the owner's current pixels, never the establishment zeros");
+        } finally {
+            LightmapIdSource.installPixels(null);
+        }
+    }
+
+    @Test
+    void argbOwnerPixelsConvertToRgbaBytesForTheUpload() {
+        java.nio.ByteBuffer rgba = Lane2ImmediateRecorder.facet$argbToRgba(
+                new int[]{0xFF112233, 0x80445566, 0x00000000});
+        byte[] bytes = new byte[rgba.remaining()];
+        rgba.get(bytes);
+        assertArrayEquals(new byte[]{
+                0x11, 0x22, 0x33, (byte) 0xFF,
+                0x44, 0x55, 0x66, (byte) 0x80,
+                0, 0, 0, 0}, bytes,
+                "channels swap ARGB to RGBA and the game's alpha byte is kept");
+        assertEquals(0, Lane2ImmediateRecorder.facet$argbToRgba(new int[0]).remaining());
     }
 
     private static Path findRepoFile(String repoRelative) {
