@@ -34,7 +34,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * {@link Lane1FrontFaceContractTest}), which is what back-face culling relies on; the
  * general stream carries arbitrary model geometry and stays double-sided. The fix
  * therefore corrected the axis records to {@code true} and wired the consumer to the
- * record, leaving the built pipelines bit-identical. Item 28 (leg727/leg743) later
+ * record, leaving the built pipelines bit-identical. The buildPrograms declaration and the
+ * pipelineFor consumer seat are device-bound (building a pipeline needs a VkDevice), so those
+ * two pins remain structural per AGENTS.md; the mapping and record round-trip below execute. Item 28 (leg727/leg743) later
  * showed the general TRANSLUCENT record must cull as well: vanilla does not draw the
  * single-sided liquid top surface from underwater, and the double-sided record
  * rendered it at ~2.1x vanilla's blue.
@@ -130,5 +132,26 @@ class Lane1FaceCullContractTest {
         assertFalse(frontend.contains(
                         "VK_CULL_MODE_NONE : VK10.VK_CULL_MODE_BACK_BIT"),
                 "no hardcoded cull ternary survives anywhere in the frontend");
+    }
+
+    @Test
+    void theRecordCarriesTheDeclaredCullFlagVerbatimForEveryPassKind() {
+        for (TerrainPassKind kind : TerrainPassKind.values()) {
+            assertTrue(program(kind, true).faceCullEnabled(),
+                    kind + ": the record answers the culling declaration it was built with");
+            assertFalse(program(kind, false).faceCullEnabled(),
+                    kind + ": the record answers the double-sided declaration it was built with");
+            assertEquals(kind, program(kind, true).passKind(),
+                    kind + ": the cull flag does not disturb the pass kind it rides with");
+        }
+    }
+
+    @Test
+    void theTwoCullModesAreDistinctPipelineValues() {
+        assertTrue(VK10.VK_CULL_MODE_BACK_BIT != VK10.VK_CULL_MODE_NONE,
+                "back-face culling and double-sided are different rasterizer states");
+        assertEquals(VK10.VK_CULL_MODE_BACK_BIT,
+                Lane1TerrainFrontend.cullModeFor(program(TerrainPassKind.MAIN_TRANSLUCENT, true)),
+                "the translucent record culls too - the liquid top surface case (item 28)");
     }
 }
