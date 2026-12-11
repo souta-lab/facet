@@ -23,6 +23,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * undefined. The frontend seats are device-bound, so the wiring is pinned by
  * source contracts; the tuple encoding itself is a pure function and is
  * exercised directly.
+ * <p>
+ * Execution half (issue #451): the tuple encoding is swept at its edges -
+ * NaN payloads, nextUp neighbours of every float field, integer extremes.
+ * The wiring pins remain structural: device-bound code shape, documented
+ * here per AGENTS.md.
  */
 class Lane1FogBlockTupleGateContractTest {
 
@@ -148,5 +153,43 @@ class Lane1FogBlockTupleGateContractTest {
         int gateAt = src.indexOf("if (!fogTupleValid");
         assertTrue(noteAt >= 0 && gateAt > noteAt,
                 "noteApplied is the applied-tuple census and must fire every frame, gate or not");
+    }
+
+    @Test
+    void nanPayloadsAndNextUpNeighboursAreDistinctTuples() {
+        float nanA = Float.intBitsToFloat(0x7fc00001);
+        float nanB = Float.intBitsToFloat(0x7fc00002);
+        int[] a = Lane1TerrainFrontend.fogTupleBits(
+                nanA, 0.6f, 0.7f, 1.0f, 0, 144.0f, 192.0f, 0.0f, 0, 64.0f, 64.0f);
+        int[] b = Lane1TerrainFrontend.fogTupleBits(
+                nanB, 0.6f, 0.7f, 1.0f, 0, 144.0f, 192.0f, 0.0f, 0, 64.0f, 64.0f);
+        assertEquals(0x7fc00001, a[0], "the raw NaN payload is carried, not canonicalised");
+        assertFalse(java.util.Arrays.equals(a, b),
+                "distinct NaN payloads write distinct bits, so the gate must fire");
+        int[] base = baseTuple();
+        float[] fields = {0.5f, 0.6f, 0.7f, 1.0f};
+        for (int i = 0; i < fields.length; i++) {
+            float[] bumped = fields.clone();
+            bumped[i] = Math.nextUp(bumped[i]);
+            assertFalse(java.util.Arrays.equals(base, Lane1TerrainFrontend.fogTupleBits(
+                    bumped[0], bumped[1], bumped[2], bumped[3],
+                    0, 144.0f, 192.0f, 0.0f, 0, 64.0f, 64.0f)),
+                    "a one-ulp colour change in channel " + i + " is a tuple change");
+        }
+    }
+
+    @Test
+    void integerFieldsCarryTheirFullRange() {
+        int[] tuple = Lane1TerrainFrontend.fogTupleBits(
+                0.5f, 0.6f, 0.7f, 1.0f, Integer.MIN_VALUE,
+                Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY, Float.MAX_VALUE,
+                Integer.MAX_VALUE, Float.MIN_VALUE, -64.0f);
+        assertEquals(Integer.MIN_VALUE, tuple[4]);
+        assertEquals(Float.floatToRawIntBits(Float.POSITIVE_INFINITY), tuple[5]);
+        assertEquals(Float.floatToRawIntBits(Float.NEGATIVE_INFINITY), tuple[6]);
+        assertEquals(Float.floatToRawIntBits(Float.MAX_VALUE), tuple[7]);
+        assertEquals(Integer.MAX_VALUE, tuple[8]);
+        assertEquals(Float.floatToRawIntBits(Float.MIN_VALUE), tuple[9]);
+        assertEquals(Float.floatToRawIntBits(-64.0f), tuple[10]);
     }
 }
