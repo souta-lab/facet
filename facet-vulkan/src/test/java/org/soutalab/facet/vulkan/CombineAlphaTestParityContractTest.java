@@ -26,6 +26,12 @@ import org.junit.jupiter.api.Test;
  * reference is declared, carried and tested before the mix, in that order - is what can be pinned here.
  * Whether a real batch ever combines and alpha-tests at once on these two formats is a leg question,
  * registered separately; this test is not evidence about rendering.
+ * <p>
+ * The shader-shape pins above are structural (the GPU consumes the source,
+ * so its shape is the contract per AGENTS.md); every pair is additionally
+ * compiled through the production shader compiler here, and the push
+ * forms' offset-104 decoration and the fragments' discard are read back
+ * out of the compiled SPIR-V.
  */
 class CombineAlphaTestParityContractTest {
 
@@ -81,6 +87,73 @@ class CombineAlphaTestParityContractTest {
             assertTrue(guard >= 0, pair + ".frag tests the displaced reference under the combine");
             assertTrue(mix > guard, pair + ".frag tests before it mixes");
         }
+    }
+
+    @Test
+    void everyCombinePairCompilesAndThePushFormsCarryOffset104InSpirv() throws IOException {
+        for (String pair : PUSH_PAIRS) {
+            int[] vertex = compile(pair + ".vert", true);
+            int[] fragment = compile(pair + ".frag", false);
+            assertTrue(hasMemberOffset(vertex, 104),
+                    pair + ".vert SPIR-V decorates a push member at offset 104");
+            assertTrue(hasMemberOffset(fragment, 104),
+                    pair + ".frag SPIR-V decorates a push member at offset 104");
+            assertTrue(hasOpcode(fragment, 252),
+                    pair + ".frag SPIR-V contains OpKill - the alpha-test discard survives");
+        }
+        for (String pair : RECORD_PAIRS) {
+            compile(pair + ".vert", true);
+            int[] fragment = compile(pair + ".frag", false);
+            assertTrue(hasOpcode(fragment, 252),
+                    pair + ".frag SPIR-V contains OpKill - the alpha-test discard survives");
+        }
+    }
+
+    /** Compiles one shipped shader through the production compiler and checks the module shape. */
+    private static int[] compile(String name, boolean vertex) throws IOException {
+        String source = Files.readString(findShader(name));
+        byte[] spirv = org.soutalab.facet.vulkan.shader.ModShaderCompiler.compile(source, vertex);
+        assertTrue(spirv.length >= 20 && spirv.length % 4 == 0,
+                name + " compiles to a whole-word SPIR-V module");
+        int[] words = new int[spirv.length / 4];
+        java.nio.ByteBuffer.wrap(spirv).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                .asIntBuffer().get(words);
+        assertEquals(0x07230203, words[0], name + " SPIR-V magic");
+        assertTrue(words[3] > 0, name + " SPIR-V id bound is positive");
+        return words;
+    }
+
+    /** {@return whether the module carries an OpMemberDecorate Offset decoration of {@code offset}}. */
+    private static boolean hasMemberOffset(int[] words, int offset) {
+        int pos = 5;
+        while (pos < words.length) {
+            int count = (words[pos] >>> 16) & 0xFFFF;
+            int opcode = words[pos] & 0xFFFF;
+            if (count == 0) {
+                return false;
+            }
+            // OpMemberDecorate (72): structure, member, decoration (35 = Offset), value.
+            if (opcode == 72 && count >= 5 && words[pos + 3] == 35 && words[pos + 4] == offset) {
+                return true;
+            }
+            pos += count;
+        }
+        return false;
+    }
+
+    private static boolean hasOpcode(int[] words, int wanted) {
+        int pos = 5;
+        while (pos < words.length) {
+            int count = (words[pos] >>> 16) & 0xFFFF;
+            if (count == 0) {
+                return false;
+            }
+            if ((words[pos] & 0xFFFF) == wanted) {
+                return true;
+            }
+            pos += count;
+        }
+        return false;
     }
 
     /** The declared interface variables of one direction, as location -> "flat type name". */
