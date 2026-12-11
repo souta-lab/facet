@@ -1484,6 +1484,17 @@ public final class TextureCopyService {
             if (captureServe != 0) {
                 return captureServe > 0;
             }
+            // The mirror serve: a texture whose uploads the capture store never filed - the
+            // terrain atlas above all, whose sprite patches arrive by announcement and are
+            // capture-skipped by design - still holds its picture in the registry's mirror
+            // image, and that image can be read back like any other this service reads. This
+            // is the read the atlas's own establishment readback performs; here it answers
+            // the guest instead of a diagnostic.
+            int mirrorServe = serveGetTexImageFromMirror(textureName, level, format, type,
+                    address, capacity, bgra, packedForward);
+            if (mirrorServe != 0) {
+                return mirrorServe > 0;
+            }
             noteGetTexImageRefusal("no-identity", textureName, level, format, type);
             return false;
         }
@@ -1650,8 +1661,85 @@ public final class TextureCopyService {
         if (pixels == null) {
             return 0;
         }
+        packGetTexImagePixels(pixels, address, bgra, packedForward);
+        this.readPixelsServed++;
+        if (this.getTexImageCaptureServes < 4) {
+            this.getTexImageCaptureServes++;
+            System.out.println("[Facet] FACET_GET_TEX_IMAGE texture=" + textureName + " " + width + "x" + height
+                    + " format=0x" + Integer.toHexString(format) + " type=0x" + Integer.toHexString(type)
+                    + (capacity == Long.MAX_VALUE ? "" : " into a pack buffer")
+                    + " serveVia=capture");
+        }
+        return 1;
+    }
+
+    /**
+     * Serves a {@code glGetTexImage} of a texture the framebuffer record never filed, from the
+     * registry mirror's own image: the device readback the mirror dump performs, answering the
+     * guest. This is the seat for textures whose content reaches the mirror without passing the
+     * capture store - the terrain atlas, whose announced sprite patches the stub skips capturing
+     * precisely because the announcement already supplied them.
+     *
+     * @return 1 when the read was answered, -1 when it was refused here (the gate is named on the
+     * refusal line), or 0 when the registry holds no mirror for the name and the caller keeps
+     * its own refusal.
+     */
+    private int serveGetTexImageFromMirror(int textureName, int level, int format, int type,
+                                           long address, long capacity, boolean bgra,
+                                           boolean packedForward) {
+        VulkanTextureRegistry registry = this.host.registry();
+        VulkanGlTexture texture = registry == null ? null : registry.existing(textureName);
+        if (texture == null) {
+            return 0;
+        }
+        long image = texture.image();
+        int width = texture.width();
+        int height = texture.height();
+        if (image == 0L || width <= 0 || height <= 0) {
+            noteGetTexImageRefusal("no-image", textureName, level, format, type);
+            return -1;
+        }
+        if ((long) width * height * 4L > capacity) {
+            noteGetTexImageRefusal("capacity", textureName, level, format, type);
+            return -1;
+        }
+        if (this.host.hasPendingImmediateWork()) {
+            this.host.flushPendingBeforeGlDraw();
+        }
+        if (!this.host.waitForIdle()) {
+            noteGetTexImageRefusal("wait-for-idle", textureName, level, format, type);
+            return -1;
+        }
+        int[] pixels = readImageRectangle(image, 0, 0, width, height);
+        if (pixels == null || pixels.length < width * height) {
+            noteGetTexImageRefusal("copy-read", textureName, level, format, type);
+            return -1;
+        }
+        packGetTexImagePixels(pixels, address, bgra, packedForward);
+        this.readPixelsServed++;
+        if (this.getTexImageMirrorServes < 4) {
+            this.getTexImageMirrorServes++;
+            System.out.println("[Facet] FACET_GET_TEX_IMAGE texture=" + textureName + " " + width + "x" + height
+                    + " format=0x" + Integer.toHexString(format) + " type=0x" + Integer.toHexString(type)
+                    + (capacity == Long.MAX_VALUE ? "" : " into a pack buffer")
+                    + " serveVia=mirror");
+        }
+        return 1;
+    }
+
+    /** How many {@code glGetTexImage} reads the mirror serve has answered, logged. */
+    private int getTexImageMirrorServes;
+
+    /**
+     * Writes ARGB pixels at {@code address} in the component order a {@code glGetTexImage}
+     * request names: the same packing the framebuffer serve in {@link #facet$getTexImage}
+     * writes, shared so the three serves cannot drift apart.
+     */
+    private static void packGetTexImagePixels(int[] pixels, long address, boolean bgra,
+                                              boolean packedForward) {
         long dst = address;
-        for (int i = 0; i < pixels.length; i++) {
+        int count = pixels.length;
+        for (int i = 0; i < count; i++) {
             int argb = pixels[i];
             int a = argb >>> 24, r = (argb >>> 16) & 0xFF, g = (argb >>> 8) & 0xFF, b = argb & 0xFF;
             int word;
@@ -1662,15 +1750,6 @@ public final class TextureCopyService {
             }
             org.lwjgl.system.MemoryUtil.memPutInt(dst + (long) i * 4L, word);
         }
-        this.readPixelsServed++;
-        if (this.getTexImageCaptureServes < 4) {
-            this.getTexImageCaptureServes++;
-            System.out.println("[Facet] FACET_GET_TEX_IMAGE texture=" + textureName + " " + width + "x" + height
-                    + " format=0x" + Integer.toHexString(format) + " type=0x" + Integer.toHexString(type)
-                    + (capacity == Long.MAX_VALUE ? "" : " into a pack buffer")
-                    + " serveVia=capture");
-        }
-        return 1;
     }
 
     /**
