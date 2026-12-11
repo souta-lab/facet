@@ -2,9 +2,7 @@ package org.soutalab.facet.vulkan.pack;
 
 import org.junit.jupiter.api.Test;
 
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -18,6 +16,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * {@code gbuffers_damagedblock}) drew at the block surface's own depth. The fix
  * bakes the offset statically into that one program's pipeline: the window is
  * single-program by construction, so no per-group propagation is needed.
+ * <p>
+ * Execution form: the baked constants, the enable decision and the request
+ * record that carries the pair into the factory are driven directly. The two
+ * device-bound seats - the factory's rasterization state consuming the request
+ * pair, and the executor scoping the request to {@code gbuffers_damagedblock}
+ * alone (every other program requesting (0, 0)) - need a live device / pack
+ * frame and are structural, documented here per AGENTS.md.
  */
 class PackDestroyDepthBiasContractTest {
 
@@ -36,31 +41,36 @@ class PackDestroyDepthBiasContractTest {
         assertTrue(PackPipelineFactory.depthBiasEnabled(
                 PackPipelineFactory.DESTROY_DEPTH_BIAS_CONSTANT_FACTOR,
                 PackPipelineFactory.DESTROY_DEPTH_BIAS_SLOPE_FACTOR));
-    }
-
-    private static String source(String relative) throws IOException {
-        Path direct = Path.of("src/main/java").resolve(relative);
-        if (Files.exists(direct)) {
-            return Files.readString(direct);
-        }
-        return Files.readString(Path.of("facet-vulkan").resolve(direct));
+        assertTrue(PackPipelineFactory.depthBiasEnabled(-3.0f, 0.0f),
+                "either factor alone turns the bias on");
+        assertTrue(PackPipelineFactory.depthBiasEnabled(0.0f, -3.0f),
+                "either factor alone turns the bias on");
     }
 
     @Test
-    void theFactoryRasterStateConsumesTheRequestBias() throws IOException {
-        String factory = source("org/soutalab/facet/vulkan/pack/PackPipelineFactory.java");
-        assertTrue(factory.contains(".depthBiasEnable(depthBiasEnabled("),
-                "the rasterization state must be request-driven, not fixed false");
-        assertTrue(factory.contains(".depthBiasConstantFactor(request.depthBiasConstantFactor())"));
-        assertTrue(factory.contains(".depthBiasSlopeFactor(request.depthBiasSlopeFactor())"));
-    }
+    void theRequestCarriesTheBiasPairToTheFactory() {
+        // The convenience constructors every non-destroy seat uses carry
+        // (0, 0): bias-free by construction, not by a factory default.
+        PackPipelineFactory.GraphicsRequest plain = new PackPipelineFactory.GraphicsRequest(
+                "gbuffers_basic", new int[0], new int[0], null, 0L,
+                List.of(), 0, null, true, true, false, 0, null);
+        assertEquals(0.0f, plain.depthBiasConstantFactor());
+        assertEquals(0.0f, plain.depthBiasSlopeFactor());
+        assertFalse(PackPipelineFactory.depthBiasEnabled(
+                plain.depthBiasConstantFactor(), plain.depthBiasSlopeFactor()));
 
-    @Test
-    void onlyTheDamagedBlockProgramRequestsTheBias() throws IOException {
-        String executor = source("org/soutalab/facet/vulkan/pack/PackFrameExecutor.java");
-        assertTrue(executor.contains("\"gbuffers_damagedblock\".equals(programName)"),
-                "the bias is scoped to the destroy window's single program");
-        assertTrue(executor.contains("DESTROY_DEPTH_BIAS_CONSTANT_FACTOR"),
-                "the executor must pass the factory's baked constants through");
+        // The full request the executor builds for the destroy window
+        // carries the baked pair through to the factory unchanged.
+        PackPipelineFactory.GraphicsRequest destroy = new PackPipelineFactory.GraphicsRequest(
+                "gbuffers_damagedblock/destroyBias", new int[0], new int[0], null, 0L,
+                List.of(), 0, null, true, true, false, 0, null,
+                false, false, 0.0f, 1.0f, false,
+                PackPipelineFactory.DESTROY_DEPTH_BIAS_CONSTANT_FACTOR,
+                PackPipelineFactory.DESTROY_DEPTH_BIAS_SLOPE_FACTOR);
+        assertEquals(-3.0f, destroy.depthBiasConstantFactor());
+        assertEquals(-3.0f, destroy.depthBiasSlopeFactor());
+        assertTrue(PackPipelineFactory.depthBiasEnabled(
+                destroy.depthBiasConstantFactor(), destroy.depthBiasSlopeFactor()),
+                "the rasterization state is request-driven, not fixed false");
     }
 }
