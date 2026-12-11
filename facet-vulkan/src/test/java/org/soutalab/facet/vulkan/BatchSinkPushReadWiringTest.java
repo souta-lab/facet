@@ -1,6 +1,9 @@
 package org.soutalab.facet.vulkan;
 
 import org.junit.jupiter.api.Test;
+import org.lwjgl.system.MemoryUtil;
+
+import java.nio.ByteBuffer;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -24,6 +27,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * run headless - the store's address naming the written record and following a slice
  * growth - lives in {@code InstanceDataStoreTest}; what only exists as a connection
  * between the sink and the store is pinned here.
+ * <p>
+ * Execution conversion (issue #451): the push read itself is executed against a real
+ * {@link InstanceDataStore} over an in-memory ring whose slice sits past earlier
+ * tenants - the bytes at {@code recordAddress(firstInstance)} are the written record's
+ * bytes, the descriptor dynamic offset names the same slice from the window base, and
+ * a selection with no slice reads as address zero. Which seat in the recorder performs
+ * the read stays a documented structural pin.
  */
 class BatchSinkPushReadWiringTest {
 
@@ -60,6 +70,101 @@ class BatchSinkPushReadWiringTest {
         String backend = read(BACKEND);
         assertTrue(backend.contains("drawRecords.recordAddress(firstInstance)"),
                 "the batch sink reads an entry's push bytes from the store's record address");
+    }
+
+    /** An in-memory ring: one slot, bump allocation past whatever earlier tenants took. */
+    private static final class TestRing implements InstanceDataStore.RingSource {
+        private ByteBuffer memory = MemoryUtil.memAlloc(1 << 20);
+        private long cursor;
+
+        void consume(long bytes) {
+            cursor += bytes;
+        }
+
+        @Override public int slots() { return 1; }
+        @Override public long slotCapacity(int slot) { return 1 << 20; }
+
+        @Override
+        public long alloc(int slot, long size, long alignment) {
+            long mask = alignment - 1L;
+            long offset = (cursor + mask) & ~mask;
+            if (offset + size > (1 << 20)) {
+                return -1L;
+            }
+            cursor = offset + size;
+            return offset;
+        }
+
+        @Override
+        public long mappedAddress(int slot, long offset) {
+            return MemoryUtil.memAddress(memory) + offset;
+        }
+
+        @Override public long buffer(int slot) { return 0L; }
+        @Override public long descriptorBase(int slot) { return 0L; }
+        @Override public String kind() { return "test"; }
+        @Override public long usedBytes(int slot) { return cursor; }
+        @Override public void beginSlot(int slot) { }
+
+        @Override
+        public void delete() {
+            if (memory != null) {
+                MemoryUtil.memFree(memory);
+                memory = null;
+            }
+        }
+    }
+
+    private static ByteBuffer pushBlock(int marker) {
+        ByteBuffer block = ByteBuffer.allocateDirect(InstanceDataStore.RECORD_BYTES);
+        for (int i = 0; i < block.capacity(); i++) {
+            block.put(i, (byte) marker);
+        }
+        return block;
+    }
+
+    /** The sink's push read, executed: recordAddress names the written record's bytes. */
+    @Test
+    void pushReadReturnsTheWrittenRecordsBytes() {
+        TestRing ring = new TestRing();
+        InstanceDataStore store = new InstanceDataStore(ring, 1L);
+        // Earlier tenants push the slice away from the region base, so an address
+        // computed from the base - or in another ring's home - misses the record.
+        ring.consume(4096L);
+        store.selectSlot(0);
+        assertEquals(0, store.record(pushBlock(0x2A), -1));
+        assertEquals(1, store.record(pushBlock(0x35), 9));
+
+        long first = store.recordAddress(0);
+        long second = store.recordAddress(1);
+        assertEquals(ring.mappedAddress(0, store.descriptorDynamicOffset()), first,
+                "descriptor base + dynamic offset names the slice the host read uses");
+        assertEquals(first + InstanceDataStore.RECORD_BYTES, second);
+        for (int i = 0; i < InstanceDataStore.RECORD_BYTES; i++) {
+            assertEquals(0x2A, MemoryUtil.memGetByte(first + i) & 0xFF,
+                    "every push byte of the first record reads back at byte " + i);
+        }
+        assertEquals(0x35, MemoryUtil.memGetByte(second) & 0xFF);
+        assertEquals(9, Float.floatToRawIntBits(MemoryUtil.memGetFloat(second + 216)),
+                "the bindless index rides the record at its shader offset");
+        store.delete();
+        ring.delete();
+    }
+
+    /** A selection that never got a slice has no record address to push from. */
+    @Test
+    void pushReadIsZeroWhenTheSelectionHasNoSlice() {
+        TestRing ring = new TestRing();
+        // Earlier tenants leave less than the initial slice demand, so the
+        // selection's slice allocation fails and it stays sliceless.
+        ring.consume((1 << 20) - 1024L);
+        InstanceDataStore store = new InstanceDataStore(ring, 1L);
+        store.selectSlot(0);
+        assertEquals(0L, store.recordAddress(0));
+        assertEquals(-1L, store.descriptorDynamicOffset(),
+                "no slice keeps the -1 dynamic offset a bind must not supply");
+        store.delete();
+        ring.delete();
     }
 
     /**
