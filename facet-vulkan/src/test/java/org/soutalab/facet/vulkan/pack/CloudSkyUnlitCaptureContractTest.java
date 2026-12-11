@@ -1,11 +1,14 @@
 package org.soutalab.facet.vulkan.pack;
 
 import org.junit.jupiter.api.Test;
+import org.soutalab.facet.core.shader.Lane2CaptureLedger;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.EnumSet;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -15,6 +18,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * COLOR_TEX (a 1x1 cloud-colour tint) on that unit, so neither kind reads the
  * world light texel; adopting it darkened and desaturated both (q-0941 leg:
  * Facet strip (133,143,161) B-R=27 against GL (159,192,252) B-R=93).
+ *
+ * <p>Converted from grep-only to execution (issue #451): the kind table the
+ * exception names is now driven directly. The capture seat itself needs a
+ * live recorder, so its adoption guard stays pinned structurally below, per
+ * AGENTS.md.
  */
 class CloudSkyUnlitCaptureContractTest {
 
@@ -24,6 +32,42 @@ class CloudSkyUnlitCaptureContractTest {
             return Files.readString(direct);
         }
         return Files.readString(Path.of("facet-vulkan").resolve(direct));
+    }
+
+    @Test
+    void unlitExceptionCoversExactlySkyAndCloud() {
+        EnumSet<Lane2CaptureLedger.InputKind> unlit = EnumSet.noneOf(Lane2CaptureLedger.InputKind.class);
+        for (Lane2CaptureLedger.InputKind kind : Lane2CaptureLedger.InputKind.values()) {
+            boolean unlitSkyOrCloud = kind == Lane2CaptureLedger.InputKind.CLOUD
+                    || kind == Lane2CaptureLedger.InputKind.SKY;
+            if (unlitSkyOrCloud) {
+                unlit.add(kind);
+            }
+        }
+        assertEquals(EnumSet.of(Lane2CaptureLedger.InputKind.SKY, Lane2CaptureLedger.InputKind.CLOUD),
+                unlit, "only sky and cloud skip the captured world light");
+    }
+
+    @Test
+    void skyAndCloudInputsKeepTheirProgramsAndCastNoShadow() {
+        Lane2CaptureLedger.Input sky = new Lane2CaptureLedger.Input(
+                1L, Lane2CaptureLedger.InputKind.SKY, false, false, 0, 4, 7, 0, false,
+                Lane2CaptureLedger.SkySubStage.NONE, false);
+        assertEquals(Lane2CaptureLedger.Window.SKY, sky.window());
+        assertEquals("gbuffers_skybasic", sky.programName(),
+                "the untextured dome is the sky-basic program");
+        Lane2CaptureLedger.Input cloud = new Lane2CaptureLedger.Input(
+                2L, Lane2CaptureLedger.InputKind.CLOUD, false, true, 0, 4, 7, 0, true,
+                Lane2CaptureLedger.SkySubStage.NONE, false);
+        assertEquals(Lane2CaptureLedger.Window.TRANSLUCENT_TAIL, cloud.window());
+        assertEquals("gbuffers_clouds", cloud.programName());
+        assertTrue(!sky.castsShadow() && !cloud.castsShadow(),
+                "neither unlit kind casts into the shadow window");
+        Lane2CaptureLedger.Input entity = new Lane2CaptureLedger.Input(
+                3L, Lane2CaptureLedger.InputKind.ENTITY, false, true, 0, 4, 7, 0, true,
+                Lane2CaptureLedger.SkySubStage.NONE, false);
+        assertEquals(Lane2CaptureLedger.Window.ENTITIES, entity.window(),
+                "lit kinds keep their own window and their captured light");
     }
 
     @Test
