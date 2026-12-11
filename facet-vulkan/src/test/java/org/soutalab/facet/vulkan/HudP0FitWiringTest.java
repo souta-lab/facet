@@ -79,6 +79,59 @@ class HudP0FitWiringTest {
         assertEquals(0, HudP0Census.guiClosedGroups(pending));
     }
 
+    private static int[] overState() {
+        int[] state = new int[15];
+        state[0] = 1;          // blend enabled
+        state[1] = 6;          // SRC_ALPHA
+        state[2] = 7;          // ONE_MINUS_SRC_ALPHA
+        state[9] = 1;          // alpha ONE
+        state[10] = 0;         // alpha ZERO
+        state[11] = 0x7;       // full colour mask
+        return state;
+    }
+
+    @Test
+    void blendClassAndClassifyExecuteOverTheWholeStateTable() {
+        assertEquals("off", HudP0Census.blendClass(null));
+        assertEquals("off", HudP0Census.blendClass(new int[14]));
+        int[] disabled = overState();
+        disabled[0] = 0;
+        assertEquals("off", HudP0Census.blendClass(disabled));
+        assertEquals(HudP0Census.REPLACE, HudP0Census.classify(disabled, true, false));
+        assertEquals("over", HudP0Census.blendClass(overState()));
+        assertEquals(HudP0Census.OVER, HudP0Census.classify(overState(), true, false));
+        int[] legacyAlpha = overState();
+        legacyAlpha[10] = 7;
+        assertTrue(HudP0Census.isOver(legacyAlpha), "the legacy alpha pairing is still over");
+        int[] other = overState();
+        other[1] = 1;
+        assertEquals("other", HudP0Census.blendClass(other));
+        assertEquals(HudP0Census.LIVE, HudP0Census.classify(other, true, false));
+        // Every exclusion seat forces LIVE regardless of blend class.
+        int[] depth = overState();
+        depth[3] = 1;
+        assertEquals(HudP0Census.LIVE, HudP0Census.classify(depth, true, false));
+        int[] mask = overState();
+        mask[11] = 0x3;
+        assertEquals(HudP0Census.LIVE, HudP0Census.classify(mask, true, false));
+        assertEquals(HudP0Census.LIVE, HudP0Census.classify(overState(), false, false));
+        assertEquals(HudP0Census.LIVE, HudP0Census.classify(overState(), true, true));
+        assertEquals(HudP0Census.LIVE, HudP0Census.classify(null, true, false));
+    }
+
+    @Test
+    void theRegressionRefusesADegenerateFit() {
+        HudP0Census.FlushRegression regression = new HudP0Census.FlushRegression();
+        assertTrue(Double.isNaN(regression.slopeNanosPerGroup()));
+        regression.note(2, 3_000L);
+        assertTrue(Double.isNaN(regression.slopeNanosPerGroup()), "one window cannot support a fit");
+        regression.note(2, 5_000L);
+        assertTrue(Double.isNaN(regression.slopeNanosPerGroup()), "zero group variance cannot support a fit");
+        assertEquals(2, regression.windows());
+        assertEquals(4, regression.totalGroups());
+    }
+
+    /** Structural shape contract: device-bound close/flush wiring. */
     @Test
     void theGroupCarriesItsCloseTimeBracketState() throws IOException {
         String group = Files.readString(findRepoFile(MAIN + "ImmediateGroup.java"));
