@@ -5,7 +5,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 import org.junit.jupiter.api.Test;
+import org.lwjgl.system.MemoryStack;
+import org.lwjgl.vulkan.VkViewport;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -17,8 +20,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * the scissor/readback conversion. With {@code flipY} as the origin the whole
  * flipped frame rasterizes at rows {@code [-H, 0]} and is clipped away (the
  * black world and the never-presented title screen). These pins hold the four
- * seats to the corrected form; the arithmetic itself is pinned in
- * {@link PresentFlipTest}.
+ * seats to the corrected form. The seat pins below are structural (the seats
+ * need a live device/command buffer to execute, so which conversion each seat
+ * calls is a code-shape contract per AGENTS.md); the conversion arithmetic
+ * and the issued viewport struct are executed directly in this class.
  */
 class PresentFlipViewportOriginContractTest {
 
@@ -79,6 +84,43 @@ class PresentFlipViewportOriginContractTest {
         assertFalse(viewportBlock.contains("height - (vpY + vpH)"),
                 "height - (vpY + vpH) is flipY: with a negative height it clips the pass off the image");
         // The end marker is the fourth seat fact: the height still negates on the borrowed target.
+    }
+
+    /** Executed: the far-edge origin vs the scissor conversion, over seat-shaped rectangles. */
+    @Test
+    void flipViewportYIsTheFarEdgeNotTheScissorOrigin() {
+        // Full frame: origin is frameHeight itself, never 0.
+        assertEquals(1080, PresentFlip.flipViewportY(1080, 0));
+        assertEquals(0, PresentFlip.flipY(1080, 0, 1080));
+        // Partial rectangle y=100,h=200 in 1080: viewport origin 980, scissor origin 780;
+        // negative height -200 rasterizes rows [980-200, 980] = scissor rows [780, 980].
+        assertEquals(980, PresentFlip.flipViewportY(1080, 100));
+        assertEquals(780, PresentFlip.flipY(1080, 100, 200));
+        assertEquals(PresentFlip.flipY(1080, 100, 200),
+                PresentFlip.flipViewportY(1080, 100) - 200);
+        // Float form used by the pack final seat agrees.
+        assertEquals(980.0f, PresentFlip.flipViewportY(1080.0f, 100.0f));
+        // Bottom-edge rectangle: origin at frameHeight, rows land at the display bottom.
+        assertEquals(1080, PresentFlip.flipViewportY(1080, 0));
+        assertEquals(880, PresentFlip.flipViewportY(1080, 200));
+    }
+
+    /** Executed: a VkViewport built the seat way carries far-edge origin and negative height. */
+    @Test
+    void issuedViewportStructCarriesFarEdgeOriginAndNegativeHeight() {
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            VkViewport vp = VkViewport.calloc(stack)
+                    .x(0.0f)
+                    .y(PresentFlip.flipViewportY(1080.0f, 100.0f))
+                    .width(1920.0f)
+                    .height(-200.0f)
+                    .minDepth(0.0f)
+                    .maxDepth(1.0f);
+            assertEquals(980.0f, vp.y());
+            assertEquals(-200.0f, vp.height());
+            // Rasterized row span [y+height, y] equals the scissor span.
+            assertEquals(PresentFlip.flipY(1080, 100, 200), (int) (vp.y() + vp.height()));
+        }
     }
 
     /** The source span from the seat's marker through its end marker, both inclusive. */
