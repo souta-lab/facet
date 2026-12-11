@@ -88,6 +88,32 @@ class VanillaPostChainContractTest {
     }
 
     @Test
+    void everyBundledProgramClassifiesAndAnyForeignProgramPoisonsTheGroup() {
+        String[] bundled = {"invert", "blit", "blur", "bits", "entity_outline", "color_convolve", "spider"};
+        for (String program : bundled) {
+            assertTrue(FrameCoordinator.isBundledVanillaPostChain(List.of(pass(program, 10, 11))), program);
+            assertFalse(FrameCoordinator.isBundledVanillaPostChain(
+                    List.of(pass(program, 10, 11), pass("modded_post", 11, 12))), program + " + foreign");
+        }
+        assertFalse(FrameCoordinator.isBundledVanillaPostChain(null));
+        assertFalse(FrameCoordinator.isBundledVanillaPostChain(List.of()));
+        assertFalse(FrameCoordinator.isBundledVanillaPostChain(
+                java.util.Arrays.asList(pass("blur", 10, 11), null)));
+    }
+
+    @Test
+    void repeatedBoundaryRefusalsAccumulateAndKeepTheLatestReason() {
+        var coordinator = new FrameCoordinator(null, null);
+        for (int i = 1; i <= 3; i++) {
+            assertEquals(FrameCoordinator.VanillaPostOutcome.REFUSED_UNSUPPORTED,
+                    coordinator.refuseVanillaPostChain("reason-" + i));
+            assertEquals(i, coordinator.postChainUnsupportedRefusals());
+            assertEquals("reason-" + i, coordinator.lastVanillaPostRefusalReason());
+        }
+    }
+
+    /** Structural shape contract: the mixin boundary itself. */
+    @Test
     void theMixinCallsTheCoordinatorEntrancesNotTheRetiredChain() throws IOException {
         String mixin = Files.readString(findRepoFile(
                 "forge122/src/main/java/org/soutalab/facet/forge/mixin/core/ShaderGroupMixin.java"));
