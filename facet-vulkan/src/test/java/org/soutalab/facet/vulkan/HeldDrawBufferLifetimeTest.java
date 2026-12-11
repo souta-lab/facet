@@ -75,6 +75,44 @@ class HeldDrawBufferLifetimeTest {
     }
 
     @Test
+    void repeatedDestroyRequestsStillDischargeExactlyOnce() {
+        VulkanDirectGlSink.HoldPin pin = new VulkanDirectGlSink.HoldPin();
+        pin.pin();
+        assertFalse(pin.destroyRequested());
+        assertFalse(pin.destroyRequested(), "a second destroy while pinned also defers");
+        assertTrue(pin.release(), "the last release discharges the one deferred destroy");
+        assertFalse(pin.release(), "no second discharge for the second request");
+    }
+
+    @Test
+    void aPinTakenAfterTheDestroyRequestExtendsTheDeferral() {
+        // A second held draw can pin the same buffer after the destroy already deferred;
+        // the discharge must wait for that pin too, not fire at the first release to one.
+        VulkanDirectGlSink.HoldPin pin = new VulkanDirectGlSink.HoldPin();
+        pin.pin();
+        assertFalse(pin.destroyRequested());
+        pin.pin();
+        assertFalse(pin.release(), "the late pin still holds the buffer");
+        assertTrue(pin.destroyDeferred());
+        assertTrue(pin.release(), "the late pin's release discharges");
+        assertEquals(0, pin.pins());
+    }
+
+    @Test
+    void thePinCyclesCleanlyAcrossHolds() {
+        VulkanDirectGlSink.HoldPin pin = new VulkanDirectGlSink.HoldPin();
+        for (int hold = 0; hold < 3; hold++) {
+            pin.pin();
+            assertFalse(pin.release(), "no destroy requested: release discharges nothing");
+            assertFalse(pin.destroyDeferred());
+            pin.pin();
+            assertFalse(pin.destroyRequested());
+            assertTrue(pin.release(), "each hold's deferred destroy discharges once");
+            assertEquals(0, pin.pins());
+        }
+    }
+
+    @Test
     void theSinkWiringPinsConsultsAndReleases() throws IOException {
         String sink = read(SINK);
         assertTrue(sink.contains("vertexBuffer.hold.pin()"),
