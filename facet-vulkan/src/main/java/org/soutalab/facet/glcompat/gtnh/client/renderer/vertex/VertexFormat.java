@@ -44,24 +44,24 @@ public class VertexFormat {
     }
 
     public VertexFormat(VertexFormatElement... elements) {
-        final int length = elements.length;
-        this.offsets = new int[length];
+        this.offsets = new int[elements.length];
 
-        int offset = 0;
-        int flags = 0;
-        for (int i = 0; i < length; i++) {
-            final VertexFormatElement element = elements[i];
-
-            offsets[i] = offset;
-            offset += element.getByteSize();
-            flags |= element.vertexBit;
+        // Walk the elements once, stamping each with its running byte offset
+        // and accumulating the format's attribute flag set.
+        int runningOffset = 0;
+        int accumulatedFlags = 0;
+        int index = 0;
+        for (VertexFormatElement element : elements) {
+            offsets[index++] = runningOffset;
+            runningOffset += element.getByteSize();
+            accumulatedFlags |= element.vertexBit;
         }
-        this.vertexFlags = flags;
 
+        this.vertexSize = runningOffset;
+        this.vertexFlags = accumulatedFlags;
         this.elements = Collections.unmodifiableList(Arrays.asList(elements.clone()));
-        this.vertexSize = offset;
 
-        DefaultVertexFormat.ALL_FORMATS[this.vertexFlags] = this;
+        DefaultVertexFormat.ALL_FORMATS[accumulatedFlags] = this;
     }
 
     public void setupBufferState(long l) {
@@ -131,14 +131,14 @@ public class VertexFormat {
         requireRemaining(out, this.getVertexSize() * size);
 
         final List<VertexFormatElement> list = this.getElements();
-        final long address = memAddress0(out);
-        long writePointer = address + out.position();
+        final long baseAddress = memAddress0(out);
+        long cursor = baseAddress + out.position();
 
-        for (int i = 0; i < size; i++) {
-            writePointer = writeVertices(list, writePointer, quads.get(i).getDataArray(), 32);
+        for (ModelQuadViewMutable quad : quads) {
+            cursor = writeVertices(list, cursor, quad.getDataArray(), 32);
         }
 
-        out.position((int) (writePointer - address));
+        out.position((int) (cursor - baseAddress));
     }
 
     public final void writeQuad(ModelQuadView quad, ByteBuffer out) {
@@ -162,22 +162,22 @@ public class VertexFormat {
     }
 
     public final long writeToBuffer0(long pointer, DirectTessellator tessellator, float x, float y, float z) {
-        // Position
-        memPutFloat(pointer, x);
-        memPutFloat(pointer + 4, y);
-        memPutFloat(pointer + 8, z);
-        pointer += 12;
-
-        return writeRemainingAttributes(pointer, tessellator);
+        // The position triple goes first; the remaining elements follow it.
+        final float[] position = { x, y, z };
+        for (int component = 0; component < position.length; component++) {
+            memPutFloat(pointer + component * 4L, position[component]);
+        }
+        return writeRemainingAttributes(pointer + 12, tessellator);
     }
 
     /** Attributes after position (element 0): the tessellator paths handle position separately. */
     private long writeRemainingAttributes(long pointer, DirectTessellator tessellator) {
         final List<VertexFormatElement> list = this.getElements();
-        for (int i = 1; i < list.size(); i++) {
-            pointer += list.get(i).writer.writeAttribute(pointer, tessellator);
+        long cursor = pointer;
+        for (VertexFormatElement element : list.subList(1, list.size())) {
+            cursor += element.writer.writeAttribute(cursor, tessellator);
         }
-        return pointer;
+        return cursor;
     }
 
     /**
@@ -186,10 +186,11 @@ public class VertexFormat {
      */
     public final long readFromBuffer0(long pointer, DirectTessellator tessellator) {
         final List<VertexFormatElement> list = this.getElements();
-        for (int i = 1; i < list.size(); i++) {
-            pointer += list.get(i).writer.readAttribute(pointer, tessellator);
+        long cursor = pointer;
+        for (VertexFormatElement element : list.subList(1, list.size())) {
+            cursor += element.writer.readAttribute(cursor, tessellator);
         }
-        return pointer;
+        return cursor;
     }
 
     public final int getVertexCount(ByteBuffer buffer) {

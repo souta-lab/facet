@@ -34,13 +34,14 @@ public class VertexFormatElement {
 
     public VertexFormatElement(int index, Type type, Usage usage, int count, int vertexBit,
             @NotNull IVertexAttributeWriter writer, int padding) {
-        this.index = index;
-        this.type = type;
-        this.usage = usage;
-        this.count = count;
-        this.byteSize = type.getSize() * count + padding;
-        this.vertexBit = vertexBit;
         this.writer = writer;
+        this.vertexBit = vertexBit;
+        this.usage = usage;
+        this.type = type;
+        this.index = index;
+        this.count = count;
+        // Total footprint: the components' bytes plus any explicit padding.
+        this.byteSize = count * type.getSize() + padding;
     }
 
     public void setupBufferState(long offset, int stride) {
@@ -77,10 +78,13 @@ public class VertexFormatElement {
                 index -> onTextureUnit(index,
                         () -> GL11.glDisableClientState(GL11.GL_TEXTURE_COORD_ARRAY))),
         PADDING("Padding", -1, false, (size, type, stride, pointer, index) -> {}, index -> {}),
-        GENERIC("Generic", -1, false, (size, type, stride, pointer, index) -> {
+        GENERIC("Generic", -1, false, Usage::setupGenericAttribute, GL20::glDisableVertexAttribArray);
+
+        /** Generic attributes go through the vertex-attrib-array entry points. */
+        private static void setupGenericAttribute(int size, int type, int stride, long pointer, int index) {
             GL20.glEnableVertexAttribArray(index);
             GL20.glVertexAttribPointer(index, size, type, false, stride, pointer);
-        }, GL20::glDisableVertexAttribArray);
+        }
 
         /** Legacy client array: set the pointer, then enable the array. */
         private static SetupState clientArray(int cap, SetupState pointerCall) {
