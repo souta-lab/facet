@@ -17,6 +17,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * boundary; the wiring - the window's display, the primary fallback, the latch field's
  * removal - is pinned by source, because the query itself needs an SDL window a CPU-only
  * test does not have.
+ * <p>
+ * Issue #451 conversion: the recheck decision executes over its full boundary
+ * table; the SDL display wiring remains a documented structural pin (AGENTS.md:
+ * the query seat needs a live SDL window).
  */
 class PacingRefreshRecheckTest {
 
@@ -61,6 +65,18 @@ class PacingRefreshRecheckTest {
         assertEquals(1_000_000_000L, FacetFramePacing.REFRESH_RECHECK_NANOS,
                 "the re-check cadence is one second: far off the per-frame path, close enough"
                         + " to follow a window move or a display mode change");
+    }
+
+    @Test
+    void aRegressingClockDoesNotForceARequery() {
+        long last = 5_000_000_000L;
+        assertFalse(FacetFramePacing.facet$refreshRecheckDue(last, last - 1L),
+                "a clock reading before the last query is inside the cadence, not past it");
+        assertFalse(FacetFramePacing.facet$refreshRecheckDue(last, 1L),
+                "a near-zero clock after a real query stands down rather than spinning the query");
+        assertTrue(FacetFramePacing.facet$refreshRecheckDue(last,
+                        last + FacetFramePacing.REFRESH_RECHECK_NANOS + 1L),
+                "one nanosecond past the cadence is due, not only the exact boundary");
     }
 
     @Test
