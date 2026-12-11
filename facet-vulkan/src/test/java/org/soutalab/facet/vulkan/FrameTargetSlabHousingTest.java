@@ -24,7 +24,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * pins read the source so a dedicated route cannot reappear silently: the allocator goes through the
  * pool, no {@code VulkanContext.allocateMemory} / {@code freeMemory} call remains anywhere in the
  * target, releases are keyed on the slab completion currency, and the after-bind fault site exists so
- * a leg can exercise the half-created rollback.
+ * a leg can exercise the half-created rollback. The slab routing rules are
+ * pure and executed directly below; the remaining source pins are structural
+ * (device-bound seats), documented here per AGENTS.md.
  */
 class FrameTargetSlabHousingTest {
 
@@ -71,6 +73,34 @@ class FrameTargetSlabHousingTest {
                 "a failure can be injected after the bind, where the rollback has an image and an allocation");
         assertTrue(allocator.contains("releaseAllocation(allocation)"),
                 "the rollback hands the allocation back before the failure propagates");
+    }
+
+
+    @Test
+    void theSlabRoutingRulesClassifyBySizeAndFragmentation() throws Exception {
+        Class<?> allocator = Class.forName(
+                "org.soutalab.facet.vulkan.hal.SlabAllocator");
+        java.lang.reflect.Method routes = allocator.getDeclaredMethod(
+                "routesDirectlyToDedicatedSlab", long.class, long.class);
+        routes.setAccessible(true);
+        long slab = 64L * 1024 * 1024;
+        assertFalse((Boolean) routes.invoke(null, slab / 4 - 1, slab),
+                "below a quarter slab the ordinary ledger serves the request");
+        assertTrue((Boolean) routes.invoke(null, slab / 4, slab),
+                "at a quarter slab the dedicated shape takes over");
+        assertTrue((Boolean) routes.invoke(null, slab, slab));
+
+        java.lang.reflect.Method serves = allocator.getDeclaredMethod(
+                "servesViaDedicatedSlab", long.class, long.class, long.class);
+        serves.setAccessible(true);
+        // Fragmentation: enough free bytes, no single run big enough.
+        assertTrue((Boolean) serves.invoke(null, 270_000_000L, 39_000_000L, 41_000_000L));
+        // Genuine exhaustion still refuses.
+        assertFalse((Boolean) serves.invoke(null, 40_000_000L, 39_000_000L, 41_000_000L));
+        // A run that fits is the ordinary ledger's job, not the dedicated shape's.
+        assertFalse((Boolean) serves.invoke(null, 100_000_000L, 41_000_000L, 41_000_000L));
+        assertTrue((Boolean) serves.invoke(null, 41_000_000L, 40_999_999L, 41_000_000L),
+                "free bytes exactly covering the request still classify as fragmentation");
     }
 
     private static String frameTargetSource() throws IOException {
