@@ -7,6 +7,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -19,7 +21,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * into the sink buffer in a single write at offset zero, so the bytes a draw reads are the shadow's
  * bytes exactly - the sync's allocation size is the only thing that moved (geometric growth sizing,
  * shadow-diff-sync amendment 2026-12-01), never what is written. The third pin is the large-request
- * pre-route the same ruling added at allocate's entrance.
+ * pre-route the same ruling added at allocate's entrance. The allocate/sync seats are
+ * device-bound, so their ordering pins remain structural per AGENTS.md; the gate, pre-route
+ * threshold and sink growth sizing below execute directly.
  */
 class SlabFragmentationFallbackContractTest {
 
@@ -121,5 +125,60 @@ class SlabFragmentationFallbackContractTest {
             return fromModule;
         }
         throw new IllegalStateException("cannot locate " + repoRelative + " from " + Paths.get("").toAbsolutePath());
+    }
+
+    private static boolean gate(long free, long largestRun, long paged) throws Exception {
+        java.lang.reflect.Method m = org.soutalab.facet.vulkan.hal.SlabAllocator.class
+                .getDeclaredMethod("servesViaDedicatedSlab", long.class, long.class, long.class);
+        m.setAccessible(true);
+        return (Boolean) m.invoke(null, free, largestRun, paged);
+    }
+
+    private static boolean preRoute(long paged, long slab) throws Exception {
+        java.lang.reflect.Method m = org.soutalab.facet.vulkan.hal.SlabAllocator.class
+                .getDeclaredMethod("routesDirectlyToDedicatedSlab", long.class, long.class);
+        m.setAccessible(true);
+        return (Boolean) m.invoke(null, paged, slab);
+    }
+
+    @Test
+    void theGateServesOnlyFragmentationRefusals() throws Exception {
+        assertTrue(gate(100, 60, 100), "free bytes cover the request, no run does: fragmentation");
+        assertTrue(gate(101, 99, 100), "one byte short in the largest run still fragments");
+        assertFalse(gate(99, 60, 100), "free bytes short is exhaustion, not fragmentation");
+        assertFalse(gate(100, 100, 100), "a run that fits is served by the ledger, no fallback");
+        assertFalse(gate(0, 0, 100), "an empty pool refuses loudly");
+        assertFalse(gate(1000, 1000, 100), "plenty of room never reaches the fallback");
+    }
+
+    @Test
+    void thePreRouteThresholdIsAQuarterSlab() throws Exception {
+        long slab = 64L * 1024 * 1024;
+        assertFalse(preRoute(slab / 4 - 1, slab), "just under a quarter slab uses the ledger");
+        assertTrue(preRoute(slab / 4, slab), "at a quarter slab the request routes directly");
+        assertTrue(preRoute(slab, slab), "a whole-slab request routes directly");
+        assertFalse(preRoute(0, slab), "an empty request never pre-routes");
+    }
+
+    @Test
+    void theSinkAllocationGrowsGeometricallyButNeverBelowTheShadow() throws Exception {
+        Class<?> bufferClass = Class.forName(
+                "org.soutalab.facet.glcompat.backend.DirectGlRecords$Buffer");
+        Object rec = TestInstances.allocate(bufferClass);
+        java.lang.reflect.Field capacity = bufferClass.getDeclaredField("sinkCapacity");
+        capacity.setAccessible(true);
+        java.lang.reflect.Method size = Class.forName(
+                        "org.soutalab.facet.glcompat.backend.DirectGlResourceStore")
+                .getDeclaredMethod("sinkAllocationSize", bufferClass, long.class);
+        size.setAccessible(true);
+        capacity.setLong(rec, 0L);
+        assertEquals(100L, size.invoke(null, rec, 100L),
+                "the first allocation is exactly the shadow size");
+        capacity.setLong(rec, 100L);
+        assertEquals(200L, size.invoke(null, rec, 150L),
+                "growth doubles the previous capacity, covering the new shadow with headroom");
+        capacity.setLong(rec, 100L);
+        assertEquals(120L, size.invoke(null, rec, 60L),
+                "a smaller shadow keeps geometric headroom from the previous capacity");
     }
 }
