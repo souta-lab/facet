@@ -3,9 +3,9 @@ package org.soutalab.facet.vulkan.pack;
 import org.junit.jupiter.api.Test;
 import org.soutalab.facet.core.shader.PackMatrixMath;
 
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
+import java.lang.reflect.Field;
+
+import org.soutalab.facet.vulkan.TestInstances;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -23,6 +23,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *   <li>Per-window Set 0 / Set 1 descriptor bind diffing in
  *       {@link PackFrameExecutor#bindWindowDrawSets}.</li>
  * </ol>
+ * The shadow-scope merge (2) and the descriptor binds inside (3) need a live
+ * device/frame and are structural seats, documented here per AGENTS.md; the
+ * bind-diff reset state and the projection cache are executed below.
  */
 class ShadowPerfResidualsContractTest {
 
@@ -39,15 +42,6 @@ class ShadowPerfResidualsContractTest {
             0, 0, -0.00390625f, 0,
             0, 0, 0.25f, 1.0f
     };
-
-    private static Path repoRoot() {
-        Path cwd = Path.of("").toAbsolutePath();
-        return Files.isDirectory(cwd.resolve("facet-vulkan")) ? cwd : cwd.getParent();
-    }
-
-    private static String read(String repoRelative) throws IOException {
-        return Files.readString(repoRoot().resolve(repoRelative)).replace("\r\n", "\n");
-    }
 
     @Test
     void shadowProjectionAndInverseAreCachedOncePerFrameAndMatchDirectInvert() {
@@ -92,32 +86,41 @@ class ShadowPerfResidualsContractTest {
     }
 
     @Test
-    void runShadowStageMergesIntoSingleScopeWhenShadowtex1IsAbsent() throws IOException {
-        String executor = read("facet-vulkan/src/main/java/org/soutalab/facet/vulkan/pack/PackFrameExecutor.java");
-        int start = executor.indexOf("private void runShadowStage(");
-        int end = executor.indexOf("private void snapshotShadowDepth(", start);
-        assertTrue(start >= 0 && end > start);
-        String body = executor.substring(start, end);
-        assertTrue(body.contains("boolean needsShadowDepthSnapshot = hasShadowTex1 && hasTranslucentShadowWork;")
-                        && body.contains("boolean hasShadowTex1 = attachments.has(\"shadowtex1\");"),
-                "shadow stage must gate the 2nd rendering scope on shadowtex1 presence and translucent work");
-        assertTrue(body.contains("if (needsShadowDepthSnapshot)"),
-                "without shadowtex1, opaque and translucent shadow draws share one rendering scope");
+    void bindWindowDrawSetsDiffStateResetsOnWindowEntry() throws Exception {
+        PackFrameExecutor executor = TestInstances.allocate(PackFrameExecutor.class);
+        // Seed a settled diff state as a previous window's draws would leave it.
+        setField(executor, "diffWindowProgram", "composite");
+        setField(executor, "diffWindowSlot", 3);
+        setField(executor, "diffWindowRingHandle", 99L);
+        setField(executor, "diffWindowLayout", 77L);
+        setField(executor, "diffWindowSet1", 55L);
+        setField(executor, "diffWindowTexView", 44L);
+        setField(executor, "diffWindowTexSampler", 33L);
+        setField(executor, "diffWindowTexValid", true);
+
+        executor.resetWindowBindDiff();
+
+        assertNull(getField(executor, "diffWindowProgram"),
+                "window entry must forget the previous program so Set 0 rebinds");
+        assertEquals(-1, getField(executor, "diffWindowSlot"));
+        assertEquals(0L, getField(executor, "diffWindowRingHandle"));
+        assertEquals(0L, getField(executor, "diffWindowLayout"));
+        assertEquals(0L, getField(executor, "diffWindowSet1"),
+                "Set 1 diff is invalidated with Set 0 on window entry");
+        assertEquals(0L, getField(executor, "diffWindowTexView"));
+        assertEquals(0L, getField(executor, "diffWindowTexSampler"));
+        assertEquals(false, getField(executor, "diffWindowTexValid"));
     }
 
-    @Test
-    void bindWindowDrawSetsDiffsSet0AndSet1AndResetsOnWindowEntry() throws IOException {
-        String executor = read("facet-vulkan/src/main/java/org/soutalab/facet/vulkan/pack/PackFrameExecutor.java");
-        int start = executor.indexOf("boolean bindWindowDrawSets(");
-        int end = executor.indexOf("private void createTimestampPool()", start);
-        assertTrue(start >= 0 && end > start);
-        String body = executor.substring(start, end);
-        assertTrue(body.contains("if (!set0Same)") && body.contains("diffWindowSet1 = 0L;"),
-                "bindWindowDrawSets must diff Set 0 and invalidate Set 1 when Set 0 changes");
-        assertTrue(body.contains("if (set != diffWindowSet1)"),
-                "bindWindowDrawSets must diff Set 1 across consecutive draws");
-        String windows = read("facet-vulkan/src/main/java/org/soutalab/facet/vulkan/pack/PackLane2Windows.java");
-        assertTrue(windows.contains("executor.resetWindowBindDiff();"),
-                "PackLane2Windows.resetBindDiff must reset executor window descriptor bind diff");
+    private static void setField(Object target, String name, Object value) throws Exception {
+        Field field = PackFrameExecutor.class.getDeclaredField(name);
+        field.setAccessible(true);
+        field.set(target, value);
+    }
+
+    private static Object getField(Object target, String name) throws Exception {
+        Field field = PackFrameExecutor.class.getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(target);
     }
 }
