@@ -8,6 +8,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -22,7 +23,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * had just refused, so an exhausted window lost its direct groups with its batched ones.
  * The fix routes the three drain fallbacks' records through a helper that takes the
  * store's fallback selection on refusal, and gives the capture seat the same retry
- * behind a segment flush.
+ * behind a segment flush. The store is also executed directly below over an
+ * in-memory ring; the remaining source pins are structural (device-bound
+ * seats), documented here per AGENTS.md.
  */
 class RecordsFallbackReselectWiringTest {
 
@@ -107,5 +110,58 @@ class RecordsFallbackReselectWiringTest {
                 "the store offers the fallback reselection the drain's seats call");
         assertTrue(store.contains("private static final int FALLBACK_RECORDS = 16;"),
                 "the fallback selection asks a per-group handful of records, not a window's slice");
+    }
+
+    @Test
+    void theFallbackSelectionServesItsHandfulAndReselectsCleanly() {
+        // 32 KiB region: too small for the window's 64 KiB initial slice,
+        // roomy for the fallback's 16-record handful.
+        java.nio.ByteBuffer memory = org.lwjgl.system.MemoryUtil.memAlloc(32 << 10);
+        long[] cursor = {0L};
+        InstanceDataStore.RingSource ring = new InstanceDataStore.RingSource() {
+            public int slots() { return 1; }
+            public long slotCapacity(int slot) { return 32L << 10; }
+            public long alloc(int slot, long size, long alignment) {
+                long offset = (cursor[0] + alignment - 1L) & ~(alignment - 1L);
+                if (offset + size > (32L << 10)) {
+                    return -1L;
+                }
+                cursor[0] = offset + size;
+                return offset;
+            }
+            public long mappedAddress(int slot, long offset) {
+                return org.lwjgl.system.MemoryUtil.memAddress(memory) + offset;
+            }
+            public long buffer(int slot) { return 100L; }
+            public long descriptorBase(int slot) { return 0L; }
+            public String kind() { return "test-fallback"; }
+            public long usedBytes(int slot) { return cursor[0]; }
+            public void beginSlot(int slot) { }
+            public void delete() { }
+        };
+        InstanceDataStore store = new InstanceDataStore(ring, 1L);
+        try {
+            store.selectSlot(0);
+            java.nio.ByteBuffer push = java.nio.ByteBuffer.allocateDirect(256);
+            assertEquals(-1, store.record(push, -1),
+                    "the window selection refused, so its record refuses");
+            assertTrue(store.reselectFallback());
+            for (int i = 0; i < 16; i++) {
+                assertEquals(i, store.record(push, -1),
+                        "the fallback handful serves record " + i);
+            }
+            assertEquals(16, store.count());
+            // Reselecting again carves a fresh handful: the count restarts
+            // and records keep landing instead of refusing.
+            assertTrue(store.reselectFallback());
+            assertEquals(0, store.count());
+            assertEquals(0, store.record(push, -1));
+            assertEquals(17L, store.recordsWritten());
+            assertFalse(store.selectFailures(0) > 1L,
+                    "successful reselections add no selection failures");
+        } finally {
+            store.delete();
+            org.lwjgl.system.MemoryUtil.memFree(memory);
+        }
     }
 }
