@@ -21,6 +21,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * frame coordinator already drive for layouts settles the clears with it - one recording per command
  * buffer, committed and abandoned as a unit. The semantics themselves are pinned behaviourally in
  * {@link NamedTargetClearedRecordingTest}; this contract pins that the production paths use them.
+ * The registry discipline is also executed directly below; the remaining source pins are
+ * structural (which production seat calls it), documented here per AGENTS.md.
  */
 class NamedTargetClearedWiringTest {
 
@@ -69,6 +71,35 @@ class NamedTargetClearedWiringTest {
                 "committing a recording makes its clears fact");
         assertTrue(abandon.contains("namedClearedRecordings"),
                 "abandoning a recording drops its clears");
+    }
+
+
+    @Test
+    void clearsAreIsolatedPerTargetAndUnknownNotesAreDropped() {
+        RenderTargetRegistry registry = new RenderTargetRegistry();
+        for (String name : new String[] {"scene_color", "shadow_color"}) {
+            registry.declareNamedTarget(RenderTargetRegistry.NamedTargetSpec.color(
+                    name, RenderTargetRegistry.TargetFormatClass.RGBA8_UNORM,
+                    RenderTargetRegistry.TargetSizing.scaled(1.0f),
+                    RenderTargetRegistry.TargetClearPolicy.CLEAR_ON_CREATE));
+            registry.noteNamedTargetAllocated(name, 101L, 201L, 301L, 64, 64,
+                    org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_UNDEFINED);
+        }
+        long cb = 0x3000L;
+        registry.beginNamedTargetLayoutRecording(cb);
+        registry.noteNamedTargetCleared(cb, "scene_color", 7L);
+        registry.noteNamedTargetCleared(cb, "no_such_target", 9L);
+        assertEquals(7L, registry.namedTargetState("scene_color").recordedClearedFrame());
+        assertEquals(-1L, registry.namedTargetState("shadow_color").recordedClearedFrame(),
+                "one target's recorded clear must not leak into another");
+        registry.commitNamedTargetLayoutRecording(cb);
+        assertEquals(7L, registry.namedTargetState("scene_color").clearedFrame());
+        assertEquals(-1L, registry.namedTargetState("shadow_color").clearedFrame());
+        // Settling an already-settled recording is a no-op, not a resurrection.
+        registry.commitNamedTargetLayoutRecording(cb);
+        registry.abandonNamedTargetLayoutRecording(cb);
+        assertEquals(7L, registry.namedTargetState("scene_color").clearedFrame());
+        assertEquals(7L, registry.namedTargetState("scene_color").recordedClearedFrame());
     }
 
     private static int countOccurrences(String text, String needle) {
