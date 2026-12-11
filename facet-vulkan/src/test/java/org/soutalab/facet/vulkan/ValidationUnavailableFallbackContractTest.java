@@ -19,8 +19,10 @@ import static org.junit.jupiter.api.Assertions.*;
  * (the AMD tester's crash the bridge's own comment cites). Two halves are pinned here. The
  * bridge half is behavioural: {@link ValidationBridge#unavailableReason()} itself must never
  * throw - whatever the loader does, the answer is {@code null} or a reason - and a binding
- * without the callback type is by itself a reason. The context half cannot run without a GPU,
- * so it is pinned in the source shape this codebase uses for loader-bound seats: the reason is
+ * without the callback type is by itself a reason, and a failed {@code enable} surfaces as a
+ * named {@link IllegalStateException}, never the reflective wrapper. The context half cannot
+ * run without a GPU, so it remains a documented structural pin (AGENTS.md) for the
+ * loader-bound seat: the reason is
  * consulted before {@code enable} is attempted, and both failure paths announce
  * {@code FACET_VALIDATION_UNAVAILABLE} and continue with validation off.
  */
@@ -41,6 +43,23 @@ class ValidationUnavailableFallbackContractTest {
             assertNotNull(reason,
                     "without VkDebugUtilsMessengerCallbackEXTI the reason must be reported, not null");
             assertFalse(reason.isBlank(), "the reported reason names what is missing");
+        }
+    }
+
+    @Test
+    void aFailedEnableSurfacesAsANamedIllegalStateNotTheReflectiveWrapper() {
+        // Issue #451 conversion: the enable failure shape, executed. Whatever this machine
+        // offers (no layer, no extension, or a null create info), the bridge must surface
+        // one named IllegalStateException the context seat can catch and fall back from -
+        // never an InvocationTargetException hiding the reason (the AMD tester's crash).
+        try (org.lwjgl.system.MemoryStack stack = org.lwjgl.system.MemoryStack.stackPush()) {
+            IllegalStateException failure = assertThrows(IllegalStateException.class,
+                    () -> ValidationBridge.enable(null, stack, null),
+                    "enable without a usable create info must fail by name");
+            assertFalse(failure.getMessage() == null || failure.getMessage().isBlank(),
+                    "the failure names its reason");
+            assertEquals(IllegalStateException.class, failure.getClass(),
+                    "the reflective wrapper never reaches the caller");
         }
     }
 
