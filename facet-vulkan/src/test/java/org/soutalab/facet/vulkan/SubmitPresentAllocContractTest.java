@@ -8,6 +8,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -19,6 +20,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * unchanged and stay pinned by the older contracts; what is pinned here is that no heap array is
  * allocated to stage values on these paths, and that the scalar overloads exist so the
  * one-semaphore call sites never materialise a one-element array.
+ * <p>
+ * Execution half (issue #451): the scalar overloads' signatures are resolved
+ * reflectively against the loaded production class, so a signature drift
+ * fails here even if the source pins still match. The allocation-shape pins
+ * remain structural: "no heap staging array on this path" is a code-shape
+ * contract that cannot be executed without a live Vulkan device, so it stays
+ * as documented source assertions per AGENTS.md.
  */
 class SubmitPresentAllocContractTest {
 
@@ -110,6 +118,31 @@ class SubmitPresentAllocContractTest {
         assertFalse(body.contains("new long[waitCount]"), "no heap wait staging array");
         assertFalse(body.contains("new int[waitCount]"), "no heap stage staging array");
         assertFalse(body.contains("new long[signalCount]"), "no heap signal staging array");
+    }
+
+    /** The scalar overloads exist with exactly the scalar shapes the call sites use. */
+    @Test
+    void theScalarOverloadsResolveOnTheLoadedClass() throws Exception {
+        Class<?> commandBuffer = org.lwjgl.vulkan.VkCommandBuffer.class;
+        java.lang.reflect.Method scalarSubmit = VulkanContext.class.getMethod(
+                "submitWithSemaphores", commandBuffer, long.class, long.class);
+        assertEquals(void.class, scalarSubmit.getReturnType());
+        java.lang.reflect.Method arraySubmit = VulkanContext.class.getMethod(
+                "submitWithSemaphores", commandBuffer, long[].class, long[].class);
+        assertEquals(void.class, arraySubmit.getReturnType());
+        java.lang.reflect.Method scalarExternal = VulkanContext.class.getMethod(
+                "facet$submitDeferredExternal", commandBuffer, long.class, long.class);
+        assertEquals(boolean.class, scalarExternal.getReturnType());
+        java.lang.reflect.Method arrayExternal = VulkanContext.class.getMethod(
+                "facet$submitDeferredExternal", commandBuffer, long[].class, int[].class, long[].class);
+        assertEquals(boolean.class, arrayExternal.getReturnType());
+        // No scalar overload may smuggle an array parameter back in.
+        for (java.lang.reflect.Method method : new java.lang.reflect.Method[]{scalarSubmit, scalarExternal}) {
+            for (Class<?> parameter : method.getParameterTypes()) {
+                assertFalse(parameter.isArray(),
+                        method.getName() + " scalar overload must not take arrays");
+            }
+        }
     }
 
     /** Test working directories differ between the module gate and a repo-root run; both shapes are tried. */
