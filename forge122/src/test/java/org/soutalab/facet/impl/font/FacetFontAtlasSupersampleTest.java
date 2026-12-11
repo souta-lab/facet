@@ -53,11 +53,23 @@ class FacetFontAtlasSupersampleTest {
         assertEquals(4, FacetFontAtlas.chooseSupersample(1280, 1152));
         // A Japanese-capable pack (~60 pages, 2048x2176): 4x would pass the 8192 edge cap.
         assertEquals(2, FacetFontAtlas.chooseSupersample(2048, 2176));
-        // Every page shipped (4096x4224) or an HD pack: no supersampling, the texels are already there.
+        // Every page shipped at a larger sheet size (4096x4224) or an HD pack: 2x would overflow the
+        // 8192 edge cap, so no supersampling - the texels are already there.
         assertEquals(1, FacetFontAtlas.chooseSupersample(4096, 4224));
         assertEquals(1, FacetFontAtlas.chooseSupersample(5120, 4608));
-        // The texel budget binds even when both edges fit.
-        assertEquals(2, FacetFontAtlas.chooseSupersample(2048, 2048));
+        // The budget is the edge cap squared, so a mid-size atlas whose 4x raster lands exactly on
+        // 8192x8192 supersamples by 4.
+        assertEquals(4, FacetFontAtlas.chooseSupersample(2048, 2048));
+    }
+
+    @Test
+    void fullVanillaUnicodePageSetSupersamplesByTwo() {
+        // The measured real-world case behind issue #1179 and q-facet-v040-1399: 222 shipped unicode
+        // pages pack to a 3840x3968 source plan. Per-glyph resolution is vanilla's, so the factor must
+        // not collapse to 1 - 2x (7680x7936) fits both the edge cap and the texel budget, and the
+        // upload therefore samples linearly.
+        assertEquals(2, FacetFontAtlas.chooseSupersample(3840, 3968));
+        assertTrue(FacetFontAtlas.atlasLinearFilter(FacetFontAtlas.chooseSupersample(3840, 3968), false));
     }
 
     @Test
@@ -72,10 +84,10 @@ class FacetFontAtlasSupersampleTest {
         assertTrue(FacetFontAtlas.atlasLinearFilter(2, true));
         assertTrue(FacetFontAtlas.atlasLinearFilter(4, false));
         assertTrue(FacetFontAtlas.atlasLinearFilter(4, true));
-        // The measured real-world case behind #1179: the full vanilla unicode page set packs to a
-        // 3840x3968 source plan, the budget leaves factor 1, and the upload is therefore unfiltered.
-        assertEquals(1, FacetFontAtlas.chooseSupersample(3840, 3968));
-        assertFalse(FacetFontAtlas.atlasLinearFilter(FacetFontAtlas.chooseSupersample(3840, 3968), false));
+        // A pack whose sheets are already larger per glyph packs past the edge cap at 2x
+        // (4096x4224 -> 8192x8448), stays at factor 1, and the upload is therefore unfiltered.
+        assertEquals(1, FacetFontAtlas.chooseSupersample(4096, 4224));
+        assertFalse(FacetFontAtlas.atlasLinearFilter(FacetFontAtlas.chooseSupersample(4096, 4224), false));
     }
 
     @Test
