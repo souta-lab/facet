@@ -1,6 +1,8 @@
 package org.soutalab.facet.vulkan;
 
 import org.junit.jupiter.api.Test;
+import org.soutalab.facet.core.shader.TerrainVertexRequirements;
+import org.soutalab.facet.shader.transform.FacetTerrainTransformer;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -8,6 +10,8 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -21,7 +25,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * state this row was opened for arose. The behavioural ends of the chain are
  * pinned elsewhere (compiler union: FacetPackCompilerRequirementsUnionTest;
  * store columns: TerrainSectionStoreTest; tangent lowering:
- * FacetTerrainTransformerTest).
+ * FacetTerrainTransformerTest). The detection and column-shape ends are
+ * executed directly below; only the device/Minecraft-bound wiring seats
+ * remain structural pins, per AGENTS.md.
  */
 class TerrainRequirementsWiringContractTest {
 
@@ -60,6 +66,67 @@ class TerrainRequirementsWiringContractTest {
             count++;
         }
         return count;
+    }
+
+    // ------------------------------------------------------------ executed ends
+
+    @Test
+    void detectionReadsEachAttributeNameIndependently() {
+        TerrainVertexRequirements entity =
+                FacetTerrainTransformer.detectVertexRequirements("vec4 e = mc_Entity;");
+        assertTrue(entity.mcEntity());
+        assertFalse(entity.normal() || entity.tangent() || entity.midTexCoord() || entity.midBlock());
+
+        assertTrue(FacetTerrainTransformer.detectVertexRequirements("gl_Normal").normal());
+        assertTrue(FacetTerrainTransformer.detectVertexRequirements("vaNormal").normal());
+        assertTrue(FacetTerrainTransformer.detectVertexRequirements("iris_Normal").normal());
+        assertTrue(FacetTerrainTransformer.detectVertexRequirements("at_tangent").tangent());
+        assertTrue(FacetTerrainTransformer.detectVertexRequirements("mc_midTexCoord").midTexCoord());
+        assertTrue(FacetTerrainTransformer.detectVertexRequirements("gl_MultiTexCoord3").midTexCoord());
+        assertTrue(FacetTerrainTransformer.detectVertexRequirements("at_midBlock").midBlock());
+
+        TerrainVertexRequirements all = FacetTerrainTransformer.detectVertexRequirements(
+                "mc_Entity gl_Normal at_tangent mc_midTexCoord at_midBlock");
+        assertEquals(new TerrainVertexRequirements(true, true, true, true, true), all);
+    }
+
+    @Test
+    void detectionIsWordBoundedAndEmptySafe() {
+        assertSame(TerrainVertexRequirements.NONE,
+                FacetTerrainTransformer.detectVertexRequirements(null));
+        assertSame(TerrainVertexRequirements.NONE,
+                FacetTerrainTransformer.detectVertexRequirements(""));
+        assertEquals(TerrainVertexRequirements.NONE,
+                FacetTerrainTransformer.detectVertexRequirements(
+                        "mc_EntityCount xat_tangent at_midBlockExtra"),
+                "names embedded in longer identifiers must not arm columns");
+    }
+
+    @Test
+    void columnShapesFollowExactlyTheirOwnRequirement() {
+        TerrainVertexRequirements none = TerrainVertexRequirements.NONE;
+        assertEquals(0, none.auxiliaryBytesPerQuad());
+        assertEquals(0, none.midTexCoordBytesPerQuad());
+        assertEquals(0, none.midBlockBytesPerQuad());
+        assertFalse(none.needsAuxiliaryColumn() || none.needsMidTexCoordColumn()
+                || none.needsMidBlockColumn());
+
+        TerrainVertexRequirements entityOnly =
+                new TerrainVertexRequirements(true, false, false, false, false);
+        assertEquals(2, entityOnly.auxiliaryBytesPerQuad());
+        assertEquals(0, entityOnly.midTexCoordBytesPerQuad());
+        assertEquals(0, entityOnly.midBlockBytesPerQuad());
+
+        TerrainVertexRequirements midOnly =
+                new TerrainVertexRequirements(false, false, false, true, true);
+        assertEquals(0, midOnly.auxiliaryBytesPerQuad());
+        assertEquals(8, midOnly.midTexCoordBytesPerQuad());
+        assertEquals(16, midOnly.midBlockBytesPerQuad());
+        assertTrue(midOnly.needsMidTexCoordColumn() && midOnly.needsMidBlockColumn());
+        assertFalse(midOnly.needsAuxiliaryColumn());
+
+        // The pre-supply four-flag shape never arms the mid-block column.
+        assertFalse(new TerrainVertexRequirements(true, true, true, true).midBlock());
     }
 
     @Test
