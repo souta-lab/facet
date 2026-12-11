@@ -6,7 +6,13 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.lwjgl.vulkan.VK10.VK_IMAGE_ASPECT_COLOR_BIT;
+import static org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+import static org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+import static org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_UNDEFINED;
+import static org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -17,6 +23,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * snapshot in {@code PackFrameExecutor.runGBufferStage}. The plan-level
  * halves are pinned behaviourally in {@code PackCompositionOrderContractTest}
  * and {@code PackFlipDirectivesContractTest}.
+ *
+ * <p>Execution half: the pure transition state machines behind the wiring
+ * are driven directly - an image armed for clear, transitioned to
+ * attachment, written, then transitioned to sampled reading emits exactly
+ * the barriers the composition order relies on, and a second sampled
+ * transition for an already-visible stage emits none. The executor seat
+ * pins are the structural remainder per AGENTS.md.
  */
 class PackCompositionOrderWiringContractTest {
 
@@ -77,5 +90,52 @@ class PackCompositionOrderWiringContractTest {
         assertTrue(snapshot > guard, "the snapshot runs under the translucent guard");
         assertTrue(attach > snapshot, "feedback write sides are seeded from the read "
                 + "side before they are attached for drawing (hunt O-3)");
+    }
+
+    @Test
+    void attachmentThenSampledTransitionsEmitTheCompositionBarriers() {
+        PackAttachments.TargetImage image = new PackAttachments.TargetImage();
+        image.image = 42L;
+        assertEquals(VK_IMAGE_LAYOUT_UNDEFINED, image.layout);
+        assertTrue(image.clearArmed, "a fresh image is armed for its first clear");
+        java.util.List<PackAttachments.PendingBarrier> pending = new java.util.ArrayList<>();
+        PackAttachments.recordAttachmentTransition(pending, image,
+                VK_IMAGE_ASPECT_COLOR_BIT, 1, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+        assertEquals(1, pending.size());
+        assertEquals(VK_IMAGE_LAYOUT_UNDEFINED, pending.get(0).oldLayout());
+        assertEquals(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, pending.get(0).newLayout());
+        assertEquals(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, image.layout);
+        assertTrue(image.attachmentWritePending, "the write is owed a visibility barrier");
+        PackAttachments.recordSampledTransition(pending, image,
+                VK_IMAGE_ASPECT_COLOR_BIT, 1, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
+        // The sampled transition chains onto the attachment one and folds:
+        // one barrier, undefined to shader-read, at the flush.
+        assertEquals(1, pending.size(), "chained transitions fold into one barrier");
+        assertEquals(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, pending.get(0).newLayout());
+        assertEquals(VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, pending.get(0).dstStageMask(),
+                "visibility is published to the consuming stage alone");
+        assertEquals(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, image.layout);
+        assertFalse(image.attachmentWritePending);
+        // Already visible to fragment: a repeat sampled transition is free.
+        PackAttachments.recordSampledTransition(pending, image,
+                VK_IMAGE_ASPECT_COLOR_BIT, 1, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
+        assertEquals(1, pending.size(), "no redundant barrier for an already-visible stage");
+    }
+
+    @Test
+    void rewritingAnAttachmentWithoutABarrierEmitsTheWawBarrier() {
+        PackAttachments.TargetImage image = new PackAttachments.TargetImage();
+        image.image = 43L;
+        image.layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        java.util.List<PackAttachments.PendingBarrier> pending = new java.util.ArrayList<>();
+        PackAttachments.recordAttachmentTransition(pending, image,
+                VK_IMAGE_ASPECT_COLOR_BIT, 1, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+        assertEquals(0, pending.size(), "first attachment use needs no barrier");
+        PackAttachments.recordAttachmentTransition(pending, image,
+                VK_IMAGE_ASPECT_COLOR_BIT, 1, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+        assertEquals(1, pending.size(),
+                "a second write with no intervening barrier gets the equal-layout WAW barrier");
+        assertEquals(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, pending.get(0).oldLayout());
+        assertEquals(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, pending.get(0).newLayout());
     }
 }
