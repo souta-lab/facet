@@ -217,15 +217,18 @@ public final class FacetFontAtlas {
         // The page's origin in the compacted atlas: present pages are packed, absent ones share the blank cell.
         float pageX = pageOriginX(page);
         float pageY = pageOriginY(page);
-        // Source texels scale by the supersampled cell size (vanilla sheet: 256); the half-texel inset keeps
-        // linear samples inside this glyph's ink instead of the neighbouring cell's.
+        // Source texels scale by the supersampled cell size (vanilla sheet: 256). No half-texel inset
+        // (issue #1179): the rasteriser's cell-clamped bilinear upscale already keeps neighbouring glyphs
+        // out of an edge texel, and the inset shrank every presented glyph's UV window half a texel inside
+        // its cell, so LINEAR filtering blended every edge - the same seat #1213 removed from packAsciiUV.
+        // This is the path presented menu text actually takes (packAsciiUV only runs with a font pack).
         float scale = unicodeDim / 256.0F;
         float x = pageX + ((ch % 16 * 16) + f) * scale;
         float y = pageY + ((ch & 255) / 16 * 16) * scale;
-        out[0] = (x + 0.5F) / atlasW;
-        out[1] = (y + 0.5F) / atlasH;
-        out[2] = (x + Math.max(1.0F, f4 * scale) - 0.5F) / atlasW;
-        out[3] = (y + 15.98F * scale - 0.5F) / atlasH;
+        out[0] = x / atlasW;
+        out[1] = y / atlasH;
+        out[2] = (x + Math.max(1.0F, f4 * scale)) / atlasW;
+        out[3] = (y + 15.98F * scale) / atlasH;
     }
 
     /** {@return the atlas-space x origin of unicode page {@code page}, from the packing that built this atlas}. */
@@ -257,11 +260,15 @@ public final class FacetFontAtlas {
         float f = (float) width - 0.01F;
         float x = (index % 16 * 8) * scale;
         float y = asciiOriginY() + (index / 16 * 8) * scale;
-        // Half-texel inset, as in unicodeUV: linear filtering must not pull the neighbouring cell in.
-        out[0] = (x + 0.5F) / atlasW;
-        out[1] = (y + 0.5F) / atlasH;
-        out[2] = (x + Math.max(1.0F, (f - 1.0F) * scale) - 0.5F) / atlasW;
-        out[3] = (y + 7.99F * scale - 0.5F) / atlasH;
+        // No half-texel inset, as in unicodeUV (issue #1179): this is the UV function presented vanilla
+        // menu text actually samples through - FacetFontGlyphCapture picks packAsciiUV only when a font
+        // pack supplies metrics, and PackFont.metrics returns null for the vanilla sheet - so #1213's
+        // packAsciiUV fix never reached the presentation. The cell-clamped rasteriser already guards
+        // neighbour bleed; sample the full cell at its boundaries, as vanilla does.
+        out[0] = x / atlasW;
+        out[1] = y / atlasH;
+        out[2] = (x + Math.max(1.0F, (f - 1.0F) * scale)) / atlasW;
+        out[3] = (y + 7.99F * scale) / atlasH;
     }
 
     /** Coordinates for pack glyphs whose ink width is independent of the pen advance. */

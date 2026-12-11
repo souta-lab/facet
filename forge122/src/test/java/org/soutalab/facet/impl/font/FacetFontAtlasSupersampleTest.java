@@ -59,7 +59,7 @@ class FacetFontAtlasSupersampleTest {
     }
 
     @Test
-    void unicodeUvScalesWithTheCellAndInsetsHalfATexel() throws Exception {
+    void unicodeUvScalesWithTheCellAndSamplesTheBoundary() throws Exception {
         // Supersample 4: unicode cell 1024, atlas 5120x4608, no packing (fixed-grid origins).
         set("unicodeDim", 1024);
         set("asciiDim", 512);
@@ -71,18 +71,19 @@ class FacetFontAtlasSupersampleTest {
         glyphWidth['A'] = 0x07; // ink from x=0 to x=8 inside its 16px cell
         float[] uv = new float[4];
         FacetFontAtlas.unicodeUV('A', glyphWidth, uv);
-        // 'A' is cell (1, 4) of page 0: source x = 16, y = 64; scaled by 4, inset by half an atlas texel.
-        assertEquals((16 * 4 + 0.5F) / 5120, uv[0], 1e-7);
-        assertEquals((64 * 4 + 0.5F) / 4608, uv[1], 1e-7);
-        assertEquals((16 * 4 + 7.98F * 4 - 0.5F) / 5120, uv[2], 1e-7);
-        assertEquals((64 * 4 + 15.98F * 4 - 0.5F) / 4608, uv[3], 1e-7);
+        // 'A' is cell (1, 4) of page 0: source x = 16, y = 64; scaled by 4, sampled on the texel
+        // boundary with no half-texel inset (issue #1179).
+        assertEquals((16 * 4) / 5120.0F, uv[0], 1e-7);
+        assertEquals((64 * 4) / 4608.0F, uv[1], 1e-7);
+        assertEquals((16 * 4 + 7.98F * 4) / 5120, uv[2], 1e-7);
+        assertEquals((64 * 4 + 15.98F * 4) / 4608, uv[3], 1e-7);
         assertTrue(uv[2] > uv[0] && uv[3] > uv[1]);
         // The advance is a layout metric, not a texel count: the factor must not touch it.
         assertEquals(5.0F, FacetFontAtlas.unicodeAdvance(glyphWidth, 'A'), 1e-7);
     }
 
     @Test
-    void asciiUvScalesWithTheStripAndInsetsHalfATexel() throws Exception {
+    void asciiUvScalesWithTheStripAndSamplesTheBoundary() throws Exception {
         set("unicodeDim", 1024);
         set("asciiDim", 512);
         set("atlasW", 5120);
@@ -93,9 +94,9 @@ class FacetFontAtlasSupersampleTest {
         // Index 33 ('A' in the sheet layout the caller passes): cell (1, 2), width 6.
         FacetFontAtlas.asciiUV(33, 6, uv);
         float stripY = 16 * 1024;
-        assertEquals((8 * 4 + 0.5F) / 5120, uv[0], 1e-7);
-        assertEquals((stripY + 16 * 4 + 0.5F) / 4608, uv[1], 1e-7);
-        assertEquals((8 * 4 + 4.99F * 4 - 0.5F) / 5120, uv[2], 1e-7);
-        assertEquals((stripY + 16 * 4 + 7.99F * 4 - 0.5F) / 4608, uv[3], 1e-7);
+        assertEquals((8 * 4) / 5120.0F, uv[0], 1e-7);
+        assertEquals((stripY + 16 * 4) / 4608.0F, uv[1], 1e-7);
+        assertEquals((8 * 4 + 4.99F * 4) / 5120, uv[2], 1e-7);
+        assertEquals((stripY + 16 * 4 + 7.99F * 4) / 4608, uv[3], 1e-7);
     }
 }
