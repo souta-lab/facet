@@ -23,6 +23,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * a CPU-only instance, so the sequence is pinned at its two testable layers, the shape
  * {@code ImmediateTextureTwinRetireContractTest} and {@code LandedFixGuardContractTest} established:
  * the pure retention bookkeeping the growth path drives, and source contracts for the wiring.
+ * <p>
+ * Issue #451 conversion: the retention bookkeeping executes through growth, drain
+ * and clear cycles; the growth/delete wiring in {@code VulkanHostBuffer} remains a
+ * documented structural pin (AGENTS.md: those seats call vkDestroyBuffer on a live
+ * device).
  */
 class HostBufferGrowthRetentionTest {
 
@@ -68,6 +73,23 @@ class HostBufferGrowthRetentionTest {
         superseded.clear();
         assertEquals(0, superseded.size());
         assertTrue(superseded.drain().isEmpty(), "cleared pairs are not destroyed after their context is gone");
+    }
+
+    @Test
+    @DisplayName("the store is reusable after drain and after clear")
+    void storeIsReusableAfterDrainAndClear() {
+        VulkanHostBuffer.SupersededBuffers superseded = new VulkanHostBuffer.SupersededBuffers();
+        superseded.retain(0x100L, null);
+        assertEquals(1, superseded.drain().size());
+        superseded.retain(0x200L, null);
+        superseded.retain(0x400L, null);
+        assertEquals(2, superseded.size(), "growth after a drain retains afresh");
+        superseded.clear();
+        superseded.retain(0x800L, null);
+        List<VulkanHostBuffer.SupersededBuffer> drained = superseded.drain();
+        assertEquals(1, drained.size(), "only the post-clear retain is handed off");
+        assertEquals(0x800L, drained.get(0).handle);
+        assertTrue(superseded.isEmpty());
     }
 
     @Test
