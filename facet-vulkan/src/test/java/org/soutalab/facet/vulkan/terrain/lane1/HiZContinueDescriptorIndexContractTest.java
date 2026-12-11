@@ -13,6 +13,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * loop iterates {@code HIZ_SPD_CONTINUE_STEPS} (= 3) times with {@code firstLevel = 4, 8, 12}. At
  * 1280x720 and 1920x1080 {@code pyramid.levels} is 11 (indices 0..10), so {@code firstLevel - 1}
  * on step 2 evaluated to 11 and threw {@link ArrayIndexOutOfBoundsException} every frame.
+ * <p>
+ * Issue #451 conversion: the clamp helpers execute over every common resolution;
+ * that {@code ensureHiZResources} routes through them remains a documented structural
+ * pin (AGENTS.md: the seat is inside device-bound resource creation).
  */
 final class HiZContinueDescriptorIndexContractTest {
 
@@ -52,6 +56,27 @@ final class HiZContinueDescriptorIndexContractTest {
         assertEquals(3, Lane1TerrainFrontend.hiZContinueSourceLevel(4, levels));
         assertEquals(7, Lane1TerrainFrontend.hiZContinueSourceLevel(8, levels));
         assertEquals(10, Lane1TerrainFrontend.hiZContinueSourceLevel(12, levels));
+    }
+
+    @Test
+    void destLevelsClampToTheLastPyramidLevelAndNeverRegress() {
+        int levels = 11;
+        int previous = -1;
+        for (int step = 0; step < 3; step++) {
+            int firstLevel = 4 + step * 4;
+            for (int m = 0; m < 4; m++) {
+                int dst = Lane1TerrainFrontend.hiZContinueDestLevel(firstLevel, m, levels);
+                assertTrue(dst >= previous,
+                        "dest levels walk forward through the pyramid, never back: " + dst + " < " + previous);
+                previous = dst;
+            }
+        }
+        assertEquals(levels - 1, previous,
+                "the last continuation step lands exactly on the coarsest level, clamped not wrapped");
+        assertEquals(0, Lane1TerrainFrontend.hiZContinueSourceLevel(4, 1),
+                "a single-level pyramid clamps the source to its only level");
+        assertEquals(0, Lane1TerrainFrontend.hiZContinueDestLevel(12, 3, 1),
+                "a single-level pyramid clamps every dest to its only level");
     }
 
     @Test
