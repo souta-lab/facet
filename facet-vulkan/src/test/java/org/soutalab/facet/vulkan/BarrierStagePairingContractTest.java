@@ -30,6 +30,11 @@ import static org.lwjgl.vulkan.VK10.VK_PIPELINE_STAGE_VERTEX_SHADER_BIT;
  * {@link CopyReadSide} named the full consumer set / {@code ALL_COMMANDS} on sides whose
  * declared access happens in one or two stages, ordering unrelated stages against the work
  * for no declared access.
+ *
+ * <p>Execution half: the stage/access pairing tables are driven directly for every layout
+ * class, including the conservative fallbacks. The two source pins below are the structural
+ * remainder per AGENTS.md: which helper a recorded barrier names is a code-shape contract
+ * that only a device recording could observe.
  */
 final class BarrierStagePairingContractTest {
 
@@ -98,5 +103,44 @@ final class BarrierStagePairingContractTest {
                 "the depth copy's first barrier must scope its source by the layouts it serves from");
         assertTrue(body.contains("DEPTH_COPY_HAND_BACK_STAGES"),
                 "the depth copy's hand-back barrier must use the paired destination stages");
+    }
+
+    @Test
+    void depthLayoutAccessPairsWithTheStageForEveryLayoutClass() throws Exception {
+        // The access half of the pairing, executed via reflection (private seat).
+        java.lang.reflect.Method access = CopyReadSide.class.getDeclaredMethod("depthLayoutAccess", int.class);
+        access.setAccessible(true);
+        assertEquals(0, access.invoke(null, VK_IMAGE_LAYOUT_UNDEFINED));
+        assertEquals(org.lwjgl.vulkan.VK10.VK_ACCESS_TRANSFER_WRITE_BIT,
+                access.invoke(null, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL));
+        assertEquals(org.lwjgl.vulkan.VK10.VK_ACCESS_TRANSFER_READ_BIT,
+                access.invoke(null, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL));
+        assertEquals(org.lwjgl.vulkan.VK10.VK_ACCESS_SHADER_READ_BIT,
+                access.invoke(null, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL));
+        int depthAccess = org.lwjgl.vulkan.VK10.VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT
+                | org.lwjgl.vulkan.VK10.VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+        assertEquals(depthAccess, access.invoke(null, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL));
+        assertEquals(depthAccess, access.invoke(null, VK_IMAGE_LAYOUT_GENERAL),
+                "an unpinned layout keeps the depth attachment access pair");
+    }
+
+    @Test
+    void unpinnedLayoutsKeepTheConservativeFullStageScope() {
+        assertEquals(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                CopyReadSide.depthLayoutStage(org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL));
+        assertEquals(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                CopyReadSide.depthLayoutStage(org.lwjgl.vulkan.KHRSwapchain.VK_IMAGE_LAYOUT_PRESENT_SRC_KHR));
+        assertEquals(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, CopyReadSide.depthLayoutStage(-1));
+    }
+
+    @Test
+    void handBackStagesAreExactlyTheDepthConsumers() throws Exception {
+        java.lang.reflect.Field field = CopyReadSide.class.getDeclaredField("DEPTH_COPY_HAND_BACK_STAGES");
+        field.setAccessible(true);
+        int stages = field.getInt(null);
+        assertEquals(FRAGMENT_TESTS_STAGES | SHADER_STAGES, stages);
+        assertEquals(0, stages & VK_PIPELINE_STAGE_TRANSFER_BIT, "the copy itself is not a hand-back consumer");
+        assertEquals(0, stages & VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
+        assertEquals(0, stages & VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
     }
 }
