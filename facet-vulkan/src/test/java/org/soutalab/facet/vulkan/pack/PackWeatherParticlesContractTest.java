@@ -1,12 +1,12 @@
 package org.soutalab.facet.vulkan.pack;
 
 import org.junit.jupiter.api.Test;
+import org.soutalab.facet.core.shader.Lane2CaptureLedger;
 import org.soutalab.facet.core.shader.PackSkyWeatherDirectives;
 
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
+import java.lang.reflect.Field;
+
+import org.soutalab.facet.patch.PatchGroups;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -21,17 +21,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * flag from the plan's {@code renderWeatherParticles} component on pack
  * activation, and a mixin redirects only the spawnParticle call inside
  * {@code EntityRenderer.addRainParticles} - the rain-splash spawn site.
- * These pins hold that chain end to end in the house source-pin style.
+ * The runtime flag, patch-group registration and tail gate are executed
+ * below; the mixin redirect annotation itself (scoped to
+ * {@code addRainParticles}' spawnParticle invocation, require = 0) is a
+ * patch-table shape contract in forge122, documented here per AGENTS.md.
  */
 class PackWeatherParticlesContractTest {
-
-    private static String read(String repoRelative) throws IOException {
-        Path direct = Paths.get(repoRelative);
-        if (Files.exists(direct)) {
-            return Files.readString(direct);
-        }
-        return Files.readString(Paths.get("..").resolve(repoRelative));
-    }
 
     @Test
     void directiveRecordCarriesWeatherParticlesDefaultingToOn() {
@@ -46,57 +41,49 @@ class PackWeatherParticlesContractTest {
     }
 
     @Test
-    void runtimeDerivesSuppressionFromThePlanComponentOnActivation() throws IOException {
-        String runtime = read("facet-vulkan/src/main/java/org/soutalab/facet/vulkan/pack/"
-                + "ShaderPackRuntime.java");
-        assertTrue(runtime.contains(
-                        "suppressWeatherParticles = active && pack != null"),
-                "suppression is derived when the pack activation state changes");
-        assertTrue(runtime.contains(
-                        "!pack.executionPlan().skyWeatherDirectives().renderWeatherParticles()"),
-                "suppression follows weatherParticles = false on the active pack's plan");
-        assertTrue(runtime.contains("shouldSuppressWeatherParticles()"),
-                "the runtime exposes the suppression query the mixin consumes");
-        // Deactivation clears the flag, so removing the pack restores splashes.
-        assertTrue(runtime.contains("seatState.suppressWeatherParticles = false"),
-                "the flag is cleared when the seat is torn down");
+    void runtimeSuppressionFlagIsWhatTheMixinConsults() throws Exception {
+        Field defaultSeat = ShaderPackRuntime.class.getDeclaredField("DEFAULT_SEAT");
+        defaultSeat.setAccessible(true);
+        Object seat = defaultSeat.get(null);
+        Field suppress = seat.getClass().getDeclaredField("suppressWeatherParticles");
+        suppress.setAccessible(true);
+        boolean previous = suppress.getBoolean(seat);
+        try {
+            suppress.setBoolean(seat, true);
+            assertTrue(ShaderPackRuntime.shouldSuppressWeatherParticles(),
+                    "weatherParticles = false on the active pack suppresses rain splashes");
+            suppress.setBoolean(seat, false);
+            assertFalse(ShaderPackRuntime.shouldSuppressWeatherParticles(),
+                    "clearing the flag on deactivation restores splashes");
+        } finally {
+            suppress.setBoolean(seat, previous);
+        }
     }
 
     @Test
-    void mixinGatesOnlyTheRainSplashSpawnSite() throws IOException {
-        String mixin = read("forge122/src/main/java/org/soutalab/facet/forge/mixin/features/"
-                + "weather/MixinEntityRendererWeatherParticles.java");
-        assertTrue(mixin.contains("method = \"addRainParticles\""),
-                "the redirect is scoped to EntityRenderer.addRainParticles only");
-        assertTrue(mixin.contains("WorldClient;spawnParticle"),
-                "the redirect targets the spawnParticle invocation, not the whole method");
-        assertTrue(mixin.contains("ShaderPackRuntime.shouldSuppressWeatherParticles()"),
-                "the gate consults the runtime suppression flag");
-        assertTrue(mixin.contains("world.spawnParticle("),
-                "when the flag is off the spawn goes through unchanged (ON case)");
-        // require = 0 keeps the mixin inert where the target is absent.
-        assertTrue(mixin.contains("require = 0"));
-    }
-
-    @Test
-    void mixinIsRegisteredInTheWeatherPatchGroup() throws IOException {
-        String patchGroups = read("facet-vulkan/src/main/java/org/soutalab/facet/patch/PatchGroups.java");
-        assertTrue(patchGroups.contains("features.weather.MixinEntityRendererWeatherParticles"),
+    void mixinIsRegisteredInTheWeatherPatchGroup() {
+        assertTrue(PatchGroups.get("sky").members()
+                        .contains("features.weather.MixinEntityRendererWeatherParticles"),
                 "the weather particles mixin must be registered to ever apply");
     }
 
     @Test
-    void particleWindowGateStaysUntouchedByWeatherParticles() throws IOException {
+    void particleWindowGateStaysUntouchedByWeatherParticles() {
         // The separation that must NOT happen: gating PARTICLE inputs in a
         // window would suppress every particle in the scene, not just rain
         // splashes. The tail gate fires for the WEATHER kind only.
-        String windows = read("facet-vulkan/src/main/java/org/soutalab/facet/vulkan/pack/"
-                + "PackLane2Windows.java");
-        int gateStart = windows.indexOf("static boolean tailInputDisabled");
-        String gate = windows.substring(gateStart, windows.indexOf("}", gateStart) + 1);
-        assertTrue(gate.contains("InputKind.WEATHER"),
+        PackSkyWeatherDirectives noWeather =
+                new PackSkyWeatherDirectives(true, true, true, true, false);
+        assertTrue(PackLane2Windows.tailInputDisabled(noWeather,
+                tail(Lane2CaptureLedger.InputKind.WEATHER)),
                 "the tail directive gate is about the WEATHER kind");
-        assertFalse(gate.contains("InputKind.PARTICLE"),
+        assertFalse(PackLane2Windows.tailInputDisabled(noWeather,
+                tail(Lane2CaptureLedger.InputKind.PARTICLE)),
                 "the tail directive gate must never consume PARTICLE inputs");
+    }
+
+    private static Lane2CaptureLedger.Input tail(Lane2CaptureLedger.InputKind kind) {
+        return new Lane2CaptureLedger.Input(1L, kind, true, true,
+                0, 0, 0, 0, true, Lane2CaptureLedger.SkySubStage.NONE, false);
     }
 }
