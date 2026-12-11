@@ -1,5 +1,8 @@
 package org.soutalab.facet.vulkan;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -17,6 +20,11 @@ import org.junit.jupiter.api.Test;
  * instrument index extracts property names from these literal call forms), the
  * cap marker, the watch consultation ahead of both gates, and the two
  * naming-only fixes that give the unnamed upload doors a real GL name.
+ * <p>
+ * Execution half (issue #451): the watch the census consults is driven directly - parsing,
+ * exact size/source matching, the {@code *} source, and malformed entries being dropped.
+ * The registry/texture seats need a device, so their ordering pins stay source-shape
+ * contracts per AGENTS.md.
  */
 final class MirrorSourceStage1WiringTest {
 
@@ -53,6 +61,35 @@ final class MirrorSourceStage1WiringTest {
                         + "prints past both and spends neither");
         assertTrue(source.contains("\" watch=\" + watched.spec()"),
                 "a watched line carries the entry that aimed it");
+    }
+
+    @Test
+    void watchParsesAndMatchesExactSizeAndSource() {
+        MirrorSourceWatch watch = MirrorSourceWatch.parse("256x256:upload,64x64:*");
+        assertEquals(2, watch.size());
+        MirrorSourceWatch.Entry hit = watch.match(256, 256, "upload");
+        assertNotNull(hit, "an exact size and source match aims the watch");
+        assertEquals("256x256:upload", hit.spec(),
+                "the entry carries its spec for the printed watch= field");
+        assertNull(watch.match(256, 256, "capture"),
+                "the source kind must match exactly");
+        assertNull(watch.match(128, 256, "upload"), "the size must match exactly");
+        assertNotNull(watch.match(64, 64, "anything"),
+                "the * source matches any fill source at its size");
+        assertNull(watch.match(64, 65, "anything"));
+    }
+
+    @Test
+    void watchDropsMalformedEntriesAndEmptySpecsParseEmpty() {
+        assertTrue(MirrorSourceWatch.parse(null).isEmpty());
+        assertTrue(MirrorSourceWatch.parse("").isEmpty());
+        assertTrue(MirrorSourceWatch.parse("   ").isEmpty());
+        MirrorSourceWatch watch = MirrorSourceWatch.parse(
+                "nonsense,0x64:upload,64x0:upload,64x64:,x64:upload,32x32:ok,axb:upload");
+        assertEquals(1, watch.size(), "only the well-formed entry survives parsing");
+        assertNotNull(watch.match(32, 32, "ok"));
+        assertTrue(MirrorSourceWatch.parse("nonsense").isEmpty(),
+                "a spec with no valid entry is the empty watch");
     }
 
     @Test
