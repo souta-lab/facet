@@ -1,12 +1,18 @@
 package org.soutalab.facet.vulkan;
 
 import org.junit.jupiter.api.Test;
+import org.lwjgl.opengl.GL11;
+import org.lwjgl.system.MemoryUtil;
+
+import java.nio.ByteBuffer;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -18,6 +24,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * by source shape: the accept count reads the offered block's alphas at the layout's offset,
  * the mesh append reserves and writes by that same count, the retained build applies the
  * rule to its source, and the non-quad re-expansion reads the group's own layout.
+ * The rule itself and the layout alpha offsets are executed below; the
+ * device-bound seat wiring remains a structural source pin per AGENTS.md.
  */
 class SelectionDiagonalFadeFixWiringTest {
 
@@ -45,6 +53,74 @@ class SelectionDiagonalFadeFixWiringTest {
             return fromModule;
         }
         throw new IllegalStateException("cannot locate " + repoRelative + " from " + Paths.get("").toAbsolutePath());
+    }
+
+    @Test
+    void alphaOffsetsMatchTheLayouts() {
+        assertEquals(15, VulkanImmediateFormats.alphaOffset(VulkanImmediateFormats.POSITION_COLOR));
+        assertEquals(15, VulkanImmediateFormats.alphaOffset(VulkanImmediateFormats.BLOCK));
+        assertEquals(15, VulkanImmediateFormats.alphaOffset(VulkanImmediateFormats.ITEM));
+        assertEquals(15,
+                VulkanImmediateFormats.alphaOffset(VulkanImmediateFormats.POSITION_COLOR_TEXGEN));
+        assertEquals(23, VulkanImmediateFormats.alphaOffset(VulkanImmediateFormats.POSITION_TEX_COLOR));
+        assertEquals(23, VulkanImmediateFormats.alphaOffset(VulkanImmediateFormats.PARTICLE));
+        assertEquals(23, VulkanImmediateFormats.alphaOffset(
+                VulkanImmediateFormats.POSITION_TEX_COLOR_NORMAL));
+        // Layouts with no colour element cannot fade.
+        assertEquals(-1, VulkanImmediateFormats.alphaOffset(VulkanImmediateFormats.POSITION));
+        assertEquals(-1, VulkanImmediateFormats.alphaOffset(VulkanImmediateFormats.POSITION_TEX));
+        assertEquals(-1, VulkanImmediateFormats.alphaOffset(999));
+    }
+
+    @Test
+    void nativeAlphaReadsTheOfferedBlockAtTheLayoutOffset() {
+        int stride = 16;
+        int offset = VulkanImmediateFormats.alphaOffset(VulkanImmediateFormats.POSITION_COLOR);
+        ByteBuffer block = MemoryUtil.memAlloc(stride * 4);
+        try {
+            int[] alphas = {0, 102, 102, 0};
+            for (int i = 0; i < alphas.length; i++) {
+                block.put(i * stride + offset, (byte) alphas[i]);
+            }
+            TopologyIndexEmitter.VertexAlpha alpha = TopologyIndexEmitter.nativeAlpha(
+                    MemoryUtil.memAddress(block), stride, offset);
+            for (int i = 0; i < alphas.length; i++) {
+                assertEquals(alphas[i], alpha.alphaAt(i));
+            }
+            // Strip 0->102 (fade-in, kept), 102->102 (kept), 102->0 (fade-out, dropped).
+            assertEquals(4, TopologyIndexEmitter.indexCount(GL11.GL_LINE_STRIP, 4, alpha));
+            // Loop adds the closing 0->0 segment, which is kept: one more segment.
+            assertEquals(6, TopologyIndexEmitter.indexCount(GL11.GL_LINE_LOOP, 4, alpha));
+            // Non-line modes and a null alpha keep the classic count.
+            assertEquals(TopologyIndexEmitter.indexCount(GL11.GL_LINES, 4),
+                    TopologyIndexEmitter.indexCount(GL11.GL_LINES, 4, alpha));
+            assertEquals(TopologyIndexEmitter.indexCount(GL11.GL_LINE_STRIP, 4),
+                    TopologyIndexEmitter.indexCount(GL11.GL_LINE_STRIP, 4, null));
+        } finally {
+            MemoryUtil.memFree(block);
+        }
+    }
+
+    @Test
+    void writtenIndicesDropOnlyTheFadeOutSegment() {
+        int[] alphas = {102, 102, 0, 102, 102};
+        TopologyIndexEmitter.VertexAlpha alpha = i -> alphas[i];
+        int count = TopologyIndexEmitter.indexCount(GL11.GL_LINE_STRIP, alphas.length, alpha);
+        assertEquals(6, count);
+        ByteBuffer dst = MemoryUtil.memAlloc(count * Integer.BYTES);
+        try {
+            int written = TopologyIndexEmitter.writeIndices(
+                    GL11.GL_LINE_STRIP, alphas.length, 10, MemoryUtil.memAddress(dst), alpha);
+            assertEquals(count, written);
+            int[] indices = new int[count];
+            for (int i = 0; i < count; i++) {
+                indices[i] = dst.getInt(i * Integer.BYTES);
+            }
+            // 10-11 kept, 11-12 fade-out dropped, 12-13 fade-in kept, 13-14 kept.
+            assertArrayEquals(new int[] {10, 11, 12, 13, 13, 14}, indices);
+        } finally {
+            MemoryUtil.memFree(dst);
+        }
     }
 
     @Test
