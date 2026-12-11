@@ -30,6 +30,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *       count, indexed x4 vertex invocations, and the terrain main pass's
  *       {@code mainVertices} / {@code mainQuads}.</li>
  * </ul>
+ * <p>
+ * Execution half (issue #451): both cull shaders are compiled and their
+ * SPIR-V headers checked, and the census sample seat is driven directly
+ * (clamping, totals, last-sample reads, measured VS-per-quad). The drain
+ * wiring pins remain structural: device-bound code shape, documented here
+ * per AGENTS.md.
  */
 class ShadowPassMetricsContractTest {
 
@@ -136,5 +142,45 @@ class ShadowPassMetricsContractTest {
                 "FACET_PACK_TERRAIN_STATS must report shadowVsiPerQuad");
         assertTrue(executor.contains("gbufVsiPerQuad=%.3f"),
                 "FACET_PACK_TERRAIN_STATS must report gbufVsiPerQuad");
+    }
+
+    @Test
+    void bothCullShadersCompileToSpirvWithTheMagicWord() {
+        for (String shader : new String[] {Lane1Shaders.SHADOW_CULL_COMPUTE, Lane1Shaders.CULL_COMPUTE}) {
+            byte[] spirv = ModShaderCompiler.compileCompute(shader);
+            assertTrue(spirv != null && spirv.length >= 20 && spirv.length % 4 == 0);
+            int magic = (spirv[0] & 0xFF) | ((spirv[1] & 0xFF) << 8)
+                    | ((spirv[2] & 0xFF) << 16) | ((spirv[3] & 0xFF) << 24);
+            assertEquals(0x07230203, magic, "SPIR-V magic word, little-endian");
+        }
+        assertEquals(4, ShadowVertexCensus.INDEXED_VERTICES_PER_QUAD);
+        assertEquals(6, ShadowVertexCensus.INDEXED_INDICES_PER_QUAD);
+    }
+
+    @Test
+    void gpuShadowCullSampleClampsAndAccumulates() {
+        long samplesBefore = ShadowVertexCensus.gpuShadowSamples();
+        long sectionsBefore = ShadowVertexCensus.gpuShadowSectionsTotal();
+        ShadowVertexCensus.noteGpuShadowCullSample(100, 40L, 12L, 900L);
+        assertEquals(samplesBefore + 1, ShadowVertexCensus.gpuShadowSamples());
+        assertEquals(100, ShadowVertexCensus.lastGpuShadowResidentSections());
+        assertEquals(40L, ShadowVertexCensus.lastGpuShadowSections());
+        assertEquals(sectionsBefore + 40L, ShadowVertexCensus.gpuShadowSectionsTotal());
+        // Negative readback values clamp to zero instead of corrupting totals.
+        ShadowVertexCensus.noteGpuShadowCullSample(-5, -1L, -2L, -3L);
+        assertEquals(0, ShadowVertexCensus.lastGpuShadowResidentSections());
+        assertEquals(0L, ShadowVertexCensus.lastGpuShadowSections());
+        assertEquals(sectionsBefore + 40L, ShadowVertexCensus.gpuShadowSectionsTotal());
+    }
+
+    @Test
+    void measuredVsPerQuadDividesInvocationsByPrimitivePairs() {
+        ShadowVertexCensus.noteMeasuredShadowPipelineStats(400L, 200L, 380L);
+        assertEquals(400L, ShadowVertexCensus.lastMeasuredShadowIaVertices());
+        assertEquals(380L, ShadowVertexCensus.lastMeasuredShadowVsInvocations());
+        assertEquals(3.8, ShadowVertexCensus.measuredShadowVsPerQuad(), 1e-9);
+        ShadowVertexCensus.noteMeasuredShadowPipelineStats(-1L, 0L, -1L);
+        assertEquals(0.0, ShadowVertexCensus.measuredShadowVsPerQuad(), 0.0,
+                "no primitives means no measured rate, not a divide-by-zero");
     }
 }
