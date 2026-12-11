@@ -66,6 +66,21 @@ public final class FacetFontAtlas {
     private static final boolean MIRROR_FONT_ATLAS = org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.debug.mirrorFontAtlas");
     private static final String ATLAS_DUMP = org.soutalab.facet.core.FacetDebugFlags.probeString("facet.fontAtlas.dump");
 
+    /**
+     * The vector re-rasterisation probe (issue #1179): while set, glyph cells of vanilla-path sheets are
+     * re-rendered from the AWT logical font at the supersampled cell size instead of bilinearly upscaled,
+     * fitted to the bitmap sheet's scanned ink box so metrics, UVs and advances are untouched. Default off:
+     * the build cost and the per-machine logical-font variance are unmeasured, so the bitmap raster stays
+     * the shipped default until a leg prices them.
+     */
+    private static final boolean VECTOR_FONT = org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.font.vector");
+
+    /** Whether the last completed raster ran with {@link #VECTOR_FONT} set; the reload gate compares the two. */
+    private static boolean builtVectorFont;
+
+    /** Whether the page the most recent {@link #loadUnicodePage} returned came from a pack alternate or carries metrics. */
+    private static boolean lastLoadedPageCustom;
+
     /** The unicode page cell edge in atlas pixels: the measured sheet edge times {@link #supersample}. */
     private static int unicodeDim = 256;
 
@@ -449,10 +464,12 @@ public final class FacetFontAtlas {
         packing = FacetFontAtlasPacking.plan(unicodeDim, asciiDim, present);
         atlasW = packing.atlasWidth();
         atlasH = packing.atlasHeight();
-        BufferedImage image = rasteriseGrayAlpha(mc, asciiSheet);
+        boolean vectorAscii = VECTOR_FONT && (packAscii == null || packAscii.metrics() == null);
+        BufferedImage image = rasteriseGrayAlpha(mc, asciiSheet, vectorAscii);
         if (image == null) {
-            image = rasteriseArgb(mc, asciiSheet);
+            image = rasteriseArgb(mc, asciiSheet, vectorAscii);
         }
+        builtVectorFont = VECTOR_FONT;
         atlasImageBytes = (long) image.getColorModel().getPixelSize() / 8 * atlasW * atlasH;
         // Diagnostics: write the rasterised sheet where a probe asks for it, so "the atlas cell a glyph samples
         // holds what the resource manager served" is a picture and not an assumption.
@@ -519,9 +536,11 @@ public final class FacetFontAtlas {
     private static BufferedImage loadUnicodePage(Minecraft mc, int p) {
         ResourceLocation pageLoc = pageLocation(p);
         PackFont.Page page = FontPackResources.load(mc.getResourceManager(), pageLoc);
+        lastLoadedPageCustom = false;
         if (page != null) {
             if (!page.path().equals(pageLoc.getPath()) || page.metrics() != null) {
                 builtCustomUnicode = true;
+                lastLoadedPageCustom = true;
             }
             return page.image();
         }
@@ -541,7 +560,7 @@ public final class FacetFontAtlas {
         }
     }
 
-    private static BufferedImage rasteriseGrayAlpha(Minecraft mc, BufferedImage ascii) {
+    private static BufferedImage rasteriseGrayAlpha(Minecraft mc, BufferedImage ascii, boolean vectorAscii) {
         FacetFontAtlasPacking current = packing;
         BufferedImage image = org.soutalab.facet.vulkan.GrayAlphaImage.create(atlasW, atlasH);
         for (int p = 0; p < 256; p++) {
@@ -549,17 +568,24 @@ public final class FacetFontAtlas {
                 continue;
             }
             BufferedImage page = loadUnicodePage(mc, p);
+            boolean pageCustom = lastLoadedPageCustom;
             // A missing page (or a counted load failure) leaves its cell blank, like the per-page path.
             if (page != null && (page.getWidth() * supersample != unicodeDim
                     || page.getHeight() * supersample != unicodeDim
                     || !blitSupersampledGray(image, page, (int) pageOriginX(p), (int) pageOriginY(p)))) {
                 return null;
             }
+            if (page != null && VECTOR_FONT && !pageCustom) {
+                overlayVectorGlyphs(image, page, (int) pageOriginX(p), (int) pageOriginY(p), p * 256);
+            }
         }
         if (ascii != null && (ascii.getWidth() * supersample != asciiDim
                 || ascii.getHeight() * supersample != asciiDim
                 || !blitSupersampledGray(image, ascii, 0, (int) asciiOriginY()))) {
             return null;
+        }
+        if (ascii != null && vectorAscii) {
+            overlayVectorGlyphs(image, ascii, 0, (int) asciiOriginY(), 0);
         }
         return image;
     }
@@ -681,7 +707,7 @@ public final class FacetFontAtlas {
         }
     }
 
-    private static BufferedImage rasteriseArgb(Minecraft mc, BufferedImage ascii) {
+    private static BufferedImage rasteriseArgb(Minecraft mc, BufferedImage ascii, boolean vectorAscii) {
         FacetFontAtlasPacking current = packing;
         BufferedImage image = new BufferedImage(atlasW, atlasH, BufferedImage.TYPE_INT_ARGB);
         for (int p = 0; p < 256; p++) {
@@ -689,15 +715,166 @@ public final class FacetFontAtlas {
                 continue;
             }
             BufferedImage page = loadUnicodePage(mc, p);
+            boolean pageCustom = lastLoadedPageCustom;
             // A missing page (or a counted load failure) leaves its cell blank, like the per-page path.
             if (page != null) {
                 blitSupersampledArgb(image, page, (int) pageOriginX(p), (int) pageOriginY(p));
+                if (VECTOR_FONT && !pageCustom) {
+                    overlayVectorGlyphs(image, page, (int) pageOriginX(p), (int) pageOriginY(p), p * 256);
+                }
             }
         }
         if (ascii != null) {
             blitSupersampledArgb(image, ascii, 0, (int) asciiOriginY());
+            if (vectorAscii) {
+                overlayVectorGlyphs(image, ascii, 0, (int) asciiOriginY(), 0);
+            }
         }
         return image;
+    }
+
+    /**
+     * The vector overlay (issue #1179): re-renders every glyph cell of one already-blitted sheet from the
+     * AWT logical font at the supersampled cell size, replacing the bilinear upscale inside the cell. The
+     * glyph is fitted to the ink box scanned from the bitmap sheet itself, so the cell rectangle - and with
+     * it every UV and advance, which are pure functions of the sheet geometry - is exactly the bitmap one.
+     * A glyph the font cannot display, whose bitmap cell scans empty, or whose render matches the font's
+     * {@code .notdef} box keeps its bitmap cell untouched. Only vanilla-path sheets reach this method:
+     * pack alternates and metric-carrying sheets are gated out by the callers, so a pack's own raster is
+     * never whitewashed. White-on-transparent rendering keeps every visible texel neutral, so the
+     * gray+alpha atlas format is preserved.
+     */
+    private static void overlayVectorGlyphs(BufferedImage atlas, BufferedImage sheet, int originX, int originY,
+                                            int firstChar) {
+        int srcCell = sheet.getWidth() / 16;
+        int cellPx = srcCell * supersample;
+        if (srcCell <= 0 || cellPx <= 0) {
+            return;
+        }
+        java.awt.Font font = new java.awt.Font(java.awt.Font.SANS_SERIF, java.awt.Font.PLAIN, cellPx);
+        BufferedImage temp = new BufferedImage(cellPx, cellPx, BufferedImage.TYPE_INT_ARGB);
+        int[] tofu = renderVectorCell(temp, font, '\uFFFF');
+        int tofuW = tofu == null ? 0 : tofu[2] - tofu[0];
+        int tofuH = tofu == null ? 0 : tofu[3] - tofu[1];
+        boolean gray = org.soutalab.facet.vulkan.GrayAlphaImage.isGrayAlpha(atlas);
+        for (int i = 0; i < 256; i++) {
+            int sx = (i % 16) * srcCell;
+            int sy = (i / 16) * srcCell;
+            int[] ink = scanInk(sheet, sx, sy, srcCell);
+            char ch = (char) (firstChar + i);
+            if (!VectorGlyphRaster.eligible(font.canDisplay(ch),
+                    ink == null ? 0 : ink[0], ink == null ? 0 : ink[2],
+                    ink == null ? 0 : ink[1], ink == null ? 0 : ink[3])) {
+                continue;
+            }
+            int[] bounds = renderVectorCell(temp, font, ch);
+            if (bounds == null || VectorGlyphRaster.looksLikeTofu(
+                    bounds[2] - bounds[0], bounds[3] - bounds[1], tofuW, tofuH)) {
+                continue;
+            }
+            int[] translate = VectorGlyphRaster.placement(
+                    ink[0] * supersample, ink[1] * supersample, cellPx,
+                    bounds[0], bounds[1], bounds[2] - bounds[0], bounds[3] - bounds[1]);
+            int dx = originX + (i % 16) * cellPx + translate[0] - bounds[0];
+            int dy = originY + (i / 16) * cellPx + translate[1] - bounds[1];
+            replaceCell(atlas, gray, temp, originX + (i % 16) * cellPx, originY + (i / 16) * cellPx,
+                    cellPx, dx, dy);
+        }
+    }
+
+    /** {@return the ink box {left, top, right, bottom} of the alpha in one sheet cell, or null when empty}. */
+    private static int[] scanInk(BufferedImage sheet, int x, int y, int cell) {
+        int left = cell, top = cell, right = 0, bottom = 0;
+        for (int py = 0; py < cell; py++) {
+            for (int px = 0; px < cell; px++) {
+                if ((sheet.getRGB(x + px, y + py) >>> 24) != 0) {
+                    left = Math.min(left, px);
+                    top = Math.min(top, py);
+                    right = Math.max(right, px + 1);
+                    bottom = Math.max(bottom, py + 1);
+                }
+            }
+        }
+        return right == 0 ? null : new int[] {left, top, right, bottom};
+    }
+
+    /**
+     * Renders {@code ch} into {@code temp} (cleared first) at the font's natural baseline and returns its
+     * ink box in temp coordinates, or null when nothing was painted.
+     */
+    private static int[] renderVectorCell(BufferedImage temp, java.awt.Font font, char ch) {
+        java.awt.Graphics2D g = temp.createGraphics();
+        try {
+            g.setComposite(java.awt.AlphaComposite.Clear);
+            g.fillRect(0, 0, temp.getWidth(), temp.getHeight());
+            g.setComposite(java.awt.AlphaComposite.SrcOver);
+            int baseline = g.getFontMetrics(font).getAscent();
+            VectorGlyphRaster.renderCell(g, font, ch, temp.getWidth(), 0, baseline);
+        } finally {
+            g.dispose();
+        }
+        return scanInk(temp, 0, 0, temp.getWidth());
+    }
+
+    /**
+     * Clears one atlas cell and copies the rendered temp cell into it at ({@code dx}, {@code dy}), clipped
+     * to the cell so vector ink never bleeds into a neighbour. Gray+alpha atlases receive the temp alpha
+     * with a white gray byte; ARGB atlases receive the temp pixels verbatim.
+     */
+    private static void replaceCell(BufferedImage atlas, boolean gray, BufferedImage temp,
+                                    int cellX, int cellY, int cellPx, int dx, int dy) {
+        if (gray) {
+            byte[] out = org.soutalab.facet.vulkan.GrayAlphaImage.data(atlas);
+            int stride = atlas.getWidth();
+            for (int y = 0; y < cellPx; y++) {
+                int row = ((cellY + y) * stride + cellX) * 2;
+                for (int x = 0; x < cellPx; x++) {
+                    out[row + x * 2] = 0;
+                    out[row + x * 2 + 1] = 0;
+                }
+            }
+            for (int y = 0; y < cellPx; y++) {
+                int ty = y + cellY - dy;
+                if (ty < 0 || ty >= cellPx) {
+                    continue;
+                }
+                int row = ((cellY + y) * stride + cellX) * 2;
+                for (int x = 0; x < cellPx; x++) {
+                    int tx = x + cellX - dx;
+                    if (tx < 0 || tx >= cellPx) {
+                        continue;
+                    }
+                    int argb = temp.getRGB(tx, ty);
+                    int alpha = argb >>> 24;
+                    if (alpha != 0) {
+                        out[row + x * 2] = (byte) (argb & 0xFF);
+                        out[row + x * 2 + 1] = (byte) alpha;
+                    }
+                }
+            }
+            return;
+        }
+        for (int y = 0; y < cellPx; y++) {
+            for (int x = 0; x < cellPx; x++) {
+                atlas.setRGB(cellX + x, cellY + y, 0);
+            }
+        }
+        for (int y = 0; y < cellPx; y++) {
+            int ty = y + cellY - dy;
+            if (ty < 0 || ty >= cellPx) {
+                continue;
+            }
+            for (int x = 0; x < cellPx; x++) {
+                int tx = x + cellX - dx;
+                if (tx < 0 || tx >= cellPx) {
+                    continue;
+                }
+                int argb = temp.getRGB(tx, ty);
+                if ((argb >>> 24) != 0) {
+                    atlas.setRGB(cellX + x, cellY + y, argb);
+                }
+            }
+        }
     }
 
     /** The vanilla atlas stays resident across a reload with no custom inputs. */
@@ -745,6 +922,7 @@ public final class FacetFontAtlas {
                 PackFont.Page page = FontPackResources.load(resourceManager, ASCII_LOCATION);
                 if (this.uploaded && packSignature(mc).isEmpty() && "".equals(builtPackSignature)
                         && !builtCustomAscii && !builtCustomUnicode
+                        && !VectorGlyphRaster.reloadNeeded(VECTOR_FONT, builtVectorFont)
                         && (page == null || page.metrics() == null)) {
                     return;
                 }
