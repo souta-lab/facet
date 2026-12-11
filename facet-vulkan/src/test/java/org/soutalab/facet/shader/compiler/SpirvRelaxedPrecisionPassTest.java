@@ -12,6 +12,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+/**
+ * Execution tests for the RelaxedPrecision pass over real compiled modules. The only
+ * non-executed seat is the optional spirv-val subprocess, which runs when the tool is
+ * installed; the pass itself is always executed and judged on its output words.
+ */
 class SpirvRelaxedPrecisionPassTest {
 
     private static int[] toWords(byte[] bytes) {
@@ -118,5 +123,42 @@ class SpirvRelaxedPrecisionPassTest {
                 """;
         int[] compiled = toWords(ModShaderCompiler.compile(vertGlsl, true));
         assertSame(compiled, SpirvRelaxedPrecisionPass.rewrite(compiled, 1));
+    }
+
+    @Test
+    void malformedModulesPassThroughUntouched() {
+        org.junit.jupiter.api.Assertions.assertNull(SpirvRelaxedPrecisionPass.rewrite(null, 1));
+        int[] tooShort = {0x07230203, 0x00010500, 0, 10};
+        assertSame(tooShort, SpirvRelaxedPrecisionPass.rewrite(tooShort, 1));
+        int[] badMagic = {0xDEADBEEF, 0x00010500, 0, 10, 0, 0};
+        assertSame(badMagic, SpirvRelaxedPrecisionPass.rewrite(badMagic, 1));
+        int[] badBound = {0x07230203, 0x00010500, 0, 1, 0, 0};
+        assertSame(badBound, SpirvRelaxedPrecisionPass.rewrite(badBound, 1));
+        int[] hugeBound = {0x07230203, 0x00010500, 0, 2_000_000, 0, 0};
+        assertSame(hugeBound, SpirvRelaxedPrecisionPass.rewrite(hugeBound, 1));
+    }
+
+    @Test
+    void theSizeGateIsExactAndThePassIsIdempotent() {
+        String fragGlsl = """
+                #version 450
+                layout(location = 0) in vec3 vNormal;
+                layout(location = 0) out vec4 fragColor;
+                void main() {
+                    vec3 n = normalize(vNormal);
+                    float ndotl = clamp(dot(n, vec3(0.0, 1.0, 0.0)), 0.0, 1.0);
+                    fragColor = vec4(vec3(0.25 + 0.75 * ndotl), 1.0);
+                }
+                """;
+        int[] compiled = toWords(ModShaderCompiler.compile(fragGlsl, false));
+        assertSame(compiled, SpirvRelaxedPrecisionPass.rewrite(compiled, compiled.length + 1),
+                "one word below the gate: untouched");
+        int[] rewritten = SpirvRelaxedPrecisionPass.rewrite(compiled, compiled.length);
+        int decorations = countRelaxedPrecisionDecorations(rewritten);
+        assertTrue(decorations > countRelaxedPrecisionDecorations(compiled),
+                "exactly at the gate: the pass runs");
+        int[] twice = SpirvRelaxedPrecisionPass.rewrite(rewritten, 1);
+        assertEquals(decorations, countRelaxedPrecisionDecorations(twice),
+                "a second pass adds no duplicate decorations");
     }
 }
