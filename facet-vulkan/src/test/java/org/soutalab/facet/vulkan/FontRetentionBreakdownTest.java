@@ -15,6 +15,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * Behavioral and VERIFY-wiring tests for DP-11: FontBatch retention drop breakdown
  * (boundary drops vs. cap-exceeded drops) and re-offer success counters.
+ * <p>
+ * Conversion (#451): the retention counters and summary are executed directly
+ * below, including the empty-batch and empty-boundary-drop edges and the
+ * {@link FontStatistics} delegation the VERIFY line reads. The remaining source
+ * pin covers the device-bound diagnostics seat (where the summary is spliced
+ * into the VERIFY line), whose shape is the contract a CPU gate can reach,
+ * per AGENTS.md.
  */
 class FontRetentionBreakdownTest {
 
@@ -115,6 +122,30 @@ class FontRetentionBreakdownTest {
         } finally {
             batch.close();
             MemoryUtil.memFree(buffer);
+        }
+    }
+
+    @Test
+    void freshBatchSummaryIsAllZeroesAndStatisticsDelegates() {
+        FontBatch batch = new FontBatch();
+        try {
+            String expected = "fontRetainedRuns=0 fontRetainedQuads=0"
+                    + " fontRetainedDroppedRuns=0 fontRetainedDroppedQuads=0"
+                    + " fontRetainedBoundaryDroppedRuns=0 fontRetainedBoundaryDroppedQuads=0"
+                    + " fontRetainedReofferedRuns=0 fontRetainedReofferedQuads=0";
+            assertEquals(expected, batch.facet$fontRetentionVerifySummary(),
+                    "a fresh batch reports every retention counter at zero, in contract order");
+            assertEquals(expected, new FontStatistics(batch).retentionSummary(),
+                    "FontStatistics reads the breakdown from its FontBatch owner, unaltered");
+            // Boundary drop with nothing retained is a no-op, not a drop.
+            batch.facet$dropRetainedAtFrameBoundary();
+            assertEquals(expected, batch.facet$fontRetentionVerifySummary(),
+                    "dropping an empty retention queue changes no counter");
+            assertEquals(0L, batch.retainedBoundaryDroppedRuns());
+            assertEquals(0L, batch.retainedReofferedRuns());
+            assertEquals(0L, batch.retainedReofferedQuads());
+        } finally {
+            batch.close();
         }
     }
 
