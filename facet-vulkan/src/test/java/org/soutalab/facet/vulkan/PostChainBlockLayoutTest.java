@@ -92,6 +92,41 @@ class PostChainBlockLayoutTest {
                 spec(new String[] {"ProjMat", "InSize", "OutSize", "Time"}, new int[] {0, 64, 72, 80}), block));
     }
 
+    @Test
+    void blockRefusalRejectsEveryMalformedLayoutShape() throws Exception {
+        var block = block("post_invert.frag");
+        String[] members = {"ProjMat", "InSize", "OutSize", "Time", "InverseAmount"};
+        int[] offsets = {0, 64, 72, 80, 84};
+        // Duplicate member, unknown member, and each single offset drifted by one word.
+        assertNotNull(VanillaPostExecutor.blockRefusal(
+                spec(new String[] {"ProjMat", "ProjMat", "OutSize", "Time", "InverseAmount"}, offsets), block));
+        assertNotNull(VanillaPostExecutor.blockRefusal(
+                spec(new String[] {"ProjMat", "InSize", "OutSize", "Time", "Nope"}, offsets), block));
+        for (int i = 0; i < offsets.length; i++) {
+            int[] drifted = offsets.clone();
+            drifted[i] += 4;
+            assertNotNull(VanillaPostExecutor.blockRefusal(spec(members, drifted), block),
+                    members[i] + " drifted by one word");
+        }
+        // Member order in the spec does not matter, only the name-to-offset pairing.
+        assertNull(VanillaPostExecutor.blockRefusal(spec(
+                new String[] {"InverseAmount", "Time", "OutSize", "InSize", "ProjMat"},
+                new int[] {84, 80, 72, 64, 0}), block));
+        // Null / mismatched layout arrays refuse as missing layout.
+        assertNotNull(VanillaPostExecutor.blockRefusal(spec(null, offsets), block));
+        assertNotNull(VanillaPostExecutor.blockRefusal(spec(members, null), block));
+        assertNotNull(VanillaPostExecutor.blockRefusal(spec(members, new int[] {0, 64}), block));
+    }
+
+    @Test
+    void uboVariantNamingInsertsBeforeTheStageExtension() {
+        assertEquals("post_sobel_ubo.vert", VanillaPostExecutor.uboVariant("post_sobel.vert"));
+        assertEquals("post_color_convolve_ubo.frag",
+                VanillaPostExecutor.uboVariant("post_color_convolve.frag"));
+        assertEquals("a.b_ubo.frag", VanillaPostExecutor.uboVariant("a.b.frag"),
+                "only the final extension is the stage");
+    }
+
     private static VanillaPostPassSpec spec(String[] names, int[] offsets) {
         return new VanillaPostPassSpec("invert", 1, 8, 8, 2, 8, 8, true, false,
                 new int[0], new int[0], new int[0], new float[22], 88, names, offsets, 0, 0, 0, 0);
