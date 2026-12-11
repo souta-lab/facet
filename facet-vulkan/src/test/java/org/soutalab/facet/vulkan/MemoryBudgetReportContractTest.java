@@ -19,6 +19,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * driver reported, in MiB, beside the derived fraction; and the wiring stays honest - the extension is
  * enabled at device creation only when advertised, and the query goes through the properties-2 chain,
  * which is the only route the extension defines.
+ *
+ * <p>Execution half: fraction, cadence and window formatting are driven directly below,
+ * including empty and mixed known/unknown heap sets. The wiring pins are the structural
+ * remainder per AGENTS.md: extension enablement and the properties-2 query seat are
+ * device-bound code shape.
  */
 class MemoryBudgetReportContractTest {
 
@@ -91,5 +96,33 @@ class MemoryBudgetReportContractTest {
         assertTrue(report.contains("vkGetPhysicalDeviceMemoryProperties2"), "properties-2 chain is the only route");
         assertTrue(report.contains("VkPhysicalDeviceMemoryBudgetPropertiesEXT"), "budget struct must be chained");
         assertTrue(report.contains("heapUsage") && report.contains("heapBudget"), "both quantities must be read");
+    }
+
+    @Test
+    void negativeBudgetIsAlsoUnknownAndZeroUsageIsARealZero() {
+        assertEquals(-1.0, MemoryBudgetReport.usageFraction(10L, -5L), 0.0);
+        assertEquals(0.0, MemoryBudgetReport.usageFraction(0L, 1000L), 0.0,
+                "zero usage against a known budget is a real 0.0, not unknown");
+    }
+
+    @Test
+    void windowLineHandlesEmptyAndMixedHeapSets() {
+        String empty = MemoryBudgetReport.formatWindow(200L, "terrain", new long[0], new long[0]);
+        assertTrue(empty.contains("heaps=0"), empty);
+        assertFalse(empty.contains("heap0"), empty);
+        long mib = 1024L * 1024L;
+        String mixed = MemoryBudgetReport.formatWindow(600L, "pack",
+                new long[] {128 * mib, 32 * mib}, new long[] {0L, 64 * mib});
+        assertTrue(mixed.contains("heap0[usageMiB=128.0 budgetMiB=unknown usedFraction=unknown]"), mixed);
+        assertTrue(mixed.contains("heap1[usageMiB=32.0 budgetMiB=64.0 usedFraction=0.500]"), mixed);
+    }
+
+    @Test
+    void windowIsNeverDueOffCadence() {
+        for (long frame : new long[] {-200L, -1L, 1L, 199L, 201L, 399L}) {
+            assertFalse(MemoryBudgetReport.windowDue(frame), "frame " + frame);
+        }
+        assertTrue(MemoryBudgetReport.scene() != null && !MemoryBudgetReport.scene().isEmpty());
+        assertEquals(16, MemoryBudgetReport.MAX_HEAPS);
     }
 }
