@@ -28,8 +28,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *   behind the owner's record, and the next descriptor written from that
  *   record sampled an image no longer in it.</li>
  * </ul>
- * Source-shape pins in the neighbouring contract tests' style: they prove the
- * wiring, not a frame; the validation leg is the measurement.
+ * The publication and routed-read seats are device-bound, so those wiring pins remain
+ * structural per AGENTS.md; the declared-layout decision and the owner's layout tracking
+ * below execute directly. They prove the wiring, not a frame; the validation leg is the
+ * measurement.
  */
 class FrameImageLayoutContractTest {
 
@@ -116,5 +118,43 @@ class FrameImageLayoutContractTest {
             dir = dir.getParent();
         }
         throw new IllegalStateException("repo file not found from the test working directory: " + relative);
+    }
+
+    @Test
+    void theRestingLayoutIsNeitherGeneralNorShaderReadOnly() {
+        org.junit.jupiter.api.Assertions.assertEquals(
+                org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                GllessFrameTarget.COLOR_RENDER_LAYOUT,
+                "the frame image rests in the colour-attachment layout");
+        assertFalse(GllessFrameTarget.COLOR_RENDER_LAYOUT
+                        == org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_GENERAL,
+                "the resting layout is not the pair contract's GENERAL declaration");
+        assertFalse(PresentSwapchain.facet$publishedDeclaredLayout(true)
+                        == PresentSwapchain.facet$publishedDeclaredLayout(false),
+                "frame and pair publications declare different layouts");
+    }
+
+    @Test
+    void theOwnerTracksTheLayoutTheRoutedReadsName() throws Exception {
+        GllessFrameTarget target = TestInstances.allocate(GllessFrameTarget.class);
+        target.noteColorImageLayout(GllessFrameTarget.COLOR_RENDER_LAYOUT);
+        org.junit.jupiter.api.Assertions.assertEquals(GllessFrameTarget.COLOR_RENDER_LAYOUT,
+                target.colorImageLayout(),
+                "the owner's record answers the resting layout the routed reads restore to");
+        target.noteColorImageLayout(org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_GENERAL);
+        org.junit.jupiter.api.Assertions.assertEquals(
+                org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_GENERAL, target.colorImageLayout(),
+                "the record follows the latest noted layout, never a stale one");
+    }
+
+    @Test
+    void theRegistryOffersBothPublicationShapes() throws Exception {
+        org.junit.jupiter.api.Assertions.assertNotNull(VulkanTextureRegistry.class.getMethod(
+                        "publishExternalImage", int.class, long.class, long.class, int.class, int.class),
+                "the plain publication shape remains");
+        org.junit.jupiter.api.Assertions.assertNotNull(VulkanTextureRegistry.class.getMethod(
+                        "publishExternalImage", int.class, long.class, long.class, int.class, int.class,
+                        int.class),
+                "the declared-layout publication shape the frame image uses remains");
     }
 }
