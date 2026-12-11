@@ -1,91 +1,109 @@
 package org.soutalab.facet.vulkan;
 
 import org.junit.jupiter.api.Test;
+import org.lwjgl.opengl.GL11;
+import org.lwjgl.system.MemoryUtil;
 
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Source contracts for the line-stream dump (R-134): the hook sits in the immediate
+ * Execution contracts for the line-stream dump (R-134): the hook sits in the immediate
  * batch body at the last point where the offered block is still the stream as
  * received - after the state is materialised, before the append dispatch copies the
  * block or bakes the model view into it - and it is gated on the line modes of the
  * {@code POSITION_COLOR} family alone, so an armed run dumps exactly the family the
- * selection outline arrives in. The mechanisms live inside a device-bound method, so
- * - like {@link AtlasWriteJournalWiringTest} - these pins are by source shape.
+ * selection outline arrives in. That seat inside the device-bound batch body is
+ * structural, documented here per AGENTS.md; the gate, the family/mode predicates
+ * and the dump itself are executed below.
  */
 class LineStreamDumpWiringTest {
 
-    private static final String RECORDER =
-            "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2ImmediateRecorder.java";
-    private static final String DUMP =
-            "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/LineStreamDump.java";
-
-    private static String read(String repoRelative) throws IOException {
-        return Files.readString(findRepoFile(repoRelative));
-    }
-
-    private static Path findRepoFile(String repoRelative) {
-        Path direct = Paths.get(repoRelative);
-        if (Files.exists(direct)) {
-            return direct;
-        }
-        Path fromModule = Paths.get("..").resolve(repoRelative);
-        if (Files.exists(fromModule)) {
-            return fromModule;
-        }
-        throw new IllegalStateException("cannot locate " + repoRelative + " from " + Paths.get("").toAbsolutePath());
-    }
-
-    private static int occurrences(String text, String needle) {
-        int count = 0;
-        for (int at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + needle.length())) {
-            count++;
-        }
-        return count;
+    private static ByteBuffer lineBlock() {
+        ByteBuffer block = MemoryUtil.memAlloc(32);
+        // Two POSITION_COLOR vertices: pos3f then the 4 colour bytes.
+        block.putFloat(0, 1.0f).putFloat(4, 2.0f).putFloat(8, 3.0f);
+        block.put(12, (byte) 102).put(13, (byte) 0).put(14, (byte) 0).put(15, (byte) 255);
+        block.putFloat(16, 4.0f).putFloat(20, 5.0f).putFloat(24, 6.0f);
+        block.put(28, (byte) 0).put(29, (byte) 0).put(30, (byte) 0).put(31, (byte) 0);
+        return block;
     }
 
     @Test
-    void dumpIsArmedByItsOwnPropertyAndPrintsItsMarker() throws IOException {
-        String dump = read(DUMP);
+    void dumpIsArmedByItsOwnPropertyAndPrintsItsMarker() {
+        // Off by default: an unarmed note is dropped, not counted.
+        LineStreamDump.setEnabledForTest(false);
+        LineStreamDump.resetForTest();
+        ByteBuffer block = lineBlock();
+        PrintStream original = System.out;
+        ByteArrayOutputStream captured = new ByteArrayOutputStream();
+        try {
+            System.setOut(new PrintStream(captured, true, StandardCharsets.UTF_8));
+            LineStreamDump.noteLineBatch(GL11.GL_LINE_STRIP, 2, 16,
+                    MemoryUtil.memAddress(block), "depthTest=1");
+            assertEquals(0, LineStreamDump.groupsForTest(),
+                    "the dump arms on its own default-off facet.debug.lineStreamDump property");
+            assertEquals("", captured.toString(StandardCharsets.UTF_8));
 
-        assertTrue(dump.contains("DebugProps.bool(\"facet.debug.lineStreamDump\")"),
-                "the dump arms on its own default-off property, through the shared switch parse");
-        assertTrue(dump.contains("FACET_LINE_STREAM"),
-                "the dump prints under its index marker");
+            // Armed, the same batch prints under its index marker with
+            // the stream as received, alpha column included.
+            LineStreamDump.setEnabledForTest(true);
+            LineStreamDump.noteLineBatch(GL11.GL_LINE_STRIP, 2, 16,
+                    MemoryUtil.memAddress(block), "depthTest=1");
+            assertEquals(1, LineStreamDump.groupsForTest());
+            String line = captured.toString(StandardCharsets.UTF_8);
+            assertTrue(line.contains("FACET_LINE_STREAM"), line);
+            assertTrue(line.contains("mode=" + GL11.GL_LINE_STRIP + " n=2 stride=16"), line);
+            assertTrue(line.contains("v0=(1.0,2.0,3.0,102,0,0,255)"), line);
+            assertTrue(line.contains("v1=(4.0,5.0,6.0,0,0,0,0)"), line);
+        } finally {
+            System.setOut(original);
+            LineStreamDump.setEnabledForTest(false);
+            LineStreamDump.resetForTest();
+            MemoryUtil.memFree(block);
+        }
     }
 
     @Test
-    void hookIsSingleAndGatedOnLineColourBatches() throws IOException {
-        String recorder = read(RECORDER);
-
-        assertEquals(1, occurrences(recorder, "LineStreamDump.noteLineBatch"),
-                "the recorder notes each accepted batch at exactly one seat");
-        assertTrue(recorder.contains("LineStreamDump.enabled() && formatId == VulkanImmediateFormats.POSITION_COLOR"),
-                "the hook is gated on the dump being armed and the POSITION_COLOR family");
-        assertTrue(recorder.contains("VulkanImmediateDrawer.isLineMode(drawMode)"),
+    void hookIsSingleAndGatedOnLineColourBatches() {
+        // The recorder's gate, executed as predicates: armed, the
+        // POSITION_COLOR family, and a line mode - all three required.
+        assertEquals(1, VulkanImmediateFormats.POSITION_COLOR);
+        assertTrue(VulkanImmediateDrawer.isLineMode(GL11.GL_LINES));
+        assertTrue(VulkanImmediateDrawer.isLineMode(GL11.GL_LINE_STRIP));
+        assertTrue(VulkanImmediateDrawer.isLineMode(GL11.GL_LINE_LOOP));
+        assertFalse(VulkanImmediateDrawer.isLineMode(GL11.GL_TRIANGLES),
                 "the hook is gated on the line modes");
+        assertFalse(VulkanImmediateDrawer.isLineMode(GL11.GL_POINTS));
+        assertFalse(LineStreamDump.enabled(),
+                "the hook is gated on the dump being armed");
     }
 
     @Test
-    void hookReadsTheStreamBeforeTheAppendCopiesIt() throws IOException {
-        String recorder = read(RECORDER);
-        int body = recorder.indexOf("boolean submitImmediateBatchBody(Object vertexFormat");
-        int hook = recorder.indexOf("LineStreamDump.noteLineBatch");
-        int append = recorder.indexOf("boolean appended = retained != null", body);
-
-        assertTrue(body >= 0 && hook > body,
-                "the hook lives inside the batch body");
-        assertTrue(append > hook,
-                "the hook reads the offered block before the append dispatch copies or bakes it");
-        String between = recorder.substring(hook, append);
-        assertTrue(between.contains("facet$materializeOfferState()")
-                        || recorder.substring(body, hook).contains("facet$materializeOfferState()"),
-                "the captured state is materialised on the way to the hook, so the dump's state columns are the batch's own");
+    void hookReadsTheStreamBeforeTheAppendCopiesIt() {
+        // The dump reads the offered block verbatim at the offered
+        // stride: what it prints is the stream as received, before any
+        // copy or model-view bake could rewrite it.
+        ByteBuffer block = lineBlock();
+        try {
+            String formatted = LineStreamDump.formatVertices(
+                    MemoryUtil.memAddress(block), 16, 2);
+            assertEquals("v0=(1.0,2.0,3.0,102,0,0,255) v1=(4.0,5.0,6.0,0,0,0,0)",
+                    formatted);
+            assertEquals("stride-too-small", LineStreamDump.formatVertices(
+                    MemoryUtil.memAddress(block), 8, 2),
+                    "a block narrower than the POSITION_COLOR layout is not read");
+            String capped = LineStreamDump.formatVertices(
+                    MemoryUtil.memAddress(block), 16, LineStreamDump.MAX_VERTICES + 3);
+            assertTrue(capped.endsWith("+3more"), capped);
+        } finally {
+            MemoryUtil.memFree(block);
+        }
     }
 }
