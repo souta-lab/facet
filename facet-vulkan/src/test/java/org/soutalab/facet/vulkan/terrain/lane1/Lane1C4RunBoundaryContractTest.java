@@ -19,7 +19,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * partition boundaries are the run boundaries, so the scan now reads them
  * directly. The boundary arithmetic is a pure function and is exercised
  * directly; the sink seat is device-bound, so its wiring is pinned by source
- * contracts.
+ * contracts. The remaining source pin is a shape contract: which scan the
+ * device-bound sink seat selects cannot be observed without a live device,
+ * so the seat's shape itself is the contract (AGENTS.md).
  */
 class Lane1C4RunBoundaryContractTest {
 
@@ -69,6 +71,36 @@ class Lane1C4RunBoundaryContractTest {
         // Empty distant buckets: nothing is distant.
         assertFalse(Lane1TerrainFrontend.c4RunDistant(0, 4, 4, 7));
         assertFalse(Lane1TerrainFrontend.c4RunDistant(6, 4, 4, 7));
+    }
+
+    @Test
+    void everyIndexLandsInExactlyOneBucketRun() {
+        // Exhaustive over small partitions: runs tile [0, limit) with no gaps,
+        // each run end is a bucket boundary (or the limit), and the distant
+        // verdict is constant across a run.
+        for (int limit = 0; limit <= 8; limit++) {
+            for (int b1 = 0; b1 <= limit; b1++) {
+                for (int b2 = b1; b2 <= limit; b2++) {
+                    for (int b3 = b2; b3 <= limit; b3++) {
+                        int index = 0;
+                        while (index < limit) {
+                            int end = Lane1TerrainFrontend.c4RunEnd(index, b1, b2, b3, limit);
+                            assertTrue(end > index && end <= limit,
+                                    "run must advance within the limit");
+                            assertTrue(end == b1 || end == b2 || end == b3 || end == limit,
+                                    "run end is a bucket boundary");
+                            boolean distant = Lane1TerrainFrontend.c4RunDistant(index, b1, b2, b3);
+                            for (int i = index; i < end; i++) {
+                                assertEquals(distant,
+                                        Lane1TerrainFrontend.c4RunDistant(i, b1, b2, b3),
+                                        "distant verdict is constant across a run");
+                            }
+                            index = end;
+                        }
+                    }
+                }
+            }
+        }
     }
 
     @Test
