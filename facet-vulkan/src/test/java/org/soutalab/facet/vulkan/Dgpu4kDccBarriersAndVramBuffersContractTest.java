@@ -21,6 +21,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * colour-attachment-output stage, the frame funnel's submit wait stage is narrowed the
  * same way, and Lane 1's GPU-only cull/atlas buffers sit in DEVICE_LOCAL VRAM on discrete
  * GPUs (the half that is unique to #553).
+ *
+ * <p>Structural seats: the barrier stage and funnel wait-stage pins read
+ * source text because recording/submitting needs a live device; that shape
+ * is the contract there, per AGENTS.md. The slot mapping is executed.
  */
 final class Dgpu4kDccBarriersAndVramBuffersContractTest {
 
@@ -37,16 +41,15 @@ final class Dgpu4kDccBarriersAndVramBuffersContractTest {
     }
 
     @Test
-    void presentTransitionOutOfColorAttachmentOptimalIsNarrowed() throws IOException {
+    void presentTransitionOutOfColorAttachmentOptimalIsNarrowed() throws Exception {
+        var slot = VulkanSwapchain.class.getDeclaredMethod("facet$presentTransitionSlot", int.class);
+        slot.setAccessible(true);
+        assertEquals(0, slot.invoke(null, VK10.VK_IMAGE_LAYOUT_UNDEFINED));
+        assertEquals(1, slot.invoke(null, VK10.VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL));
+        assertEquals(2, slot.invoke(null, org.lwjgl.vulkan.KHRSwapchain.VK_IMAGE_LAYOUT_PRESENT_SRC_KHR));
+        assertEquals(-1, slot.invoke(null, 9999),
+                "unlisted layouts have no pre-recorded transition slot");
         String source = Files.readString(findRepoFile(SWAPCHAIN_SOURCE));
-        int slotStart = source.indexOf("facet$presentTransitionSlot(int fromLayout)");
-        assertTrue(slotStart >= 0, "the present transition slot seat is present");
-        String slotBody = source.substring(slotStart, source.indexOf("return -1;", slotStart));
-        int undefinedSlot = slotBody.indexOf("VK_IMAGE_LAYOUT_UNDEFINED");
-        int optimalSlot = slotBody.indexOf("VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL");
-        int presentSlot = slotBody.indexOf("VK_IMAGE_LAYOUT_PRESENT_SRC_KHR");
-        assertTrue(undefinedSlot >= 0 && optimalSlot > undefinedSlot && presentSlot > optimalSlot,
-                "slots are UNDEFINED, COLOR_ATTACHMENT_OPTIMAL, PRESENT_SRC_KHR in that order");
         int recordStart = source.indexOf("private boolean recordPresentTransition(");
         assertTrue(recordStart >= 0, "the present transition recording seat is present");
         String recordBody = source.substring(recordStart, source.indexOf("\n    }", recordStart));
