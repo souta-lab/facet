@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Paths;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -23,6 +24,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * only for a completed supply; and the frame boundary every presented frame
  * reaches - menu frames included - rides the same refresh before the join, so
  * the drain spends the pre-join frames instead of the first world frame.
+ * <p>
+ * Execution half (issue #451): the drain budgets and the budgeted/plain
+ * overload shapes are resolved reflectively against the loaded production
+ * class, so a budget or signature drift fails here even if the source pins
+ * still match. The seat pins remain structural: the establishment,
+ * publication, and frame-boundary seats are device-bound code shape,
+ * documented here per AGENTS.md.
  */
 class AtlasBacklogDrainBudgetContractTest {
 
@@ -121,5 +129,34 @@ class AtlasBacklogDrainBudgetContractTest {
         int funnel = seat.indexOf("this.funnel.facet$frameBoundary();");
         assertTrue(pre >= 0 && funnel > pre,
                 "the ride runs at the frame boundary, before the funnel's own boundary work");
+    }
+
+    @Test
+    void theDrainBudgetsArePositiveAndBounded() throws Exception {
+        java.lang.reflect.Field bytes = VulkanGlTexture.class.getDeclaredField("BACKLOG_DRAIN_BUDGET_BYTES");
+        bytes.setAccessible(true);
+        long byteBudget = bytes.getLong(null);
+        assertTrue(byteBudget > 0L, "byte budget must let the drain make progress");
+        assertTrue(byteBudget <= (64L << 20),
+                "byte budget must stay a slice, not the whole backlog: " + byteBudget);
+        java.lang.reflect.Field patches = VulkanGlTexture.class.getDeclaredField("BACKLOG_DRAIN_BUDGET_PATCHES");
+        patches.setAccessible(true);
+        int patchBudget = patches.getInt(null);
+        assertTrue(patchBudget > 0, "patch budget must let the drain make progress");
+        assertTrue(patchBudget < 37_713,
+                "patch budget must slice the recorded 37,713-patch backlog: " + patchBudget);
+    }
+
+    @Test
+    void theUploadOverloadsResolveWithTheBudgetedShape() throws Exception {
+        java.lang.reflect.Method plain = VulkanGlTexture.class.getMethod(
+                "uploadFromGlTexture", int.class, int.class);
+        assertEquals(boolean.class, plain.getReturnType());
+        java.lang.reflect.Method budgeted = VulkanGlTexture.class.getDeclaredMethod(
+                "uploadFromGlTexture", int.class, int.class, boolean.class);
+        assertEquals(boolean.class, budgeted.getReturnType());
+        assertEquals(3, budgeted.getParameterCount());
+        assertEquals(boolean.class, budgeted.getParameterTypes()[2],
+                "the third parameter is the budgeted flag the establishment passes");
     }
 }
