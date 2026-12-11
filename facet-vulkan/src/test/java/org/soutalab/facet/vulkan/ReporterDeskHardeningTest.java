@@ -8,6 +8,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -69,6 +70,28 @@ class ReporterDeskHardeningTest {
                 List.of(), "multiDrawIndirect=false", null);
         assertTrue(message.contains("No device loss was reported earlier in this process."),
                 "a first refusal in a process is stated as one");
+    }
+
+    /** The sentences are exact: reporters paste them whole, so wording drift is a contract break. */
+    @Test
+    void theSentencesAreExactAndKeepExtensionOrder() {
+        assertEquals("vkQueueSubmit (context generation 0, at 0)",
+                VulkanContext.facet$deviceLossReport("vkQueueSubmit", 0L, 0L));
+        assertEquals("vkCreateDevice(GPU) returned VkResult -3. Enabled extensions: "
+                        + "[VK_KHR_swapchain, VK_EXT_memory_budget]. Enabled features: feats. "
+                        + "No device loss was reported earlier in this process.",
+                VulkanContext.facet$deviceCreationFailure(-3, "GPU",
+                        List.of("VK_KHR_swapchain", "VK_EXT_memory_budget"), "feats", null),
+                "extensions render in enable order, none dropped or re-sorted");
+        String withLoss = VulkanContext.facet$deviceCreationFailure(-4, "GPU", List.of(), "feats",
+                "vkWaitForFences (context generation 2, at 99)");
+        assertTrue(withLoss.endsWith("A device loss was already reported in this process: "
+                        + "vkWaitForFences (context generation 2, at 99). This refusal is downstream of "
+                        + "that loss - the device was already gone when the reload asked for a new one - "
+                        + "not a fresh refusal of a healthy device."),
+                "the prior-loss branch closes the sentence, nothing trailing");
+        assertTrue(!withLoss.contains("No device loss"),
+                "the two branches are exclusive: a quoted loss never also claims none");
     }
 
     /**
