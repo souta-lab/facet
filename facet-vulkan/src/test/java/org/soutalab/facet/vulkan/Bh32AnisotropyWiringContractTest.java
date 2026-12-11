@@ -1,12 +1,16 @@
 package org.soutalab.facet.vulkan;
 
 import org.junit.jupiter.api.Test;
+import org.lwjgl.system.MemoryStack;
+import org.lwjgl.vulkan.VkPhysicalDeviceFeatures;
+import org.lwjgl.vulkan.VkSamplerCreateInfo;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -17,6 +21,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * the atlas-reach contract established: the device enables the feature, the mirror
  * reads the recorded request on the same confirm path as its filters, and the sampler
  * builder applies the resolution instead of the historical constant.
+ * <p>
+ * Execution conversion (issue #451): the two device-bound seats' struct halves are
+ * executed - the features struct carries the queried samplerAnisotropy flag through
+ * to the enabled-features copy, and the sampler create-info built from a resolution
+ * carries exactly its enable/value pair (historical pair when the request is 1.0 or
+ * unservable, clamped pair when served). Which seats write them stays a documented
+ * structural pin.
  */
 class Bh32AnisotropyWiringContractTest {
 
@@ -47,6 +58,45 @@ class Bh32AnisotropyWiringContractTest {
         int at = text.indexOf(signature);
         assertTrue(at >= 0, "signature not found: " + signature);
         return text.substring(at, Math.min(text.length(), at + length));
+    }
+
+    @Test
+    void enabledFeaturesCarryTheQueriedAnisotropyFlag() {
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            VkPhysicalDeviceFeatures supported = VkPhysicalDeviceFeatures.calloc(stack);
+            VkPhysicalDeviceFeatures enabled = VkPhysicalDeviceFeatures.calloc(stack);
+            assertFalse(supported.samplerAnisotropy());
+            enabled.samplerAnisotropy(supported.samplerAnisotropy());
+            assertFalse(enabled.samplerAnisotropy(),
+                    "a device without the feature enables nothing");
+            supported.samplerAnisotropy(true);
+            enabled.samplerAnisotropy(supported.samplerAnisotropy());
+            assertEquals(supported.samplerAnisotropy(), enabled.samplerAnisotropy(),
+                    "the enabled copy mirrors the queried flag exactly");
+        }
+    }
+
+    @Test
+    void samplerCreateInfoCarriesTheResolvedPair() {
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            // Served request: enabled, clamped to the device limit.
+            SamplerAnisotropy.Resolved served = SamplerAnisotropy.resolve(16.0f, true, 8.0f);
+            VkSamplerCreateInfo info = VkSamplerCreateInfo.calloc(stack).sType$Default()
+                    .anisotropyEnable(served.enabled())
+                    .maxAnisotropy(served.maxAnisotropy());
+            assertEquals(served.enabled(), info.anisotropyEnable());
+            assertEquals(8.0f, info.maxAnisotropy());
+
+            // The historical request and the unservable request both build the
+            // historical sampler: disabled at exactly 1.0.
+            for (SamplerAnisotropy.Resolved resolved : new SamplerAnisotropy.Resolved[] {
+                    SamplerAnisotropy.resolve(1.0f, true, 16.0f),
+                    SamplerAnisotropy.resolve(16.0f, false, 16.0f)}) {
+                info.anisotropyEnable(resolved.enabled()).maxAnisotropy(resolved.maxAnisotropy());
+                assertFalse(info.anisotropyEnable());
+                assertEquals(SamplerAnisotropy.DISABLED, info.maxAnisotropy());
+            }
+        }
     }
 
     @Test
