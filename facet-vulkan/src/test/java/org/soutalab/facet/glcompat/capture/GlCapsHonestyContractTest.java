@@ -5,11 +5,11 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Field;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
+
+import org.soutalab.facet.glcompat.backend.DirectGlShaderCompiler;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -17,8 +17,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * compiler refuses every program that names a storage image, so the context advertises no
  * image extension and zero image units - whatever the binding ledger's size. The pins run
  * through the public query path ({@link DirectGlCaptureEntry#getInteger}), and the refusal
- * itself is pinned in the compiler's source so the advertisement and the refusal cannot
- * drift apart silently: wiring storage images into the pipeline must move both.
+ * itself is executed through both compile paths (issue #451 conversion: it was a
+ * source-string pin) so the advertisement and the refusal cannot drift apart silently:
+ * wiring storage images into the pipeline must move both.
  */
 class GlCapsHonestyContractTest {
 
@@ -40,14 +41,32 @@ class GlCapsHonestyContractTest {
     }
 
     @Test
-    void compilerRefusesStorageImagesInBothCompilePaths() throws Exception {
-        String source = Files.readString(findRepoFile(
-                "facet-vulkan/src/main/java/org/soutalab/facet/glcompat/backend/DirectGlShaderCompiler.java"));
+    void compilerRefusesStorageImagesInBothCompilePaths() {
         String refusal = "storage images are unsupported by the Lane 3 pipeline layout";
-        int first = source.indexOf(refusal);
-        assertTrue(first >= 0, "the graphics compile path refuses storage images");
-        assertTrue(source.indexOf(refusal, first + 1) > first,
-                "the compute compile path refuses storage images too");
+        var graphics = DirectGlShaderCompiler.compileProgram(
+                """
+                #version 120
+                void main() { gl_Position = ftransform(); }
+                """,
+                """
+                #version 430
+                layout(rgba8) uniform image2D dest;
+                layout(location = 0) out vec4 color;
+                void main() { color = imageLoad(dest, ivec2(0)); }
+                """);
+        assertFalse(graphics.ok(), "the graphics compile path refuses storage images");
+        assertEquals(refusal, graphics.failure(),
+                "the graphics refusal names the unsupported storage image, not a translation failure");
+        var compute = DirectGlShaderCompiler.compileCompute(
+                """
+                #version 430
+                layout(local_size_x = 1) in;
+                layout(rgba8) uniform image2D dest;
+                void main() { imageStore(dest, ivec2(0), vec4(1.0)); }
+                """);
+        assertFalse(compute.ok(), "the compute compile path refuses storage images too");
+        assertEquals(refusal, compute.failure(),
+                "the compute refusal names the unsupported storage image, not a translation failure");
     }
 
     @Test
@@ -106,16 +125,4 @@ class GlCapsHonestyContractTest {
         assertEquals(3, DirectGlCaptureEntry.getInteger(0x821C), "GL_MINOR_VERSION");
     }
 
-    private static Path findRepoFile(String repoRelative) {
-        Path direct = Paths.get(repoRelative);
-        if (Files.exists(direct)) {
-            return direct;
-        }
-        Path fromModule = Paths.get("..").resolve(repoRelative);
-        if (Files.exists(fromModule)) {
-            return fromModule;
-        }
-        throw new IllegalStateException("cannot locate " + repoRelative + " from "
-                + Paths.get("").toAbsolutePath());
-    }
 }
