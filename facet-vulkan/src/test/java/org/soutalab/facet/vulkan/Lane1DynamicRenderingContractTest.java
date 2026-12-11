@@ -8,6 +8,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
+import java.util.ArrayList;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -77,6 +81,49 @@ class Lane1DynamicRenderingContractTest {
                 "Lane 1 pipeline stencilAttachmentFormat must follow VulkanDepthFormat.hasStencil");
         assertFalse(source.contains(".renderPass("),
                 "Lane 1 pipelines must not bind a legacy VkRenderPass");
+    }
+
+    @Test
+    @DisplayName("hasStencil is true exactly for the three S8 depth formats")
+    void stencilPresenceFollowsTheFormat() {
+        assertTrue(VulkanDepthFormat.hasStencil(
+                org.lwjgl.vulkan.VK10.VK_FORMAT_D32_SFLOAT_S8_UINT));
+        assertTrue(VulkanDepthFormat.hasStencil(
+                org.lwjgl.vulkan.VK10.VK_FORMAT_D24_UNORM_S8_UINT));
+        assertTrue(VulkanDepthFormat.hasStencil(
+                org.lwjgl.vulkan.VK10.VK_FORMAT_D16_UNORM_S8_UINT));
+        assertFalse(VulkanDepthFormat.hasStencil(
+                org.lwjgl.vulkan.VK10.VK_FORMAT_D32_SFLOAT),
+                "depth-only D32 carries no stencil plane");
+        assertFalse(VulkanDepthFormat.hasStencil(
+                org.lwjgl.vulkan.VK10.VK_FORMAT_X8_D24_UNORM_PACK32),
+                "X8 padding is not a stencil aspect");
+        assertFalse(VulkanDepthFormat.hasStencil(
+                org.lwjgl.vulkan.VK10.VK_FORMAT_D16_UNORM));
+        assertFalse(VulkanDepthFormat.hasStencil(
+                org.lwjgl.vulkan.VK10.VK_FORMAT_UNDEFINED));
+        assertFalse(VulkanDepthFormat.hasStencil(
+                org.lwjgl.vulkan.VK10.VK_FORMAT_R8G8B8A8_UNORM),
+                "a colour format is never a stencil format");
+    }
+
+    @Test
+    @DisplayName("the candidate walk probes lazily in preference order and stops at the first usable")
+    void candidateWalkIsLazyAndOrdered() {
+        List<Integer> probed = new ArrayList<>();
+        int index = VulkanDepthFormat.firstUsableIndex(format -> {
+            probed.add(format);
+            return format == org.lwjgl.vulkan.VK10.VK_FORMAT_D16_UNORM_S8_UINT;
+        });
+        assertEquals(2, index);
+        assertEquals(List.of(org.lwjgl.vulkan.VK10.VK_FORMAT_D32_SFLOAT_S8_UINT,
+                        org.lwjgl.vulkan.VK10.VK_FORMAT_D24_UNORM_S8_UINT,
+                        org.lwjgl.vulkan.VK10.VK_FORMAT_D16_UNORM_S8_UINT), probed,
+                "candidates are probed in preference order, never past the first acceptance");
+        assertEquals(0, VulkanDepthFormat.firstUsableIndex(format -> true),
+                "the most preferred candidate wins when usable");
+        assertEquals(-1, VulkanDepthFormat.firstUsableIndex(format -> false),
+                "no usable candidate is reported, not guessed");
     }
 
     @Test
