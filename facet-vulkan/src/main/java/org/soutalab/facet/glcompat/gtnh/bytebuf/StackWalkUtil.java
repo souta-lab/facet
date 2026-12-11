@@ -54,12 +54,13 @@ final class StackWalkUtil {
      * {@code after} frame can be returned (kept as-is).
      */
     private static StackWalker.StackFrame firstFrameAfter(Iterator<StackWalker.StackFrame> iter, Class<?> after) {
-        iter.next();
-        iter.next();
-        StackWalker.StackFrame frame;
-        do {
+        for (int skipped = 0; skipped < 2; skipped++) {
+            iter.next();
+        }
+        StackWalker.StackFrame frame = iter.next();
+        while (frame.getDeclaringClass() == after && iter.hasNext()) {
             frame = iter.next();
-        } while (frame.getDeclaringClass() == after && iter.hasNext());
+        }
         return frame;
     }
 
@@ -75,11 +76,12 @@ final class StackWalkUtil {
         if (modern()) {
             return STACK_WALKER.walk(stream -> firstFrameAfter(stream.iterator(), after));
         }
-        StackTraceElement[] stackTrace = Thread.currentThread().getStackTrace();
-        final int i = firstLegacyFrameOutside(stackTrace, after.getName());
-        if (i >= 0) return stackTrace[i];
-
-        throw new IllegalStateException();
+        StackTraceElement[] trace = Thread.currentThread().getStackTrace();
+        int hit = firstLegacyFrameOutside(trace, after.getName());
+        if (hit < 0) {
+            throw new IllegalStateException();
+        }
+        return trace[hit];
     }
 
     private static boolean isSameMethod(StackTraceElement a, StackTraceElement b) {
@@ -87,8 +89,13 @@ final class StackWalkUtil {
     }
 
     private static boolean isSameMethod(StackTraceElement a, StackTraceElement b, String methodName) {
-        return a.getMethodName().equals(methodName) && a.getClassName().equals(b.getClassName())
-                && Objects.equals(a.getFileName(), b.getFileName());
+        if (!methodName.equals(a.getMethodName())) {
+            return false;
+        }
+        if (!b.getClassName().equals(a.getClassName())) {
+            return false;
+        }
+        return Objects.equals(a.getFileName(), b.getFileName());
     }
 
     private static boolean isSameMethod(StackWalker.StackFrame a, StackWalker.StackFrame b) {
@@ -96,30 +103,23 @@ final class StackWalkUtil {
     }
 
     private static boolean isSameMethod(StackWalker.StackFrame a, StackWalker.StackFrame b, String methodName) {
-        return a.getDeclaringClass() == b.getDeclaringClass() && a.getMethodName().equals(methodName);
+        boolean sameClass = a.getDeclaringClass() == b.getDeclaringClass();
+        return sameClass && methodName.equals(a.getMethodName());
     }
 
     private static boolean isAutoCloseable(StackTraceElement element, StackTraceElement pushed) {
-        // Java 9 try-with-resources: synthetic $closeResource
-        if (isSameMethod(element, pushed, "$closeResource")) {
-            return true;
-        }
-
-        // Kotlin T.use: kotlin.AutoCloseable::closeFinally
-        if ("closeFinally".equals(element.getMethodName()) && "AutoCloseable.kt".equals(element.getFileName())) {
-            return true;
-        }
-
-        return false;
+        // try-with-resources desugars to a synthetic $closeResource call on modern JDKs.
+        boolean syntheticClose = isSameMethod(element, pushed, "$closeResource");
+        // Kotlin's T.use ends in AutoCloseable.kt's closeFinally frame.
+        boolean kotlinUse = "AutoCloseable.kt".equals(element.getFileName())
+                && "closeFinally".equals(element.getMethodName());
+        return syntheticClose || kotlinUse;
     }
 
     private static boolean isAutoCloseable(StackWalker.StackFrame element, StackWalker.StackFrame pushed) {
-        if (isSameMethod(element, pushed, "$closeResource")) {
-            return true;
-        }
-
-        return "kotlin.jdk7.AutoCloseableKt".equals(element.getClassName())
-                && "closeFinally".equals(element.getMethodName());
+        boolean kotlinUse = "closeFinally".equals(element.getMethodName())
+                && "kotlin.jdk7.AutoCloseableKt".equals(element.getClassName());
+        return kotlinUse || isSameMethod(element, pushed, "$closeResource");
     }
 
     static @Nullable Object stackWalkCheckPop(Class<?> after, Object pushedObj) {
@@ -130,46 +130,36 @@ final class StackWalkUtil {
             return StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE).walk(stream -> {
                 Iterator<StackWalker.StackFrame> iter = stream.iterator();
                 StackWalker.StackFrame element = firstFrameAfter(iter, after);
-
-                if (isSameMethod(element, pushed)) {
-                    return null;
-                }
-
-                if (iter.hasNext() && isAutoCloseable(element, pushed)) {
+                boolean matched = isSameMethod(element, pushed);
+                if (!matched && iter.hasNext() && isAutoCloseable(element, pushed)) {
                     element = iter.next();
-                    if (isSameMethod(element, pushed)) {
-                        return null;
-                    }
+                    matched = isSameMethod(element, pushed);
                 }
-
-                return element;
+                return matched ? null : element;
             });
         }
-        StackTraceElement[] stackTrace = Thread.currentThread().getStackTrace();
-        final int i = firstLegacyFrameOutside(stackTrace, after.getName());
-        if (i >= 0) {
-            StackTraceElement element = stackTrace[i];
-            StackTraceElement pushed = (StackTraceElement) pushedObj;
-            if (isSameMethod(element, pushed)) {
+        StackTraceElement[] trace = Thread.currentThread().getStackTrace();
+        int i = firstLegacyFrameOutside(trace, after.getName());
+        if (i < 0) {
+            throw new IllegalStateException();
+        }
+        StackTraceElement pushed = (StackTraceElement) pushedObj;
+        StackTraceElement element = trace[i];
+        if (isSameMethod(element, pushed)) {
+            return null;
+        }
+        // Certain runtimes interpose a close-suppressing helper frame for
+        // try-with-resources, shifting the expected pop one frame deeper.
+        // The reversed argument order in the deeper comparison is deliberate
+        // (inherited behaviour); a mismatch returns that deeper frame.
+        boolean hasDeeper = i + 1 < trace.length;
+        if (hasDeeper && isAutoCloseable(element, pushed)) {
+            element = trace[i + 1];
+            if (isSameMethod(pushed, element)) {
                 return null;
             }
-
-            if (isAutoCloseable(element, pushed) && i + 1 < stackTrace.length) {
-                // Some runtimes use a separate method to call AutoCloseable::close in try-with-resources blocks.
-                // That method suppresses any exceptions thrown by close if necessary.
-                // When that happens, the pop is 1 level deeper than expected.
-                // Note the reversed argument order vs the check above (kept as-is);
-                // on mismatch the deeper frame is returned (element reassigned).
-                element = stackTrace[i + 1];
-                if (isSameMethod(pushed, stackTrace[i + 1])) {
-                    return null;
-                }
-            }
-
-            return element;
         }
-
-        throw new IllegalStateException();
+        return element;
     }
 
     static Object[] stackWalkGetTrace() {
@@ -178,16 +168,12 @@ final class StackWalkUtil {
                     .dropWhile(frame -> frame.getClassName().startsWith("org.lwjgl.system.Memory"))
                     .toArray(StackWalker.StackFrame[]::new));
         }
-        StackTraceElement[] stackTrace = Thread.currentThread().getStackTrace();
-
-        int i = 3;
-        for (; i < stackTrace.length; i++) {
-            if (!stackTrace[i].getClassName().startsWith("org.lwjgl.system.Memory")) {
-                break;
-            }
+        StackTraceElement[] trace = Thread.currentThread().getStackTrace();
+        int start = 3;
+        while (start < trace.length && trace[start].getClassName().startsWith("org.lwjgl.system.Memory")) {
+            start++;
         }
-
-        return Arrays.copyOfRange(stackTrace, i, stackTrace.length);
+        return Arrays.copyOfRange(trace, start, trace.length);
     }
 
 }
