@@ -1,12 +1,18 @@
 package org.soutalab.facet.vulkan.pack;
 
 import org.junit.jupiter.api.Test;
+import org.soutalab.facet.core.shader.PackExecutionPlan;
+
+import java.util.List;
+import java.util.Map;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -27,9 +33,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * vertex stage among their destination stages, because the pack's
  * shadow vertex shader stores into the voxel and puddle images.
  *
- * <p>These are source-shape pins: the class drives a real device, so the
- * order it issues native calls in is read from its source, the same
- * shape the clip/cull gate contract pins for the context wiring.
+ * <p>Execution half: the name-claim index resize refuses on and the
+ * integer-format classification the clear path branches on are driven
+ * directly. The bind/view order and barrier stage pins stay source-shape:
+ * the class drives a real device, so the order it issues native calls in
+ * cannot run headless - a code-shape contract per AGENTS.md.
  */
 class PackCustomImagesBindOrderContractTest {
 
@@ -97,5 +105,68 @@ class PackCustomImagesBindOrderContractTest {
         assertTrue(clearFrame.contains("VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT"),
                 "the per-frame clear barrier orders the vertex stage's image"
                         + " stores behind the clear, like the fragment and compute stages");
+    }
+
+    private static PackExecutionPlan.CustomImageSpec spec(String name, String samplerName) {
+        return new PackExecutionPlan.CustomImageSpec(name, samplerName,
+                org.lwjgl.vulkan.VK10.VK_FORMAT_R8G8B8A8_UNORM, 64, 64, 1, true, 0.0f, 0.0f);
+    }
+
+    @Test
+    void nameIndexClaimsBothSpellingsOfEverySpec() {
+        Map<String, Integer> index = PackCustomImages.nameIndex(List.of(
+                spec("voxelImg", "voxelSampler"),
+                spec("puddleImg", null),
+                spec("sameImg", "sameImg")));
+        assertEquals(Map.of("voxelImg", 0, "voxelSampler", 0,
+                        "puddleImg", 1, "sameImg", 2), index,
+                "image and sampler names both claim their spec; an unaddressable "
+                        + "(null sampler) spec claims only its image name, and a spec "
+                        + "whose two spellings match claims the name once");
+        assertTrue(PackCustomImages.nameIndex(List.of()).isEmpty(),
+                "no specs claim no names (the BSL empty image set)");
+    }
+
+    @Test
+    void nameIndexRefusesANameClaimedByTwoSpecs() {
+        IllegalStateException imageVsSampler = assertThrows(IllegalStateException.class,
+                () -> PackCustomImages.nameIndex(List.of(
+                        spec("sharedImg", "aSampler"), spec("otherImg", "sharedImg"))),
+                "a sampler name colliding with another spec's image name is refused "
+                        + "before anything is created");
+        assertTrue(imageVsSampler.getMessage().contains("sharedImg")
+                        && imageVsSampler.getMessage().contains("otherImg"),
+                "the refusal names both images and the shared name: "
+                        + imageVsSampler.getMessage());
+        assertThrows(IllegalStateException.class,
+                () -> PackCustomImages.nameIndex(List.of(
+                        spec("dupImg", "oneSampler"), spec("dupImg", "twoSampler"))),
+                "two specs with the same image name are refused");
+    }
+
+    @Test
+    void integerFormatClassificationMatchesTheClearBranch() {
+        int[] integer = {
+                org.lwjgl.vulkan.VK10.VK_FORMAT_R8_UINT,
+                org.lwjgl.vulkan.VK10.VK_FORMAT_R8_SINT,
+                org.lwjgl.vulkan.VK10.VK_FORMAT_R32_UINT,
+                org.lwjgl.vulkan.VK10.VK_FORMAT_R32G32B32A32_SINT,
+                org.lwjgl.vulkan.VK10.VK_FORMAT_R64_UINT,
+                org.lwjgl.vulkan.VK13.VK_FORMAT_A2B10G10R10_UINT_PACK32,
+                org.lwjgl.vulkan.VK10.VK_FORMAT_S8_UINT};
+        for (int format : integer) {
+            assertTrue(PackCustomImages.isIntegerFormat(format),
+                    "integer format " + format + " takes the integer clear");
+        }
+        int[] notInteger = {
+                org.lwjgl.vulkan.VK10.VK_FORMAT_R8G8B8A8_UNORM,
+                org.lwjgl.vulkan.VK10.VK_FORMAT_R16G16B16A16_SFLOAT,
+                org.lwjgl.vulkan.VK10.VK_FORMAT_R32_SFLOAT,
+                org.lwjgl.vulkan.VK10.VK_FORMAT_D32_SFLOAT,
+                org.lwjgl.vulkan.VK10.VK_FORMAT_UNDEFINED};
+        for (int format : notInteger) {
+            assertFalse(PackCustomImages.isIntegerFormat(format),
+                    "non-integer format " + format + " takes the float clear");
+        }
     }
 }
