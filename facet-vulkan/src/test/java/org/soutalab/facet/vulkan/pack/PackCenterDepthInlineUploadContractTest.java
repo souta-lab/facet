@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -29,6 +30,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *       executor's frames-in-flight count so the staging cells match the
  *       slot discipline.</li>
  * </ul>
+ *
+ * <p>Execution half: the telemetry mirror itself is driven - supplying a
+ * value updates what verify reports and the texture-upload count stays at
+ * zero, which is the observable P1-3 contract. The source pins are the
+ * structural remainder per AGENTS.md: the absence of the old upload seat is
+ * a code-shape contract.
  */
 class PackCenterDepthInlineUploadContractTest {
 
@@ -64,5 +71,25 @@ class PackCenterDepthInlineUploadContractTest {
                 "no per-frame 1x1 centerDepthSmooth texture transfer runs in executeFrame");
         assertFalse(executor.contains("iris_centerDepthSmooth"),
                 "no iris_centerDepthSmooth descriptor special case remains in PackFrameExecutor");
+    }
+
+    @Test
+    void suppliedValueIsMirroredWithZeroTextureUploads() throws Exception {
+        float before = PackTextures.centerDepthSmoothValue();
+        // The mirror seat is instance-shaped but touches only the static
+        // telemetry value; allocate without the device-bound constructor.
+        PackTextures textures = org.soutalab.facet.vulkan.TestInstances.allocate(PackTextures.class);
+        try {
+            textures.setCenterDepthSmooth(0.25f);
+            assertEquals(0.25f, PackTextures.centerDepthSmoothValue(),
+                    "the supplied smoothed value is what verify telemetry reports");
+            textures.setCenterDepthSmooth(0.75f);
+            assertEquals(0.75f, PackTextures.centerDepthSmoothValue(),
+                    "each frame's supply replaces the mirrored value");
+            assertEquals(0L, PackTextures.centerDepthSmoothUploads(),
+                    "supplying the value uploads no texture (UBO supply, P1-3)");
+        } finally {
+            textures.setCenterDepthSmooth(before);
+        }
     }
 }
