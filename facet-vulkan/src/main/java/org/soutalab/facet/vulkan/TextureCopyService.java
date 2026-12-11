@@ -1468,6 +1468,22 @@ public final class TextureCopyService {
             }
         }
         if (identity == Long.MIN_VALUE) {
+            // The captured-upload serve: a plain sampled texture (never a framebuffer colour
+            // attachment) has no identity to resolve, but its content arrived from the guest's
+            // own uploads, which the capture store filed. VoxelMap's colour table is built
+            // from exactly this read - it binds the terrain atlas and calls glGetTexImage to
+            // sample a colour per block - and the no-identity refusal left its buffer zeroed,
+            // so every block colour collapsed to the failed-load sentinel and its minimap
+            // drew black while the world itself rendered (q-facet-v040-1378). Serve the filed
+            // capture, assembled the way the copy-image path assembles a level: the base
+            // record with its not-yet-consumed backlog patches laid over it in write order.
+            // A name with no filed game pixels keeps the refusal: there is nothing truthful
+            // to answer with.
+            int captureServe = serveGetTexImageFromCapture(textureName, level, format, type,
+                    address, capacity, bgra, packedForward);
+            if (captureServe != 0) {
+                return captureServe > 0;
+            }
             noteGetTexImageRefusal("no-identity", textureName, level, format, type);
             return false;
         }
@@ -1594,6 +1610,122 @@ public final class TextureCopyService {
         }
         return true;
     }
+
+    /**
+     * Serves a {@code glGetTexImage} of a texture the framebuffer record never filed as a colour
+     * attachment, from the capture store's filed uploads of that texture's level: the base capture
+     * with its backlog patches laid over it in write order, the assembly the copy-image path
+     * already reads by. The packed answer follows the same component order the image serve above
+     * writes, so a caller cannot tell the two serves apart.
+     *
+     * @return 1 when the read was answered, -1 when it was refused here (the gate is named on the
+     * refusal line), or 0 when the store holds no game pixels for the level and the caller keeps
+     * its own refusal - a level the game only allocated, or filled by rendering, has no truthful
+     * CPU answer here.
+     */
+    private int serveGetTexImageFromCapture(int textureName, int level, int format, int type,
+                                            long address, long capacity, boolean bgra,
+                                            boolean packedForward) {
+        TextureCaptureStore store = VulkanTextureRegistry.captureStore();
+        TextureCaptureStore.TexCapture base = store.capture(textureName, level);
+        java.util.List<TextureCaptureStore.TexCapture> pending = store.backlog(textureName, level);
+        boolean hasBacklog = pending != null && !pending.isEmpty();
+        if ((base == null && !hasBacklog) || (base != null && !base.gamePixels && !hasBacklog)) {
+            return 0;
+        }
+        int width = store.textureLevelParameter(textureName, level, 0x1000);
+        int height = store.textureLevelParameter(textureName, level, 0x1001);
+        if (width <= 0 || height <= 0) {
+            if (base == null || base.x != 0 || base.y != 0) {
+                return 0;
+            }
+            width = base.width;
+            height = base.height;
+        }
+        if ((long) width * height * 4L > capacity) {
+            noteGetTexImageRefusal("capacity", textureName, level, format, type);
+            return -1;
+        }
+        int[] pixels = assembleCapturedLevel(store, textureName, level, width, height);
+        if (pixels == null) {
+            return 0;
+        }
+        long dst = address;
+        for (int i = 0; i < pixels.length; i++) {
+            int argb = pixels[i];
+            int a = argb >>> 24, r = (argb >>> 16) & 0xFF, g = (argb >>> 8) & 0xFF, b = argb & 0xFF;
+            int word;
+            if (packedForward) {
+                word = bgra ? (b << 24) | (g << 16) | (r << 8) | a : (r << 24) | (g << 16) | (b << 8) | a;
+            } else {
+                word = bgra ? argb : (a << 24) | (b << 16) | (g << 8) | r;
+            }
+            org.lwjgl.system.MemoryUtil.memPutInt(dst + (long) i * 4L, word);
+        }
+        this.readPixelsServed++;
+        if (this.getTexImageCaptureServes < 4) {
+            this.getTexImageCaptureServes++;
+            System.out.println("[Facet] FACET_GET_TEX_IMAGE texture=" + textureName + " " + width + "x" + height
+                    + " format=0x" + Integer.toHexString(format) + " type=0x" + Integer.toHexString(type)
+                    + (capacity == Long.MAX_VALUE ? "" : " into a pack buffer")
+                    + " serveVia=capture");
+        }
+        return 1;
+    }
+
+    /**
+     * Assembles one texture level's ARGB pixels from the capture store: the filed base record
+     * blitted at its own offset, then each backlog patch over it in the order the game wrote
+     * them, clipped to the level extent. Texels no upload ever covered stay zero, which is the
+     * honest answer for them - an allocation's undefined content has no other truthful value.
+     *
+     * @return the assembled pixels, or {@code null} when the store files neither a base record
+     * nor any backlog patch for the level. A level over the capture budget has no base record -
+     * its patches live in the backlog alone - and assembles from those over zeros.
+     */
+    static int[] assembleCapturedLevel(TextureCaptureStore store, int textureName, int level,
+                                       int width, int height) {
+        TextureCaptureStore.TexCapture base = store.capture(textureName, level);
+        java.util.List<TextureCaptureStore.TexCapture> pending = store.backlog(textureName, level);
+        if (base == null && (pending == null || pending.isEmpty())) {
+            return null;
+        }
+        int[] pixels = new int[width * height];
+        if (base != null) {
+            blitCapture(pixels, width, height, base);
+        }
+        if (pending != null) {
+            for (TextureCaptureStore.TexCapture patch : pending) {
+                blitCapture(pixels, width, height, patch);
+            }
+        }
+        return pixels;
+    }
+
+    /** Lays one capture record's RGBA8 bytes over an ARGB level surface at the record's offset. */
+    private static void blitCapture(int[] pixels, int width, int height,
+                                    TextureCaptureStore.TexCapture capture) {
+        java.nio.ByteBuffer data = capture.data.duplicate();
+        int x0 = Math.max(0, capture.x);
+        int y0 = Math.max(0, capture.y);
+        int x1 = Math.min(width, capture.x + capture.width);
+        int y1 = Math.min(height, capture.y + capture.height);
+        for (int y = y0; y < y1; y++) {
+            int srcRow = (y - capture.y) * capture.width * 4;
+            int dstRow = y * width;
+            for (int x = x0; x < x1; x++) {
+                int src = srcRow + (x - capture.x) * 4;
+                int r = data.get(src) & 0xFF;
+                int g = data.get(src + 1) & 0xFF;
+                int b = data.get(src + 2) & 0xFF;
+                int a = data.get(src + 3) & 0xFF;
+                pixels[dstRow + x] = (a << 24) | (r << 16) | (g << 8) | b;
+            }
+        }
+    }
+
+    /** How many {@code glGetTexImage} reads the captured-upload serve has answered, logged. */
+    private int getTexImageCaptureServes;
 
     /**
      * Names a {@code facet$getTexImage} refusal's gate, bounded. Every gate above used to answer a
