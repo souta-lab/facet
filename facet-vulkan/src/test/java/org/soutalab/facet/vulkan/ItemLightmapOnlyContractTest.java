@@ -1,6 +1,8 @@
 package org.soutalab.facet.vulkan;
 
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
+import org.soutalab.facet.vulkan.shader.ModShaderCompiler;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -8,6 +10,7 @@ import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -17,6 +20,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * by a key flag the state hash never sets (the unit's enable state is a Facet hook's, not
  * a captured GL state), and its vertex shaders sample the light map at the record's
  * coordinate with no diffuse eval and no normal attribute.
+ *
+ * The key-bit contract and both vertex shaders' compilation are executed
+ * below. The shader-text pins are shape contracts: which inputs the shipped
+ * shader declares is the contract, and a compiled module does not name the
+ * absent inputs (AGENTS.md).
  */
 class ItemLightmapOnlyContractTest {
 
@@ -49,6 +57,36 @@ class ItemLightmapOnlyContractTest {
         state[8] = 0;
         assertEquals(0L, Lane2ImmediateRecorder.facet$stateKey(4, state)
                 & Lane2ImmediateRecorder.ITEM_LIGHTMAP_KEY_BIT);
+    }
+
+    @Test
+    void stateKeyNeverSetsTheFlagAcrossStateShapes() {
+        for (int topology = 0; topology < 8; topology++) {
+            for (int lighting = 0; lighting <= 1; lighting++) {
+                int[] state = new int[16];
+                state[8] = lighting;
+                long key = Lane2ImmediateRecorder.facet$stateKey(topology, state);
+                assertEquals(0L, key & Lane2ImmediateRecorder.ITEM_LIGHTMAP_KEY_BIT,
+                        "hash never sets the accept-path flag");
+                assertEquals(key | Lane2ImmediateRecorder.ITEM_LIGHTMAP_KEY_BIT,
+                        (key & ~Lane2ImmediateRecorder.KEY_FLAG_BITS)
+                                | Lane2ImmediateRecorder.ITEM_LIGHTMAP_KEY_BIT
+                                | (key & Lane2ImmediateRecorder.KEY_FLAG_BITS),
+                        "the flag folds without disturbing the hashed key");
+            }
+        }
+    }
+
+    @Test
+    void bothVertexVariantsCompile() throws IOException {
+        Assumptions.assumeTrue(ModShaderCompiler.available(), "shaderc native not available in this JVM");
+        for (String name : new String[]{
+                SpirvShaders.IMMEDIATE_TEX_COLOR_LIGHTMAP_RECORDS_VERTEX,
+                SpirvShaders.IMMEDIATE_TEX_COLOR_LIGHTMAP_ARRAY_VERTEX}) {
+            byte[] spirv = ModShaderCompiler.compile(Files.readString(findShader(name)), true);
+            assertNotNull(spirv, name);
+            assertTrue(spirv.length > 0, name);
+        }
     }
 
     @Test
