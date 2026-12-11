@@ -2,11 +2,17 @@ package org.soutalab.facet.vulkan;
 
 import org.junit.jupiter.api.Test;
 
+import org.soutalab.facet.vulkan.terrain.lane1.Lane1TerrainFrontend;
+import org.soutalab.facet.vulkan.terrain.lane1.TerrainSectionStore;
+
 import java.io.IOException;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -18,8 +24,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * column allocated 4-aligned with its size rounded up by TerrainSectionStore), written in
  * full, optionally read back within the same upload (face bucketing, the watched census),
  * flushed and never read again, so {@code DeviceLocalSlabSpace} backs them with per-segment
- * transient staging dropped at {@code flushRange}. Pinned by source shape because the space
- * needs a live device to instantiate.
+ * transient staging dropped at {@code flushRange}. The alignment arithmetic
+ * is executed below; the space construction/flush wiring needs a live device,
+ * so that seat remains a structural source pin per AGENTS.md.
  */
 class DeviceLocalSlabTransientStagingContractTest {
 
@@ -45,6 +52,57 @@ class DeviceLocalSlabTransientStagingContractTest {
         }
         throw new IllegalStateException("cannot locate " + repoRelative + " from "
                 + Paths.get("").toAbsolutePath());
+    }
+
+    private static long auxAllocBytes(long rawBytes) throws Exception {
+        Method method = TerrainSectionStore.class.getDeclaredMethod("auxAllocBytes", long.class);
+        method.setAccessible(true);
+        return (long) method.invoke(null, rawBytes);
+    }
+
+    private static long longField(Class<?> owner, String name) throws Exception {
+        Field field = owner.getDeclaredField(name);
+        field.setAccessible(true);
+        return field.getLong(null);
+    }
+
+    @Test
+    void auxAllocationRoundsUpToFourByteMultiples() throws Exception {
+        assertEquals(0L, auxAllocBytes(0L));
+        assertEquals(4L, auxAllocBytes(1L));
+        assertEquals(4L, auxAllocBytes(2L)); // one mc_Entity short
+        assertEquals(4L, auxAllocBytes(3L));
+        assertEquals(4L, auxAllocBytes(4L));
+        assertEquals(8L, auxAllocBytes(6L)); // odd quad count: one padding short
+        assertEquals(8L, auxAllocBytes(8L));
+        assertEquals(84L, auxAllocBytes(84L));
+        assertEquals(88L, auxAllocBytes(86L));
+        for (long raw = 0L; raw <= 4096L; raw++) {
+            long allocated = auxAllocBytes(raw);
+            assertTrue(allocated >= raw && allocated - raw < 4L,
+                    "rounding adds at most 3 bytes for raw=" + raw);
+            assertEquals(0L, allocated & 3L, "allocated size is a 4-byte multiple");
+        }
+    }
+
+    @Test
+    void alignmentsAndSlabSizesStayInsideTheDiscipline() throws Exception {
+        assertEquals(4L, longField(TerrainSectionStore.class, "AUX_ALIGNMENT"));
+        assertEquals(4L, longField(TerrainSectionStore.class, "LIGHT_ALIGNMENT"));
+        assertEquals(8L, longField(TerrainSectionStore.class, "MID_ALIGNMENT"));
+        assertEquals(4L, longField(TerrainSectionStore.class, "MID_BLOCK_ALIGNMENT"));
+        // 96 + 192 + 160 MiB: the mirrors transient staging avoids, all 4-byte multiples.
+        long axis = longField(Lane1TerrainFrontend.class, "AXIS_SLAB_BYTES");
+        long general = longField(Lane1TerrainFrontend.class, "GENERAL_SLAB_BYTES");
+        long aux = longField(Lane1TerrainFrontend.class, "AUX_SLAB_BYTES");
+        assertEquals(96L * 1024L * 1024L, axis);
+        assertEquals(192L * 1024L * 1024L, general);
+        assertEquals(160L * 1024L * 1024L, aux);
+        assertEquals(448L * 1024L * 1024L, axis + general + aux);
+        // Per-quad column sizes named in the header are all 4-byte multiples.
+        for (long columnBytes : new long[] {16L, 84L, 8L, 8L, 16L}) {
+            assertEquals(0L, columnBytes & 3L);
+        }
     }
 
     @Test
