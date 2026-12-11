@@ -7,6 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -23,6 +24,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * {@code evicted} term (with the pair key those caches are keyed by, recomputed from the wrappers current
  * at the draw), and the rebuild branch can actually rebuild a block or particle group instead of falling
  * through to the refusal it used for every non-texture family.
+ * <p>
+ * The draw-loop/rebuild pins below are structural (the failure needs a
+ * device-bound allocation sequence, so seat wiring is a code-shape contract
+ * per AGENTS.md); each sibling's still-cached query itself is executed
+ * directly against its own cache map in this class.
  */
 class SiblingEvictedDescriptorRebuildTest {
 
@@ -94,6 +100,47 @@ class SiblingEvictedDescriptorRebuildTest {
         assertTrue(block > dispatch, "a block group is rebuilt with its texture and the light map");
         int particle = source.indexOf("particlePipeline.descriptorSetFor(currentTexture, this.lightmapTexture)", dispatch);
         assertTrue(particle > dispatch, "a particle group is rebuilt with its texture and the light map");
+    }
+
+    /** Executed: each sibling answers still-cached from its own map, incl. eviction and zero. */
+    @Test
+    void stillCachedQueryExecutesAgainstEachSiblingsOwnMap() throws Exception {
+        long textureKey = 0xABCDEFL;
+        long lightmapKey = 0x1234L;
+        long pairKey = (textureKey * 31L) + lightmapKey;
+        long set = 0xFEEDL;
+        Object[] pipelines = {
+                TestInstances.allocate(VulkanImmediateItemRecordsPipeline.class),
+                TestInstances.allocate(VulkanImmediateBlockRecordsPipeline.class),
+                TestInstances.allocate(VulkanImmediateParticleRecordsPipeline.class),
+        };
+        for (Object pipeline : pipelines) {
+            it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap cache =
+                    new it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap();
+            java.lang.reflect.Field field =
+                    pipeline.getClass().getDeclaredField("setsByTextureView");
+            field.setAccessible(true);
+            field.set(pipeline, cache);
+            java.lang.reflect.Method query = pipeline.getClass()
+                    .getMethod("facet$setStillCached", long.class, long.class);
+            // Empty cache: nothing is still cached, and the zero set never is.
+            assertFalse((Boolean) query.invoke(pipeline, set, pairKey));
+            assertFalse((Boolean) query.invoke(pipeline, 0L, pairKey));
+            cache.put(pairKey, set);
+            assertTrue((Boolean) query.invoke(pipeline, set, pairKey),
+                    pipeline.getClass().getSimpleName() + " answers from its own map");
+            // Wrong key (plain texture key instead of the pair key) and wrong set both miss.
+            assertFalse((Boolean) query.invoke(pipeline, set, textureKey));
+            assertFalse((Boolean) query.invoke(pipeline, set + 1, pairKey));
+            assertFalse((Boolean) query.invoke(pipeline, 0L, pairKey));
+            // Eviction: once the entry leaves the map the same set/key pair is evicted.
+            cache.remove(pairKey);
+            assertFalse((Boolean) query.invoke(pipeline, set, pairKey));
+            // Replacement under the same key: the old set is evicted, the new one is cached.
+            cache.put(pairKey, set + 7);
+            assertFalse((Boolean) query.invoke(pipeline, set, pairKey));
+            assertTrue((Boolean) query.invoke(pipeline, set + 7, pairKey));
+        }
     }
 
     /** Test working directories differ between the module gate and a repo-root run; both shapes are tried. */
