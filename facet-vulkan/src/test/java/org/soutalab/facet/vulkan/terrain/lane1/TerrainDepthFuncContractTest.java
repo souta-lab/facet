@@ -41,6 +41,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * {@code program.depthWrite()} (vanilla draws its translucent layer with depth
  * writes off). No depth bias is added anywhere in these files - vanilla terrain has
  * none, and adding one would be a divergence of its own (hunt section 2).
+ * <p>
+ * Conversion (#451): the compare-op and reversed-depth decisions are executed
+ * exhaustively over every pass kind and clip mode below. The remaining source
+ * pins cover the device-bound pipeline bake seat (which compare op and depth-write
+ * flag reach {@code VkPipelineDepthStencilStateCreateInfo}), whose shape is the
+ * contract a CPU gate can reach, per AGENTS.md.
  */
 class TerrainDepthFuncContractTest {
 
@@ -93,6 +99,40 @@ class TerrainDepthFuncContractTest {
         assertFalse(Lane1TerrainFrontend.isReversedDepth(
                 org.soutalab.facet.core.shader.TerrainPassKind.MAIN_SOLID.ordinal(),
                 org.soutalab.facet.vulkan.ClipControlState.NEGATIVE_ONE_TO_ONE));
+    }
+
+    @Test
+    void reversedDepthDecisionIsExhaustiveOverKindsAndClipModes() {
+        // Every main kind reverses under ZERO_TO_ONE and only there; every
+        // shadow kind stays forward under both conventions; an unknown clip
+        // mode never reverses anything.
+        for (org.soutalab.facet.core.shader.TerrainPassKind kind
+                : org.soutalab.facet.core.shader.TerrainPassKind.values()) {
+            boolean main = kind.isMain();
+            org.junit.jupiter.api.Assertions.assertEquals(main,
+                    Lane1TerrainFrontend.isReversedDepth(kind.ordinal(),
+                            org.soutalab.facet.vulkan.ClipControlState.ZERO_TO_ONE),
+                    kind + " under ZERO_TO_ONE");
+            assertFalse(Lane1TerrainFrontend.isReversedDepth(kind.ordinal(),
+                    org.soutalab.facet.vulkan.ClipControlState.NEGATIVE_ONE_TO_ONE),
+                    kind + " under NEGATIVE_ONE_TO_ONE");
+            assertFalse(Lane1TerrainFrontend.isReversedDepth(kind.ordinal(), 0),
+                    kind + " under an unknown clip mode");
+            // The compare op follows the decision: reversed kinds get the
+            // exact dual, everything else vanilla LEQUAL.
+            org.junit.jupiter.api.Assertions.assertEquals(
+                    main ? VK10.VK_COMPARE_OP_GREATER_OR_EQUAL : VK10.VK_COMPARE_OP_LESS_OR_EQUAL,
+                    Lane1TerrainFrontend.depthCompareOp(Lane1TerrainFrontend.isReversedDepth(
+                            kind.ordinal(), org.soutalab.facet.vulkan.ClipControlState.ZERO_TO_ONE)),
+                    kind + " compare op under ZERO_TO_ONE");
+        }
+        // The two ops are distinct Vulkan values, neither is plain LESS/GREATER.
+        org.junit.jupiter.api.Assertions.assertNotEquals(
+                Lane1TerrainFrontend.depthCompareOp(true), Lane1TerrainFrontend.depthCompareOp(false));
+        org.junit.jupiter.api.Assertions.assertNotEquals(
+                VK10.VK_COMPARE_OP_LESS, Lane1TerrainFrontend.depthCompareOp(false));
+        org.junit.jupiter.api.Assertions.assertNotEquals(
+                VK10.VK_COMPARE_OP_GREATER, Lane1TerrainFrontend.depthCompareOp(true));
     }
 
     @Test
