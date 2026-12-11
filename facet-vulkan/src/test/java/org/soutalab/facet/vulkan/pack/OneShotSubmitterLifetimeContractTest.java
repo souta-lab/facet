@@ -25,6 +25,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * non-success outcomes are counted into the verification summary. The submitter needs a
  * device to run, so the rule is pinned as a pure function and the call site as a source
  * contract, the same shape as {@code DeviceLostRobustnessTest}.
+ * <p>
+ * Execution half (issue #451): the disposition rule is swept exhaustively
+ * over the VkResult range - exactly one result destroys, exactly one
+ * retires, everything else abandons. The call-site pins remain structural:
+ * the submitter is device-bound code shape, documented here per AGENTS.md.
  */
 class OneShotSubmitterLifetimeContractTest {
 
@@ -132,5 +137,33 @@ class OneShotSubmitterLifetimeContractTest {
             return fromModule;
         }
         throw new IllegalStateException("cannot locate " + repoRelative + " from " + Paths.get("").toAbsolutePath());
+    }
+
+    @Test
+    void theDispositionSweepAdmitsExactlyOneDestroyAndOneRetire() {
+        int destroys = 0;
+        int retires = 0;
+        for (int result = -64; result <= 64; result++) {
+            var disposition = ShaderPackRuntime.facet$oneShotWaitDisposition(result);
+            if (disposition == ShaderPackRuntime.OneShotWaitDisposition.DESTROY) {
+                destroys++;
+                assertEquals(VK10.VK_SUCCESS, result,
+                        "only VK_SUCCESS may destroy on the spot");
+            } else if (disposition == ShaderPackRuntime.OneShotWaitDisposition.RETIRE) {
+                retires++;
+                assertEquals(VK10.VK_TIMEOUT, result,
+                        "only VK_TIMEOUT may retire the destruction");
+            } else {
+                assertEquals(ShaderPackRuntime.OneShotWaitDisposition.ABANDON, disposition,
+                        "every other result abandons: " + result);
+            }
+        }
+        assertEquals(1, destroys);
+        assertEquals(1, retires);
+        // Far outside the assigned VkResult range the rule still abandons.
+        assertEquals(ShaderPackRuntime.OneShotWaitDisposition.ABANDON,
+                ShaderPackRuntime.facet$oneShotWaitDisposition(Integer.MIN_VALUE));
+        assertEquals(ShaderPackRuntime.OneShotWaitDisposition.ABANDON,
+                ShaderPackRuntime.facet$oneShotWaitDisposition(Integer.MAX_VALUE));
     }
 }
