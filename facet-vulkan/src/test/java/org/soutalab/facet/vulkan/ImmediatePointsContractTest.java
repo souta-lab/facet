@@ -4,11 +4,6 @@ import org.junit.jupiter.api.Test;
 import org.lwjgl.opengl.GL11;
 import org.soutalab.facet.vulkan.batch.NonQuadImmediateEmitter;
 
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -100,35 +95,27 @@ class ImmediatePointsContractTest {
     }
 
     /**
-     * The standard (fallback) key is an instance method over live recorder state, so its
-     * bit-carrying is pinned at the source: the standard template's hash (which never sets a
-     * flag bit) OR-ed with the offered key's flag bits ({@code KEY_FLAG_BITS}: the topology
-     * pair and the ITEM lightmap bit), nothing else.
+     * The standard (fallback) key, executed (issue #451 conversion: it was a source-string
+     * pin): the method reads no instance state, so an unconstructed recorder runs it. The
+     * standard template's hash never sets a flag bit, so the result is that hash OR-ed with
+     * exactly the offered key's flag bits ({@code KEY_FLAG_BITS}: the topology pair and the
+     * ITEM lightmap bit) - a point batch's fallback pipeline is the point-list form too, and
+     * no other offered-key bit leaks into the standard key.
      */
     @Test
-    void theStandardKeyCarriesTheTopologyBits() throws IOException {
-        String backend = read(BACKEND);
-        assertTrue(backend.contains("return standard | (key & KEY_FLAG_BITS);"),
-                "the standard key keeps the offered key's flag bits, so a point batch's "
-                        + "fallback pipeline is the point-list form too");
+    void theStandardKeyCarriesTheTopologyBits() throws Exception {
+        Lane2ImmediateRecorder recorder = TestInstances.allocate(Lane2ImmediateRecorder.class);
+        int format = VulkanImmediateFormats.POSITION_COLOR;
+        int[] state = Lane2ImmediateRecorder.facet$immediateStandardState(1, true, false, false, false);
+        long standard = Lane2ImmediateRecorder.facet$stateKey(format, state);
+        assertEquals(0L, standard & Lane2ImmediateRecorder.KEY_FLAG_BITS,
+                "the standard template hash itself sets no flag bit");
+        long offered = BASE_KEY | Lane2ImmediateRecorder.KEY_FLAG_BITS;
+        assertEquals(standard | Lane2ImmediateRecorder.KEY_FLAG_BITS,
+                recorder.facet$immediateStandardKey(format, offered, state),
+                "the standard key keeps the offered key's flag bits and nothing else");
+        assertEquals(standard, recorder.facet$immediateStandardKey(format, BASE_KEY, state),
+                "an offered key without flag bits yields the plain standard key");
     }
 
-    private static final String BACKEND =
-            "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2ImmediateRecorder.java";
-
-    private static String read(String repoRelative) throws IOException {
-        return Files.readString(findRepoFile(repoRelative));
-    }
-
-    private static Path findRepoFile(String repoRelative) {
-        Path direct = Paths.get(repoRelative);
-        if (Files.exists(direct)) {
-            return direct;
-        }
-        Path fromModule = Paths.get("..").resolve(repoRelative);
-        if (Files.exists(fromModule)) {
-            return fromModule;
-        }
-        return direct;
-    }
 }
