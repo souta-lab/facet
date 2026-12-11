@@ -10,6 +10,10 @@ import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.lang.foreign.MemorySegment;
+import java.lang.foreign.ValueLayout;
+import java.util.HashSet;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.soutalab.facet.vulkan.shader.ModShaderCompiler;
 
@@ -20,6 +24,12 @@ import org.soutalab.facet.vulkan.shader.ModShaderCompiler;
  * still compile through the production shaderc route, and the store/frontend seats
  * (probe key, capacity pre-check, record sync, dispatch counters) stay in place.
  * The ledger's own behaviour is covered by {@link RegionSlotAllocatorContractTest}.
+ * <p>
+ * Execution half (issue #451): the compiled SPIR-V binding decorations and the
+ * allocator's slot-to-record mapping the shaders index by are driven directly.
+ * The remaining source pins are structural: the store/frontend seats are
+ * device-bound wiring whose shape (probe gate, binding writes, sync seat) is
+ * itself the contract, so they stay as documented source assertions.
  */
 final class LogicalRegionsContractTest {
 
@@ -69,6 +79,64 @@ final class LogicalRegionsContractTest {
     private static void assertSpirvMagic(byte[] spirv, String program) {
         ByteBuffer code = ByteBuffer.wrap(spirv).order(ByteOrder.LITTLE_ENDIAN);
         assertEquals(0x07230203, code.getInt(0), program + " carries the SPIR-V magic word");
+    }
+
+    @Test
+    void compiledVariantsCarryTheRegionBindingOnlyInTheRegionPrograms() {
+        assertTrue(ModShaderCompiler.available(),
+                "shaderc must be available in test runtime: " + ModShaderCompiler.unavailableReason());
+        assertFalse(bindingsOf(ModShaderCompiler.compileCompute(Lane1Shaders.CULL_COMPUTE)).contains(9),
+                "base cull must not declare the region binding");
+        assertTrue(bindingsOf(ModShaderCompiler.compileCompute(Lane1Shaders.CULL_COMPUTE_REGIONS)).contains(9),
+                "region cull must declare binding 9 in the compiled module");
+        assertFalse(bindingsOf(ModShaderCompiler.compileCompute(Lane1Shaders.SHADOW_CULL_COMPUTE)).contains(7)
+                        && Lane1Shaders.SHADOW_CULL_COMPUTE.contains("RegionRecords"),
+                "base shadow cull must not declare the region records");
+        assertTrue(bindingsOf(ModShaderCompiler.compileCompute(Lane1Shaders.SHADOW_CULL_COMPUTE_REGIONS)).contains(7),
+                "region shadow cull must declare binding 7 in the compiled module");
+    }
+
+    /** SPIR-V OpDecorate (71) with the Binding decoration (33): operand 2 is the binding number. */
+    private static Set<Integer> bindingsOf(byte[] spirv) {
+        ByteBuffer code = ByteBuffer.wrap(spirv).order(ByteOrder.LITTLE_ENDIAN);
+        Set<Integer> bindings = new HashSet<>();
+        int word = 5;
+        while (word * 4 < spirv.length) {
+            int first = code.getInt(word * 4);
+            int wordCount = first >>> 16;
+            int opcode = first & 0xFFFF;
+            if (opcode == 71 && wordCount >= 4 && code.getInt((word + 2) * 4) == 33) {
+                bindings.add(code.getInt((word + 3) * 4));
+            }
+            word += Math.max(1, wordCount);
+        }
+        return bindings;
+    }
+
+    @Test
+    void allocatorSlotsIndexTheRecordTheShaderReads() {
+        RegionSlotAllocator allocator = new RegionSlotAllocator();
+        assertTrue(allocator.canAccommodate(10, 5, -3));
+        int slot = allocator.acquire(10, 5, -3);
+        int sameRegion = allocator.acquire(11, 6, -1);
+        assertTrue(slot >= 0 && sameRegion >= 0);
+        // The shader reads regionRecords[slot >> 8u]: both seats share one block/record.
+        assertEquals(slot >> 8, sameRegion >> 8);
+        assertEquals(1, allocator.liveBlockCount());
+        MemorySegment table = java.lang.foreign.Arena.ofAuto().allocate(RegionSlotAllocator.TABLE_BYTES, 16L);
+        allocator.writeRecords(table);
+        long offset = (long) (slot >> 8) * RegionSlotAllocator.RECORD_BYTES;
+        assertEquals(8, table.get(ValueLayout.JAVA_INT_UNALIGNED, offset));
+        assertEquals(4, table.get(ValueLayout.JAVA_INT_UNALIGNED, offset + 4L));
+        assertEquals(-8, table.get(ValueLayout.JAVA_INT_UNALIGNED, offset + 8L));
+        assertEquals(2, table.get(ValueLayout.JAVA_INT_UNALIGNED, offset + 12L));
+        assertTrue(allocator.release(slot));
+        assertFalse(allocator.release(slot), "a freed seat must not release twice");
+        assertTrue(allocator.release(sameRegion));
+        assertEquals(0, allocator.liveBlockCount());
+        allocator.writeRecords(table);
+        assertEquals(0, table.get(ValueLayout.JAVA_INT_UNALIGNED, offset + 12L),
+                "an emptied block writes the inert zero record");
     }
 
     @Test
