@@ -29,6 +29,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * Hi-Z SPD multi-mip compute shader, DEVICE_LOCAL terrain slab selection,
  * 6-face SOLID coarse backface culling, Shader Pack Everything Culling,
  * Pack Lane 2 vertex-buffer bind diff, and narrowed barriers.
+ * <p>
+ * The shader compile and the face-bucket culling are executed directly. The
+ * remaining wiring (slab selection, Hi-Z entry points, vertex-buffer diff,
+ * narrowed barriers) lives inside device-bound methods, so those seats stay
+ * source-shape pins: the code's shape is the contract there, per AGENTS.md.
  */
 class PerformanceUpgradesContractTest {
 
@@ -99,6 +104,54 @@ class PerformanceUpgradesContractTest {
         // the rasterizer already discards these back faces; emission-side
         // bucketing only skips the vertex work.
         assertEquals(1, emittedQuads[0], "CUTOUT pass must cull back-facing +X quad and keep -X quad");
+    }
+
+    @Test
+    void hiZSpdShaderCompilesDeterministicallyWithSpirVMagic() {
+        byte[] first = ModShaderCompiler.compileCompute(Lane1Shaders.HIZ_SPD_COMPUTE);
+        byte[] second = ModShaderCompiler.compileCompute(Lane1Shaders.HIZ_SPD_COMPUTE);
+        assertEquals(first.length, second.length, "the same source must compile to the same size");
+        int magic = (first[0] & 0xFF) | ((first[1] & 0xFF) << 8)
+                | ((first[2] & 0xFF) << 16) | ((first[3] & 0xFF) << 24);
+        assertEquals(0x07230203, magic, "the module must start with the SPIR-V magic number");
+    }
+
+    @Test
+    void faceBucketCullingOffEmitsBothFacesAndTheFarSideKeepsTheOtherFace() {
+        TerrainSectionStore store = new TerrainSectionStore(
+                new HostSlabSpace(1 << 16), new HostSlabSpace(1 << 16), new HostSlabSpace(1 << 16));
+        TerrainWorld world = new TerrainWorld(store);
+        PackedAxisQuad plusX = PackedAxisQuad.of(0, 0, 0, 0, false, 1, 1, 0, 0, 0, 15, 15, 255, 0, 0, 0, 0);
+        PackedAxisQuad minusX = PackedAxisQuad.of(0, 0, 0, 0, true, 1, 1, 0, 0, 0, 15, 15, 255, 0, 0, 0, 0);
+        store.upload(5, 0, 0, new SectionGeometry(
+                List.of(plusX, minusX), List.of(), List.of(),
+                List.of(), List.of(), List.of(), new short[0]), 1L);
+        int[] emittedQuads = new int[1];
+        TerrainDrawStage stage = new TerrainDrawStage(world, new TerrainCullStage(world),
+                (cmd, kind, packed, offset, count) -> {
+                    int sum = 0;
+                    for (int i = 0; i < count; i++) {
+                        sum += packed[(offset + i) * 4] / 6;
+                    }
+                    emittedQuads[0] = sum;
+                });
+        TerrainStageProgram prog = new TerrainStageProgram(TerrainPassKind.MAIN_SOLID,
+                SpirvModuleBundle.of(new int[]{0x07230203}, new int[]{0x07230203}),
+                AttachmentFormatKey.of(new int[]{44}, 0, 0),
+                BlendStateSpec.opaque(1), 0.0f, true, true, DescriptorBindingPlan.empty());
+        ActiveRenderTargets targets = new ActiveRenderTargets(List.of(), null, 1280, 720);
+        VulkanCommandStream stream = new NoopStream();
+
+        stage.setFaceBucketCulling(false);
+        stage.prepareMainView(new CameraPose(0.0, 8.0, 8.0, 0.0f, 0.0f), FrustumPlanes.permissive(), 1L);
+        stage.recordTerrainPass(stream, TerrainPassKind.MAIN_SOLID, prog, targets);
+        assertEquals(2, emittedQuads[0], "with bucket culling off both faces are emitted");
+
+        stage.setFaceBucketCulling(true);
+        stage.prepareMainView(new CameraPose(200.0, 8.0, 8.0, 0.0f, 0.0f), FrustumPlanes.permissive(), 2L);
+        stage.recordTerrainPass(stream, TerrainPassKind.MAIN_SOLID, prog, targets);
+        assertEquals(1, emittedQuads[0],
+                "from the far side the +X face is kept and the -X face is culled");
     }
 
     @Test
