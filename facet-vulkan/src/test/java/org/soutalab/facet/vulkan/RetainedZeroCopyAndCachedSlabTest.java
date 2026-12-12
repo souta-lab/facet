@@ -107,6 +107,19 @@ class RetainedZeroCopyAndCachedSlabTest {
     }
 
     @Test
+    void recordsRingPrefersHostCachedMemoryType() throws IOException {
+        // The records ring is written by the CPU in 256-byte pieces, one per group, and read by
+        // the GPU once: on a ReBAR device the first host-visible coherent type is device-local,
+        // so each record copy crossed PCIe into VRAM (InstanceDataStore.record ~12% of the title
+        // screen's client thread, #1561). It makes the host-visible slabs' cached preference.
+        String source = Files.readString(findRepoFile(
+                "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/hal/RecordsRing.java"));
+        assertTrue(source.contains("memoryTypeIndexPreferring(")
+                        && source.contains("VK_MEMORY_PROPERTY_HOST_CACHED_BIT"),
+                "RecordsRing must prefer VK_MEMORY_PROPERTY_HOST_CACHED_BIT");
+    }
+
+    @Test
     void preferredTypeMustStillCarryEveryRequiredProperty() {
         int[] types = {
                 HOST_CACHED,                                   // preferred but not required-complete

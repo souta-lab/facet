@@ -11,6 +11,7 @@ import org.soutalab.facet.vulkan.VulkanContext;
 import java.nio.LongBuffer;
 
 import static org.lwjgl.vulkan.VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+import static org.lwjgl.vulkan.VK10.VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
 import static org.lwjgl.vulkan.VK10.VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
 import static org.lwjgl.vulkan.VK10.VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
 import static org.lwjgl.vulkan.VK10.VK_NULL_HANDLE;
@@ -148,8 +149,16 @@ public final class RecordsRing {
 
             VkMemoryRequirements requirements = VkMemoryRequirements.calloc(stack);
             vkGetBufferMemoryRequirements(this.context.device(), createdBuffer, requirements);
-            int memoryType = this.context.memoryTypeIndex(requirements.memoryTypeBits(),
+            // Prefer host-cached memory: records are written by the CPU in 256-byte pieces, one
+            // per group, and read by the GPU once. The first host-visible coherent type on a
+            // ReBAR device is device-local, so every small record copy crossed PCIe into VRAM
+            // (InstanceDataStore.record was ~12% of the title screen's client thread, #1561);
+            // cached system memory makes the writes cache-speed and the GPU's one read of each
+            // record is the only crossing. Same preference the host-visible slab pool makes;
+            // devices without a cached coherent type fall back to the first coherent type.
+            int memoryType = this.context.memoryTypeIndexPreferring(requirements.memoryTypeBits(),
                     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                    VK_MEMORY_PROPERTY_HOST_CACHED_BIT,
                     "the records ring's host-visible buffer of " + size + " bytes");
             VkMemoryAllocateInfo allocate = VkMemoryAllocateInfo.calloc(stack).sType$Default()
                     .allocationSize(requirements.size())
