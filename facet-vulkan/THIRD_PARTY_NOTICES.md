@@ -64,3 +64,14 @@ FFP shader transformation parses GLSL with `org.taumc:glsl-transformation-lib`
 (`org.antlr:antlr4-runtime`, BSD-3-Clause). Both are embedded into the
 distribution jar by the forge122 build; they are not source files of this
 tree.
+
+## Meshelium-derived optimizations (LGPL-3.0)
+
+Four lossless terrain optimizations adopted in PR #1572 were derived from
+Meshelium (ajz811/Meshelium, LGPL-3.0-only): exact integer affine light/AO
+greedy merging and plane-pure flat-water greedy merging in the forge122
+`SectionMesher`, the static-camera per-slot GPU cull reuse gate
+(`StaticCullReuseGate`), and the translucent sort permutation
+content-equality dedupe in `TerrainDrawStage`. The implementations are
+facet-native implementations of those designs; provenance is also noted
+in the affected source files.
