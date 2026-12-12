@@ -26,6 +26,12 @@ import org.junit.jupiter.api.Test;
  * <p>
  * This is a layout test, not evidence about rendering: no real 128-byte device exists in the test environment,
  * so the real-run acceptance is a leg on such hardware, registered separately.
+ * <p>
+ * Execution half (issue #451): the selection predicate is swept exhaustively and the shipped
+ * fallback SPIR-V modules are loaded and read back - entry-point stage and the absence of any
+ * PushConstant-storage variable are judged from the compiled words, not the GLSL text. The
+ * remaining source pins are structural seats per AGENTS.md: varying/record layout in the shader
+ * sources and which pipeline seat swaps to the narrow form are shapes no headless run observes.
  */
 class PushConstantFallbackContractTest {
 
@@ -108,6 +114,54 @@ class PushConstantFallbackContractTest {
         String context = Files.readString(findMain("VulkanContext.java"));
         assertTrue(context.contains("candidatePushLimit < PUSH_CONSTANT_BYTES_MINIMUM"),
                 "device selection refuses only devices below the guaranteed minimum");
+    }
+
+
+    // -- execution: predicate sweep and shipped-module readback -----------------
+
+    @Test
+    void thePredicateIsMonotoneWithItsOnlyEdgeAtTheFullForm() {
+        for (int limit = 0; limit <= 1024; limit++) {
+            assertEquals(limit < 256, VulkanContext.facet$pushFallbackFor(limit),
+                    "limit " + limit + " takes the narrow form exactly below 256");
+        }
+    }
+
+    @Test
+    void theShippedColourFallbackModulesCarryNoPushConstantVariable() {
+        assertModuleStageAndNoPush(SpirvShaders.IMMEDIATE_COLOR_FALLBACK_VERTEX, 0);
+        assertModuleStageAndNoPush(SpirvShaders.IMMEDIATE_COLOR_FALLBACK_FRAGMENT, 4);
+    }
+
+    @Test
+    void theShippedArrayFallbackModulesCarryNoPushConstantVariable() {
+        assertModuleStageAndNoPush(SpirvShaders.IMMEDIATE_TEX_COLOR_ARRAY_FALLBACK_VERTEX, 0);
+        assertModuleStageAndNoPush(SpirvShaders.IMMEDIATE_TEX_COLOR_ARRAY_FALLBACK_FRAGMENT, 4);
+    }
+
+    /** Reads a shipped module's words: SPIR-V magic, entry-point model, no PushConstant variable. */
+    private static void assertModuleStageAndNoPush(String name, int expectedModel) {
+        byte[] bytes = SpirvShaders.loadBytes(name);
+        assertTrue(bytes.length >= 20 && bytes.length % 4 == 0, name + " is a whole-word module");
+        java.nio.ByteBuffer words = java.nio.ByteBuffer.wrap(bytes)
+                .order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        assertEquals(0x07230203, words.getInt(0), name + " carries the SPIR-V magic");
+        int model = -1;
+        for (int at = 5; at < bytes.length / 4;) {
+            int instruction = words.getInt(at * 4);
+            int wordCount = instruction >>> 16;
+            int opcode = instruction & 0xFFFF;
+            assertTrue(wordCount > 0, name + " instruction stream stays framed at word " + at);
+            if (opcode == 15) { // OpEntryPoint
+                model = words.getInt((at + 1) * 4);
+            }
+            if (opcode == 59) { // OpVariable: result type, id, storage class
+                assertTrue(words.getInt((at + 3) * 4) != 9,
+                        name + " declares no PushConstant-storage variable (class 9)");
+            }
+            at += wordCount;
+        }
+        assertEquals(expectedModel, model, name + " entry point is the expected stage");
     }
 
     /** Sums the DrawRecord struct's member sizes the way {@link ImmediateDrawRecordAbiTest} does. */
