@@ -59,17 +59,78 @@ public final class GlsmNameLedger {
     private final Set<Integer> liveNames = new HashSet<Integer>();
     private final Map<Integer, NameKind> nameKinds = new HashMap<Integer, NameKind>();
     private final Set<Long> liveSync = new HashSet<Long>();
+    /**
+     * The lease generation of each name: how many times the name has passed from not-live to
+     * live. A GL name is a lease, not an identity - the same integer comes back for a different
+     * object once it is deleted and generated again - so a cache that can outlive the lease
+     * (a retained announcement, a pending pre-backend upload, a lookup memo) stamps its entry
+     * with the generation it was filed under and refuses the entry once the name's generation
+     * has moved. The generation survives {@link #removeName(int)} on purpose: the game's
+     * delete-and-reallocate sequence (TextureUtil deletes the id inside the call that announced
+     * its image, then reuses the same id for the same logical texture without a gen call) is
+     * still the same lease for this purpose, and only a fresh generation seat handing the name
+     * out again starts a new one. Indexed by name like the registry's generation arrays, so
+     * the memo's per-lookup check is an array read, not a boxed map get.
+     */
+    private int[] leaseGenerations = new int[4096];
+    /**
+     * Lease generations for names past {@link #LEASE_ARRAY_LIMIT}: a stray huge name (a mod
+     * handing back a name no gen seat issued) must not size the array, so those few ride a map.
+     */
+    private static final int LEASE_ARRAY_LIMIT = 1 << 20;
+    private final Map<Integer, Integer> leaseGenerationsOverflow = new HashMap<Integer, Integer>();
     private final Set<Integer> nullAllocatedNames = new HashSet<Integer>();
     private long nextSync = 1L;
 
     private GlsmNameLedger() {
     }
 
-    public void addName(int name) { this.liveNames.add(name); }
+    public void addName(int name) {
+        if (this.liveNames.add(name)) {
+            bumpLeaseGeneration(name);
+        }
+    }
+
+    /**
+     * {@return the lease generation the name is currently in}, 0 for a name no generation seat
+     * has ever handed out. Two stamps with the same value describe the same lease of the name;
+     * a stamp that no longer matches was filed under a previous owner of the integer.
+     */
+    public int leaseGeneration(int name) {
+        if (name < 0) {
+            return 0;
+        }
+        if (name >= LEASE_ARRAY_LIMIT) {
+            Integer generation = this.leaseGenerationsOverflow.get(Integer.valueOf(name));
+            return generation == null ? 0 : generation.intValue();
+        }
+        if (name >= this.leaseGenerations.length) {
+            return 0;
+        }
+        return this.leaseGenerations[name];
+    }
+
+    private void bumpLeaseGeneration(int name) {
+        if (name < 0) {
+            return;
+        }
+        if (name >= LEASE_ARRAY_LIMIT) {
+            Integer generation = this.leaseGenerationsOverflow.get(Integer.valueOf(name));
+            this.leaseGenerationsOverflow.put(Integer.valueOf(name),
+                    Integer.valueOf(generation == null ? 1 : generation.intValue() + 1));
+            return;
+        }
+        if (name >= this.leaseGenerations.length) {
+            this.leaseGenerations = java.util.Arrays.copyOf(this.leaseGenerations,
+                    Math.min(LEASE_ARRAY_LIMIT,
+                            Math.max(name + 1, this.leaseGenerations.length * 2)));
+        }
+        this.leaseGenerations[name]++;
+    }
 
     /** Registers a name with its object kind; a null or UNKNOWN kind leaves the name untagged. */
     public void addName(int name, NameKind kind) {
-        this.liveNames.add(name);
+        addName(name);
         if (kind != null && kind != NameKind.UNKNOWN) {
             this.nameKinds.put(name, kind);
         } else {
@@ -78,7 +139,7 @@ public final class GlsmNameLedger {
     }
 
     public void addNames(int first, int count) {
-        for (int i = 0; i < count; i++) this.liveNames.add(first + i);
+        for (int i = 0; i < count; i++) addName(first + i);
     }
 
     public void addNames(int first, int count, NameKind kind) {
@@ -197,7 +258,7 @@ public final class GlsmNameLedger {
     }
 
     public void markNullAllocated(int name) {
-        this.liveNames.add(name);
+        addName(name);
         this.nullAllocatedNames.add(name);
     }
 

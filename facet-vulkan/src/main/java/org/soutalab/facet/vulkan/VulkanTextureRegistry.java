@@ -125,6 +125,15 @@ public final class VulkanTextureRegistry {
      * name since" from "an announcement is pending somewhere in the frame". See {@link #get(int)}.
      */
     private final int[] memoAnnouncedGenerations = new int[MEMO_SLOTS];
+    /**
+     * The name-lease generation ({@link GlsmNameLedger#leaseGeneration(int)}) each memo entry was
+     * resolved under. The memo is dropped when this registry forgets a name, but a name can also
+     * end its lease through a seat that never reaches {@link #forgetTexture(int)} - and then be
+     * generated again for a different texture. Keyed on the bare integer, the memo would answer
+     * the new texture's lookups with the previous owner's mirror; the lease stamp is what makes
+     * the key (name, lease) instead.
+     */
+    private final int[] memoLeaseGenerations = new int[MEMO_SLOTS];
 
     private static int[] facet$emptyMemoIds() {
         int[] ids = new int[MEMO_SLOTS];
@@ -137,6 +146,7 @@ public final class VulkanTextureRegistry {
         java.util.Arrays.fill(this.memoTextureIds, Integer.MIN_VALUE);
         java.util.Arrays.fill(this.memoTextures, null);
         java.util.Arrays.fill(this.memoAnnouncedGenerations, 0);
+        java.util.Arrays.fill(this.memoLeaseGenerations, 0);
     }
 
     /**
@@ -148,7 +158,8 @@ public final class VulkanTextureRegistry {
      */
     private void facet$dropMemoFor(int glTextureId) {
         this.memoForgets++;
-        facet$dropMemoEntry(this.memoTextureIds, this.memoTextures, this.memoAnnouncedGenerations, glTextureId);
+        facet$dropMemoEntry(this.memoTextureIds, this.memoTextures, this.memoAnnouncedGenerations,
+                this.memoLeaseGenerations, glTextureId);
     }
 
     /**
@@ -159,7 +170,8 @@ public final class VulkanTextureRegistry {
      *
      * @return whether an entry for this name was present and has been cleared
      */
-    static boolean facet$dropMemoEntry(int[] ids, VulkanGlTexture[] textures, int[] generations, int glTextureId) {
+    static boolean facet$dropMemoEntry(int[] ids, VulkanGlTexture[] textures, int[] generations,
+            int[] leaseGenerations, int glTextureId) {
         int slot = glTextureId & (MEMO_SLOTS - 1);
         if (ids[slot] != glTextureId) {
             return false;
@@ -167,7 +179,17 @@ public final class VulkanTextureRegistry {
         ids[slot] = Integer.MIN_VALUE;
         textures[slot] = null;
         generations[slot] = 0;
+        leaseGenerations[slot] = 0;
         return true;
+    }
+
+    /**
+     * {@return whether a memo entry stamped with {@code stampedLease} still describes the name's
+     * current lease}. Package-private and static so the recycled-name rule can be tested without
+     * a device, like {@link #facet$dropMemoEntry}.
+     */
+    static boolean facet$memoLeaseCurrent(int stampedLease, int currentLease) {
+        return stampedLease == currentLease;
     }
 
     /** {@return the memo slot a GL name is direct-mapped to}, for the tests that need a colliding pair. */
@@ -384,6 +406,18 @@ public final class VulkanTextureRegistry {
             new it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<java.awt.image.BufferedImage>();
     private final it.unimi.dsi.fastutil.ints.IntLinkedOpenHashSet announcedImageOrder =
             new it.unimi.dsi.fastutil.ints.IntLinkedOpenHashSet();
+    /**
+     * The name-lease generation each pending announced image was filed under, parallel to
+     * {@link #announcedImages}. An unconsumed announcement deliberately survives
+     * {@link #forgetTexture(int)} (the delete-and-reallocate sequence), which makes this the
+     * one pixel cache that crosses a lease boundary by design: without the stamp, a name that
+     * was deleted and generated again for a different texture would be filled with the previous
+     * owner's announced pixels. {@link #currentAnnouncedImage(int)} is the only read door.
+     */
+    private final it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap announcedLeaseGenerations =
+            new it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap();
+    /** Announced images dropped because the name had moved to a new lease since they were filed. */
+    private int leaseStaleAnnouncementsDropped;
     private long announcedImageBytes;
     private long evictedAnnouncedImages;
     private long evictedAnnouncedMaterialized;
@@ -393,6 +427,7 @@ public final class VulkanTextureRegistry {
     }
 
     private void putAnnouncedImage(int glTextureId, java.awt.image.BufferedImage image) {
+        this.announcedLeaseGenerations.put(glTextureId, GlsmNameLedger.current().leaseGeneration(glTextureId));
         java.awt.image.BufferedImage prev = this.announcedImages.put(glTextureId, image);
         if (prev != null) {
             this.announcedImageBytes -= approxImageBytes(prev);
@@ -406,6 +441,17 @@ public final class VulkanTextureRegistry {
             }
             this.announcedImageOrder.removeFirstInt();
             java.awt.image.BufferedImage evicted = this.announcedImages.remove(oldestId);
+            int evictedLease = this.announcedLeaseGenerations.remove(oldestId);
+            if (evicted != null && !facet$announcedLeaseCurrent(evictedLease,
+                    GlsmNameLedger.current().leaseGeneration(oldestId))) {
+                // Filed under a previous lease of the name: materializing it would build the
+                // recycled name's mirror from the previous owner's pixels, which is the
+                // aliasing the lease stamp exists to prevent. It is dropped, not consumed.
+                this.announcedImageBytes -= approxImageBytes(evicted);
+                this.evictedAnnouncedImages++;
+                this.leaseStaleAnnouncementsDropped++;
+                evicted = null;
+            }
             if (evicted != null) {
                 this.announcedImageBytes -= approxImageBytes(evicted);
                 this.evictedAnnouncedImages++;
@@ -429,6 +475,7 @@ public final class VulkanTextureRegistry {
     }
 
     private java.awt.image.BufferedImage removeAnnouncedImage(int glTextureId) {
+        this.announcedLeaseGenerations.remove(glTextureId);
         java.awt.image.BufferedImage removed = this.announcedImages.remove(glTextureId);
         if (removed != null) {
             this.announcedImageOrder.remove(glTextureId);
@@ -438,6 +485,52 @@ public final class VulkanTextureRegistry {
             }
         }
         return removed;
+    }
+
+    /**
+     * {@return the pending announced image for the name, or null when there is none - or when the
+     * one held was filed under a previous lease of the name}. A lease-stale image is dropped
+     * (with its generations) rather than answered, so no caller can fill the recycled name's
+     * mirror from the previous owner's pixels by reading the map directly.
+     */
+    private java.awt.image.BufferedImage currentAnnouncedImage(int glTextureId) {
+        java.awt.image.BufferedImage image = this.announcedImages.get(glTextureId);
+        if (image == null) {
+            return null;
+        }
+        if (!this.announcedLeaseGenerations.containsKey(glTextureId)) {
+            // An announced image with no lease stamp at all: the map's default return for a
+            // missing stamp is 0, which is also the generation of a name no gen seat has ever
+            // handed out, so a stamp comparison alone would silently pass this entry as
+            // lease-current. An unstamped entry cannot be attributed to any lease of the
+            // name, so it is dropped like a stale one rather than answered.
+            removeAnnouncedImage(glTextureId);
+            clearGeneration(glTextureId);
+            this.leaseStaleAnnouncementsDropped++;
+            return null;
+        }
+        if (!facet$announcedLeaseCurrent(this.announcedLeaseGenerations.get(glTextureId),
+                GlsmNameLedger.current().leaseGeneration(glTextureId))) {
+            removeAnnouncedImage(glTextureId);
+            clearGeneration(glTextureId);
+            this.leaseStaleAnnouncementsDropped++;
+            return null;
+        }
+        return image;
+    }
+
+    /**
+     * {@return whether an announced image stamped with {@code stampedLease} still belongs to the
+     * name's current lease}. Package-private and static so the recycled-name rule can be tested
+     * without a device, like {@link #facet$memoLeaseCurrent}.
+     */
+    static boolean facet$announcedLeaseCurrent(int stampedLease, int currentLease) {
+        return stampedLease == currentLease;
+    }
+
+    /** {@return announced images dropped because their name had moved to a new lease}. */
+    public int leaseStaleAnnouncementsDropped() {
+        return this.leaseStaleAnnouncementsDropped;
     }
 
     /** {@return current approximate heap bytes held by pending announced BufferedImages}. */
@@ -1141,6 +1234,8 @@ public final class VulkanTextureRegistry {
         int slot = glTextureId & (MEMO_SLOTS - 1);
         VulkanGlTexture remembered = this.memoTextureIds[slot] == glTextureId ? this.memoTextures[slot] : null;
         if (remembered != null
+                && facet$memoLeaseCurrent(this.memoLeaseGenerations[slot],
+                        GlsmNameLedger.current().leaseGeneration(glTextureId))
                 && this.memoAnnouncedGenerations[slot] == announcedGenerationOfInt(glTextureId)
                 && (this.staleIds.isEmpty() || !this.staleIds.contains(glTextureId))) {
             // The one step of the full lookup that can change with no table mutation: the sampler parameters the game
@@ -1157,6 +1252,7 @@ public final class VulkanTextureRegistry {
         this.memoTextureIds[slot] = glTextureId;
         this.memoTextures[slot] = texture;
         this.memoAnnouncedGenerations[slot] = announcedGenerationOfInt(glTextureId);
+        this.memoLeaseGenerations[slot] = GlsmNameLedger.current().leaseGeneration(glTextureId);
         return texture;
     }
 
@@ -2341,7 +2437,7 @@ public final class VulkanTextureRegistry {
      * record there either.
      */
     public boolean hasAnnouncedImageOfExtent(int glTextureId, int width, int height) {
-        java.awt.image.BufferedImage image = this.announcedImages.get(glTextureId);
+        java.awt.image.BufferedImage image = currentAnnouncedImage(glTextureId);
         if (image == null) {
             return false;
         }
@@ -2365,7 +2461,7 @@ public final class VulkanTextureRegistry {
         if (target == null) {
             return false;
         }
-        java.awt.image.BufferedImage image = this.announcedImages.get(glTextureId);
+        java.awt.image.BufferedImage image = currentAnnouncedImage(glTextureId);
         if (image != null) {
             java.nio.ByteBuffer rgba = rgbaOf(image);
             // The R-125 write journal arms before this fill too (see fillFromCapture): the
@@ -2874,6 +2970,17 @@ public final class VulkanTextureRegistry {
         // happened to differ from a number that described different pixels.
         this.deferrals.forget(glTextureId);
         this.fullyInitialized.remove(glTextureId);
+        // The stale mark describes the forgotten lease's mirror. It was not cleared here, so a
+        // recycled name inherited "refresh before sampling" for a mirror it never had - and the
+        // memo hit gate reads the same set, so the mark also taxed every lookup of the new
+        // texture until a full lookup happened to consume it.
+        this.staleIds.remove(glTextureId);
+        // The bindless registration is keyed by the bare name, so it ends with the lease whether
+        // or not an entry survived to this call: an entry removed by an earlier seat (a publish
+        // superseding the mirror, a same-size reallocation keeping only the stale mark) left the
+        // slot naming the previous owner's image for the recycled name to resolve. Releasing an
+        // unregistered name queues nothing.
+        facet$bindlessRelease(glTextureId);
         // The GL name is free for reuse the moment it is deleted ("its name is free for reuse"), so the label that
         // says which source filled *this* name's mirror must go with the entry. It did not, and `splashSourcedGroups`
         // - which counts groups sampling a mirror whose source is `announced-int[]`, i.e. exactly this label - could
@@ -2902,7 +3009,6 @@ public final class VulkanTextureRegistry {
         }
         if (entry != null) {
             this.forgotten++;
-            facet$bindlessRelease(glTextureId);
             this.context.noteImageViewRetired();
             final VulkanGlTexture image = entry.texture;
             if (image.facet$backlogContentFold() != Long.MIN_VALUE && image.hasFullContent()) {
@@ -2944,7 +3050,7 @@ public final class VulkanTextureRegistry {
      */
     private boolean announcementUnconsumed(int id) {
         int announced = announcedGenerationOfInt(id);
-        if (announced == 0 || this.announcedImages.get(id) == null) {
+        if (announced == 0 || currentAnnouncedImage(id) == null) {
             return false;
         }
         int consumed = consumedGenerationOfInt(id);
@@ -3148,7 +3254,7 @@ public final class VulkanTextureRegistry {
         // mirrors are not copying GL's mip levels (which would need the readback), the mirror is built from those pixels.
         // Nothing announced means nothing to look up: the three boxed map reads below ran once per offered batch (197 a
         // frame measured as skips alone) for the common case where no announcement is pending at all.
-        java.awt.image.BufferedImage announced = this.announcedImages.isEmpty() ? null : this.announcedImages.get(glTextureId);
+        java.awt.image.BufferedImage announced = this.announcedImages.isEmpty() ? null : currentAnnouncedImage(glTextureId);
         if (announced != null) {
             // The conversion is 1.17 ms per call and it ran on almost every batch: the announcement stayed pending, so the
             // same image was turned into RGBA again and again. A consumed generation means the mirror already holds these
