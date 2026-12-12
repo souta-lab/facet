@@ -50,6 +50,9 @@ ATTRIB_COLOUR = (0, 255, 0)
 ARM_F_X = 3 * GUI_WIDTH // 10
 ARM_G_X = 7 * GUI_WIDTH // 10
 ARM_F_Y = TEX_CONTROL_Y - 24
+#: The buffer-data arm (arm H): the direct control's column, on the cull arms' row (from the screen).
+ARM_H_X = DIRECT_X
+ARM_H_Y = ARM_F_Y
 #: GL_FRONT, the face the cull arms set and the readback has to answer.
 GL_FRONT = 0x0404
 #: The state strings the arms report: the pushed block changes every key, and the pop has to put them all back. `cmB`
@@ -79,7 +82,8 @@ MAGENTA = (255, 0, 255)
 def layout(frames=42, leaks=0, attrib_before=ATTRIB_BEFORE, attrib_inside=ATTRIB_INSIDE, attrib_after=ATTRIB_AFTER,
            attrib_outside=ATTRIB_OUTSIDE, attrib_frames=None, boolean_mismatches=0, texture_filter=TEXTURE_FILTER,
            filter_expected=TEXTURE_FILTER, cull_frames=None, cull_face=GL_FRONT, cull_mismatches=0,
-           viewport_masked=ATTRIB_VIEWPORT_MASKED, viewport_unmasked=ATTRIB_VIEWPORT_UNMASKED):
+           viewport_masked=ATTRIB_VIEWPORT_MASKED, viewport_unmasked=ATTRIB_VIEWPORT_UNMASKED,
+           buffer_frames=None):
     """The layout `DisplayListLegacyScreen.describeLayout` prints, for a 427x240 GUI at scale 3."""
     return ("gui=%dx%d panel=%s square=%d slots=%d,%d triangle=%d,%d,%d direct=%d,%d,%d even=%d,%d odd=%d,%d "
             "armA=%d,%d,%d armB=%d,%d,%d texControl=%d,%d,%d "
@@ -87,7 +91,8 @@ def layout(frames=42, leaks=0, attrib_before=ATTRIB_BEFORE, attrib_inside=ATTRIB
             "colourAfterCompile=0,0,255 compileColourLeaks=%d compileColourFrames=%d "
             "attribMask=0x4f20c armD=%d,%d,%d armE=%d,%d,%d attribColour=0,255,0 "
             "attribViewportCaller=0,0,1280,720 attribViewportMasked=%s attribViewportUnmasked=%s "
-            "armF=%d,%d,%d armG=%d,%d,%d cullArms=%d cullArmFace=%d cullArmMismatches=%d "
+            "armF=%d,%d,%d armG=%d,%d,%d armH=%d,%d,%d bufferDataColour=0,255,0 bufferDataFrames=%d "
+            "cullArms=%d cullArmFace=%d cullArmMismatches=%d "
             "attribBefore=%s attribInside=%s attribAfter=%s attribOutsideAfter=%s attribFrames=%d "
             "booleanQueryMismatches=%d textureFilter=%d textureFilterExpected=%d "
             "callColour=255,0,0 insideColour=0,255,0 frames=%d compiles=1 dumps=2 stages=displaylist-f40-a "
@@ -98,6 +103,7 @@ def layout(frames=42, leaks=0, attrib_before=ATTRIB_BEFORE, attrib_inside=ATTRIB
                                    ARM_D_X, ARM_C_Y, ARM_HALF, ARM_E_X, ARM_C_Y, ARM_HALF,
                                    viewport_masked, viewport_unmasked,
                                    ARM_F_X, ARM_F_Y, ARM_HALF, ARM_G_X, ARM_F_Y, ARM_HALF,
+                                   ARM_H_X, ARM_H_Y, ARM_HALF, frames if buffer_frames is None else buffer_frames,
                                    frames if cull_frames is None else cull_frames, cull_face, cull_mismatches,
                                    attrib_before, attrib_inside, attrib_after, attrib_outside,
                                    frames if attrib_frames is None else attrib_frames,
@@ -112,7 +118,8 @@ def load_check():
 
 
 def frame(path, outer_y, inner_y, outer_colour, inner_colour, compile_layout=False, compile_colour_leak=False,
-          attrib_restored=True, attrib_leaked=False, cull_back_drawn=True, cull_front_drawn=False):
+          attrib_restored=True, attrib_leaked=False, cull_back_drawn=True, cull_front_drawn=False,
+          buffer_data_drawn=True):
     """Draws one frame of the scene at scale 3: backdrop, markers, the two squares, the loop and the controls.
 
     `compile_layout` paints the layout arms the way a renderer that keeps the compile-time vertex layout leaves them -
@@ -167,6 +174,10 @@ def frame(path, outer_y, inner_y, outer_colour, inner_colour, compile_layout=Fal
         arm(ARM_F_X, ARM_F_Y, ATTRIB_COLOUR)
     if cull_front_drawn:
         arm(ARM_G_X, ARM_F_Y, ATTRIB_COLOUR)
+    # Arm H: the quad the recorded glBufferData payload draws at glCallList. `buffer_data_drawn=False` is the
+    # picture a renderer that executed the upload at compile time leaves (the caller's degenerate overwrite wins).
+    if buffer_data_drawn:
+        arm(ARM_H_X, ARM_H_Y, ATTRIB_COLOUR)
     image.save(path)
 
 
@@ -178,7 +189,7 @@ class DisplayListLegacyCheckTest(unittest.TestCase):
                   viewport_masked=ATTRIB_VIEWPORT_MASKED, viewport_unmasked=ATTRIB_VIEWPORT_UNMASKED,
                   boolean_mismatches=0, texture_filter=TEXTURE_FILTER, filter_expected=TEXTURE_FILTER,
                   cull_back_drawn=True, cull_front_drawn=False, cull_face=GL_FRONT, cull_frames=None,
-                  cull_mismatches=0):
+                  cull_mismatches=0, buffer_data_drawn=True, buffer_frames=None):
         """Builds the two frames and runs the checker; returns (exit code, output)."""
         check = load_check()
         with tempfile.TemporaryDirectory() as tmp:
@@ -190,20 +201,24 @@ class DisplayListLegacyCheckTest(unittest.TestCase):
                 frame(pictures / "displaylist-f40-a.png", SLOT_A, SLOT_B, (0, 255, 0), (0, 255, 0),
                       compile_layout=compile_layout, compile_colour_leak=compile_colour_leak,
                       attrib_restored=attrib_restored, attrib_leaked=attrib_leaked,
-                      cull_back_drawn=cull_back_drawn, cull_front_drawn=cull_front_drawn)
+                      cull_back_drawn=cull_back_drawn, cull_front_drawn=cull_front_drawn,
+                      buffer_data_drawn=buffer_data_drawn)
                 frame(pictures / "displaylist-f41-b.png", SLOT_B, SLOT_A, (0, 255, 0), (0, 255, 0),
                       compile_layout=compile_layout, compile_colour_leak=compile_colour_leak,
                       attrib_restored=attrib_restored, attrib_leaked=attrib_leaked,
-                      cull_back_drawn=cull_back_drawn, cull_front_drawn=cull_front_drawn)
+                      cull_back_drawn=cull_back_drawn, cull_front_drawn=cull_front_drawn,
+                      buffer_data_drawn=buffer_data_drawn)
             else:
                 frame(pictures / "displaylist-f40-a.png", SLOT_A, SLOT_B, outer_colour, inner_colour,
                       compile_layout=compile_layout, compile_colour_leak=compile_colour_leak,
                       attrib_restored=attrib_restored, attrib_leaked=attrib_leaked,
-                      cull_back_drawn=cull_back_drawn, cull_front_drawn=cull_front_drawn)
+                      cull_back_drawn=cull_back_drawn, cull_front_drawn=cull_front_drawn,
+                      buffer_data_drawn=buffer_data_drawn)
                 frame(pictures / "displaylist-f41-b.png", SLOT_B, SLOT_A, outer_colour, inner_colour,
                       compile_layout=compile_layout, compile_colour_leak=compile_colour_leak,
                       attrib_restored=attrib_restored, attrib_leaked=attrib_leaked,
-                      cull_back_drawn=cull_back_drawn, cull_front_drawn=cull_front_drawn)
+                      cull_back_drawn=cull_back_drawn, cull_front_drawn=cull_front_drawn,
+                      buffer_data_drawn=buffer_data_drawn)
             if second_stage_kept_only:
                 # A report line serialized just before the completion was recorded names the plain file; the harness
                 # only kept the completed copy. The check has to read it rather than call the frame missing.
@@ -215,7 +230,7 @@ class DisplayListLegacyCheckTest(unittest.TestCase):
                                             attrib_frames=attrib_frames, boolean_mismatches=boolean_mismatches,
                                             texture_filter=texture_filter, filter_expected=filter_expected,
                                             cull_frames=cull_frames, cull_face=cull_face,
-                                            cull_mismatches=cull_mismatches,
+                                            cull_mismatches=cull_mismatches, buffer_frames=buffer_frames,
                                             viewport_masked=viewport_masked, viewport_unmasked=viewport_unmasked),
                 "displayListCompiles": 1,
                 "displayListDumpCount": 2,
@@ -253,7 +268,7 @@ class DisplayListLegacyCheckTest(unittest.TestCase):
         self.assertIn("FAILED", output)
 
     def run_single_picture(self, outer_colour, inner_colour, compile_layout=False, compile_colour_leak=False,
-                           leaks=0, attrib_restored=True, attrib_leaked=False):
+                           leaks=0, attrib_restored=True, attrib_leaked=False, buffer_data_drawn=True):
         """Judges one picture the way the reference (real GL) arm's game screenshot is judged."""
         check = load_check()
         with tempfile.TemporaryDirectory() as tmp:
@@ -261,7 +276,7 @@ class DisplayListLegacyCheckTest(unittest.TestCase):
             picture = tmp / "gl-screenshot.png"
             frame(picture, SLOT_A, SLOT_B, outer_colour, inner_colour, compile_layout=compile_layout,
                   compile_colour_leak=compile_colour_leak, attrib_restored=attrib_restored,
-                  attrib_leaked=attrib_leaked)
+                  attrib_leaked=attrib_leaked, buffer_data_drawn=buffer_data_drawn)
             report = tmp / "facet-validation.json"
             report.write_text(json.dumps({"displayListLayout": layout(leaks=leaks), "displayListCompiles": 1}))
             import contextlib
@@ -466,6 +481,37 @@ class DisplayListLegacyCheckTest(unittest.TestCase):
         code, output = self.run_check((255, 0, 0), (0, 255, 0), attrib_inside=ATTRIB_BEFORE)
         self.assertEqual(1, code, "a vacuous attribute probe must not pass: " + output)
         self.assertIn("the pushed block did not change", output)
+
+    def test_the_buffer_data_arm_is_judged_and_its_control_is_rejected(self):
+        code, output = self.run_check((255, 0, 0), (0, 255, 0))
+        self.assertEqual(0, code, output)
+        self.assertIn("the buffer-data control is rejected", output)
+        self.assertIn("arm H quad blanked", output)
+        self.assertIn("armH_green=", output)
+
+    def test_a_payload_not_replayed_at_call_list_fails(self):
+        """The shape a compile-time glBufferData execution leaves: the caller's degenerate overwrite is drawn."""
+        code, output = self.run_check((255, 0, 0), (0, 255, 0), buffer_data_drawn=False)
+        self.assertEqual(1, code, "a recorded glBufferData that does not run at glCallList must not pass: " + output)
+        self.assertIn("armH_green=0", output)
+        self.assertIn("did not run at glCallList", output)
+
+    def test_a_reference_picture_without_the_payload_fails(self):
+        code, output = self.run_single_picture((255, 0, 0), (0, 255, 0), buffer_data_drawn=False)
+        self.assertEqual(1, code, output)
+        self.assertIn("did not run at glCallList", output)
+
+    def test_a_scene_without_the_buffer_data_arm_is_refused(self):
+        code, output = self.run_check((255, 0, 0), (0, 255, 0), buffer_frames=0)
+        self.assertEqual(1, code, output)
+        self.assertIn("buffer-data arm never ran", output)
+
+    def test_a_layout_without_the_buffer_data_arm_is_refused(self):
+        check = load_check()
+        old = layout().replace("armH=%d,%d,%d bufferDataColour=0,255,0 bufferDataFrames=42 " % (
+            ARM_H_X, ARM_H_Y, ARM_HALF), "")
+        with self.assertRaises(SystemExit):
+            check.layout_of({"displayListLayout": old})
 
     def test_a_layout_without_the_attribute_arms_is_refused(self):
         """A dump from before arms D and E existed cannot answer the mask rule, so it is refused rather than guessed."""

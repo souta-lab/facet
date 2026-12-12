@@ -85,6 +85,18 @@ also reports `cullArmFace`, the answer `glGetIntegerv(GL_CULL_FACE_MODE)` gave i
 but not read" is separable from "the face never reached the mirror". The positive control pastes arm F's ink into arm G,
 which is the cull-back picture, and requires that reading to be rejected.
 
+## The buffer-data arm (arm H)
+
+C-03 item 4 asks whether a payload recorded inside a `GL_COMPILE` list is carried by the replay. Arm H's list binds a
+buffer, records a `glBufferData` carrying a full quad's positions, and draws the quad through the vertex array. Every
+frame, immediately before the `glCallList`, the scene overwrites the same buffer *outside* any list with a degenerate
+payload (four copies of the origin), so a compile-time execution of the recorded upload cannot survive into the
+picture: GL stores the upload and runs it at the call, so the green quad appears, while a renderer that executes
+`glBufferData` at compile time and records nothing draws the degenerate payload and leaves no ink. The scene reports
+`bufferDataFrames`, so a run whose arm never drew is refused rather than read as a missing payload. The positive
+control blanks arm H's quad out of a passing frame - the picture the compile-time execution leaves - and requires the
+arm-H rule to reject it.
+
 ## The reference arm
 
 The same fixture runs under Celeritas (real OpenGL) through `FACET_LEG_REFERENCE_RENDERER`, which is what settles the
@@ -237,6 +249,8 @@ def layout_of(report):
     arm_e = numbers(fields, "armE")
     arm_f = numbers(fields, "armF")
     arm_g = numbers(fields, "armG")
+    arm_h = numbers(fields, "armH")
+    buffer_data_colour = numbers(fields, "bufferDataColour")
     attrib_colour = numbers(fields, "attribColour")
     attrib_before = parse_attrib_state(fields.get("attribBefore", "none"))
     attrib_inside = parse_attrib_state(fields.get("attribInside", "none"))
@@ -249,9 +263,11 @@ def layout_of(report):
             or len(arm_a) != 3 or len(arm_b) != 3 or len(tex_control) != 3
             or len(arm_c) != 3 or len(arm_c_outside) != 3 or len(arm_c_inside) != 3
             or len(arm_d) != 3 or len(arm_e) != 3 or len(arm_f) != 3 or len(arm_g) != 3
+            or len(arm_h) != 3 or len(buffer_data_colour) != 3
             or len(attrib_colour) != 3):
         raise SystemExit("displayListLayout is not the expected shape (the layout arms armA=/armB=/texControl=, the"
-                         " compile-colour arm armC=/armCOutside=/armCInside=, the attribute arms"
+                         " compile-colour arm armC=/armCOutside=/armCInside=, the buffer-data arm"
+                         " armH=/bufferDataColour=/bufferDataFrames=, the attribute arms"
                          " armD=/armE=/attribColour= and the cull arms armF=/armG=/cullArms= included; a dump from"
                          " before they existed cannot be judged): " + text)
     return {
@@ -273,6 +289,10 @@ def layout_of(report):
         "armE": arm_e,
         "armF": arm_f,
         "armG": arm_g,
+        "armH": arm_h,
+        "buffer_data_colour": buffer_data_colour,
+        "buffer_data_frames": int(fields.get("bufferDataFrames", "0")),
+        "buffer_data_frames_reported": "bufferDataFrames" in fields,
         "cull_arms": int(fields.get("cullArms", "0")),
         "cull_arm_face": int(fields.get("cullArmFace", "-1")),
         "cull_arm_mismatches": int(fields.get("cullArmMismatches", "0")),
@@ -444,6 +464,9 @@ def arm_reading(image, layout, scale):
     reading["armC_inside"] = count_colour(image, rect, colour_mask(layout["arm_c_inside"]))
     # The attribute arms are one colour, so the count is the whole question: arm D's quad appears because its push
     # selected the colour group, arm E's does not because its push did not.
+    hx, hy, hhalf = layout["armH"]
+    reading["armH_green"] = count_colour(image, arm_rect_for(scale, (hx, hy), hhalf),
+                                         colour_mask(layout["buffer_data_colour"]))
     for name, key in (("armD", "armD"), ("armE", "armE"), ("armF", "armF"), ("armG", "armG")):
         ax, ay, ahalf = layout[key]
         reading[name + "_green"] = count_colour(image, arm_rect_for(scale, (ax, ay), ahalf),
@@ -517,6 +540,41 @@ def cull_arm_failures(reading, layout, label):
                         + str(reading.get("armG_green", 0)) + " px); GL_FRONT culls it, so the pipeline that drew it"
                         + " is not culling the face the mirror reports")
     return failures
+
+
+def buffer_data_failures(reading, layout, label):
+    """{@return} the named failures of arm H, or [] when the recorded glBufferData was replayed.
+
+    Two claims: the arm ran (`bufferDataFrames`), and its quad is in the picture. The scene overwrites the buffer
+    with a degenerate payload outside any list immediately before every call, so ink at arm H can only come from the
+    recorded upload running at `glCallList`; no ink is exactly the picture a renderer that executes `glBufferData`
+    at compile time (and records no command for it) leaves.
+    """
+    failures = []
+    if not layout.get("buffer_data_frames_reported"):
+        return [label + ": the scene did not report bufferDataFrames; the buffer-data arm was not judged"]
+    if layout["buffer_data_frames"] <= 0:
+        return [label + ": the buffer-data arm never ran (bufferDataFrames=0), so the recorded glBufferData was"
+                " not measured"]
+    if reading.get("armH_green", 0) < ARM_INK:
+        failures.append(label + ": the quad drawn from the payload recorded inside GL_COMPILE left no ink"
+                        " (armH_green=" + str(reading.get("armH_green", 0)) + " px); the recorded glBufferData did"
+                        " not run at glCallList - a renderer that executes it at compile time leaves the caller's"
+                        " later overwrite in force and draws that instead")
+    return failures
+
+
+def arm_h_blanked(image, layout, scale):
+    """{@return} a copy of the picture with arm H's quad blanked to the backdrop colour.
+
+    That is the picture a renderer that executes the recorded `glBufferData` at compile time leaves (the caller's
+    degenerate overwrite is what the draw reads), so the arm-H rule has to reject it.
+    """
+    from PIL import ImageDraw
+    painted = image.copy()
+    rect = arm_rect_for(scale, (layout["armH"][0], layout["armH"][1]), layout["armH"][2])
+    ImageDraw.Draw(painted).rectangle([rect[0], rect[1], rect[2], rect[3]], fill=(16, 16, 32))
+    return painted
 
 
 def attrib_state_failures(layout, label):
@@ -745,8 +803,10 @@ def single_picture_report(image, layout, scale, label):
                  " armC_outside=%d armC_inside=%d" % (
                      arms["armA_white"], arms["armA_magenta"], arms["armB_white"], arms["armB_magenta"],
                      arms["texControl_magenta"], arms["armC_outside"], arms["armC_inside"]))
-    lines.append(label + " armD_green=%d armE_green=%d armF_green=%d armG_green=%d cullArmFace=%d" % (
-        arms["armD_green"], arms["armE_green"], arms["armF_green"], arms["armG_green"], layout["cull_arm_face"]))
+    lines.append(label + " armD_green=%d armE_green=%d armF_green=%d armG_green=%d cullArmFace=%d armH_green=%d" % (
+        arms["armD_green"], arms["armE_green"], arms["armF_green"], arms["armG_green"], layout["cull_arm_face"],
+        arms["armH_green"]))
+    failures.extend(buffer_data_failures(arms, layout, label))
     failures.extend(arm_failures(arms, label))
     failures.extend(compile_colour_failures(layout, label))
     failures.extend(attrib_state_failures(layout, label))
@@ -833,6 +893,17 @@ def main(argv):
                 if not attrib_control_ok:
                     failures.append("the attribute-mask positive control was accepted: a picture with the restored "
                                     "quad in the arm whose push did not select the colour group read as correct")
+        # Arm H's control: the quad blanked out is the picture a compile-time glBufferData execution leaves.
+        buffer_control_ok = None
+        if reading.get("armH_green", 0) >= ARM_INK:
+            blanked = arm_h_blanked(image, layout, scale)
+            blanked_reading = analyse(blanked, layout, scale, "control(buffer-data)")
+            buffer_control_ok = bool(buffer_data_failures(blanked_reading, layout, "control"))
+            lines.append("control (arm H quad blanked) armH_green=" + str(blanked_reading["armH_green"])
+                         + " rejected=" + str(buffer_control_ok))
+            if not buffer_control_ok:
+                failures.append("the buffer-data positive control was accepted: a picture with no ink at arm H -"
+                                " the compile-time glBufferData execution's answer - read as correct")
         # And the cull-face control: the surviving quad pasted into the arm GL_FRONT has to cull.
         cull_control_ok = None
         if reading.get("armF_green", 0) >= ARM_INK:
@@ -862,7 +933,8 @@ def main(argv):
                   + ("" if layout_control_ok is None else "; the compile-layout arms control is rejected")
                   + ("" if compile_colour_control_ok is None else "; the compile-colour arm control is rejected")
                   + ("" if attrib_control_ok is None else "; the attribute-mask control is rejected")
-                  + ("" if cull_control_ok is None else "; the cull-face control is rejected"))
+                  + ("" if cull_control_ok is None else "; the cull-face control is rejected")
+                  + ("" if buffer_control_ok is None else "; the buffer-data control is rejected"))
         if args.json:
             pathlib.Path(args.json).write_text(json.dumps({
                 "leg": args.leg, "picture": str(args.picture), "passed": not failures,
@@ -872,6 +944,7 @@ def main(argv):
                 "control_compile_colour_rejected": compile_colour_control_ok,
                 "control_attrib_mask_rejected": attrib_control_ok,
                 "control_cull_face_rejected": cull_control_ok,
+                "control_buffer_data_rejected": buffer_control_ok,
                 "failures": failures}, indent=2) + "\n")
         return 0 if not failures else 1
     
@@ -975,6 +1048,10 @@ def main(argv):
         if cull_failed:
             passed = False
             failures.extend(cull_failed)
+        buffer_failed = buffer_data_failures(reading, layout, stage)
+        if buffer_failed:
+            passed = False
+            failures.extend(buffer_failed)
 
     # The attribute arms' state readback: the same in every frame, so it is judged once. The picture half ran per stage
     # above, where the ink is.
@@ -1105,6 +1182,22 @@ def main(argv):
                     failures.append("the cull-face positive control was accepted: a picture with ink in the quad"
                                     " glCullFace(GL_FRONT) has to cull read as correct")
 
+    # Sixth positive control: arm H's quad blanked out of a passing frame, which is the picture a renderer that
+    # executes the recorded glBufferData at compile time leaves. The arm-H rule has to reject it.
+    buffer_control_ok = None
+    if ordered:
+        (stage_first, (image_first, scale_first, reading_first)) = ordered[0]
+        if reading_first.get("armH_green", 0) >= ARM_INK:
+            blanked = arm_h_blanked(image_first, layout, scale_first)
+            blanked_reading = analyse(blanked, layout, scale_first, "control(buffer-data)")
+            buffer_control_ok = bool(buffer_data_failures(blanked_reading, layout, "control"))
+            report_lines.append("control (" + stage_first + "'s arm H quad blanked) armH_green="
+                                + str(blanked_reading["armH_green"]) + " rejected=" + str(buffer_control_ok))
+            if not buffer_control_ok:
+                passed = False
+                failures.append("the buffer-data positive control was accepted: a picture with no ink at arm H -"
+                                " the compile-time glBufferData execution's answer - read as correct")
+
     print("layout: " + layout["text"])
     for line in report_lines:
         print(line)
@@ -1120,7 +1213,8 @@ def main(argv):
               + ("" if layout_control_ok is None else "; the compile-layout arms control is rejected")
               + ("" if compile_colour_control_ok is None else "; the compile-colour arm control is rejected")
               + ("" if attrib_control_ok is None else "; the attribute-mask control is rejected")
-              + ("" if cull_control_ok is None else "; the cull-face control is rejected"))
+              + ("" if cull_control_ok is None else "; the cull-face control is rejected")
+              + ("" if buffer_control_ok is None else "; the buffer-data control is rejected"))
     if args.json:
         pathlib.Path(args.json).write_text(json.dumps({
             "leg": args.leg, "passed": passed and not failures, "layout": layout["text"],
@@ -1129,6 +1223,7 @@ def main(argv):
             "control_compile_layout_rejected": layout_control_ok,
             "control_compile_colour_rejected": compile_colour_control_ok,
             "control_attrib_mask_rejected": attrib_control_ok,
+            "control_buffer_data_rejected": buffer_control_ok,
             "control_cull_face_rejected": cull_control_ok, "failures": failures}, indent=2) + "\n")
     return 0 if passed and not failures else 1
 
