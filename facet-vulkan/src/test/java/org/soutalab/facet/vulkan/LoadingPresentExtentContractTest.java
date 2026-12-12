@@ -33,6 +33,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * the swapchain's, in either direction - a window that grew past the swapchain and a tiled window the
  * swapchain still overhangs are the same defect. The game frame's present path is not touched by either
  * decision: it keeps the shared blit recording and its throttled extent check.
+ * <p>
+ * Structural seat (per AGENTS.md): the two SDL-pump source pins below stay source-shape
+ * assertions because the pump ordering lives inside device-bound present entries that
+ * cannot execute headless; every pure decision around them is executed directly.
  */
 class LoadingPresentExtentContractTest {
 
@@ -242,5 +246,85 @@ class LoadingPresentExtentContractTest {
         assertFalse(VulkanSwapchain.loadingExtentDiffers(1920, 0, 854, 480));
         assertFalse(VulkanSwapchain.loadingExtentDiffers(0, 1080, 854, 480));
         assertFalse(VulkanSwapchain.loadingExtentDiffers(-1, -1, 854, 480));
+    }
+
+    // ---- Execution strengthening (#451): the extent composition's remaining pure seats.
+
+    @Test
+    void extentOfReturnsAConcreteCapsExtentVerbatimWithItsProvenance() {
+        SwapchainCreateArguments.Surface surface = surface(1920, 1080, 640, 480, 1280, 720);
+        // Even outside min/max, a dictated currentExtent wins verbatim and is marked fromSurface.
+        assertArrayEquals(new int[] {1920, 1080, 1},
+                SwapchainCreateArguments.extentOf(surface, 800, 600));
+    }
+
+    @Test
+    void extentOfClampsTheRequestWhenCapsDoNotDictate() {
+        SwapchainCreateArguments.Surface surface = surface(
+                SwapchainCreateArguments.EXTENT_UNSPECIFIED,
+                SwapchainCreateArguments.EXTENT_UNSPECIFIED, 640, 480, 1280, 720);
+        assertArrayEquals(new int[] {800, 600, 0},
+                SwapchainCreateArguments.extentOf(surface, 800, 600));
+        assertArrayEquals(new int[] {640, 720, 0},
+                SwapchainCreateArguments.extentOf(surface, 100, 4000));
+        assertArrayEquals(new int[] {1280, 480, 0},
+                SwapchainCreateArguments.extentOf(surface, 4000, 100));
+    }
+
+    @Test
+    void extentOfNeverClampsBelowOneOrAboveAnInvertedCeiling() {
+        SwapchainCreateArguments.Surface surface = surface(
+                SwapchainCreateArguments.EXTENT_UNSPECIFIED,
+                SwapchainCreateArguments.EXTENT_UNSPECIFIED, 0, -5, 0, -5);
+        assertArrayEquals(new int[] {1, 1, 0},
+                SwapchainCreateArguments.extentOf(surface, 0, -1));
+        surface.minExtentWidth = 100;
+        surface.maxExtentWidth = 50;
+        assertArrayEquals(new int[] {100, 1, 0},
+                SwapchainCreateArguments.extentOf(surface, 75, 1));
+    }
+
+    @Test
+    void drawableExtentClampsBothDirectionsIndependently() {
+        SwapchainCreateArguments.Surface surface = surface(1920, 1080, 640, 480, 1280, 720);
+        assertArrayEquals(new int[] {640, 720},
+                SwapchainCreateArguments.drawableExtentOf(surface, 100, 4000));
+        assertArrayEquals(new int[] {1280, 480},
+                SwapchainCreateArguments.drawableExtentOf(surface, 4000, 100));
+        assertArrayEquals(new int[] {800, 600},
+                SwapchainCreateArguments.drawableExtentOf(surface, 800, 600));
+    }
+
+    @Test
+    void aWidthOnlyDrawableDifferenceDrifts() {
+        SwapchainCreateArguments.Surface surface = surfaceWithConcreteExtent(1920, 1080);
+        assertTrue(SwapchainCreateArguments.loadingExtentDrift(surface, 1280, 1080, 1920, 1080));
+        assertTrue(SwapchainCreateArguments.loadingExtentDrift(surface, 1920, 720, 1920, 1080));
+    }
+
+    @Test
+    void aDrawableClampedUpToTheMinimumCanStillDrift() {
+        SwapchainCreateArguments.Surface surface = surface(1920, 1080, 640, 480, 4096, 4096);
+        // Drawable 320 wide is creatable only as 640, which still disagrees with 1920.
+        assertTrue(SwapchainCreateArguments.loadingExtentDrift(surface, 320, 1080, 1920, 1080));
+        // And when the swapchain already sits at that clamped size, no drift.
+        SwapchainCreateArguments.Surface atMin = surface(640, 1080, 640, 480, 4096, 4096);
+        assertFalse(SwapchainCreateArguments.loadingExtentDrift(atMin, 320, 1080, 640, 1080));
+    }
+
+    @Test
+    void blitDestinationOffsetsAreAFreshArrayPerCall() {
+        int[] first = VulkanSwapchain.presentBlitDestinationOffsets(1920, 1080);
+        first[2] = 1;
+        assertArrayEquals(new int[] {0, 0, 1920, 1080},
+                VulkanSwapchain.presentBlitDestinationOffsets(1920, 1080));
+        assertArrayEquals(new int[] {0, 0, 1, 1},
+                VulkanSwapchain.presentBlitDestinationOffsets(1, 1));
+    }
+
+    @Test
+    void aWidthOnlyFreshDifferenceDiffers() {
+        assertTrue(VulkanSwapchain.loadingExtentDiffers(1280, 1080, 1920, 1080));
+        assertFalse(VulkanSwapchain.loadingExtentDiffers(854, 480, 854, 480));
     }
 }
