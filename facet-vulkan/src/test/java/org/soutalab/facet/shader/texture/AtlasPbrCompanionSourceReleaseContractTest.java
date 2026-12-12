@@ -28,6 +28,9 @@ import org.soutalab.facet.vulkan.LightmapIdSource;
  * consumers. These tests pin the separated lifetimes: release on success, retirement
  * on failure, generation-keyed atomicity, and the compiler macros that must survive
  * a release.
+ * Structural seat (per AGENTS.md): the CopyReadSide wiring pin stays a source-shape
+ * assertion because the establishment seat is device-bound; the source's own
+ * lifetimes are executed directly.
  */
 class AtlasPbrCompanionSourceReleaseContractTest {
 
@@ -222,5 +225,90 @@ class AtlasPbrCompanionSourceReleaseContractTest {
             throw new IOException("repo file not found from the working directory: " + relative);
         }
         return Files.readString(path);
+    }
+
+    // ---- Execution strengthening (#451): generations, clearing, deferred composition.
+
+    @Test
+    void generationsIncreaseAndOffersCountEachPublication() {
+        long offersBefore = AtlasPbrCompanionSource.offers();
+        AtlasPbrCompanionSource.Companions first = offerBothKinds();
+        AtlasPbrCompanionSource.Companions second = offerBothKinds();
+        assertTrue(second.generation() > first.generation(),
+                "every stitch is a new generation, even with identical content");
+        assertEquals(offersBefore + 2, AtlasPbrCompanionSource.offers());
+    }
+
+    @Test
+    void clearDropsTheSupplyAndLaterReleasesAreNoOps() {
+        AtlasPbrCompanionSource.Companions offer = offerBothKinds();
+        AtlasPbrCompanionSource.clear();
+        assertNull(AtlasPbrCompanionSource.current());
+        assertEquals("none", AtlasPbrCompanionSource.supplySummary());
+        assertFalse(AtlasPbrCompanionSource.releasePayloads(offer.generation()));
+        assertFalse(AtlasPbrCompanionSource.retireFailedOffer(offer.generation()));
+    }
+
+    @Test
+    void aNormalsOnlyOfferSuppliesOnlyNormals() {
+        AtlasPbrCompanionSource.offer(4242, 64, 64, NORMALS, 3, null, 0);
+        AtlasPbrCompanionSource.Companions offer = AtlasPbrCompanionSource.current();
+        assertTrue(offer.hasNormals());
+        assertFalse(offer.hasSpecular());
+        String summary = AtlasPbrCompanionSource.supplySummary();
+        assertTrue(summary.contains("atlas=4242"), summary);
+        assertTrue(summary.contains("normals=3sprites"), summary);
+        assertTrue(summary.contains("specular=none"), summary);
+        assertTrue(AtlasPbrCompanionSource.releasePayloads(offer.generation()));
+        assertTrue(AtlasPbrCompanionSource.current().hasNormals(),
+                "the normals supply survives its payload release");
+        assertFalse(AtlasPbrCompanionSource.current().hasSpecular());
+    }
+
+    @Test
+    void retireAfterSuccessfulReleaseCannotDropTheSupply() {
+        AtlasPbrCompanionSource.Companions offer = offerBothKinds();
+        assertTrue(AtlasPbrCompanionSource.releasePayloads(offer.generation()));
+        assertFalse(AtlasPbrCompanionSource.retireFailedOffer(offer.generation()),
+                "a late failure record cannot falsify a supply that did upload");
+        assertTrue(AtlasPbrCompanionSource.current().hasNormals());
+        assertTrue(AtlasPbrCompanionSource.current().hasSpecular());
+    }
+
+    @Test
+    void deferredComposerRunsOnceAndClears() {
+        int[] runs = {0};
+        AtlasPbrCompanionSource.registerDeferredComposer(() -> runs[0]++);
+        assertTrue(AtlasPbrCompanionSource.hasDeferredComposer());
+        AtlasPbrCompanionSource.materializeIfDeferred();
+        assertEquals(1, runs[0]);
+        assertFalse(AtlasPbrCompanionSource.hasDeferredComposer());
+        AtlasPbrCompanionSource.materializeIfDeferred();
+        assertEquals(1, runs[0], "materialising with nothing pending is a no-op");
+    }
+
+    @Test
+    void aFreshOfferOrClearCancelsTheDeferredComposer() {
+        int[] runs = {0};
+        AtlasPbrCompanionSource.registerDeferredComposer(() -> runs[0]++);
+        offerBothKinds();
+        assertFalse(AtlasPbrCompanionSource.hasDeferredComposer(),
+                "publishing an offer supersedes the deferred composition");
+        AtlasPbrCompanionSource.registerDeferredComposer(() -> runs[0]++);
+        AtlasPbrCompanionSource.clear();
+        assertFalse(AtlasPbrCompanionSource.hasDeferredComposer());
+        AtlasPbrCompanionSource.materializeIfDeferred();
+        assertEquals(0, runs[0], "neither cancelled composer ever ran");
+    }
+
+    @Test
+    void registeringASecondDeferredComposerReplacesTheFirst() {
+        int[] first = {0};
+        int[] second = {0};
+        AtlasPbrCompanionSource.registerDeferredComposer(() -> first[0]++);
+        AtlasPbrCompanionSource.registerDeferredComposer(() -> second[0]++);
+        AtlasPbrCompanionSource.materializeIfDeferred();
+        assertEquals(0, first[0], "only the latest stitch's composer is pending");
+        assertEquals(1, second[0]);
     }
 }
