@@ -3129,6 +3129,30 @@ public void setLastFrameReachedQueue(boolean reached) {
         THROW
     }
 
+    /** Apply the wait result before confirming slots or releasing their resources. */
+    static boolean acceptIdleResult(int result, String reason, Runnable markStalled,
+                                    java.util.function.Consumer<String> report) {
+        facet$SettleWaitOutcome waitOutcome = facet$settleWaitOutcome(result);
+        if (waitOutcome != facet$SettleWaitOutcome.PROCEED) {
+            markStalled.run();
+            if (waitOutcome == facet$SettleWaitOutcome.ABSORB_DEVICE_LOSS) {
+                // The device is already gone (issue #425, item 416): the wait did not lose it, it detected the
+                // loss. Every caller of this wait already treats a false return as "release nothing" - delete()
+                // stops, eviction keeps its regions, a recreation keeps the old target, the loading screen keeps
+                // its resources - which is the only safe answer when nothing the GPU holds can be waited on.
+                // Throwing instead turned a renderer reload whose teardown merely detected the loss into the
+                // crash that reported it (the reporter's first report, on a scheduled task thread). Other
+                // failures keep the throw: they are not a known-gone device, and absorbing them silently would
+                // let a caller free resources under a GPU whose state nobody has established.
+                report.accept("settleGpu(" + reason + "): vkDeviceWaitIdle returned VK_ERROR_DEVICE_LOST; the device is"
+                        + " already lost, so nothing is released and the teardown stops here");
+                return false;
+            }
+            throw new IllegalStateException("settleGpu(" + reason + "): vkDeviceWaitIdle returned " + result);
+        }
+        return true;
+    }
+
     /**
      * The settle's whole decision over a wait result, as a pure function (issue #451: the contract that
      * used to be pinned by source-order grep over {@code settleGpu} is executed against this function
@@ -3183,23 +3207,8 @@ public void setLastFrameReachedQueue(boolean reached) {
             // This call's wait returned: answer its own token so a late watchdog for it cannot call it a stall.
             this.deviceWaitFinishedToken = this.submissionStatistics.deviceWaitToken();
         }
-        facet$SettleWaitOutcome waitOutcome = facet$settleWaitOutcome(result);
-        if (waitOutcome != facet$SettleWaitOutcome.PROCEED) {
-            this.noteStalled();
-            if (waitOutcome == facet$SettleWaitOutcome.ABSORB_DEVICE_LOSS) {
-                // The device is already gone (issue #425, item 416): the wait did not lose it, it detected the
-                // loss. Every caller of this wait already treats a false return as "release nothing" - delete()
-                // stops, eviction keeps its regions, a recreation keeps the old target, the loading screen keeps
-                // its resources - which is the only safe answer when nothing the GPU holds can be waited on.
-                // Throwing instead turned a renderer reload whose teardown merely detected the loss into the
-                // crash that reported it (the reporter's first report, on a scheduled task thread). Other
-                // failures keep the throw: they are not a known-gone device, and absorbing them silently would
-                // let a caller free resources under a GPU whose state nobody has established.
-                this.reports.record("settleGpu(" + reason + "): vkDeviceWaitIdle returned VK_ERROR_DEVICE_LOST; the device is"
-                        + " already lost, so nothing is released and the teardown stops here");
-                return false;
-            }
-            throw new IllegalStateException("settleGpu(" + reason + "): vkDeviceWaitIdle returned " + result);
+        if (!acceptIdleResult(result, reason, this::noteStalled, this.reports::record)) {
+            return false;
         }
         long millis = (System.nanoTime() - start) / 1_000_000L;
         if (millis > 200L) {

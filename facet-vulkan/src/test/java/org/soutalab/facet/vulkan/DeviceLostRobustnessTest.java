@@ -20,8 +20,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * scheduled task that only <em>detected</em> the loss died reporting it. The second, three seconds later, was
  * the stall guard: the latch was up, a sky draw was refused, and {@code FacetNativeDraw} threw the refusal
  * into {@code RenderGlobal.renderSky}. Both fixes are decisions over values that exist without a device - the
- * wait's result code, and the latch's state at the draw entry - so they are pinned here as a pure function and
- * as source contracts over the two call sites.
+ * wait's result code, and the latch's state at the draw entry - so the tests execute the wait result handler and
+ * the refusal decision. A structural check covers the device-bound draw entry.
  * <p>
  * What these tests prove and what they do not: they prove which results settleGpu absorbs, that settleGpu
  * consults its rule before its throw, and that the draw entry decides a refusal by the latch (a counted
@@ -46,31 +46,24 @@ class DeviceLostRobustnessTest {
                 "an initialization failure is not a lost device: it keeps the throw");
     }
 
-    /**
-     * The settle itself: the absorbed result returns false (every caller already reads false as "release
-     * nothing") and the throw survives for the results the rule does not absorb, in that order.
-     * <p>
-     * Structural exception: settleGpu issues
-     * {@code vkDeviceWaitIdle} on a live device and its branch is driven by that
-     * call's result, so the seat cannot be executed without a device. The rule
-     * it consults is the pure function executed above.
-     */
     @Test
-    void theSettleConsultsTheRuleBeforeItsThrow() throws IOException {
-        String source = Files.readString(findRepoFile(
-                "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/FrameCoordinator.java"));
-        int settleStart = source.indexOf("boolean settleGpu(String reason)");
-        assertTrue(settleStart >= 0, "settleGpu is declared");
-        String settle = source.substring(settleStart, settleStart + 6000);
-        int rule = settle.indexOf("facet$settleWaitOutcome(result)");
-        int throwSite = settle.indexOf("throw new IllegalStateException(\"settleGpu(\"");
-        assertTrue(rule >= 0, "settleGpu consults the settle-wait outcome rule on a failed wait");
-        assertTrue(throwSite > rule, "the throw remains, after the rule, for results the rule does not absorb");
-        String absorbed = settle.substring(rule, throwSite);
-        assertTrue(absorbed.contains("return false"),
-                "the absorbed branch returns false: the callers' fail-closed reading does the rest");
-        assertTrue(absorbed.contains("noteStalled") || settle.indexOf("noteStalled") < rule,
-                "the stall latch is set on the failure path, so later draws refuse instead of recording");
+    void waitResultControlsTeardownAndLatchesBeforeReportingOrThrowing() {
+        var events = new java.util.ArrayList<String>();
+        Runnable stall = () -> events.add("stalled");
+        assertTrue(FrameCoordinator.acceptIdleResult(VK10.VK_SUCCESS, "resize", stall, events::add));
+        assertTrue(events.isEmpty());
+
+        assertFalse(FrameCoordinator.acceptIdleResult(VK10.VK_ERROR_DEVICE_LOST, "resize", stall, events::add));
+        assertEquals(2, events.size());
+        assertEquals("stalled", events.get(0));
+        assertTrue(events.get(1).contains("resize"));
+        assertTrue(events.get(1).contains("VK_ERROR_DEVICE_LOST"));
+
+        events.clear();
+        var error = org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+                () -> FrameCoordinator.acceptIdleResult(VK10.VK_TIMEOUT, "reload", stall, events::add));
+        assertEquals(java.util.List.of("stalled"), events);
+        assertTrue(error.getMessage().contains("reload"));
     }
 
     /**
