@@ -1297,13 +1297,19 @@ public final class VulkanContext {
                 } else if (result.blockedOnValue() > 0L) {
                     facet$awaitTextureStamp(result.blockedOnValue());
                 } else if (service.stagingPool().hasFrameRiding()) {
-                    // The only space-holder is a batch riding the open frame: its slices
-                    // resolve at the frame's reclaim, which this thread cannot await - the
-                    // frame submits when the recording this drain is nested in unwinds to
-                    // its boundary. Waiting here would deadlock against that boundary, so
-                    // the drain yields to it: the queued requests land at the next flush
-                    // after the frame's submission, the frame-boundary deferral the prelude
-                    // form prescribes for exactly this seat.
+                    // Coalesced standalone texture batches (facet$submitDeferredTexture) and
+                    // already-submitted frame entries also mark their slices FRAME_RIDING until
+                    // reclaim resolves them. Flush any pending batched texture submits and
+                    // reclaim the oldest deferred entry holding texture slices before yielding
+                    // to a genuinely open frame recording (#1560).
+                    if (facet$reclaimOneDeferredTextureSubmit()) {
+                        continue;
+                    }
+                    // The only remaining space-holder is a batch riding the currently-open frame:
+                    // its slices resolve at the frame's reclaim, which this thread cannot await -
+                    // the frame submits when the recording this drain is nested in unwinds to its
+                    // boundary. Waiting here would deadlock against that boundary, so the drain
+                    // yields to it.
                     return;
                 } else {
                     throw new IllegalStateException("texture upload drain made no progress: "
@@ -1314,6 +1320,56 @@ public final class VulkanContext {
             this.textureFlushDriving = false;
             this.textureDrainActive = false;
         }
+    }
+
+    /**
+     * Flushes any unsubmitted batched texture submits and reclaims the oldest outstanding
+     * deferred submission that holds texture staging slices (either a coalesced standalone
+     * texture batch from {@link #facet$submitDeferredTexture} or an already-submitted frame
+     * entry carrying prelude texture slices). Returns {@code true} when at least one such
+     * entry was reclaimed (resolving its {@code FRAME_RIDING} slices for retirement), or
+     * {@code false} when no pending or submitted deferred entry holds texture staging slices
+     * (meaning any remaining {@code FRAME_RIDING} slices belong to the currently-open frame
+     * command buffer and cannot be awaited without deadlocking).
+     */
+    private boolean facet$reclaimOneDeferredTextureSubmit() {
+        int before = facet$countDeferredTextureSubmits();
+        if (before == 0) {
+            return false;
+        }
+        if (facet$hasPendingTextureBatchedSubmit()) {
+            facet$flushBatchedSubmits(FlushSubmitCaller.TEXTURE_STANDALONE);
+        }
+        facet$pollDeferredSubmits();
+        if (facet$countDeferredTextureSubmits() < before) {
+            return true;
+        }
+        for (DeferredSubmit entry : this.deferredSubmits) {
+            if (entry.textureStagingSlices != null) {
+                facet$awaitDeferredEntry(entry, "texture upload drain");
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private int facet$countDeferredTextureSubmits() {
+        int count = 0;
+        for (DeferredSubmit entry : this.deferredSubmits) {
+            if (entry.textureStagingSlices != null) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private boolean facet$hasPendingTextureBatchedSubmit() {
+        for (int i = 0, n = this.pendingBatchedSubmits.size(); i < n; i++) {
+            if (this.pendingBatchedSubmits.get(i).textureStagingSlices != null) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Drains the texture queue completely: nothing queued and no staging slice in flight. */

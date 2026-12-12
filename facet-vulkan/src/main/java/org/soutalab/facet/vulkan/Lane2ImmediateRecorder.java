@@ -9987,6 +9987,12 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
             this.nativeTranslucentStageFrame = this.frame.frameId;
             facet$executeNativePasses(NativePassRegistry.PassStage.AFTER_TERRAIN_TRANSLUCENT);
         }
+        // #1121: Snapshot the world depth into the vanilla Hi-Z pyramid here, before
+        // setupOverlayRendering() clears depth and before HUD/GuiIngameMenu draw into
+        // the frame target.
+        if (this.frame != null) {
+            this.frame.facet$recordWorldPassHiZBuild();
+        }
     }
 
 
