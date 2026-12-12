@@ -2837,6 +2837,14 @@ public final class VulkanTextureRegistry {
             retireExternal(glTextureId, external, "GL texture " + glTextureId + " was forgotten by its owner");
         }
         Entry entry = this.entries.remove(glTextureId);
+        // The lease ends here, so the capture store's stamp for this name rotates with it
+        // (hardening item 2): captures and backlog patches filed under the previous owner are
+        // dropped at their replay doors instead of filling the recycled name's mirror. This seat
+        // never dropped captures itself - the stub's delete seat does - so a delete that reached
+        // the registry alone left the old pixels filed under the integer. The retained
+        // announcement below is untouched: it is the delete-and-reallocate supply, and the
+        // re-upload that follows it files its capture under the new lease's stamp.
+        captureStore().endCaptureLease(glTextureId);
         // The name is going away: retire it in the name ledger too, so the existence
         // answers stop calling it live. For names the stub's delete seat already
         // retired this is a no-op; for names this registry minted (createTexture2d)

@@ -173,6 +173,92 @@ public final class TextureCaptureStore {
     private final it.unimi.dsi.fastutil.longs.Long2ObjectMap<java.util.List<TexCapture>> texPatchBacklog =
             new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<java.util.List<TexCapture>>();
 
+    /**
+     * The lease token each name's filed captures are stamped with (hardening item 2: stamp pending
+     * content with its entry object, drop on mismatch at replay). A capture is filed before any
+     * registry entry for the name need exist - the upload usually precedes the mirror - so the
+     * stamp cannot be the entry object itself; this per-name token stands for the entry-to-be of
+     * the current lease. {@link #endCaptureLease} replaces it when a lease ends, and every replay
+     * door compares the stamp by reference: content captured under a previous owner of the integer
+     * is dropped and counted instead of landing on the recycled name's new mirror. The registry's
+     * {@code forgetTexture} ends the lease here beside dropping its entry - it is the lease-end
+     * seat that did not drop captures (the stub's delete seat does, through
+     * {@link #forgetCaptures}, which also ends the lease) - so a delete that reached the registry
+     * but not the capture seat no longer leaves the previous owner's pixels filed under the name.
+     */
+    private final it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<Object> captureLeaseTokens =
+            new it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<Object>();
+
+    /** Filed captures and backlog patches dropped at a replay door because their lease had ended. */
+    private long leaseStaleCapturesDropped;
+
+    /** The current lease token for {@code name}, minted on first filing under the name. */
+    private Object captureLeaseToken(int name) {
+        Object token = this.captureLeaseTokens.get(name);
+        if (token == null) {
+            token = new Object();
+            this.captureLeaseTokens.put(name, token);
+        }
+        return token;
+    }
+
+    /**
+     * Ends {@code name}'s capture lease: everything filed under it so far is stamped with a token
+     * no replay door will accept again. The records themselves stay until a door drops them (or
+     * {@link #forgetCaptures} removes them outright), so this is one map write on the delete path
+     * and the drop lands where the content would have been replayed. A name nothing was ever filed
+     * under has no token to replace and stays absent, keeping the map the size of the filed set.
+     */
+    public void endCaptureLease(int name) {
+        if (this.captureLeaseTokens.containsKey(name)) {
+            this.captureLeaseTokens.put(name, new Object());
+        }
+    }
+
+    /** {@return filed captures/backlog patches dropped because their lease had ended before replay}. */
+    public long leaseStaleCapturesDropped() {
+        return this.leaseStaleCapturesDropped;
+    }
+
+    /**
+     * The level's filed record if it belongs to the name's current lease, else {@code null} with
+     * the stale record dropped and counted: the one comparison every replay door makes.
+     */
+    private TexCapture liveCapture(long key, int name) {
+        TexCapture capture = this.texCaptures.get(key);
+        if (capture != null && capture.leaseToken != this.captureLeaseTokens.get(name)) {
+            removeCapture(key);
+            synchronized (this.suppliedSerials) {
+                this.suppliedSerials.remove(key);
+            }
+            this.leaseStaleCapturesDropped++;
+            return null;
+        }
+        return capture;
+    }
+
+    /** The level's backlog patches of the current lease; stale patches are dropped and counted. */
+    private java.util.List<TexCapture> liveBacklog(long key, int name) {
+        java.util.List<TexCapture> pending = this.texPatchBacklog.get(key);
+        if (pending == null || pending.isEmpty()) {
+            return pending;
+        }
+        Object token = this.captureLeaseTokens.get(name);
+        for (java.util.Iterator<TexCapture> it = pending.iterator(); it.hasNext();) {
+            TexCapture capture = it.next();
+            if (capture.leaseToken != token) {
+                this.texPatchBytes -= capture.data.capacity();
+                this.leaseStaleCapturesDropped++;
+                it.remove();
+            }
+        }
+        if (pending.isEmpty()) {
+            this.texPatchBacklog.remove(key);
+            return null;
+        }
+        return pending;
+    }
+
     public TextureCaptureStore() {
     }
 
@@ -253,6 +339,8 @@ public final class TextureCaptureStore {
         this.patchBranchLone = 0;
         this.patchBranchPaste = 0;
         this.texPatchBytes = 0L;
+        this.captureLeaseTokens.clear();
+        this.leaseStaleCapturesDropped = 0L;
         facet$announcedRemainingMask = 0;
         facet$announcedCaptureSkips = 0L;
     }
@@ -404,12 +492,12 @@ public final class TextureCaptureStore {
 
     /** The filed capture for one level, or null; the copy-image path reads beside the store. */
     public TexCapture capture(int textureName, int level) {
-        return this.texCaptures.get(texLevelKey(textureName, level));
+        return liveCapture(texLevelKey(textureName, level), textureName);
     }
 
     /** The filed patch backlog for one level, or null; the copy-image path reads beside the store. */
     public java.util.List<TexCapture> backlog(int textureName, int level) {
-        return this.texPatchBacklog.get(texLevelKey(textureName, level));
+        return liveBacklog(texLevelKey(textureName, level), textureName);
     }
 
     /**
@@ -418,6 +506,10 @@ public final class TextureCaptureStore {
      * extent-record cleanup.
      */
     public void forgetCaptures(int name, int maxLevel) {
+        // The lease ends with the records: a capture object a consumer already holds (a copy-image
+        // source read, a pending-patch snapshot's origin) must not compare current again if the
+        // name is re-filed, and anything filed after this takes the new lease's stamp.
+        endCaptureLease(name);
         if (this.texCaptures.isEmpty() && this.texPatchBacklog.isEmpty() && this.suppliedSerials.isEmpty()) {
             return;
         }
@@ -610,12 +702,19 @@ public final class TextureCaptureStore {
         public volatile long contentHash;
         /** Whether {@link #contentHash} was computed for this capture; see its documentation. */
         public volatile boolean contentHashKnown;
+        /**
+         * The lease token of the name this capture was filed under (see {@code captureLeaseTokens}):
+         * compared by reference at every replay door, so content captured before a delete cannot
+         * land on the recycled name's new lease. Never null for a filed capture.
+         */
+        public final Object leaseToken;
 
-        TexCapture(int width, int height, ByteBuffer data, boolean gamePixels, long serial) {
-            this(width, height, data, gamePixels, serial, 0, 0);
+        TexCapture(int width, int height, ByteBuffer data, boolean gamePixels, long serial, Object leaseToken) {
+            this(width, height, data, gamePixels, serial, 0, 0, leaseToken);
         }
 
-        TexCapture(int width, int height, ByteBuffer data, boolean gamePixels, long serial, int x, int y) {
+        TexCapture(int width, int height, ByteBuffer data, boolean gamePixels, long serial, int x, int y,
+                Object leaseToken) {
             this.width = width;
             this.height = height;
             this.data = data;
@@ -623,6 +722,7 @@ public final class TextureCaptureStore {
             this.serial = serial;
             this.x = x;
             this.y = y;
+            this.leaseToken = leaseToken;
         }
     }
 
@@ -707,7 +807,7 @@ public final class TextureCaptureStore {
             return;
         }
         long key = texLevelKey(targetName, level);
-        TexCapture previous = this.texCaptures.get(key);
+        TexCapture previous = liveCapture(key, targetName);
         if (previous != null && previous.gamePixels && previous.x == 0 && previous.y == 0
                 && previous.width == width && previous.height == extentHeight
                 && previous.data.capacity() == rgba.capacity()
@@ -721,7 +821,8 @@ public final class TextureCaptureStore {
         }
         // Publishing a new record instead of rewriting the old one, so a reader polling the level sees one whole image.
         putCapture(stub.putTexLevelKey(targetName, level),
-                new TexCapture(width, extentHeight, rgba, true, this.texUploadSerial.incrementAndGet()));
+                new TexCapture(width, extentHeight, rgba, true, this.texUploadSerial.incrementAndGet(),
+                        captureLeaseToken(targetName)));
         this.fullCaptures.incrementAndGet();
     }
 
@@ -785,7 +886,8 @@ public final class TextureCaptureStore {
         // buffer, and a garbage surface is exactly the silently wrong atlas this path exists to prevent.
         MemoryUtil.memSet(memAddress(zeros), 0, bytes);
         putCapture(stub.putTexLevelKey(name, level),
-                new TexCapture(width, height, zeros, false, this.texUploadSerial.incrementAndGet()));
+                new TexCapture(width, height, zeros, false, this.texUploadSerial.incrementAndGet(),
+                        captureLeaseToken(name)));
         this.undefinedExtents.incrementAndGet();
     }
 
@@ -944,7 +1046,7 @@ public final class TextureCaptureStore {
     public void fileTexturePatch(TextureUploadContext stub, int name, int level, int x, int y, int width, int height, ByteBuffer patch) {
         long key = texLevelKey(name, level);
         this.patchKeys.addTo(key, 1);
-        TexCapture existing = this.texCaptures.get(key);
+        TexCapture existing = liveCapture(key, name);
         if (existing == null) {
             // A patch into a level whose size is already recorded: filed at patch size it would pose as the whole
             // level - measured on the E2E pack: the 8192x8192 atlas (GL 353) got a 1125x1125 capture from its first
@@ -966,13 +1068,13 @@ public final class TextureCaptureStore {
                         this.unconvertedUploads.incrementAndGet();
                         return;
                     }
-                    java.util.List<TexCapture> pending = this.texPatchBacklog.get(key);
+                    java.util.List<TexCapture> pending = liveBacklog(key, name);
                     if (pending == null) {
                         pending = new java.util.ArrayList<TexCapture>();
                         this.texPatchBacklog.put(stub.putTexLevelKey(name, level), pending);
                     }
                     TexCapture backlogPatch = new TexCapture(width, height, patch, true,
-                            this.texUploadSerial.incrementAndGet(), x, y);
+                            this.texUploadSerial.incrementAndGet(), x, y, captureLeaseToken(name));
                     // Hashed as it is filed, over the same bytes the conversion just wrote: a backlog capture
                     // never changes afterwards, so this one pass is what lets the mirror later prove a whole
                     // re-filed backlog identical without reading it again (textureFiledContentHash).
@@ -986,7 +1088,7 @@ public final class TextureCaptureStore {
                 ByteBuffer surface = ByteBuffer.allocateDirect((int) (pixels2 * 4L));
                 MemoryUtil.memSet(memAddress(surface), 0, pixels2 * 4L);
                 existing = new TexCapture(extent[0], extent[1], surface, false,
-                        this.texUploadSerial.incrementAndGet());
+                        this.texUploadSerial.incrementAndGet(), captureLeaseToken(name));
                 putCapture(stub.putTexLevelKey(name, level), existing);
                 this.undefinedExtents.incrementAndGet();
                 this.patchBranchSurface++;
@@ -998,7 +1100,7 @@ public final class TextureCaptureStore {
             // treating the patch as the whole level. The record was born from a patch, so it is marked patched:
             // it is a fragment of its level, never a settled full image.
             TexCapture lone = new TexCapture(width, height, patch, true,
-                    this.texUploadSerial.incrementAndGet(), x, y);
+                    this.texUploadSerial.incrementAndGet(), x, y, captureLeaseToken(name));
             lone.patched = true;
             putCapture(stub.putTexLevelKey(name, level), lone);
             this.subCaptures.incrementAndGet();
@@ -1242,7 +1344,7 @@ public final class TextureCaptureStore {
      * answer too (the census says which).
      */
     public java.nio.ByteBuffer textureUploadRgba8(int textureName, int level, int[] outWidthHeight) {
-        TexCapture capture = this.texCaptures.get(texLevelKey(textureName, level));
+        TexCapture capture = liveCapture(texLevelKey(textureName, level), textureName);
         if (capture == null) {
             if (outWidthHeight != null && outWidthHeight.length >= 2) {
                 // The extent goes with the pixels: a caller that reuses one array across levels must not read the
@@ -1276,7 +1378,7 @@ public final class TextureCaptureStore {
      * built the E2E atlas's mirror at 1125x1125. Returns false when no record exists.
      */
     public boolean textureUploadOffset(int textureName, int level, int[] outXY) {
-        TexCapture capture = this.texCaptures.get(texLevelKey(textureName, level));
+        TexCapture capture = liveCapture(texLevelKey(textureName, level), textureName);
         if (capture == null) {
             return false;
         }
@@ -1292,8 +1394,7 @@ public final class TextureCaptureStore {
      * supply paths ask before they may skip a full re-read.
      */
     public boolean textureHasPendingPatches(int textureName, int level) {
-        java.util.List<TexCapture> pending = this.texPatchBacklog.get(
-                texLevelKey(textureName, level));
+        java.util.List<TexCapture> pending = liveBacklog(texLevelKey(textureName, level), textureName);
         return pending != null && !pending.isEmpty();
     }
 
@@ -1346,7 +1447,7 @@ public final class TextureCaptureStore {
      * which has its own hash), so the pass is over a patch, not a level.
      */
     public long textureBaseContentHash(int textureName, int level) {
-        TexCapture capture = this.texCaptures.get(texLevelKey(textureName, level));
+        TexCapture capture = liveCapture(texLevelKey(textureName, level), textureName);
         if (capture == null) {
             return CONTENT_HASH_SEED;
         }
@@ -1368,8 +1469,8 @@ public final class TextureCaptureStore {
      */
     public long textureFiledContentHash(int textureName, int level) {
         long key = texLevelKey(textureName, level);
-        TexCapture capture = this.texCaptures.get(key);
-        java.util.List<TexCapture> pending = this.texPatchBacklog.get(key);
+        TexCapture capture = liveCapture(key, textureName);
+        java.util.List<TexCapture> pending = liveBacklog(key, textureName);
         boolean hasBacklog = pending != null && !pending.isEmpty();
         if (capture == null && !hasBacklog) {
             return Long.MIN_VALUE;
@@ -1425,8 +1526,7 @@ public final class TextureCaptureStore {
      * a patch appended mid-iteration lands in the next call, which its newer serial makes the consumer take.
      */
     public java.util.List<PendingPatch> texturePendingPatches(int textureName, int level) {
-        java.util.List<TexCapture> pending = this.texPatchBacklog.get(
-                texLevelKey(textureName, level));
+        java.util.List<TexCapture> pending = liveBacklog(texLevelKey(textureName, level), textureName);
         java.util.List<PendingPatch> out = new java.util.ArrayList<PendingPatch>(
                 pending == null ? 0 : pending.size());
         if (pending != null) {
@@ -1444,7 +1544,7 @@ public final class TextureCaptureStore {
      */
     public void texturePatchesConsumed(int textureName, int level, long uptoSerial) {
         long key = texLevelKey(textureName, level);
-        java.util.List<TexCapture> pending = this.texPatchBacklog.get(key);
+        java.util.List<TexCapture> pending = liveBacklog(key, textureName);
         if (pending == null) {
             return;
         }
@@ -1480,11 +1580,11 @@ public final class TextureCaptureStore {
     public long textureUploadSerial(int textureName, int level) {
         long key = texLevelKey(textureName, level);
         long serial = Long.MIN_VALUE;
-        TexCapture capture = this.texCaptures.get(key);
+        TexCapture capture = liveCapture(key, textureName);
         if (capture != null) {
             serial = capture.serial;
         }
-        java.util.List<TexCapture> pending = this.texPatchBacklog.get(key);
+        java.util.List<TexCapture> pending = liveBacklog(key, textureName);
         if (pending != null && !pending.isEmpty()) {
             serial = Math.max(serial, pending.get(pending.size() - 1).serial);
         }
@@ -1504,7 +1604,7 @@ public final class TextureCaptureStore {
     }
 
     public boolean textureLevelAllocatedWithoutPixels(int textureName, int level) {
-        TexCapture capture = this.texCaptures.get(texLevelKey(textureName, level));
+        TexCapture capture = liveCapture(texLevelKey(textureName, level), textureName);
         return capture != null && !capture.gamePixels;
     }
 
@@ -1524,7 +1624,7 @@ public final class TextureCaptureStore {
      * @param level       the mip level
      */
     public boolean textureLevelHasGamePixels(int textureName, int level) {
-        TexCapture capture = this.texCaptures.get(texLevelKey(textureName, level));
+        TexCapture capture = liveCapture(texLevelKey(textureName, level), textureName);
         return capture != null && capture.gamePixels;
     }
 
@@ -1547,10 +1647,10 @@ public final class TextureCaptureStore {
      */
     public boolean facet$levelHasNothingToRead(int textureName, int level) {
         long key = texLevelKey(textureName, level);
-        if (this.texCaptures.containsKey(key)) {
+        if (liveCapture(key, textureName) != null) {
             return false;
         }
-        java.util.List<TexCapture> pending = this.texPatchBacklog.get(key);
+        java.util.List<TexCapture> pending = liveBacklog(key, textureName);
         return pending == null || pending.isEmpty();
     }
 
@@ -1606,8 +1706,8 @@ public final class TextureCaptureStore {
             return SUPPLY_NOTHING_TO_READ;
         }
         long key = texLevelKey(textureName, level);
-        TexCapture capture = this.texCaptures.get(key);
-        java.util.List<TexCapture> pending = this.texPatchBacklog.get(key);
+        TexCapture capture = liveCapture(key, textureName);
+        java.util.List<TexCapture> pending = liveBacklog(key, textureName);
         boolean pendingPatches = pending != null && !pending.isEmpty();
         boolean gamePixels = capture != null && capture.gamePixels;
         if (facet$mirrorWaitsForFramebuffer(FramebufferAttachmentTable.current().framebufferForColorTexture(textureName) != 0,
