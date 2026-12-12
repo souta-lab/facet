@@ -71,6 +71,25 @@ class ModelStateSignatureTest {
         assertEquals(0, state[15], "unit 0 MODULATE is not the combine the shader evaluates");
     }
 
+    @Test void theWindowTargetClassificationCoversTheMainFramebuffer() {
+        // #1178: the game's main framebuffer identity is a non-zero identity hash, yet its draws render
+        // into the delivered frame image, so it must classify as a window target just like GL name 0.
+        assertEquals(1, Lane2ImmediateRecorder.facet$windowTargetForBind(false, 0L));
+        assertEquals(1, Lane2ImmediateRecorder.facet$windowTargetForBind(true, 123456789L));
+        assertEquals(1, Lane2ImmediateRecorder.facet$windowTargetForBind(true, 0L));
+        assertEquals(0, Lane2ImmediateRecorder.facet$windowTargetForBind(false, 987654321L));
+    }
+
+    @Test void aWindowTargetSignatureMasksTheAlphaWrite() {
+        int[] window = signature();
+        window[Lane2ImmediateRecorder.SIGNATURE_WINDOW_TARGET] = 1;
+        assertEquals(Lane2ImmediateState.COLOR_CHANNEL_ALL & ~0x8, state(window)[11],
+                "a delivered-frame draw keeps the acquire's alpha-1 by never writing alpha");
+        int[] offTarget = signature();
+        assertEquals(Lane2ImmediateState.COLOR_CHANNEL_ALL, state(offTarget)[11],
+                "an off-target draw keeps the alpha write its target's own reads rely on");
+    }
+
     @Test void theCullSlotCarriesTheFaceAndTheWinding() {
         int[] front = signature();
         front[Lane2ImmediateRecorder.SIGNATURE_CULL_FACE] = VulkanCullState.GL_FRONT;
