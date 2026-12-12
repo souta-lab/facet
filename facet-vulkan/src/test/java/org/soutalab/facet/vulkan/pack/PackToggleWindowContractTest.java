@@ -35,7 +35,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *
  * The window bodies and mixin seats sit inside Vulkan recording and the
  * game's own classes, so their shape is pinned at the source seams, in the
- * idiom of {@link PackLane2WindowUniformContractTest}.
+ * idiom of {@link PackLane2WindowUniformContractTest}. Those pins are the
+ * structural seats per AGENTS.md (issue #451); the window predicates
+ * themselves are executed exhaustively below.
  */
 class PackToggleWindowContractTest {
 
@@ -73,6 +75,59 @@ class PackToggleWindowContractTest {
                     assertTrue(PackLane2Windows.isTailInput(input, ordering)
                                     == PackLane2Windows.isTailInput(input),
                             kind + " tail membership must not depend on the particle ordering");
+                }
+            }
+        }
+    }
+
+
+    @Test
+    void tailMembershipMatchesItsOracleForEveryInputShape() {
+        for (Lane2CaptureLedger.InputKind kind : Lane2CaptureLedger.InputKind.values()) {
+            for (boolean translucent : new boolean[]{false, true}) {
+                for (boolean shadowOnly : new boolean[]{false, true}) {
+                    Lane2CaptureLedger.Input input = new Lane2CaptureLedger.Input(1L, kind,
+                            translucent, true, 0, 4, 0, 0, true,
+                            Lane2CaptureLedger.SkySubStage.NONE, shadowOnly);
+                    for (ParticleRenderingSettings ordering : ParticleRenderingSettings.values()) {
+                        boolean expected = !shadowOnly
+                                && kind != Lane2CaptureLedger.InputKind.HAND
+                                && !(ordering == ParticleRenderingSettings.BEFORE
+                                        && kind == Lane2CaptureLedger.InputKind.PARTICLE)
+                                && (input.window() == Lane2CaptureLedger.Window.TRANSLUCENT_TAIL
+                                        || (input.window() == Lane2CaptureLedger.Window.ENTITIES
+                                                && translucent));
+                        assertTrue(expected == PackLane2Windows.isTailInput(input, ordering),
+                                kind + " translucent=" + translucent + " shadowOnly=" + shadowOnly
+                                        + " ordering=" + ordering);
+                    }
+                    assertTrue(PackLane2Windows.isTailInput(input)
+                                    == PackLane2Windows.isTailInput(input,
+                                            ParticleRenderingSettings.MIXED),
+                            "the no-ordering form is the MIXED form");
+                    assertTrue(!(PackLane2Windows.isTailInput(input)
+                                    && PackLane2Windows.isHandInput(input)),
+                            "tail and hand partition with no overlap: " + kind);
+                }
+            }
+        }
+    }
+
+    @Test
+    void shadowMembershipSplitsExactlyOnTheTranslucencyPhase() {
+        for (Lane2CaptureLedger.InputKind kind : Lane2CaptureLedger.InputKind.values()) {
+            for (boolean translucent : new boolean[]{false, true}) {
+                for (boolean shadowOnly : new boolean[]{false, true}) {
+                    Lane2CaptureLedger.Input input = new Lane2CaptureLedger.Input(1L, kind,
+                            translucent, true, 0, 4, 0, 0, true,
+                            Lane2CaptureLedger.SkySubStage.NONE, shadowOnly);
+                    for (boolean phase : new boolean[]{false, true}) {
+                        boolean expected = (input.castsShadow() || shadowOnly)
+                                && translucent == phase;
+                        assertTrue(expected == PackLane2Windows.isShadowInput(input, phase),
+                                kind + " translucent=" + translucent + " shadowOnly=" + shadowOnly
+                                        + " phase=" + phase);
+                    }
                 }
             }
         }
