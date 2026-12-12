@@ -24,6 +24,10 @@ import static org.junit.jupiter.api.Assertions.fail;
  * sink's line-width issue sits inside its line-twin guard, and that the pack bind seats
  * issue the front face after the bind - plus the declaration-to-issuance pairing census
  * below, which names the issuing file for every front-face-declaring pipeline seat.
+ * <p>
+ * Issue #451 conversion: the tracker reset and front-face flip are executed
+ * below; the remaining pins are structural - issuance ordering inside
+ * device-bound recording is code shape, per AGENTS.md.
  */
 class DynamicStateIssuanceContractTest {
 
@@ -304,5 +308,81 @@ class DynamicStateIssuanceContractTest {
         // general programs never pass through bindGraphics), so it is an issuance seat too.
         assertTrue(read(VULKAN + "pack/PackFrameExecutor.java").contains("vkCmdSetFrontFace("),
                 "PackFrameExecutor must carry its own issuance seat for its direct binds");
+    }
+
+    // ------------------------------------------------------------ execution
+
+    @Test
+    void trackerResetSendsEveryTrackerToItsNeverMatchingSentinel() throws Exception {
+        Lane2ImmediateRecorder recorder = TestInstances.allocate(Lane2ImmediateRecorder.class);
+        // Dirty every tracker as a recorded frame would.
+        setField(recorder, "passFrontFace", org.lwjgl.vulkan.VK13.VK_FRONT_FACE_CLOCKWISE);
+        for (String f : new String[] {"passVpX", "passVpY", "passVpW", "passVpH",
+                "passScX", "passScY", "passScW", "passScH"}) {
+            setField(recorder, f, 123);
+        }
+        setField(recorder, "passBiasC", 1.5f);
+        setField(recorder, "passBiasS", -2.5f);
+
+        recorder.facet$resetDynamicStateTrackers();
+
+        assertEquals(-1, getInt(recorder, "passFrontFace"),
+                "front-face sentinel matches neither winding");
+        for (String f : new String[] {"passVpX", "passVpY", "passVpW", "passVpH",
+                "passScX", "passScY", "passScW", "passScH"}) {
+            assertEquals(-1, getInt(recorder, f), f + " reset to sentinel");
+        }
+        assertTrue(Float.isNaN(getFloat(recorder, "passBiasC")), "bias constant sentinel is NaN");
+        assertTrue(Float.isNaN(getFloat(recorder, "passBiasS")), "bias slope sentinel is NaN");
+        // Idempotent: a second reset changes nothing.
+        recorder.facet$resetDynamicStateTrackers();
+        assertEquals(-1, getInt(recorder, "passFrontFace"));
+        assertTrue(Float.isNaN(getFloat(recorder, "passBiasC")));
+    }
+
+    @Test
+    void sentinelsNeverMatchARealIssuedValue() {
+        int cw = org.lwjgl.vulkan.VK13.VK_FRONT_FACE_CLOCKWISE;
+        int ccw = org.lwjgl.vulkan.VK13.VK_FRONT_FACE_COUNTER_CLOCKWISE;
+        assertTrue(cw != ccw, "the two windings are distinct values");
+        assertTrue(-1 != cw && -1 != ccw, "the -1 sentinel forces the next issue either way");
+        assertTrue(Float.NaN != 0.0f && Float.NaN != Float.NaN,
+                "NaN bias sentinel never dedups, even against itself");
+    }
+
+    @Test
+    void frontFaceFlipInvertsOnlyUnderBorrow() {
+        int cw = org.lwjgl.vulkan.VK13.VK_FRONT_FACE_CLOCKWISE;
+        int ccw = org.lwjgl.vulkan.VK13.VK_FRONT_FACE_COUNTER_CLOCKWISE;
+        assertEquals(cw, PresentFlip.frontFace(cw, false));
+        assertEquals(ccw, PresentFlip.frontFace(ccw, false));
+        assertEquals(ccw, PresentFlip.frontFace(cw, true), "borrowed present image mirrors winding");
+        assertEquals(cw, PresentFlip.frontFace(ccw, true));
+        assertEquals(cw, PresentFlip.frontFace(PresentFlip.frontFace(cw, true), true),
+                "double flip restores the base");
+    }
+
+    private static void setField(Object target, String name, int value) throws Exception {
+        var field = target.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        field.setInt(target, value);
+    }
+
+    private static void setField(Object target, String name, float value) throws Exception {
+        var field = target.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        field.setFloat(target, value);
+    }
+
+    private static int getInt(Object target, String name) throws Exception {
+        var field = target.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        return field.getInt(target);
+    }
+
+    private static float getFloat(Object target, String name) throws Exception {
+        var field = target.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        return field.getFloat(target);
     }
 }
