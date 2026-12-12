@@ -57,6 +57,11 @@ minecraft {
 }
 
 repositories {
+    // Minecraft ships this jar without a POM. Avoid unrelated repository failures.
+    exclusiveContent {
+        forRepository { maven("https://libraries.minecraft.net") { metadataSources { artifact() } } }
+        filter { includeModule("lzma", "lzma") }
+    }
     mavenCentral()
     exclusiveContent {
         forRepository { maven("https://maven.cleanroommc.com") }
