@@ -21,6 +21,10 @@ import org.soutalab.facet.core.frame.ActiveRenderTargets.RenderTargetView;
  * output lands on; a discarded output is a null view at that location; a routing that
  * names a point the framebuffer does not supply is unsatisfied and the draw path
  * answers it with the counted TARGET_INCOMPATIBLE refusal - never a reroute to point 0.
+ * <p>
+ * Structural pin note (AGENTS.md): the two source-shape tests at the bottom pin
+ * device-bound draw-gate/framebuffer-creation wiring that cannot execute without a
+ * Vulkan device; every routing decision itself is executed directly above them.
  */
 class DirectGlMrtSinkContractTest {
 
@@ -103,6 +107,53 @@ class DirectGlMrtSinkContractTest {
         assertEquals(points.depthAttachment(), routed.depthAttachment());
         assertEquals(points.width(), routed.width());
         assertEquals(points.height(), routed.height());
+    }
+
+    @Test
+    void routingSatisfactionMatchesThePointOracleExhaustively() {
+        RenderTargetView v0 = view(11L, FORMAT_A);
+        ActiveRenderTargets sparse = new ActiveRenderTargets(List.of(v0, noView()), null, 8, 8);
+        int[] points = {-2, -1, 0, 1, 2};
+        for (int first : points) {
+            for (int second : points) {
+                boolean expected = (first == -1 || first == 0) && (second == -1 || second == 0);
+                assertEquals(expected,
+                        VulkanDirectGlSink.routingSatisfied(sparse, new int[] {first, second}),
+                        "routing [" + first + ", " + second + "] over a sparse two-point target");
+            }
+        }
+    }
+
+    @Test
+    void emptyDiscardOnlyAndDuplicateRoutingsRouteExactly() {
+        RenderTargetView v0 = view(11L, FORMAT_A);
+        RenderTargetView depth = view(33L, 130);
+        ActiveRenderTargets points = new ActiveRenderTargets(List.of(v0), depth, 64, 32);
+
+        assertTrue(VulkanDirectGlSink.routingSatisfied(points, new int[0]));
+        assertTrue(VulkanDirectGlSink.routedTargets(points, new int[0]).colorAttachments().isEmpty());
+
+        ActiveRenderTargets discarded = VulkanDirectGlSink.routedTargets(points, new int[] {-1, -1});
+        assertEquals(2, discarded.colorAttachments().size());
+        for (RenderTargetView attachment : discarded.colorAttachments()) {
+            assertEquals(0L, attachment.imageViewHandle());
+            assertEquals(0, attachment.format());
+        }
+        assertEquals(depth, discarded.depthAttachment(), "discarding colour never drops depth");
+
+        ActiveRenderTargets duplicated = VulkanDirectGlSink.routedTargets(points, new int[] {0, 0, 0});
+        assertEquals(List.of(v0, v0, v0), duplicated.colorAttachments(),
+                "one point may feed several outputs");
+        assertEquals(List.of(v0), points.colorAttachments(), "routing never mutates the source points");
+    }
+
+    @Test
+    void eightOutputsSatisfyAndTheNinthRefuses() {
+        RenderTargetView v0 = view(11L, FORMAT_A);
+        ActiveRenderTargets points = new ActiveRenderTargets(List.of(v0), null, 64, 32);
+        assertTrue(VulkanDirectGlSink.routingSatisfied(points, new int[8]),
+                "eight outputs is the lowered fragment-output ceiling");
+        assertFalse(VulkanDirectGlSink.routingSatisfied(points, new int[9]));
     }
 
     // -- source shape -----------------------------------------------------------
