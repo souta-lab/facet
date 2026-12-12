@@ -205,4 +205,41 @@ class PackPerFrameAllocationContractTest {
         }
         throw new IllegalStateException("repo file not found: " + repoRelative);
     }
+
+    @Test
+    @DisplayName("shape key: injective over the realistic shape grid, fields never bleed")
+    void shapeKeyIsInjectiveOverGrid() {
+        java.util.Set<Long> seen = new java.util.HashSet<>();
+        int[] widths = {1, 640, 854, 1280, 1920, 2560, 3840, 7680};
+        int[] heights = {1, 480, 720, 1080, 1440, 2160, 4320};
+        int[] counts = {0, 1, 2, 4, 8, 16};
+        int[] depths = {0, 37, 44, 124, 126, 130};
+        for (int w : widths) {
+            for (int h : heights) {
+                for (int c : counts) {
+                    for (int d : depths) {
+                        long key = PackFrameExecutor.shapeKeyOf(w, h, c, d);
+                        assertTrue(seen.add(key),
+                                "collision at " + w + "x" + h + "/" + c + "/" + d);
+                    }
+                }
+            }
+        }
+        assertEquals(widths.length * heights.length * counts.length * depths.length, seen.size());
+        // Adjacent values in each field stay distinct (no field bleeds into
+        // its neighbour at the boundary).
+        for (int v = 0; v < 64; v++) {
+            assertNotEquals(PackFrameExecutor.shapeKeyOf(v, 1080, 4, 37),
+                    PackFrameExecutor.shapeKeyOf(v + 1, 1080, 4, 37));
+            assertNotEquals(PackFrameExecutor.shapeKeyOf(1920, v, 4, 37),
+                    PackFrameExecutor.shapeKeyOf(1920, v + 1, 4, 37));
+            assertNotEquals(PackFrameExecutor.shapeKeyOf(1920, 1080, v, 37),
+                    PackFrameExecutor.shapeKeyOf(1920, 1080, v + 1, 37));
+            assertNotEquals(PackFrameExecutor.shapeKeyOf(1920, 1080, 4, v),
+                    PackFrameExecutor.shapeKeyOf(1920, 1080, 4, v + 1));
+        }
+        // The zero shape is the zero key, distinct from every real shape above.
+        assertEquals(0L, PackFrameExecutor.shapeKeyOf(0, 0, 0, 0));
+        assertFalse(seen.contains(0L));
+    }
 }
