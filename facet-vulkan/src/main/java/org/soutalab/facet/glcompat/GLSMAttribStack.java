@@ -103,12 +103,20 @@ public final class GLSMAttribStack {
         }
         GLDebug.popGroup();
         ctx().poppingAttributes = true;
+        try {
+            popStateBracketed();
+        } finally {
+            ctx().poppingAttributes = false;
+        }
+    }
+
+    /** Runs the pop inside its own debug group, closing the group on every exit path. */
+    private static void popStateBracketed() {
         GLDebug.pushGroup("popState");
         try {
             popState();
         } finally {
             GLDebug.popGroup();
-            ctx().poppingAttributes = false;
         }
     }
 
@@ -125,10 +133,9 @@ public final class GLSMAttribStack {
     }
 
     public static void registerModifiedState(GLContextState c, int id) {
-        if (c.attribDepth > 0) {
-            final int depth = c.attribDepth - 1;
-            c.modifiedIds[depth][c.modifiedCount[depth]++] = id;
-        }
+        if (c.attribDepth <= 0) return;
+        final int depth = c.attribDepth - 1;
+        c.modifiedIds[depth][c.modifiedCount[depth]++] = id;
     }
 
     public static int pushState(StateSet set) {
@@ -149,18 +156,20 @@ public final class GLSMAttribStack {
 
     public static void retainModifiedState(int depth, RetainedState out) {
         final GLContextState glCtx = ctx();
-        if (depth < 0 || depth != glCtx.attribDepth - 1) {
+        final boolean isOpenPush = depth >= 0 && depth == glCtx.attribDepth - 1;
+        if (!isOpenPush) {
             throw new IllegalStateException("retainModifiedState: depth " + depth + " is not the open push (attrib depth " + glCtx.attribDepth + ")");
         }
         glCtx.retainedOwner = out;
         final int count = glCtx.modifiedCount[depth];
-        final int[] ids = glCtx.modifiedIds[depth];
-        final CowStateStack<?>[] stackById = glCtx.stackById;
         out.ensureCapacity(count);
-        for (int i = 0; i < count; i++) {
+        final int[] ids = glCtx.modifiedIds[depth];
+        int i = 0;
+        while (i < count) {
             final int id = ids[i];
-            stackById[id].captureSlot(RETAINED_SLOT);
+            glCtx.stackById[id].captureSlot(RETAINED_SLOT);
             out.ids[i] = id;
+            i++;
         }
         out.count = count;
         out.program = glCtx.activeProgram;
@@ -168,17 +177,20 @@ public final class GLSMAttribStack {
     }
 
     public static void applyRetainedState(RetainedState in) {
-    rejectExitCapture();
+        rejectExitCapture();
         final GLContextState glCtx = ctx();
         if (glCtx.retainedOwner != in) return;
-        final CowStateStack<?>[] stackById = glCtx.stackById;
-        final byte[] kindById = glCtx.kindById;
-        final int[] ids = in.ids;
-        final int count = in.count;
-        int first = 0;
-        while (first < count && !CowDispatch.slotChanged(kindById[ids[first]], stackById[ids[first]], RETAINED_SLOT)) first++;
-        if (first < count) applyRetainedChanges(glCtx, in, first);
-        if (in.program != glCtx.activeProgram && (in.program == 0 || in.programGen == programLifetimeGeneration)) {
+        int firstChanged = in.count;
+        for (int i = 0; i < in.count; i++) {
+            final int id = in.ids[i];
+            if (CowDispatch.slotChanged(glCtx.kindById[id], glCtx.stackById[id], RETAINED_SLOT)) {
+                firstChanged = i;
+                break;
+            }
+        }
+        if (firstChanged < in.count) applyRetainedChanges(glCtx, in, firstChanged);
+        final boolean programStale = in.program != glCtx.activeProgram;
+        if (programStale && (in.program == 0 || in.programGen == programLifetimeGeneration)) {
             glUseProgram(in.program);
         }
     }
@@ -194,14 +206,14 @@ public final class GLSMAttribStack {
     }
 
     private static void replayBooleanStates(GLContextState glCtx) {
-        final List<BooleanStateStack> booleanStates = glCtx.allBooleanStates;
-        for (int i = 0; i < booleanStates.size(); i++) {
-            booleanStates.get(i).applyToBackend();
+        for (BooleanStateStack state : glCtx.allBooleanStates) {
+            state.applyToBackend();
         }
     }
 
     private static void replayBindings(GLContextState glCtx) {
-        EXECUTOR.bindVertexArray(glCtx.boundVAO != 0 ? glCtx.boundVAO : glCtx.defaultVAO);
+        final int vaoToBind = glCtx.boundVAO != 0 ? glCtx.boundVAO : glCtx.defaultVAO;
+        EXECUTOR.bindVertexArray(vaoToBind);
         EXECUTOR.bindBuffer(GL15.GL_ARRAY_BUFFER, glCtx.boundVBO);
         EXECUTOR.useProgram(glCtx.activeProgram);
         glCtx.ffp.invalidateProgram();
