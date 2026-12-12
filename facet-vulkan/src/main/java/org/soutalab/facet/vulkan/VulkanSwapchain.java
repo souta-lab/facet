@@ -2233,6 +2233,9 @@ public final class VulkanSwapchain {
         // Reset rather than accumulated (audit S18): this describes the present that is about to happen. Left set, a single
         // out-of-date acquire would keep the caller rebuilding the swapchain for the rest of the session.
         this.outOfDate = false;
+        // Consume any non-success verdicts reported asynchronously by the submit/present worker for THIS
+        // swapchain generation; verdicts from an already-retired generation are discarded cleanly.
+        facet$consumeAsyncPresentVerdicts();
         if (this.swapchain == VK_NULL_HANDLE || sourceImage == VK_NULL_HANDLE) {
             return "present image: no swapchain or no source image";
         }
@@ -2424,7 +2427,32 @@ public final class VulkanSwapchain {
             // pool's life, so there is nothing to retire). The semaphore contract is the one the deferred
             // path satisfied: waits on the acquire and the bridge, signals renderFinished and the bridge's
             // done semaphore the caller named.
+            boolean syncDiagnosticsDue = FLICKER_SAMPLE || PRESENT_READBACK
+                    || !this.pendingDumpPaths.isEmpty() || this.presentTraces < 3;
             long submitStartedNanos = System.nanoTime();
+            if (!FRESH_SEMAPHORES && !syncDiagnosticsDue
+                    && bridgeWaitSemaphore == VK_NULL_HANDLE
+                    && bridgeDoneSemaphore == VK_NULL_HANDLE
+                    && this.context.facet$canAsyncComposedPresent()) {
+                long fence = prepareAcquireWaitFence(stack, acquire);
+                if (fence == -1L) {
+                    if ("retire".equals(presentStageDisposition(true, false, false))) {
+                        abandonAcquiredImage("acquire wait fence preparation failed before async composed present");
+                    }
+                    return "present image: could not prepare the acquire wait fence";
+                }
+                if (initVariant) {
+                    markImageInitialized(index.get(0));
+                }
+                this.lastPresentedImageIndex = index.get(0);
+                this.context.facet$enqueueAsyncComposedPresent(this.swapchain, recorded,
+                        index.get(0), acquire, renderFinished, fence);
+                presentSubmitNanos += System.nanoTime() - submitStartedNanos;
+                presentStageCalls++;
+                this.lastPresentSubmitDone = true;
+                this.lastPresentSucceeded = true;
+                return formatBlitPresentResult(width, height, index.get(0), VK_SUCCESS);
+            }
             this.presentWaitSemaphores[0] = acquire;
             this.presentWaitSemaphores[1] = bridgeWaitSemaphore;
             this.presentSignalSemaphores[0] = renderFinished;
@@ -3752,28 +3780,44 @@ public final class VulkanSwapchain {
         this.context.facet$flushBatchedSubmits(VulkanContext.FlushSubmitCaller.PRESENT);
         long fence = VK_NULL_HANDLE;
         if (!FRESH_SEMAPHORES && waitCount > 0) {
-            if (this.acquireWaitFences.length < this.acquireSemaphores.length) {
-                this.acquireWaitFences = java.util.Arrays.copyOf(this.acquireWaitFences, this.acquireSemaphores.length);
-            }
-            for (int slot = 0; slot < this.acquireSemaphores.length; slot++) {
-                if (this.acquireSemaphores[slot] != waitSemaphores[0]) continue;
-                fence = this.acquireWaitFences[slot];
-                if (fence == VK_NULL_HANDLE) {
-                    LongBuffer handle = stack.mallocLong(1);
-                    if (vkCreateFence(this.context.device(),
-                            org.lwjgl.vulkan.VkFenceCreateInfo.calloc(stack).sType$Default(), null, handle) != VK_SUCCESS) {
-                        return "present image: could not create the acquire wait fence";
-                    }
-                    this.acquireWaitFences[slot] = fence = handle.get(0);
-                } else if (vkResetFences(this.context.device(), fence) != VK_SUCCESS) {
-                    return "present image: could not reset the acquire wait fence";
-                }
-                break;
+            fence = prepareAcquireWaitFence(stack, waitSemaphores[0]);
+            if (fence == -1L) {
+                return "present image: could not prepare the acquire wait fence";
             }
         }
         VulkanContext.rawPresentSubmits++;
         int result = vkQueueSubmit(this.context.queue(), submit, fence);
         return result == VK_SUCCESS ? null : "present image: vkQueueSubmit failed with " + result;
+    }
+
+    /**
+     * Looks up (creating if absent) and resets the fence tracking GPU completion of the submission
+     * that waits on {@code acquireSemaphore}. Returns {@code VK_NULL_HANDLE} if the semaphore is not
+     * in the pool, or {@code -1L} on Vulkan fence creation/reset failure.
+     */
+    private long prepareAcquireWaitFence(MemoryStack stack, long acquireSemaphore) {
+        if (this.acquireSemaphores == null || acquireSemaphore == VK_NULL_HANDLE) {
+            return VK_NULL_HANDLE;
+        }
+        if (this.acquireWaitFences.length < this.acquireSemaphores.length) {
+            this.acquireWaitFences = java.util.Arrays.copyOf(this.acquireWaitFences, this.acquireSemaphores.length);
+        }
+        for (int slot = 0; slot < this.acquireSemaphores.length; slot++) {
+            if (this.acquireSemaphores[slot] != acquireSemaphore) continue;
+            long fence = this.acquireWaitFences[slot];
+            if (fence == VK_NULL_HANDLE) {
+                LongBuffer handle = stack.mallocLong(1);
+                if (vkCreateFence(this.context.device(),
+                        org.lwjgl.vulkan.VkFenceCreateInfo.calloc(stack).sType$Default(), null, handle) != VK_SUCCESS) {
+                    return -1L;
+                }
+                this.acquireWaitFences[slot] = fence = handle.get(0);
+            } else if (vkResetFences(this.context.device(), fence) != VK_SUCCESS) {
+                return -1L;
+            }
+            return fence;
+        }
+        return VK_NULL_HANDLE;
     }
 
     /**

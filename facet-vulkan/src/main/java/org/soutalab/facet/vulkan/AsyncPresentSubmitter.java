@@ -135,6 +135,10 @@ final class AsyncPresentSubmitter<B, E> {
         PresentEngine.BorrowedImage borrowed;
         long renderFinished;
         Runnable postSubmitHook;
+        long composedCommandBuffer;
+        int composedImageIndex = -1;
+        long composedAcquireSemaphore;
+        long composedAcquireWaitFence;
 
         void reset() {
             this.batch = null;
@@ -143,6 +147,10 @@ final class AsyncPresentSubmitter<B, E> {
             this.borrowed = null;
             this.renderFinished = VK_NULL_HANDLE;
             this.postSubmitHook = null;
+            this.composedCommandBuffer = VK_NULL_HANDLE;
+            this.composedImageIndex = -1;
+            this.composedAcquireSemaphore = VK_NULL_HANDLE;
+            this.composedAcquireWaitFence = VK_NULL_HANDLE;
         }
     }
 
@@ -156,10 +164,19 @@ final class AsyncPresentSubmitter<B, E> {
         int present(PresentEngine.BorrowedImage borrowed, long renderFinished);
     }
 
+    /** Worker-side submit + present hooks for composed (pre-recorded blit) presents. */
+    interface ComposedPresentOps {
+        Throwable submit(long recordedCommandBuffer, long acquireSemaphore,
+                long renderFinishedSemaphore, long acquireWaitFence);
+
+        int present(long swapchainHandle, int imageIndex, long renderFinishedSemaphore);
+    }
+
     private final SubmitFn<B, E> submitFn;
     private final PresentFn presentFn;
     private final BiConsumer<B, ArrayList<E>> onSubmitFailure;
     private final Function<PresentEngine.BorrowedImage, Void> onAbandonBorrow;
+    private final ComposedPresentOps composedOps;
 
     private final Object lock = new Object();
     private final ArrayDeque<Job<B, E>> queue = new ArrayDeque<>(4);
@@ -195,10 +212,18 @@ final class AsyncPresentSubmitter<B, E> {
     AsyncPresentSubmitter(SubmitFn<B, E> submitFn, PresentFn presentFn,
             BiConsumer<B, ArrayList<E>> onSubmitFailure,
             Function<PresentEngine.BorrowedImage, Void> onAbandonBorrow) {
+        this(submitFn, presentFn, onSubmitFailure, onAbandonBorrow, null);
+    }
+
+    AsyncPresentSubmitter(SubmitFn<B, E> submitFn, PresentFn presentFn,
+            BiConsumer<B, ArrayList<E>> onSubmitFailure,
+            Function<PresentEngine.BorrowedImage, Void> onAbandonBorrow,
+            ComposedPresentOps composedOps) {
         this.submitFn = submitFn;
         this.presentFn = presentFn;
         this.onSubmitFailure = onSubmitFailure;
         this.onAbandonBorrow = onAbandonBorrow;
+        this.composedOps = composedOps;
         this.worker = new Thread(this::runLoop, "Facet-PresentSubmit");
         this.worker.setDaemon(true);
         this.worker.setPriority(Math.min(Thread.MAX_PRIORITY, Thread.NORM_PRIORITY + 1));
@@ -224,6 +249,26 @@ final class AsyncPresentSubmitter<B, E> {
 
     void enqueue(B batch, ArrayList<E> entries, long swapchainHandle,
             PresentEngine.BorrowedImage borrowed, long renderFinished, Runnable postSubmitHook) {
+        enqueueInternal(batch, entries, swapchainHandle, borrowed, renderFinished, postSubmitHook,
+                VK_NULL_HANDLE, -1, VK_NULL_HANDLE, VK_NULL_HANDLE);
+    }
+
+    /**
+     * Enqueues a composed (pre-recorded blit) present — with an optional preceding deferred batch —
+     * onto the worker's FIFO queue so both {@code vkQueueSubmit} and {@code vkQueuePresentKHR} run
+     * off the render thread in strict submission order.
+     */
+    void enqueueComposed(B batch, ArrayList<E> entries, long swapchainHandle,
+            long recordedCommandBuffer, int imageIndex, long acquireSemaphore,
+            long renderFinished, long acquireWaitFence, Runnable postSubmitHook) {
+        enqueueInternal(batch, entries, swapchainHandle, null, renderFinished, postSubmitHook,
+                recordedCommandBuffer, imageIndex, acquireSemaphore, acquireWaitFence);
+    }
+
+    private void enqueueInternal(B batch, ArrayList<E> entries, long swapchainHandle,
+            PresentEngine.BorrowedImage borrowed, long renderFinished, Runnable postSubmitHook,
+            long composedCommandBuffer, int composedImageIndex,
+            long composedAcquireSemaphore, long composedAcquireWaitFence) {
         synchronized (this.lock) {
             long bound = this.waitBoundMillis;
             long startNanos = System.nanoTime();
@@ -286,6 +331,10 @@ final class AsyncPresentSubmitter<B, E> {
             job.borrowed = borrowed;
             job.renderFinished = renderFinished;
             job.postSubmitHook = postSubmitHook;
+            job.composedCommandBuffer = composedCommandBuffer;
+            job.composedImageIndex = composedImageIndex;
+            job.composedAcquireSemaphore = composedAcquireSemaphore;
+            job.composedAcquireWaitFence = composedAcquireWaitFence;
             this.queue.addLast(job);
             this.inFlight++;
             this.asyncEnqueues.incrementAndGet();
@@ -513,9 +562,11 @@ final class AsyncPresentSubmitter<B, E> {
                 presentResult = VK_ERROR_OUT_OF_DATE_KHR;
                 recordVerdict = true;
             } else {
-            long t0 = System.nanoTime();
-            submitFailure = this.submitFn.submit(job.batch, job.entries);
-            this.workerSubmitNanos.addAndGet(System.nanoTime() - t0);
+            if (job.batch != null || (job.entries != null && !job.entries.isEmpty())) {
+                long t0 = System.nanoTime();
+                submitFailure = this.submitFn.submit(job.batch, job.entries);
+                this.workerSubmitNanos.addAndGet(System.nanoTime() - t0);
+            }
             if (submitFailure != null) {
                 if (this.onSubmitFailure != null) {
                     this.onSubmitFailure.accept(job.batch, job.entries);
@@ -538,6 +589,23 @@ final class AsyncPresentSubmitter<B, E> {
                     this.workerQueueNanos.addAndGet(System.nanoTime() - t1);
                     if (presentResult != VK_SUCCESS) {
                         recordVerdict = true;
+                    }
+                } else if (job.composedCommandBuffer != VK_NULL_HANDLE && this.composedOps != null) {
+                    long t0 = System.nanoTime();
+                    submitFailure = this.composedOps.submit(job.composedCommandBuffer,
+                            job.composedAcquireSemaphore, job.renderFinished,
+                            job.composedAcquireWaitFence);
+                    this.workerSubmitNanos.addAndGet(System.nanoTime() - t0);
+                    if (submitFailure != null) {
+                        recordVerdict = true;
+                    } else {
+                        long t1 = System.nanoTime();
+                        presentResult = this.composedOps.present(job.swapchainHandle,
+                                job.composedImageIndex, job.renderFinished);
+                        this.workerQueueNanos.addAndGet(System.nanoTime() - t1);
+                        if (presentResult != VK_SUCCESS) {
+                            recordVerdict = true;
+                        }
                     }
                 }
             }

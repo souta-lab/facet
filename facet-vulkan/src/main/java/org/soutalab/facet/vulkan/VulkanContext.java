@@ -3019,6 +3019,46 @@ public final class VulkanContext {
                             this.presentEngine.abandon(borrowed);
                         }
                         return null;
+                    },
+                    new AsyncPresentSubmitter.ComposedPresentOps() {
+                        @Override
+                        public Throwable submit(long recordedCommandBuffer, long acquireSemaphore,
+                                long renderFinishedSemaphore, long acquireWaitFence) {
+                            try (MemoryStack stack = MemoryStack.stackPush()) {
+                                org.lwjgl.vulkan.VkSubmitInfo submit =
+                                        org.lwjgl.vulkan.VkSubmitInfo.calloc(stack).sType$Default()
+                                                .pCommandBuffers(stack.pointers(recordedCommandBuffer));
+                                if (acquireSemaphore != VK_NULL_HANDLE) {
+                                    submit.waitSemaphoreCount(1)
+                                            .pWaitSemaphores(stack.longs(acquireSemaphore))
+                                            .pWaitDstStageMask(stack.ints(
+                                                    org.lwjgl.vulkan.VK10.VK_PIPELINE_STAGE_ALL_COMMANDS_BIT));
+                                }
+                                if (renderFinishedSemaphore != VK_NULL_HANDLE) {
+                                    submit.pSignalSemaphores(stack.longs(renderFinishedSemaphore));
+                                }
+                                VulkanContext.rawPresentSubmits++;
+                                int result = vkQueueSubmit(VulkanContext.this.queue, submit, acquireWaitFence);
+                                return result == VK_SUCCESS ? null
+                                        : new IllegalStateException("present image: vkQueueSubmit failed with " + result);
+                            } catch (Throwable error) {
+                                return error;
+                            }
+                        }
+
+                        @Override
+                        public int present(long swapchainHandle, int imageIndex, long renderFinishedSemaphore) {
+                            try (MemoryStack stack = MemoryStack.stackPush()) {
+                                org.lwjgl.vulkan.VkPresentInfoKHR present =
+                                        org.lwjgl.vulkan.VkPresentInfoKHR.calloc(stack).sType$Default()
+                                                .pWaitSemaphores(stack.longs(renderFinishedSemaphore))
+                                                .swapchainCount(1)
+                                                .pSwapchains(stack.longs(swapchainHandle))
+                                                .pImageIndices(stack.ints(imageIndex));
+                                return org.lwjgl.vulkan.KHRSwapchain.vkQueuePresentKHR(
+                                        VulkanContext.this.queue, present);
+                            }
+                        }
                     });
         }
         return this.asyncPresentSubmitter;
@@ -3068,6 +3108,56 @@ public final class VulkanContext {
         final long batchTimelineValue = batch.timelineValue;
         Runnable postSubmitHook = reduction == null ? null : () -> reduction.accept(batchTimelineValue);
         submitter.enqueue(batch, entries, swapchainHandle, borrowed, renderFinished, postSubmitHook);
+    }
+
+    /** {@return whether this context can offload a composed (pre-recorded blit) present to the async worker}. */
+    public boolean facet$canAsyncComposedPresent() {
+        return AsyncPresentSubmitter.ENABLED
+                && !this.deviceLost
+                && this.usable
+                && this.frameTimeline != null;
+    }
+
+    /**
+     * Detaches any pending deferred batch on the render thread and hands the batch submission,
+     * the pre-recorded blit {@code vkQueueSubmit}, and {@code vkQueuePresentKHR} to the dedicated
+     * FIFO worker thread so composed presents (e.g. under {@code FACET_BORROW_BYPASS reason=main-sampled})
+     * do not block the render thread on FIFO vsync.
+     */
+    public void facet$enqueueAsyncComposedPresent(long swapchainHandle, long recordedCommandBuffer,
+            int imageIndex, long acquireSemaphore, long renderFinished, long acquireWaitFence) {
+        AsyncPresentSubmitter<SharedBatch, DeferredSubmit> submitter = ensureAsyncPresentSubmitter();
+        SharedBatch batch = null;
+        java.util.ArrayList<DeferredSubmit> entries = null;
+        Runnable postSubmitHook = null;
+        if (this.pendingBatch != null && !this.pendingBatchedSubmits.isEmpty()) {
+            batch = this.pendingBatch;
+            this.pendingBatch = null;
+            final java.util.function.LongConsumer reduction = this.pendingHiZReduction;
+            this.pendingHiZReduction = null;
+            entries = submitter.borrowEntriesList();
+            entries.clear();
+            entries.addAll(this.pendingBatchedSubmits);
+            this.pendingBatchedSubmits.clear();
+            if (this.frameTimeline != null && batch.timelineValue == 0L) {
+                synchronized (this.timelineValueLock) {
+                    batch.timelineValue = this.frameTimeline.nextValue();
+                }
+            }
+            for (DeferredSubmit entry : entries) {
+                if (entry.commandBuffer != null && !entry.externalBuffer) {
+                    VulkanGlTexture.commitLayoutRecording(entry.commandBuffer);
+                }
+            }
+            Runnable flushHook = this.postBatchFlushHook;
+            if (flushHook != null && !facet$recordingOpen() && !facet$hasPendingBatchedSubmits()) {
+                flushHook.run();
+            }
+            final long batchTimelineValue = batch.timelineValue;
+            postSubmitHook = reduction == null ? null : () -> reduction.accept(batchTimelineValue);
+        }
+        submitter.enqueueComposed(batch, entries, swapchainHandle, recordedCommandBuffer, imageIndex,
+                acquireSemaphore, renderFinished, acquireWaitFence, postSubmitHook);
     }
 
     /** Waits until all offloaded async submit/present jobs have finished on the worker thread. */
