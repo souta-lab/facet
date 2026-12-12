@@ -19,7 +19,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * capture and track {@code glColor4f} as group state, rather than falling back to opaque white (1, 1, 1, 1).
  * Also verifies the lit {@code POSITION_NORMAL} vertex shaders forward {@code record.u_AlphaColour} (which
  * carries {@code alphaRef} in {@code .x}) to {@code v_Matte} instead of {@code record.u_TexPad} (which carries
- * {@code base.a} in {@code .x}).
+ * {@code base.a} in {@code .x}). The same pin covers the lit {@code POSITION_TEX_NORMAL} /
+ * {@code POSITION_TEX_NORMAL_FLOAT} shaders (the 9/11 layouts): their fragment stages consume
+ * {@code v_Matte} exactly as the unlit forms' do, so forwarding {@code u_TexPad} there made the
+ * alpha-test threshold the current colour's alpha and the combine mix read the pad slots instead
+ * of the current colour.
  *
  * <p>Execution conversion (issue #451): the format classification is exercised exhaustively over every
  * allocated id (and the ids just outside the range) against {@link VulkanImmediateFormats#usesCurrentColor}
@@ -99,5 +103,30 @@ class ImmediateCurrentColorFormatContractTest {
             assertFalse(src.contains("v_Matte = vec4(record.u_TexPad"),
                     name + " must not put record.u_TexPad (base.a in .x) into v_Matte");
         }
+    }
+
+    @Test
+    void litPositionTexNormalShadersForwardAlphaColourToMatte() throws IOException {
+        Path base = Paths.get("src/main/shaders");
+        if (!Files.isDirectory(base)) {
+            base = Paths.get("facet-vulkan/src/main/shaders");
+        }
+        for (String name : new String[]{
+                "immediate_position_tex_normal_lit_records.vert",
+                "immediate_position_tex_normal_lit_array.vert"
+        }) {
+            String src = new String(Files.readAllBytes(base.resolve(name)), StandardCharsets.UTF_8);
+            assertTrue(src.contains("v_Matte = record.u_AlphaColour;"),
+                    name + " must forward record.u_AlphaColour (alphaRef in .x) to v_Matte");
+            assertFalse(src.contains("v_Matte = vec4(record.u_TexPad"),
+                    name + " must not put record.u_TexPad (base.a in .x) into v_Matte");
+        }
+        // The array fragment stage reads the displaced combine alpha reference at location 7;
+        // the lit array vertex stage must forward it from u_TexPad.z like the unlit array form.
+        String arraySrc = new String(Files.readAllBytes(
+                base.resolve("immediate_position_tex_normal_lit_array.vert")), StandardCharsets.UTF_8);
+        assertTrue(arraySrc.contains("v_CombineAlphaRef = record.u_TexPad.z;"),
+                "immediate_position_tex_normal_lit_array.vert must forward record.u_TexPad.z"
+                        + " as v_CombineAlphaRef");
     }
 }
