@@ -152,6 +152,58 @@ public interface PackSpirvCompiler {
         return stripped;
     }
 
+    java.util.regex.Pattern FRAG_LAYOUT_OUT_LOC_PATTERN = java.util.regex.Pattern.compile(
+            "layout\\s*\\([^)]*\\blocation\\s*=\\s*(\\d+)[^)]*\\)\\s*out\\s+");
+
+    /**
+     * Converts only the fragment stage {@code layout(location = N) out ...} declarations whose
+     * location is in {@code deadOutputLocations} into plain local globals so {@code shaderc -O}
+     * dead-code-eliminates all ALU and texture fetches feeding provably unread MRT attachments
+     * while preserving every live output, every {@code discard}, and every image store.
+     *
+     * <p>Returns {@code null} when {@code deadOutputLocations} is empty or no matching output
+     * declaration is stripped. Dual-source {@code index = ...} outputs and interface blocks are
+     * left untouched conservatively.
+     */
+    static @Nullable String stripDeadFragOutputs(
+            String loweredFragment, java.util.Set<Integer> deadOutputLocations) {
+        if (loweredFragment == null || loweredFragment.isEmpty()
+                || deadOutputLocations == null || deadOutputLocations.isEmpty()) {
+            return null;
+        }
+        java.util.regex.Matcher m = FRAG_LAYOUT_OUT_LOC_PATTERN.matcher(loweredFragment);
+        StringBuilder out = new StringBuilder(loweredFragment.length());
+        int lastEnd = 0;
+        boolean strippedAny = false;
+        while (m.find()) {
+            int loc = Integer.parseInt(m.group(1));
+            if (!deadOutputLocations.contains(loc)) {
+                continue;
+            }
+            String matched = m.group(0);
+            if (matched.contains("index")) {
+                continue; // Dual-source blending output: keep conservatively.
+            }
+            int semi = loweredFragment.indexOf(';', m.end());
+            int brace = loweredFragment.indexOf('{', m.end());
+            if (brace >= 0 && (semi < 0 || brace < semi)) {
+                continue; // Output interface block: keep conservatively.
+            }
+            int bracket = loweredFragment.indexOf('[', m.end());
+            if (bracket >= 0 && (semi < 0 || bracket < semi)) {
+                continue; // Array fragment output spans multiple locations: keep conservatively.
+            }
+            out.append(loweredFragment, lastEnd, m.start());
+            lastEnd = m.end();
+            strippedAny = true;
+        }
+        if (!strippedAny) {
+            return null;
+        }
+        out.append(loweredFragment, lastEnd, loweredFragment.length());
+        return out.toString();
+    }
+
     /**
      * Matches vertex stage {@code layout(location = N) ... out <type>} declarations (with optional
      * interpolation qualifiers before or after {@code layout(...)}). Group 1 is the integer location;
@@ -194,6 +246,14 @@ public interface PackSpirvCompiler {
             int loc = Integer.parseInt(m.group(1));
             String typeToken = m.group(2);
             boolean keep = required.contains(loc);
+            if (!keep && !required.isEmpty()) {
+                int semi = loweredVertex.indexOf(';', m.end());
+                int bracket = loweredVertex.indexOf('[', m.end());
+                if (bracket >= 0 && (semi < 0 || bracket < semi)) {
+                    // Array varyings occupy multiple consecutive locations; keep conservatively.
+                    keep = true;
+                }
+            }
             if (!keep && !required.isEmpty() && typeToken.startsWith("mat")) {
                 // Matrices occupy up to 4 consecutive locations; keep conservatively if any overlaps.
                 for (int offset = 1; offset <= 3; offset++) {
@@ -330,6 +390,25 @@ public interface PackSpirvCompiler {
             @Nullable String geometryGlsl,
             @Nullable PackUniformLayout uniformLayout) {
         return compileGraphics(programName, vertexGlsl, fragmentGlsl, geometryGlsl, uniformLayout);
+    }
+
+    /**
+     * As {@link #compileGraphics(String, String, String, String, PackUniformLayout)}, demoting
+     * the fragment output locations in {@code deadOutputLocations} (proven unread by
+     * {@link org.soutalab.facet.core.shader.PackPlanOptimizer}) to local globals before
+     * {@code shaderc -O} so all dead MRT ALU and texture fetches are eliminated.
+     */
+    default CompiledProgram compileGraphicsWithDeadOutputs(
+            String programName,
+            String vertexGlsl,
+            String fragmentGlsl,
+            @Nullable String geometryGlsl,
+            @Nullable PackUniformLayout uniformLayout,
+            java.util.Set<Integer> deadOutputLocations,
+            boolean halfResFragCoord) {
+        return halfResFragCoord
+                ? compileGraphicsHalfResPass(programName, vertexGlsl, fragmentGlsl, geometryGlsl, uniformLayout)
+                : compileGraphics(programName, vertexGlsl, fragmentGlsl, geometryGlsl, uniformLayout);
     }
 
     @Nullable
@@ -659,6 +738,26 @@ public interface PackSpirvCompiler {
             return compileLowered(programName, lowered, geometryGlsl, false, false);
         }
 
+        @Override
+        public CompiledProgram compileGraphicsWithDeadOutputs(
+                String programName,
+                String vertexGlsl,
+                String fragmentGlsl,
+                @Nullable String geometryGlsl,
+                @Nullable PackUniformLayout uniformLayout,
+                java.util.Set<Integer> deadOutputLocations,
+                boolean halfResFragCoord) {
+            ModGlslTranslator.Result lowered = halfResFragCoord
+                    ? ModGlslTranslator.translatePackHalfResPass(vertexGlsl, fragmentGlsl, geometryGlsl, uniformLayout)
+                    : (uniformLayout != null
+                            ? ModGlslTranslator.translatePack(vertexGlsl, fragmentGlsl, geometryGlsl, uniformLayout)
+                            : ModGlslTranslator.translatePack(vertexGlsl, fragmentGlsl, geometryGlsl));
+            String strippedFrag = lowered.ok()
+                    ? stripDeadFragOutputs(lowered.fragment(), deadOutputLocations)
+                    : null;
+            return compileLowered(programName, lowered, geometryGlsl, false, false, false, strippedFrag);
+        }
+
         /** Unwraps one stage-compile future, keeping the serial form's exception shape. */
         private static byte[] awaitStage(java.util.concurrent.Future<byte[]> future) {
             try {
@@ -684,6 +783,15 @@ public interface PackSpirvCompiler {
                 String programName, ModGlslTranslator.Result lowered,
                 @Nullable String geometryGlsl, boolean windowSupply,
                 boolean compileDepthPrepass, boolean depthOnlyPrepass) {
+            return compileLowered(programName, lowered, geometryGlsl, windowSupply,
+                    compileDepthPrepass, depthOnlyPrepass, null);
+        }
+
+        private CompiledProgram compileLowered(
+                String programName, ModGlslTranslator.Result lowered,
+                @Nullable String geometryGlsl, boolean windowSupply,
+                boolean compileDepthPrepass, boolean depthOnlyPrepass,
+                @Nullable String fragmentOverride) {
             if (!lowered.ok()) {
                 throw new IllegalStateException(
                         "Failed to lower shader program '" + programName + "' to Vulkan GLSL 450: " + lowered.failure());
@@ -706,12 +814,20 @@ public interface PackSpirvCompiler {
             // from the wall clock.
             java.util.concurrent.Future<byte[]> vertFuture =
                     STAGE_COMPILE_POOL.submit(() -> ModShaderCompiler.compile(lowered.vertex(), true));
+            String effectiveFragBase = fragmentOverride != null ? fragmentOverride : lowered.fragment();
             java.util.concurrent.Future<byte[]> fragFuture = STAGE_COMPILE_POOL.submit(() -> {
-                String fragSource = FragmentRegisterPressurePass.apply(lowered.fragment());
+                String fragSource = FragmentRegisterPressurePass.apply(effectiveFragBase);
                 if (fragSource != lowered.fragment()) {
                     try {
                         return ModShaderCompiler.compile(fragSource, false);
                     } catch (RuntimeException ignored) {
+                        if (effectiveFragBase != lowered.fragment() && !fragSource.equals(effectiveFragBase)) {
+                            try {
+                                return ModShaderCompiler.compile(effectiveFragBase, false);
+                            } catch (RuntimeException ignoredOverride) {
+                                // Fall through to untransformed lowered fragment source.
+                            }
+                        }
                         // Defensive fallback: compile the untransformed lowered fragment source.
                         return ModShaderCompiler.compile(lowered.fragment(), false);
                     }
@@ -853,6 +969,35 @@ public interface PackSpirvCompiler {
                 fragWords = applyStateFold(programName, fragWords, lowered.fragment());
             }
             int[] geomWords = geomBytes == null ? null : bytesToWords(geomBytes);
+
+            // Inter-stage vertex output DCE: when no geometry stage sits between vertex and
+            // fragment, any vertex layout(location = N) out not read by the compiled fragment
+            // SPIR-V is dead. Demoting it to a local global lets shaderc -O eliminate unused
+            // vertex ALU/attributes and reduces interpolator pressure with zero visual change.
+            if (geomWords == null
+                    && !org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.pack.noVertOutDce")) {
+                int[] refFragWords = stateVariantBaseWords != null ? stateVariantBaseWords : fragWords;
+                java.util.Set<Integer> liveFragInputs =
+                        org.soutalab.facet.vulkan.pack.SpirvReflection.occupiedInputLocations(refFragWords);
+                if (liveFragInputs != null) {
+                    String strippedVert = stripVertOutputsForDepthPrepass(lowered.vertex(), liveFragInputs);
+                    if (strippedVert != null) {
+                        try {
+                            byte[] dceVertBytes = ModShaderCompiler.compile(strippedVert, true);
+                            if (dceVertBytes != null && dceVertBytes.length >= 20) {
+                                int[] candidate = constPowDisabled
+                                        ? bytesToWords(dceVertBytes)
+                                        : SpirvConstPowPass.rewrite(bytesToWords(dceVertBytes));
+                                if (candidate.length < vertWords.length) {
+                                    vertWords = candidate;
+                                }
+                            }
+                        } catch (RuntimeException ignored) {
+                            // Defensive fallback: retain the original vertex shader.
+                        }
+                    }
+                }
+            }
 
             int[] depthPrepassFragWords = null;
             int[] depthPrepassVertWords = null;
