@@ -186,4 +186,73 @@ class PackShadowGenerationContractTest {
         assertFalse(attachments.contains("isDepth(target.spec) && depth == null"),
                 "the demotion branch (first depth wins, the rest become colours) is gone");
     }
+
+    @Test
+    void depthStencilSetIsExactlyTheSevenVulkanFormats() {
+        // Exhaustive over the format space the pack route can name: only
+        // D16, X8_D24, D32, S8, D16_S8, D24_S8, D32_S8 (124..130) classify.
+        for (int format = 0; format <= 200; format++) {
+            assertEquals(format >= 124 && format <= 130,
+                    PackPipelineFactory.isDepthStencilFormat(format), "format " + format);
+        }
+        assertFalse(PackPipelineFactory.isDepthStencilFormat(-1));
+    }
+
+    @Test
+    void rejectsMissingDepthCompareAndBadDepthBoundsShapes() {
+        var noCompare = new PackPipelineFactory.GraphicsRequest(
+                "k", new int[0], new int[0], null, 0L,
+                List.of(VK_FORMAT_R8G8B8A8_UNORM), VK_FORMAT_D32_SFLOAT,
+                BlendStateSpec.opaque(1), true, false, false,
+                VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, null);
+        IllegalArgumentException failure = assertThrows(IllegalArgumentException.class,
+                () -> PackPipelineFactory.validateGraphicsRequest(noCompare));
+        assertTrue(failure.getMessage().contains("depth comparison"), failure.getMessage());
+        // depthBoundsTest without a depth format, and with depthWrite, both fail;
+        // the read-only shape passes.
+        var boundsNoDepth = new PackPipelineFactory.GraphicsRequest(
+                "k", new int[0], new int[0], null, 0L,
+                List.of(VK_FORMAT_R8G8B8A8_UNORM), VK_FORMAT_UNDEFINED,
+                BlendStateSpec.opaque(1), true, false, false,
+                VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
+                org.soutalab.facet.core.shader.DepthCompareOp.DEFAULT,
+                false, true, 0.0f, 1.0f, false);
+        assertThrows(IllegalArgumentException.class,
+                () -> PackPipelineFactory.validateGraphicsRequest(boundsNoDepth));
+        var boundsWrite = new PackPipelineFactory.GraphicsRequest(
+                "k", new int[0], new int[0], null, 0L,
+                List.of(VK_FORMAT_R8G8B8A8_UNORM), VK_FORMAT_D32_SFLOAT,
+                BlendStateSpec.opaque(1), true, true, false,
+                VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
+                org.soutalab.facet.core.shader.DepthCompareOp.DEFAULT,
+                false, true, 0.0f, 1.0f, false);
+        assertThrows(IllegalArgumentException.class,
+                () -> PackPipelineFactory.validateGraphicsRequest(boundsWrite));
+        var boundsReadOnly = new PackPipelineFactory.GraphicsRequest(
+                "k", new int[0], new int[0], null, 0L,
+                List.of(VK_FORMAT_R8G8B8A8_UNORM), VK_FORMAT_D32_SFLOAT,
+                BlendStateSpec.opaque(1), true, false, false,
+                VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
+                org.soutalab.facet.core.shader.DepthCompareOp.DEFAULT,
+                false, true, 0.0f, 1.0f, false);
+        assertDoesNotThrow(() -> PackPipelineFactory.validateGraphicsRequest(boundsReadOnly));
+    }
+
+    @Test
+    void blendSpecCoveringWidensWithNoWriteAndNeverShrinks() {
+        BlendStateSpec one = BlendStateSpec.opaque(1);
+        BlendStateSpec widened = one.covering(3);
+        assertEquals(3, widened.attachmentCount());
+        assertEquals(one.forAttachment(0), widened.forAttachment(0),
+                "declared entries keep their order and meaning");
+        assertEquals(org.soutalab.facet.core.shader.AttachmentBlendSpec.noWrite(),
+                widened.forAttachment(1), "slots past the declared entries never write");
+        assertEquals(org.soutalab.facet.core.shader.AttachmentBlendSpec.noWrite(),
+                widened.forAttachment(2));
+        assertTrue(widened.covering(2) == widened, "already covering: returned unchanged");
+        assertTrue(widened.covering(3) == widened);
+        assertThrows(IllegalArgumentException.class, () -> BlendStateSpec.opaque(0));
+        assertThrows(IllegalArgumentException.class,
+                () -> new BlendStateSpec(List.of()), "a spec covers at least one attachment");
+    }
 }
