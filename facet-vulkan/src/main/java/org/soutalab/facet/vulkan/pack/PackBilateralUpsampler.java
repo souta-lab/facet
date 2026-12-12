@@ -80,16 +80,24 @@ final class PackBilateralUpsampler implements AutoCloseable {
     private long nearestSampler;
     private long vertexModule;
     private final Map<UpsampleMode, Long> fragmentModules = new EnumMap<>(UpsampleMode.class);
-    private final Map<Long, Long> pipelinesByModeFormat = new HashMap<>();
+    private final it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap pipelinesByModeFormat =
+            new it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap();
     private long fusedGuidedBilateralModule;
-    private final Map<Long, Long> fusedPipelinesByFormatPair = new HashMap<>();
+    private final it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap fusedPipelinesByFormatPair =
+            new it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap();
     private long fusedGuided2BilateralModule;
-    private final Map<String, Long> fused3PipelinesByFormats = new HashMap<>();
+    private final it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap fused3PipelinesByFormats =
+            new it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap();
 
     private long[] slotPools;
     private long[][] slotSets;
+    private long[][] slotWrittenViews;
     private int[] slotCursor;
     private long[] slotFrameIds;
+    private int lastSlotIndex;
+    private int lastSetIndex;
+    private int cachedFullWidth = -1;
+    private int cachedFullHeight = -1;
 
     PackBilateralUpsampler(VulkanContext context, int framesInFlight) {
         this.context = context;
@@ -571,7 +579,7 @@ final class PackBilateralUpsampler implements AutoCloseable {
             float farPlane) {
         ensureSharedObjects();
         long pipeline = pipelineFor(mode, dstFormat);
-        long set = nextDescriptorSet(slot, frameId);
+        long set = nextDescriptorSet(slot, frameId, fullWidth, fullHeight);
 
         VkDevice device = context.device();
         try (MemoryStack stack = MemoryStack.stackPush()) {
@@ -579,25 +587,28 @@ final class PackBilateralUpsampler implements AutoCloseable {
             long depthView = fullDepthView != VK_NULL_HANDLE ? fullDepthView : halfColorView;
             long guideView = fullGuideView != VK_NULL_HANDLE ? fullGuideView : halfColorView;
 
-            VkDescriptorImageInfo.Buffer infos = VkDescriptorImageInfo.calloc(3, stack);
-            infos.get(0).sampler(colorSampler).imageView(halfColorView)
-                    .imageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-            infos.get(1).sampler(nearestSampler).imageView(depthView)
-                    .imageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-            infos.get(2).sampler(nearestSampler).imageView(guideView)
-                    .imageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            if (needsDescriptorUpdate(halfColorView, depthView, guideView, 0L, 0L)) {
+                VkDescriptorImageInfo.Buffer infos = VkDescriptorImageInfo.calloc(3, stack);
+                infos.get(0).sampler(colorSampler).imageView(halfColorView)
+                        .imageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                infos.get(1).sampler(nearestSampler).imageView(depthView)
+                        .imageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                infos.get(2).sampler(nearestSampler).imageView(guideView)
+                        .imageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 
-            VkWriteDescriptorSet.Buffer writes = VkWriteDescriptorSet.calloc(3, stack);
-            for (int i = 0; i < 3; i++) {
-                writes.get(i)
-                        .sType(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET)
-                        .dstSet(set)
-                        .dstBinding(i)
-                        .descriptorCount(1)
-                        .descriptorType(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
-                        .pImageInfo(VkDescriptorImageInfo.create(infos.get(i).address(), 1));
+                VkWriteDescriptorSet.Buffer writes = VkWriteDescriptorSet.calloc(3, stack);
+                for (int i = 0; i < 3; i++) {
+                    writes.get(i)
+                            .sType(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET)
+                            .dstSet(set)
+                            .dstBinding(i)
+                            .descriptorCount(1)
+                            .descriptorType(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
+                            .pImageInfo(VkDescriptorImageInfo.create(infos.get(i).address(), 1));
+                }
+                vkUpdateDescriptorSets(device, writes, null);
+                recordDescriptorUpdate(halfColorView, depthView, guideView, 0L, 0L);
             }
-            vkUpdateDescriptorSets(device, writes, null);
 
             VkRenderingAttachmentInfo.Buffer colorAtt = VkRenderingAttachmentInfo.calloc(1, stack);
             colorAtt.get(0)
@@ -664,31 +675,34 @@ final class PackBilateralUpsampler implements AutoCloseable {
             float farPlane) {
         ensureSharedObjects();
         long pipeline = fusedPipelineFor(guidedDstFormat, auxDstFormat);
-        long set = nextDescriptorSet(slot, frameId);
+        long set = nextDescriptorSet(slot, frameId, fullWidth, fullHeight);
 
         VkDevice device = context.device();
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            VkDescriptorImageInfo.Buffer infos = VkDescriptorImageInfo.calloc(4, stack);
-            infos.get(0).sampler(linearSampler).imageView(halfGuidedView)
-                    .imageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-            infos.get(1).sampler(nearestSampler).imageView(fullDepthView)
-                    .imageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-            infos.get(2).sampler(nearestSampler).imageView(fullGuideView)
-                    .imageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-            infos.get(3).sampler(linearSampler).imageView(halfAuxView)
-                    .imageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            if (needsDescriptorUpdate(halfGuidedView, fullDepthView, fullGuideView, halfAuxView, 0L)) {
+                VkDescriptorImageInfo.Buffer infos = VkDescriptorImageInfo.calloc(4, stack);
+                infos.get(0).sampler(linearSampler).imageView(halfGuidedView)
+                        .imageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                infos.get(1).sampler(nearestSampler).imageView(fullDepthView)
+                        .imageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                infos.get(2).sampler(nearestSampler).imageView(fullGuideView)
+                        .imageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                infos.get(3).sampler(linearSampler).imageView(halfAuxView)
+                        .imageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 
-            VkWriteDescriptorSet.Buffer writes = VkWriteDescriptorSet.calloc(4, stack);
-            for (int i = 0; i < 4; i++) {
-                writes.get(i)
-                        .sType(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET)
-                        .dstSet(set)
-                        .dstBinding(i)
-                        .descriptorCount(1)
-                        .descriptorType(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
-                        .pImageInfo(VkDescriptorImageInfo.create(infos.get(i).address(), 1));
+                VkWriteDescriptorSet.Buffer writes = VkWriteDescriptorSet.calloc(4, stack);
+                for (int i = 0; i < 4; i++) {
+                    writes.get(i)
+                            .sType(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET)
+                            .dstSet(set)
+                            .dstBinding(i)
+                            .descriptorCount(1)
+                            .descriptorType(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
+                            .pImageInfo(VkDescriptorImageInfo.create(infos.get(i).address(), 1));
+                }
+                vkUpdateDescriptorSets(device, writes, null);
+                recordDescriptorUpdate(halfGuidedView, fullDepthView, fullGuideView, halfAuxView, 0L);
             }
-            vkUpdateDescriptorSets(device, writes, null);
 
             VkRenderingAttachmentInfo.Buffer colorAtt = VkRenderingAttachmentInfo.calloc(2, stack);
             colorAtt.get(0)
@@ -764,44 +778,56 @@ final class PackBilateralUpsampler implements AutoCloseable {
             float farPlane) {
         ensureSharedObjects();
         long pipeline = fused3PipelineFor(guidedDstFormat, aux0DstFormat, aux1DstFormat);
-        long set = nextDescriptorSet(slot, frameId);
+        long set = nextDescriptorSet(slot, frameId, fullWidth, fullHeight);
 
         VkDevice device = context.device();
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            VkDescriptorImageInfo.Buffer infos = VkDescriptorImageInfo.calloc(5, stack);
-            infos.get(0).sampler(linearSampler).imageView(halfGuidedView)
-                    .imageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-            infos.get(1).sampler(nearestSampler).imageView(fullDepthView)
-                    .imageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-            infos.get(2).sampler(nearestSampler).imageView(fullGuideView)
-                    .imageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-            infos.get(3).sampler(linearSampler).imageView(halfAux0View)
-                    .imageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-            infos.get(4).sampler(linearSampler).imageView(halfAux1View)
-                    .imageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            if (needsDescriptorUpdate(halfGuidedView, fullDepthView, fullGuideView, halfAux0View, halfAux1View)) {
+                VkDescriptorImageInfo.Buffer infos = VkDescriptorImageInfo.calloc(5, stack);
+                infos.get(0).sampler(linearSampler).imageView(halfGuidedView)
+                        .imageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                infos.get(1).sampler(nearestSampler).imageView(fullDepthView)
+                        .imageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                infos.get(2).sampler(nearestSampler).imageView(fullGuideView)
+                        .imageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                infos.get(3).sampler(linearSampler).imageView(halfAux0View)
+                        .imageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                infos.get(4).sampler(linearSampler).imageView(halfAux1View)
+                        .imageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 
-            VkWriteDescriptorSet.Buffer writes = VkWriteDescriptorSet.calloc(5, stack);
-            for (int i = 0; i < 5; i++) {
-                writes.get(i)
-                        .sType(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET)
-                        .dstSet(set)
-                        .dstBinding(i)
-                        .descriptorCount(1)
-                        .descriptorType(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
-                        .pImageInfo(VkDescriptorImageInfo.create(infos.get(i).address(), 1));
+                VkWriteDescriptorSet.Buffer writes = VkWriteDescriptorSet.calloc(5, stack);
+                for (int i = 0; i < 5; i++) {
+                    writes.get(i)
+                            .sType(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET)
+                            .dstSet(set)
+                            .dstBinding(i)
+                            .descriptorCount(1)
+                            .descriptorType(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
+                            .pImageInfo(VkDescriptorImageInfo.create(infos.get(i).address(), 1));
+                }
+                vkUpdateDescriptorSets(device, writes, null);
+                recordDescriptorUpdate(halfGuidedView, fullDepthView, fullGuideView, halfAux0View, halfAux1View);
             }
-            vkUpdateDescriptorSets(device, writes, null);
 
             VkRenderingAttachmentInfo.Buffer colorAtt = VkRenderingAttachmentInfo.calloc(3, stack);
-            long[] views = {guidedDstView, aux0DstView, aux1DstView};
-            for (int i = 0; i < 3; i++) {
-                colorAtt.get(i)
-                        .sType(VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO)
-                        .imageView(views[i])
-                        .imageLayout(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
-                        .loadOp(VK_ATTACHMENT_LOAD_OP_DONT_CARE)
-                        .storeOp(VK_ATTACHMENT_STORE_OP_STORE);
-            }
+            colorAtt.get(0)
+                    .sType(VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO)
+                    .imageView(guidedDstView)
+                    .imageLayout(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
+                    .loadOp(VK_ATTACHMENT_LOAD_OP_DONT_CARE)
+                    .storeOp(VK_ATTACHMENT_STORE_OP_STORE);
+            colorAtt.get(1)
+                    .sType(VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO)
+                    .imageView(aux0DstView)
+                    .imageLayout(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
+                    .loadOp(VK_ATTACHMENT_LOAD_OP_DONT_CARE)
+                    .storeOp(VK_ATTACHMENT_STORE_OP_STORE);
+            colorAtt.get(2)
+                    .sType(VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO)
+                    .imageView(aux1DstView)
+                    .imageLayout(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
+                    .loadOp(VK_ATTACHMENT_LOAD_OP_DONT_CARE)
+                    .storeOp(VK_ATTACHMENT_STORE_OP_STORE);
 
             VkRenderingInfo renderInfo = VkRenderingInfo.calloc(stack)
                     .sType(VK_STRUCTURE_TYPE_RENDERING_INFO)
@@ -835,7 +861,14 @@ final class PackBilateralUpsampler implements AutoCloseable {
         }
     }
 
-    private long nextDescriptorSet(int slot, long frameId) {
+    private long nextDescriptorSet(int slot, long frameId, int fullWidth, int fullHeight) {
+        if (cachedFullWidth != fullWidth || cachedFullHeight != fullHeight) {
+            cachedFullWidth = fullWidth;
+            cachedFullHeight = fullHeight;
+            for (int i = 0; i < framesInFlight; i++) {
+                java.util.Arrays.fill(slotWrittenViews[i], 0L);
+            }
+        }
         int s = Math.floorMod(slot, framesInFlight);
         if (slotFrameIds[s] != frameId) {
             slotFrameIds[s] = frameId;
@@ -846,7 +879,26 @@ final class PackBilateralUpsampler implements AutoCloseable {
             idx = idx % SETS_PER_SLOT;
         }
         slotCursor[s] = idx + 1;
+        lastSlotIndex = s;
+        lastSetIndex = idx;
         return slotSets[s][idx];
+    }
+
+    private boolean needsDescriptorUpdate(long v0, long v1, long v2, long v3, long v4) {
+        long[] cache = slotWrittenViews[lastSlotIndex];
+        int base = lastSetIndex * 5;
+        return cache[base] != v0 || cache[base + 1] != v1 || cache[base + 2] != v2
+                || cache[base + 3] != v3 || cache[base + 4] != v4;
+    }
+
+    private void recordDescriptorUpdate(long v0, long v1, long v2, long v3, long v4) {
+        long[] cache = slotWrittenViews[lastSlotIndex];
+        int base = lastSetIndex * 5;
+        cache[base] = v0;
+        cache[base + 1] = v1;
+        cache[base + 2] = v2;
+        cache[base + 3] = v3;
+        cache[base + 4] = v4;
     }
 
     private void ensureSharedObjects() {
@@ -896,6 +948,7 @@ final class PackBilateralUpsampler implements AutoCloseable {
 
             slotPools = new long[framesInFlight];
             slotSets = new long[framesInFlight][SETS_PER_SLOT];
+            slotWrittenViews = new long[framesInFlight][SETS_PER_SLOT * 5];
             slotCursor = new int[framesInFlight];
             slotFrameIds = new long[framesInFlight];
             java.util.Arrays.fill(slotFrameIds, Long.MIN_VALUE);
@@ -937,8 +990,8 @@ final class PackBilateralUpsampler implements AutoCloseable {
 
     private long pipelineFor(UpsampleMode mode, int dstFormat) {
         long key = (((long) mode.ordinal()) << 32) | (dstFormat & 0xFFFFFFFFL);
-        Long cached = pipelinesByModeFormat.get(key);
-        if (cached != null) {
+        long cached = pipelinesByModeFormat.get(key);
+        if (cached != 0L) {
             return cached;
         }
         VkDevice device = context.device();
@@ -1021,8 +1074,8 @@ final class PackBilateralUpsampler implements AutoCloseable {
     }
     private long fusedPipelineFor(int guidedDstFormat, int auxDstFormat) {
         long key = (((long) guidedDstFormat) << 32) | (auxDstFormat & 0xFFFFFFFFL);
-        Long cached = fusedPipelinesByFormatPair.get(key);
-        if (cached != null) {
+        long cached = fusedPipelinesByFormatPair.get(key);
+        if (cached != 0L) {
             return cached;
         }
         VkDevice device = context.device();
@@ -1105,10 +1158,16 @@ final class PackBilateralUpsampler implements AutoCloseable {
     }
 
 
+    static long packFused3Key(int guidedDstFormat, int aux0DstFormat, int aux1DstFormat) {
+        return (guidedDstFormat & 0x1FFFFFL)
+                | ((aux0DstFormat & 0x1FFFFFL) << 21)
+                | ((aux1DstFormat & 0x1FFFFFL) << 42);
+    }
+
     private long fused3PipelineFor(int guidedDstFormat, int aux0DstFormat, int aux1DstFormat) {
-        String key = guidedDstFormat + ":" + aux0DstFormat + ":" + aux1DstFormat;
-        Long cached = fused3PipelinesByFormats.get(key);
-        if (cached != null) {
+        long key = packFused3Key(guidedDstFormat, aux0DstFormat, aux1DstFormat);
+        long cached = fused3PipelinesByFormats.get(key);
+        if (cached != 0L) {
             return cached;
         }
         VkDevice device = context.device();

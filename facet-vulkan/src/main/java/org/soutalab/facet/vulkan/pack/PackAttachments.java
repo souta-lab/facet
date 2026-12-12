@@ -1724,11 +1724,13 @@ final class PackAttachments implements AutoCloseable {
                 if (level + 1 < target.mipLevels) {
                     barrierLevel(cmd, target, image, level,
                             VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+                    flushBarriers(cmd);
                 } else {
+                    // Final mip level's transition to SHADER_READ_ONLY_OPTIMAL stays queued
+                    // so it folds into the caller's next pass flushBarriers(cmd).
                     barrierLevel(cmd, target, image, level,
                             VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
                 }
-                flushBarriers(cmd);
                 width = nextWidth;
                 height = nextHeight;
             }
@@ -1765,7 +1767,12 @@ final class PackAttachments implements AutoCloseable {
             mipSpd.recordPass(cmd, target.spec.format(), image.spdPassSets[p], srcW, srcH, batch, p == 0);
             barrierLevels(cmd, target, image, srcLevel + 1, batch,
                     VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-            flushBarriers(cmd);
+            // Only intermediate SPD passes need an immediate flush (the next SPD pass reads
+            // the newly generated mip); the final pass's transition folds into the caller's
+            // single flushBarriers(cmd).
+            if (p + 1 < image.spdPassSets.length) {
+                flushBarriers(cmd);
+            }
         }
         image.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         image.visibleReadStages = stageMaskForLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
@@ -2271,20 +2278,22 @@ final class PackAttachments implements AutoCloseable {
 
     /** Queues a sync2 transition of a half-res scratch image into {@code COLOR_ATTACHMENT_OPTIMAL}. */
     void transitionHalfResToAttachment(HalfResScratch scratch) {
-        int oldLayout = scratch.layout;
-        long srcStage = (oldLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
+        int prevLayout = scratch.layout;
+        // Half-res scratch targets are always overwritten with LOAD_OP_DONT_CARE:
+        // transitioning from VK_IMAGE_LAYOUT_UNDEFINED lets RADV/ANV skip stale DCC/CCS
+        // decompression, and SHADER_READ_ONLY -> COLOR_ATTACHMENT is a pure WAR hazard
+        // requiring only an execution dependency (srcAccess = 0).
+        long srcStage = (prevLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
                 ? org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT
-                : (oldLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
+                : (prevLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
                         ? org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT
                         : org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT);
-        int srcAccess = (oldLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
-                ? VK_ACCESS_SHADER_READ_BIT
-                : (oldLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
-                        ? VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
-                        : 0);
+        int srcAccess = (prevLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
+                ? VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
+                : 0;
         appendFoldedPending(
                 scratch.image, VK_IMAGE_ASPECT_COLOR_BIT, 0, 1,
-                oldLayout, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                 srcStage, srcAccess,
                 org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                 VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
