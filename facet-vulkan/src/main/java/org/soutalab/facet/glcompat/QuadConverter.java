@@ -123,13 +123,12 @@ public final class QuadConverter {
             eboId = EXECUTOR.genBuffers();
         }
 
-        // Generate index data: 6 ints per quad
+        // Fill the fresh buffer with the split pattern: 6 ints per quad.
         final ByteBuffer indexData = memAlloc(newMaxQuads * 6 * 4);
-        long ptr = memAddress0(indexData);
-        for (int i = 0; i < newMaxQuads; i++) {
-            final int base = i * 4;
-            emitQuadInts(ptr, 0, base, base + 1, base + 2, base + 3, first);
-            ptr += 24;
+        final long indexBase = memAddress0(indexData);
+        for (int quad = 0; quad < newMaxQuads; quad++) {
+            final int v0 = quad * 4;
+            emitQuadInts(indexBase, (long) quad * 24, v0, v0 + 1, v0 + 2, v0 + 3, first);
         }
 
         // EBO binds must update GLStateManager too; otherwise drawElements can treat a non-zero
@@ -282,10 +281,10 @@ public final class QuadConverter {
     }
 
     public static synchronized void drawQuadElementsAsTriangles(IntBuffer indices) {
+        if (indices.remaining() == 0) return;
         final int indexCount = indices.remaining();
-        if (indexCount == 0) return;
         assert indexCount % 4 == 0;
-        final int quadCount = indexCount / 4;
+        final int quadCount = indexCount >> 2;
         final int triIndexCount = quadCount * 6;
 
         final ByteBuffer dst = memAlloc(triIndexCount * 4);
@@ -304,8 +303,8 @@ public final class QuadConverter {
     public static synchronized void drawQuadElementsAsTriangles(ShortBuffer indices) {
         final int indexCount = indices.remaining();
         if (indexCount == 0) return;
-        assert indexCount % 4 == 0;
         final int quadCount = indexCount / 4;
+        assert indexCount == quadCount * 4;
         final int triIndexCount = quadCount * 6;
 
         final ByteBuffer dst = memAlloc(triIndexCount * 2);
@@ -323,8 +322,8 @@ public final class QuadConverter {
 
     public static synchronized void drawQuadElementsAsTriangles(int count, int type, ByteBuffer indices) {
         if (count == 0) return;
-        assert count % 4 == 0;
         final int quadCount = count / 4;
+        assert count == quadCount * 4;
         final int triIndexCount = quadCount * 6;
         final long srcAddr = memAddress0(indices) + indices.position();
 
@@ -346,22 +345,31 @@ public final class QuadConverter {
         uploadAndDraw(dst, triIndexCount, GL11.GL_UNSIGNED_INT, 4);
     }
 
+    private static IllegalArgumentException unsupportedIndexType(int type) {
+        return new IllegalArgumentException("unsupported index type 0x%s".formatted(Integer.toHexString(type)));
+    }
+
     /** One zero-extended index at {@code srcAddr + i * sizeof(srcType)}. */
     private static int readIndex(long srcAddr, int srcType, int i) {
-        return switch (srcType) {
-            case GL11.GL_UNSIGNED_BYTE  -> memGetByte(srcAddr + i)          & 0xFF;
-            case GL11.GL_UNSIGNED_SHORT -> memGetShort(srcAddr + i * 2L)    & 0xFFFF;
-            case GL11.GL_UNSIGNED_INT   -> memGetInt(srcAddr + i * 4L);
-            default -> throw new IllegalArgumentException("unsupported index type 0x" + Integer.toHexString(srcType));
-        };
+        if (srcType == GL11.GL_UNSIGNED_BYTE) return memGetByte(srcAddr + i) & 0xFF;
+        if (srcType == GL11.GL_UNSIGNED_SHORT) return memGetShort(srcAddr + i * 2L) & 0xFFFF;
+        if (srcType == GL11.GL_UNSIGNED_INT) return memGetInt(srcAddr + i * 4L);
+        throw unsupportedIndexType(srcType);
+    }
+
+    /** {@code readIndex} with {@code minVtx} subtracted, rebasing in the same pass. */
+    private static int readRebased(long srcAddr, int srcType, int i, int minVtx) {
+        return readIndex(srcAddr, srcType, i) - minVtx;
     }
 
     /** One index written at {@code dstAddr + i * sizeof(dstType)}. */
     private static void writeIndex(long dstAddr, int dstType, int i, int value) {
-        switch (dstType) {
-            case GL11.GL_UNSIGNED_SHORT -> memPutShort(dstAddr + i * 2L, (short) value);
-            case GL11.GL_UNSIGNED_INT   -> memPutInt(dstAddr + i * 4L, value);
-            default -> throw new IllegalArgumentException("unsupported index type 0x" + Integer.toHexString(dstType));
+        if (dstType == GL11.GL_UNSIGNED_SHORT) {
+            memPutShort(dstAddr + i * 2L, (short) value);
+        } else if (dstType == GL11.GL_UNSIGNED_INT) {
+            memPutInt(dstAddr + i * 4L, value);
+        } else {
+            throw unsupportedIndexType(dstType);
         }
     }
 
@@ -383,11 +391,13 @@ public final class QuadConverter {
     public static void triangulateQuads(long srcAddr, int srcType, long dstAddr, int dstType, int quadCount, int minVtx) {
         boolean first = provokingFirst();
         for (int i = 0; i < quadCount; i++) {
-            final int a = readIndex(srcAddr, srcType, i * 4)     - minVtx;
-            final int b = readIndex(srcAddr, srcType, i * 4 + 1) - minVtx;
-            final int c = readIndex(srcAddr, srcType, i * 4 + 2) - minVtx;
-            final int d = readIndex(srcAddr, srcType, i * 4 + 3) - minVtx;
-            emitQuadIndices(dstAddr, dstType, i * 6, a, b, c, d, first);
+            final int srcBase = i * 4;
+            emitQuadIndices(dstAddr, dstType, i * 6,
+                    readRebased(srcAddr, srcType, srcBase, minVtx),
+                    readRebased(srcAddr, srcType, srcBase + 1, minVtx),
+                    readRebased(srcAddr, srcType, srcBase + 2, minVtx),
+                    readRebased(srcAddr, srcType, srcBase + 3, minVtx),
+                    first);
         }
     }
 
@@ -401,8 +411,10 @@ public final class QuadConverter {
      * {@code minVtx} from every written index in one pass.
      */
     public static void widenIndices(long srcAddr, int srcType, long dstAddr, int dstType, int count, int minVtx) {
-        for (int i = 0; i < count; i++) {
-            writeIndex(dstAddr, dstType, i, readIndex(srcAddr, srcType, i) - minVtx);
+        int i = 0;
+        while (i < count) {
+            writeIndex(dstAddr, dstType, i, readRebased(srcAddr, srcType, i, minVtx));
+            i++;
         }
     }
 
