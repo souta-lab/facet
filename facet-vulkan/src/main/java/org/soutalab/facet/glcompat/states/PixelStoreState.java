@@ -22,22 +22,21 @@ import static org.soutalab.facet.glcompat.backend.DirectGlExecutor.EXECUTOR;
  * the pname family, which {@link #isPack(int)} classifies and {@link #applyDiff} maps back to the
  * matching pack or unpack pname.
  */
-public record PixelStoreState(
-    int alignment,
-    int rowLength,
-    int skipRows,
-    int skipPixels,
-    int imageHeight,
-    int skipImages,
-    boolean swapBytes,
-    boolean lsbFirst
-) {
-    public static final PixelStoreState DEFAULT = new PixelStoreState(4, 0, 0, 0, 0, 0, false, false);
+public record PixelStoreState(int alignment, int rowLength, int skipRows, int skipPixels,
+                              int imageHeight, int skipImages, boolean swapBytes, boolean lsbFirst) {
+    /** The state a freshly created GL context starts in: alignment 4, every other parameter off or zero. */
+    public static final PixelStoreState DEFAULT =
+        new PixelStoreState(4, 0, 0, 0, 0, 0, false, false);
 
     private static final Logger LOGGER = LogManager.getLogger("GLSM");
 
+    /** The eight pnames of the pack family, held as a set so classification is a membership test. */
+    private static final java.util.Set<Integer> PACK_PNAMES = java.util.Set.of(
+        GL11.GL_PACK_ALIGNMENT, GL11.GL_PACK_ROW_LENGTH, GL11.GL_PACK_SKIP_ROWS, GL11.GL_PACK_SKIP_PIXELS,
+        GL12.GL_PACK_IMAGE_HEIGHT, GL12.GL_PACK_SKIP_IMAGES, GL11.GL_PACK_SWAP_BYTES, GL11.GL_PACK_LSB_FIRST);
+
     public boolean isDefault() {
-        return this.equals(DEFAULT);
+        return DEFAULT.equals(this);
     }
 
     /**
@@ -45,11 +44,7 @@ public record PixelStoreState(
      * unpack pnames and unknown pnames, is not a pack pname.
      */
     public static boolean isPack(int pname) {
-        return switch (pname) {
-            case GL11.GL_PACK_ALIGNMENT, GL11.GL_PACK_ROW_LENGTH, GL11.GL_PACK_SKIP_ROWS, GL11.GL_PACK_SKIP_PIXELS,
-                 GL12.GL_PACK_IMAGE_HEIGHT, GL12.GL_PACK_SKIP_IMAGES, GL11.GL_PACK_SWAP_BYTES, GL11.GL_PACK_LSB_FIRST -> true;
-            default -> false;
-        };
+        return PACK_PNAMES.contains(pname);
     }
 
     /**

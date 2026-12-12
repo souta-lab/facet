@@ -77,7 +77,7 @@ class VideoSettingsConsumerWiringTest {
             "enabled", "zoomFactor", "smoothZoom", "cinematicCamera",
             "lodEnabled", "lodDistanceChunks", "lodCacheLimitMiB",
             "shaderPack", "shaderPackOptionOverrides",
-            "fontSupersample", "fontFilter");
+            "fontSupersample", "fontFilter", "fontFile");
 
     /** Fields edited through the shader pack section rather than an option entry. */
     private static final List<String> PACK_INTERNAL_FIELDS = List.of("shaderPack", "shaderPackOptionOverrides");
@@ -532,12 +532,13 @@ class VideoSettingsConsumerWiringTest {
     void bridgePushesFontSeat() throws Exception {
         StaticSnapshot atlas = new StaticSnapshot(
                 org.soutalab.facet.impl.font.FacetFontAtlas.class,
-                "supersampleOverride", "filterOverride");
+                "supersampleOverride", "filterOverride", "customFontFile");
         try {
             FacetConfig config = new FacetConfig();
 
             config.font.fontSupersample = FacetConfig.FontSupersample.X2;
             config.font.fontFilter = FacetConfig.FontFilter.SHARP;
+            config.font.fontFile = "fonts/Example.ttf";
             EngineSettingsBridge.applyFont(config);
             assertEquals(Integer.valueOf(2),
                     staticValue(org.soutalab.facet.impl.font.FacetFontAtlas.class,
@@ -547,9 +548,14 @@ class VideoSettingsConsumerWiringTest {
                     staticValue(org.soutalab.facet.impl.font.FacetFontAtlas.class,
                             "filterOverride"),
                     "the filter request reaches the atlas seat translated");
+            assertEquals("fonts/Example.ttf",
+                    staticValue(org.soutalab.facet.impl.font.FacetFontAtlas.class,
+                            "customFontFile"),
+                    "the custom font path reaches the atlas seat as written");
 
             config.font.fontSupersample = FacetConfig.FontSupersample.AUTO;
             config.font.fontFilter = FacetConfig.FontFilter.AUTO;
+            config.font.fontFile = "";
             EngineSettingsBridge.applyFont(config);
             assertEquals(Integer.valueOf(0),
                     staticValue(org.soutalab.facet.impl.font.FacetFontAtlas.class,
@@ -558,11 +564,46 @@ class VideoSettingsConsumerWiringTest {
             assertEquals(org.soutalab.facet.impl.font.FacetFontAtlas.FontFilterRequest.AUTO,
                     staticValue(org.soutalab.facet.impl.font.FacetFontAtlas.class,
                             "filterOverride"));
+            assertEquals("",
+                    staticValue(org.soutalab.facet.impl.font.FacetFontAtlas.class,
+                            "customFontFile"),
+                    "clearing the path pushes the built-in spelling");
         } finally {
             atlas.restore();
         }
     }
 
+
+    /**
+     * Issue #1562: a font settings change must not pull the full asset reload.
+     * The font options carry no ASSET_RELOAD flag (that flag makes the screen call
+     * {@code Minecraft.refreshResources()}), and the bridge pushes the change into
+     * the font atlas's own targeted reload instead. Structural pin: which flag a
+     * page entry carries is not observable by executing the entry without a
+     * running client, so the flag census stays a source check like the others.
+     */
+    @Test
+    void fontOptionsUseTargetedAtlasReloadNotFullAssetReload() throws IOException {
+        Path root = repoRoot();
+        String pages = read(root.resolve(
+                "forge122/src/main/java/org/soutalab/facet/forge/ui/FacetVideoSettingsPages.java"));
+        int fontGroup = pages.indexOf("OptionGroup font");
+        int fontGroupEnd = pages.indexOf("return new OptionPage(\"quality\"", fontGroup);
+        assertTrue(fontGroup >= 0 && fontGroupEnd > fontGroup,
+                "the Quality page's font group was not found");
+        String fontSection = pages.substring(fontGroup, fontGroupEnd);
+        assertTrue(fontSection.contains("fontSupersample")
+                        && fontSection.contains("fontFilter")
+                        && fontSection.contains("fontFile"),
+                "the font group must keep exposing all three font options");
+        assertFalse(fontSection.contains("ASSET_RELOAD"),
+                "font options must not carry REQUIRES_ASSET_RELOAD: it makes the settings"
+                        + " screen run a full Minecraft.refreshResources() reload (issue #1562)");
+        String bridge = read(root.resolve(
+                "forge122/src/main/java/org/soutalab/facet/forge/ui/EngineSettingsBridge.java"));
+        assertTrue(bridge.contains("FacetFontAtlas.reloadFontAtlasIfBuilt()"),
+                "applyFont must trigger the font atlas's targeted reload after pushing values");
+    }
     // ---------------------------------------------------------------------------------------------
     // Census plumbing
     // ---------------------------------------------------------------------------------------------

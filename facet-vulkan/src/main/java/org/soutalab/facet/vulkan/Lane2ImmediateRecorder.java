@@ -26101,8 +26101,22 @@ this.frame.frameBufferOpen = false;
      * attempt the early close leaves unconsumed settles as abandoned, never as a frame failure.
      */
     void submitOpenFrameBuffer() {
+        if (queueOpenFrameBuffer()) {
+            this.context.facet$flushBatchedSubmits(VulkanContext.FlushSubmitCaller.PRESENT);
+        }
+    }
+
+    /**
+     * The queueing half of {@link #submitOpenFrameBuffer()}: ends the open frame buffer and queues its
+     * deferred entry, seat close included, but does not flush. A caller that appends its own entry behind
+     * it and flushes once (the texture copy's blit, #1561) submits both in one {@code vkQueueSubmit} in
+     * array order; every other caller keeps the flushing form above.
+     *
+     * @return whether an open buffer was finished and queued (false: none open, or a window is busy)
+     */
+    boolean queueOpenFrameBuffer() {
         if (!this.frame.frameBufferOpen || this.immediateWindowBusy) {
-            return;
+            return false;
         }
         if (this.frame.commandState.inRenderPass()) {
             VulkanDynamicRendering.endRendering(this.frame.commandBuffer);
@@ -26115,7 +26129,7 @@ this.frame.frameBufferOpen = false;
             org.soutalab.facet.vulkan.pack.ShaderPackRuntime.endNativeFrame(
                     org.soutalab.facet.vulkan.pack.ShaderPackRuntime.SeatCloseReason.BOUNDARY);
         }
-        this.context.facet$flushBatchedSubmits(VulkanContext.FlushSubmitCaller.PRESENT);
+        return true;
     }
 
     /** The game's main framebuffer's own size, reported on its bind; 0 until it has been reported. */

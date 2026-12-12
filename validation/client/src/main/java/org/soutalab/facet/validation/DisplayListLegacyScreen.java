@@ -4,6 +4,7 @@ import net.minecraft.client.gui.GuiScreen;
 import net.minecraft.client.renderer.GLAllocation;
 
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL15;
 
 /**
  * A screen that compiles {@code glBegin}/{@code glEnd} geometry into a display list and draws it with {@code glCallList},
@@ -49,6 +50,14 @@ import org.lwjgl.opengl.GL11;
  *       texture at the caller's coordinate. Both are called with that magenta bound, which makes the compile-time
  *       layout's answer the <em>other</em> arm's colour - the two count as each other's failure mode - and a small
  *       directly-drawn textured quad in the same state is the control that the texture and sampler work at all.</li>
+ *   <li><b>A {@code glBufferData} recorded in a list runs at {@code glCallList}, not at the compile.</b> Arm H's
+ *       list binds a buffer, records a {@code glBufferData} carrying a full quad's positions, and draws it through
+ *       the vertex array. Every frame, before the call, the same buffer is overwritten outside any list with a
+ *       degenerate payload (four copies of the origin, so it draws nothing). GL stores the recorded upload and runs
+ *       it at the call, so the green quad appears; a renderer that executes {@code glBufferData} at compile time
+ *       (the current shape: the upload goes straight to the live store and no command is recorded) leaves the
+ *       degenerate payload in force and the quad leaves no ink. That is C-03 item 4: whether a payload recorded
+ *       inside {@code GL_COMPILE} is carried by the replay.</li>
  *   <li><b>A compile does not change the caller's colour.</b> Arm C sets blue outside a {@code GL_COMPILE} compile,
  *       records red inside it, and then draws a quad with no colour call of its own: GL stores the recorded red and runs
  *       it at {@code glCallList}, so the quad is <b>blue</b>. A renderer whose colour mirror follows the recorded command
@@ -262,6 +271,18 @@ public final class DisplayListLegacyScreen extends GuiScreen {
      * a second texture on purpose: the layout arms sample {@code magentaTexture}, whose filtering a probe must not
      * change.
      */
+    /**
+     * Arm H: the list that records a {@code glBufferData}, the buffer it uploads into, and how many frames drew it.
+     * <p>
+     * The buffer is created outside the list (a {@code glGenBuffers} is an object creation, not the recorded command
+     * under test) and the list records the bind, the upload, the vertex pointer and the draw. The per-frame overwrite
+     * outside the list is what makes the two answers separable in one picture: the recorded payload is a full quad,
+     * the overwriting one is degenerate, and only the payload in force at the draw can appear.
+     */
+    private int bufferDataList;
+    private int bufferDataBuffer;
+    private int bufferDataFrames;
+    private java.nio.FloatBuffer bufferPayload;
     private int filterProbeTexture;
     private int textureFilter = -1;
     /** How many {@code glGetBooleanv} answers disagreed with the {@code glGetFloatv} answer for the same state. */
@@ -326,6 +347,10 @@ public final class DisplayListLegacyScreen extends GuiScreen {
                 + " armE=" + facet$armEX(panel) + "," + facet$armCY(panel) + "," + ARM_HALF
                 + " armF=" + facet$armFX(panel) + "," + facet$armFY(panel) + "," + ARM_HALF
                 + " armG=" + facet$armGX(panel) + "," + facet$armFY(panel) + "," + ARM_HALF
+                + " armH=" + facet$armHX(panel) + "," + facet$armHY(panel) + "," + ARM_HALF
+                + " bufferDataColour=" + (int) (ATTRIB_RED * 255) + "," + (int) (ATTRIB_GREEN * 255) + ","
+                + (int) (ATTRIB_BLUE * 255)
+                + " bufferDataFrames=" + this.bufferDataFrames
                 + " cullArms=" + this.cullArmFrames
                 + " cullArmFace=" + this.cullArmFace
                 + " cullArmMismatches=" + this.cullArmMismatches
@@ -442,6 +467,20 @@ public final class DisplayListLegacyScreen extends GuiScreen {
         return facet$textureControlY(panel) - 24;
     }
 
+    /**
+     * Arm H's centre: the direct control's column, on the cull arms' row.
+     * <p>
+     * That column is free on that row: the direct quad sits in the middle of it, arm C owns its bottom, and arm F is
+     * three tenths across - 43 GUI units away at the calibrated width, clear of both arms' extents and margins.
+     */
+    private static int facet$armHX(int[] panel) {
+        return facet$directX(panel);
+    }
+
+    private static int facet$armHY(int[] panel) {
+        return facet$armFY(panel);
+    }
+
     /** The direct immediate quad's half extent, in GUI units. */
     private static final int DIRECT_HALF = 20;
     /** The direct immediate quad's colour: yellow, which neither the list square nor the line loop uses. */
@@ -535,6 +574,7 @@ public final class DisplayListLegacyScreen extends GuiScreen {
         GL11.glVertex2i(ARM_HALF, -ARM_HALF);
         GL11.glEnd();
         GL11.glEndList();
+        facet$compileBufferDataList();
         // Back to the state drawScreen's own geometry is drawn with.
         GL11.glDisable(GL11.GL_TEXTURE_2D);
         System.out.println("[Facet] FACET_DISPLAYLIST_COMPILED outer=" + this.outerList + " inner="
@@ -543,6 +583,74 @@ public final class DisplayListLegacyScreen extends GuiScreen {
                 + " (GL_COMPILE: nothing is drawn here; the outer list's green was set outside it and is not part of"
                 + " the list, the inner list's green is, and both layout lists are drawn under the opposite texturing"
                 + " state from the one they were compiled with)");
+    }
+
+    /**
+     * Compiles arm H's list: a {@code glBufferData} recorded inside {@code GL_COMPILE}, then a draw through it.
+     * <p>
+     * The recorded commands are the bind, the upload of the full quad's positions, the vertex-array enable and
+     * pointer, and the draw - in that order, because GL replays a list in the order it was recorded, so the draw at
+     * the call reads the payload the same call's upload put there. The colour is set inside the list (green, like the
+     * inner square) so the caller's colour cannot be mistaken for the payload's presence.
+     */
+    private void facet$compileBufferDataList() {
+        if (this.bufferDataBuffer == 0) {
+            this.bufferDataBuffer = GL15.glGenBuffers();
+        }
+        this.bufferDataList = GLAllocation.generateDisplayLists(1);
+        GL11.glNewList(this.bufferDataList, GL11.GL_COMPILE);
+        GL11.glColor4f(ATTRIB_RED, ATTRIB_GREEN, ATTRIB_BLUE, 1.0f);
+        GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, this.bufferDataBuffer);
+        GL15.glBufferData(GL15.GL_ARRAY_BUFFER, facet$payload(true), GL15.GL_STATIC_DRAW);
+        GL11.glEnableClientState(GL11.GL_VERTEX_ARRAY);
+        GL11.glVertexPointer(2, GL11.GL_FLOAT, 0, 0L);
+        GL11.glDrawArrays(GL11.GL_QUADS, 0, 4);
+        GL11.glDisableClientState(GL11.GL_VERTEX_ARRAY);
+        GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, 0);
+        GL11.glEndList();
+    }
+
+    /** {@return one payload for arm H's buffer: the full quad's positions, or four origins when {@code full} is false}. */
+    private java.nio.FloatBuffer facet$payload(boolean full) {
+        if (this.bufferPayload == null) {
+            this.bufferPayload = GLAllocation.createDirectFloatBuffer(8);
+        }
+        this.bufferPayload.clear();
+        if (full) {
+            this.bufferPayload.put(-ARM_HALF).put(-ARM_HALF);
+            this.bufferPayload.put(-ARM_HALF).put(ARM_HALF);
+            this.bufferPayload.put(ARM_HALF).put(ARM_HALF);
+            this.bufferPayload.put(ARM_HALF).put(-ARM_HALF);
+        } else {
+            for (int vertex = 0; vertex < 8; vertex++) {
+                this.bufferPayload.put(0.0f);
+            }
+        }
+        this.bufferPayload.flip();
+        return this.bufferPayload;
+    }
+
+    /**
+     * Arm H: overwrites the buffer with the degenerate payload, then calls the list that recorded the real one.
+     * <p>
+     * The overwrite is outside any list and runs every frame, immediately before the call, so a compile-time
+     * execution of the recorded upload cannot survive into the picture: whatever the draw shows is the payload in
+     * force at {@code glCallList}. GL replays the recorded {@code glBufferData} first, so the full quad is drawn;
+     * a renderer that executed the upload at compile time and recorded nothing draws the degenerate payload - four
+     * copies of the origin, no area, no ink.
+     */
+    private void facet$drawBufferDataArm(int[] panel) {
+        if (this.bufferDataList == 0) {
+            return;
+        }
+        this.bufferDataFrames++;
+        GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, this.bufferDataBuffer);
+        GL15.glBufferData(GL15.GL_ARRAY_BUFFER, facet$payload(false), GL15.GL_DYNAMIC_DRAW);
+        GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, 0);
+        GL11.glPushMatrix();
+        GL11.glTranslatef(facet$armHX(panel), facet$armHY(panel), 0.0f);
+        GL11.glCallList(this.bufferDataList);
+        GL11.glPopMatrix();
     }
 
     /**
@@ -683,6 +791,7 @@ public final class DisplayListLegacyScreen extends GuiScreen {
             facet$drawCompileColourArm(panel);
             facet$drawAttribArms(panel);
             facet$drawCullArms(panel);
+            facet$drawBufferDataArm(panel);
         } finally {
             // Restored in a finally: the rest of the frame is the game's GUI, which draws text and icons with this
             // state on, and a scene that left it off would break every screen after it.

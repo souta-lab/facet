@@ -43,9 +43,12 @@ public final class EngineSettingsBridge {
     }
 
     /**
-     * Glyph atlas settings (issue #1179): the supersample request and the magnification
-     * filter. The atlas reads the pushed values when it next (re)builds, which a
-     * settings change triggers through the pages' asset-reload side effect.
+     * Glyph atlas settings (issues #1179 and #1319): the supersample request, the
+     * magnification filter and the custom font file. After the values are pushed, the
+     * already-built atlas is reloaded on its own (issue #1562): the font options carry
+     * no asset-reload flag, so a font change never triggers the full
+     * {@code Minecraft.refreshResources()} reload - only the font atlas texture is
+     * re-rasterised, and only when the pushed values differ from the built ones.
      */
     public static void applyFont(FacetConfig config) {
         FacetFontAtlas.setSupersampleOverride(config.font.fontSupersample.requestedFactor());
@@ -54,6 +57,8 @@ public final class EngineSettingsBridge {
             case SHARP -> FacetFontAtlas.FontFilterRequest.SHARP;
             case SMOOTH -> FacetFontAtlas.FontFilterRequest.SMOOTH;
         });
+        FacetFontAtlas.setCustomFontFile(config.font.fontFile);
+        FacetFontAtlas.reloadFontAtlasIfBuilt();
     }
 
     /** HUD cache (ruling §2.2): opt-in toggle, bounded refresh rate, user Live exclusions. */

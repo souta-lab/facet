@@ -196,3 +196,6 @@ facet.options.font_filter.tooltip=How glyph edges are sampled. Auto follows the 
 facet.options.font_filter.auto=Auto
 facet.options.font_filter.sharp=Sharp
 facet.options.font_filter.smooth=Smooth
+facet.options.font_file.name=Custom Font
+facet.options.font_file.tooltip=Font file (TTF/OTF) the glyph atlas is rasterised from, chosen from the fonts folder in the game directory. The path can also be written directly in facet-options.json. A missing or unreadable file falls back to the built-in font. Applies on the next resource reload.
+facet.options.font_file.default=Default

@@ -78,36 +78,68 @@ class FacetFontAtlasSettingsTest {
     void reloadGateComparesBuiltAgainstPushedSettings() {
         assertFalse(FacetFontAtlas.fontSettingsReloadNeeded(0,
                 FacetFontAtlas.FontFilterRequest.AUTO,
-                0, FacetFontAtlas.FontFilterRequest.AUTO));
+                0, FacetFontAtlas.FontFilterRequest.AUTO, "", ""));
         assertFalse(FacetFontAtlas.fontSettingsReloadNeeded(2,
                 FacetFontAtlas.FontFilterRequest.SHARP,
-                2, FacetFontAtlas.FontFilterRequest.SHARP));
+                2, FacetFontAtlas.FontFilterRequest.SHARP, "", ""));
         // Either dial moving re-opens the gate; neither comparison is by name.
         assertTrue(FacetFontAtlas.fontSettingsReloadNeeded(0,
                 FacetFontAtlas.FontFilterRequest.AUTO,
-                4, FacetFontAtlas.FontFilterRequest.AUTO));
+                4, FacetFontAtlas.FontFilterRequest.AUTO, "", ""));
         assertTrue(FacetFontAtlas.fontSettingsReloadNeeded(0,
                 FacetFontAtlas.FontFilterRequest.AUTO,
-                0, FacetFontAtlas.FontFilterRequest.SMOOTH));
+                0, FacetFontAtlas.FontFilterRequest.SMOOTH, "", ""));
+    }
+
+    @Test
+    void reloadGateReopensOnACustomFontChange() {
+        // Setting, changing and clearing the custom font file each re-open the gate,
+        // with the dials unmoved (issue #1319).
+        assertTrue(FacetFontAtlas.fontSettingsReloadNeeded(0,
+                FacetFontAtlas.FontFilterRequest.AUTO,
+                0, FacetFontAtlas.FontFilterRequest.AUTO, "", "fonts/A.ttf"));
+        assertTrue(FacetFontAtlas.fontSettingsReloadNeeded(0,
+                FacetFontAtlas.FontFilterRequest.AUTO,
+                0, FacetFontAtlas.FontFilterRequest.AUTO, "fonts/A.ttf", "fonts/B.ttf"));
+        assertTrue(FacetFontAtlas.fontSettingsReloadNeeded(0,
+                FacetFontAtlas.FontFilterRequest.AUTO,
+                0, FacetFontAtlas.FontFilterRequest.AUTO, "fonts/A.ttf", ""));
+        assertFalse(FacetFontAtlas.fontSettingsReloadNeeded(0,
+                FacetFontAtlas.FontFilterRequest.AUTO,
+                0, FacetFontAtlas.FontFilterRequest.AUTO, "fonts/A.ttf", "fonts/A.ttf"));
+        // A null path is the built-in spelling, equal to "" on either side.
+        assertFalse(FacetFontAtlas.fontSettingsReloadNeeded(0,
+                FacetFontAtlas.FontFilterRequest.AUTO,
+                0, FacetFontAtlas.FontFilterRequest.AUTO, null, ""));
+        assertFalse(FacetFontAtlas.fontSettingsReloadNeeded(0,
+                FacetFontAtlas.FontFilterRequest.AUTO,
+                0, FacetFontAtlas.FontFilterRequest.AUTO, "", null));
     }
 
     @Test
     void pushedOverridesRoundTripThroughTheSeats() {
         int savedFactor = FacetFontAtlas.supersampleOverride();
         FacetFontAtlas.FontFilterRequest savedFilter = FacetFontAtlas.filterOverride();
+        String savedFontFile = FacetFontAtlas.customFontFile();
         try {
             FacetFontAtlas.setSupersampleOverride(2);
             FacetFontAtlas.setFilterOverride(FacetFontAtlas.FontFilterRequest.SMOOTH);
+            FacetFontAtlas.setCustomFontFile("fonts/Example.ttf");
             assertEquals(2, FacetFontAtlas.supersampleOverride());
             assertEquals(FacetFontAtlas.FontFilterRequest.SMOOTH,
                     FacetFontAtlas.filterOverride());
+            assertEquals("fonts/Example.ttf", FacetFontAtlas.customFontFile());
             // A null filter push is AUTO, never a null the upload switch would meet.
             FacetFontAtlas.setFilterOverride(null);
             assertEquals(FacetFontAtlas.FontFilterRequest.AUTO,
                     FacetFontAtlas.filterOverride());
+            // A null font file push is the built-in raster, spelled "".
+            FacetFontAtlas.setCustomFontFile(null);
+            assertEquals("", FacetFontAtlas.customFontFile());
         } finally {
             FacetFontAtlas.setSupersampleOverride(savedFactor);
             FacetFontAtlas.setFilterOverride(savedFilter);
+            FacetFontAtlas.setCustomFontFile(savedFontFile);
         }
     }
 }

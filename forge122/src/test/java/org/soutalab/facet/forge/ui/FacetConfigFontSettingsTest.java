@@ -11,8 +11,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * The font section of {@link FacetConfig} (issue #1179): defaults are the engine's
- * automatic behaviour, a saved choice round-trips through the JSON file, and a
+ * The font section of {@link FacetConfig} (issues #1179 and #1319): defaults are the
+ * engine's automatic behaviour, a saved choice round-trips through the JSON file, and a
  * partial or null-valued section is repaired by sanitisation instead of reaching
  * a consumer as a null.
  */
@@ -23,6 +23,8 @@ class FacetConfigFontSettingsTest {
         FacetConfig config = new FacetConfig();
         assertEquals(FacetConfig.FontSupersample.AUTO, config.font.fontSupersample);
         assertEquals(FacetConfig.FontFilter.AUTO, config.font.fontFilter);
+        assertEquals("", config.font.fontFile,
+                "no custom font file is the default: the built-in raster");
         // AUTO is the seat's no-request spelling: factor 0.
         assertEquals(0, FacetConfig.FontSupersample.AUTO.requestedFactor());
         assertEquals(1, FacetConfig.FontSupersample.X1.requestedFactor());
@@ -36,6 +38,7 @@ class FacetConfigFontSettingsTest {
         FacetConfig config = FacetConfig.load(path);
         config.font.fontSupersample = FacetConfig.FontSupersample.X4;
         config.font.fontFilter = FacetConfig.FontFilter.SMOOTH;
+        config.font.fontFile = "fonts/Example.ttf";
         config.save();
 
         String rawJson = Files.readString(path, StandardCharsets.UTF_8);
@@ -44,17 +47,20 @@ class FacetConfigFontSettingsTest {
                 "the supersample choice is written under its snake_case field name");
         assertTrue(rawJson.contains("\"font_filter\": \"SMOOTH\""),
                 "the filter choice is written under its snake_case field name");
+        assertTrue(rawJson.contains("\"font_file\": \"fonts/Example.ttf\""),
+                "the custom font path is written under its snake_case field name");
 
         FacetConfig reloaded = FacetConfig.load(path);
         assertEquals(FacetConfig.FontSupersample.X4, reloaded.font.fontSupersample);
         assertEquals(FacetConfig.FontFilter.SMOOTH, reloaded.font.fontFilter);
+        assertEquals("fonts/Example.ttf", reloaded.font.fontFile);
     }
 
     @Test
     void nullFontValuesAreSanitizedToAuto(@TempDir Path tempDir) throws Exception {
         Path path = tempDir.resolve(FacetConfig.DEFAULT_FILE_NAME);
         Files.writeString(path,
-                "{\"font\": {\"font_supersample\": null, \"font_filter\": null}}",
+                "{\"font\": {\"font_supersample\": null, \"font_filter\": null, \"font_file\": null}}",
                 StandardCharsets.UTF_8);
 
         FacetConfig config = FacetConfig.load(path);
@@ -62,5 +68,7 @@ class FacetConfigFontSettingsTest {
                 "a null supersample token sanitizes back to AUTO");
         assertEquals(FacetConfig.FontFilter.AUTO, config.font.fontFilter,
                 "a null filter token sanitizes back to AUTO");
+        assertEquals("", config.font.fontFile,
+                "a null font file sanitizes back to the built-in font");
     }
 }

@@ -178,10 +178,10 @@ public class FacetConfig {
     }
 
     /**
-     * Glyph atlas rendering settings (issue #1179). Both values are requests the atlas
-     * build honours within its own hard limits, pushed into {@code FacetFontAtlas}
-     * through {@link EngineSettingsBridge}; they take effect on the next resource
-     * reload, which is when the atlas is rebuilt.
+     * Glyph atlas rendering settings (issues #1179 and #1319). Every value is a request
+     * the atlas build honours within its own hard limits, pushed into
+     * {@code FacetFontAtlas} through {@link EngineSettingsBridge}; they take effect on
+     * the next resource reload, which is when the atlas is rebuilt.
      */
     public static class FontSettings {
         /**
@@ -199,6 +199,19 @@ public class FacetConfig {
          * in both cases over the pack's own request - the player's explicit choice wins.
          */
         public FontFilter fontFilter = FontFilter.AUTO;
+
+        /**
+         * Custom font file (issue #1319): a TTF/OTF whose glyphs the atlas is
+         * rasterised from instead of the built-in raster, through the same
+         * re-rasterisation the vector probe uses - cell geometry, UVs and advances
+         * stay with the sheets, only the glyph shapes change. Relative paths resolve
+         * against the game directory, and a file name is also looked up in the
+         * {@code fonts} folder inside it (the settings screen's choices come from
+         * there). Empty, the default, keeps the built-in font. A file that is
+         * missing, unreadable or not a font falls back to the built-in font; the
+         * setting never fails a load or a settings change.
+         */
+        public String fontFile = "";
     }
 
     public static class AdvancedSettings {
@@ -516,6 +529,9 @@ public class FacetConfig {
         }
         if (config.font.fontFilter == null) {
             config.font.fontFilter = FontFilter.AUTO;
+        }
+        if (config.font.fontFile == null) {
+            config.font.fontFile = "";
         }
         if (config.elements == null) {
             config.elements = new ElementsSettings();
