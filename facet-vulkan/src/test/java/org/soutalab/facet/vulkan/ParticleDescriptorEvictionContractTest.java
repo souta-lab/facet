@@ -123,6 +123,61 @@ class ParticleDescriptorEvictionContractTest {
                 "the absent entry handed nothing to the free; the present eldest still retired");
     }
 
+    @Test
+    @DisplayName("the ring wraps around after a partial drain and refills in order")
+    void ringWrapsAroundAndRefills() {
+        VulkanImmediateParticleRecordsPipeline.EvictionRing ring =
+                new VulkanImmediateParticleRecordsPipeline.EvictionRing(3);
+        ring.note(1L); ring.note(2L); ring.note(3L);
+        assertEquals(1L, ring.eldest());
+        ring.note(4L);
+        assertEquals(3, ring.size());
+        ring.note(5L);
+        assertEquals(3, ring.size(), "full again after wrap: the new note is dropped");
+        assertEquals(2L, ring.eldest());
+        assertEquals(3L, ring.eldest());
+        assertEquals(4L, ring.eldest());
+        assertFalse(ring.hasEldest());
+        ring.note(6L);
+        assertEquals(6L, ring.eldest(), "a drained ring accepts and serves again");
+    }
+
+    @Test
+    @DisplayName("a capacity-one ring and duplicate notes keep first-note order")
+    void capacityOneAndDuplicateNotes() {
+        VulkanImmediateParticleRecordsPipeline.EvictionRing one =
+                new VulkanImmediateParticleRecordsPipeline.EvictionRing(1);
+        one.note(9L); one.note(10L);
+        assertEquals(1, one.size());
+        assertEquals(9L, one.eldest());
+        VulkanImmediateParticleRecordsPipeline.EvictionRing ring =
+                new VulkanImmediateParticleRecordsPipeline.EvictionRing(4);
+        ring.note(7L); ring.note(7L); ring.note(8L);
+        assertEquals(7L, ring.eldest());
+        assertEquals(7L, ring.eldest(), "duplicates are recorded as noted, not deduplicated");
+        assertEquals(8L, ring.eldest());
+    }
+
+    @Test
+    @DisplayName("retired sets group by pool in first-seen order and drain empties the store")
+    void retiredSetsGroupByPoolAndDrainEmpties() {
+        RetiredDescriptorSets retired = new RetiredDescriptorSets();
+        assertEquals(0, retired.size());
+        assertTrue(retired.drainGrouped().isEmpty(), "draining an empty store groups nothing");
+        retired.add(200L, 21L); retired.add(100L, 11L); retired.add(200L, 22L); retired.add(100L, 12L);
+        assertEquals(4, retired.size());
+        Map<Long, long[]> byPool = retired.drainGrouped();
+        assertEquals(java.util.List.of(200L, 100L), java.util.List.copyOf(byPool.keySet()),
+                "pools keep first-seen order");
+        assertArrayEquals(new long[] {21L, 22L}, byPool.get(200L));
+        assertArrayEquals(new long[] {11L, 12L}, byPool.get(100L));
+        assertEquals(0, retired.size(), "drain removes every pair");
+        retired.add(300L, 31L);
+        retired.clear();
+        assertEquals(0, retired.size(), "clear drops pairs without grouping them");
+        assertTrue(retired.drainGrouped().isEmpty());
+    }
+
     // ---- the pipeline's wiring, as a source contract -----------------------------------------------------
 
     private static String read(String repoRelative) throws IOException {
