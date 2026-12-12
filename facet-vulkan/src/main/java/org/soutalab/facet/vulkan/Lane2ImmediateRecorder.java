@@ -7161,6 +7161,10 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
         long main = this.targetRegistry.mainIdentity();
         int drawFbo = FramebufferBindings.current().drawFramebuffer();
         this.deferredMainPreClear = new QueuedClear(effective, rgba.clone(), depth, channelMask);
+        // The C-03 arm census's deferral seat: a deferred main depth clear now
+        // exists for this frame; who consumes it, and in what order against the
+        // frame's first Lane 3 main draw, is the census's S1 observation.
+        Lane3ArmCensus.noteDeferredClearDeferred(FrameCoordinator.currentFrameIdAny());
         this.glsmFrameState.clearState().reserveCarried(effective, rgba, depth,
                 drawFbo, main, channelMask);
         this.glsmFrameState.clearState().noteQueuedCarried();
@@ -7182,6 +7186,7 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
         }
         this.deferredMainPreClear = null;
         this.gameClearsAppliedInPass++;
+        Lane3ArmCensus.noteDeferredClearConsumed(FrameCoordinator.currentFrameIdAny(), "lane3");
         if (facet$isDepthOnlyClear(clear.mask)) {
             facet$noteDepthOnlyMainClear("queued-applied", clear.depth);
         }
@@ -18262,6 +18267,7 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
             }
             group.preClears.add(this.deferredMainPreClear);
             this.deferredMainPreClear = null;
+            Lane3ArmCensus.noteDeferredClearConsumed(FrameCoordinator.currentFrameIdAny(), "lane2");
         }
         this.immediateGroups.add(group);
         this.groupQueueMutation++;
@@ -24635,6 +24641,7 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
             java.util.List<QueuedClear> deferred = new java.util.ArrayList<QueuedClear>(1);
             deferred.add(this.deferredMainPreClear);
             this.deferredMainPreClear = null;
+            Lane3ArmCensus.noteDeferredClearConsumed(FrameCoordinator.currentFrameIdAny(), "lane2");
             facet$recordQueuedClearsInPass(deferred, target);
             this.frame.gpuMark("pass-clear");
         }

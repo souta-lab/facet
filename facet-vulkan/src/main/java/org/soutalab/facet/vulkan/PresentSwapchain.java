@@ -1026,6 +1026,10 @@ final class PresentSwapchain {
             // can separate "draws landed in the target" from "the present showed it".
             Lane3FrameTargetCensus.notePresent(presentedCandidateImage, presentedCandidateBorrowed,
                     funnel.frameTarget.colorImage());
+            // The C-03 arm census's present seat: this present consumes frame's own
+            // id, so the per-frame pairing (draws -> submit -> present, and the
+            // recorded image against the served image) closes on the frame itself.
+            Lane3ArmCensus.notePresent(frame.frameId, presentedCandidateImage);
             if (funnel.frameTarget.borrowedPresentImage() != null) {
                 funnel.lastPresentResult = funnel.swapchain.presentDirect(funnel.frameTarget);
             } else {
