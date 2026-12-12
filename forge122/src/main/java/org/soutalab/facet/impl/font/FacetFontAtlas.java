@@ -854,7 +854,7 @@ public final class FacetFontAtlas {
      * never whitewashed. White-on-transparent rendering keeps every visible texel neutral, so the
      * gray+alpha atlas format is preserved.
      */
-    private static void overlayVectorGlyphs(BufferedImage atlas, BufferedImage sheet, int originX, int originY,
+    static void overlayVectorGlyphs(BufferedImage atlas, BufferedImage sheet, int originX, int originY,
                                             int firstChar) {
         int srcCell = sheet.getWidth() / 16;
         int cellPx = srcCell * supersample;
@@ -862,7 +862,11 @@ public final class FacetFontAtlas {
             return;
         }
         java.awt.Font font = new java.awt.Font(java.awt.Font.SANS_SERIF, java.awt.Font.PLAIN, cellPx);
-        BufferedImage temp = new BufferedImage(cellPx, cellPx, BufferedImage.TYPE_INT_ARGB);
+        // Padded temp (issue #1179): at font size cellPx the AWT ascent alone can exceed the cell
+        // (size 16 -> ascent ~18), so rendering into a cell-sized image clipped every glyph's
+        // bottom/descenders before placement ever saw true bounds. One cell of padding on each
+        // side keeps the whole glyph; placement then aligns the true ink box into the cell.
+        BufferedImage temp = new BufferedImage(cellPx * 3, cellPx * 3, BufferedImage.TYPE_INT_ARGB);
         int[] tofu = renderVectorCell(temp, font, '\uFFFF');
         int tofuW = tofu == null ? 0 : tofu[2] - tofu[0];
         int tofuH = tofu == null ? 0 : tofu[3] - tofu[1];
@@ -882,11 +886,31 @@ public final class FacetFontAtlas {
                     bounds[2] - bounds[0], bounds[3] - bounds[1], tofuW, tofuH)) {
                 continue;
             }
+            // Fit scale to the bitmap ink box, not just translation: a cellPx-sized logical font
+            // is typically taller than the bitmap ink, so an unscaled glyph would overflow the
+            // cell and clip. One re-render at the fitted size; placement below does the rest.
+            double fit = Math.min((double) (ink[2] - ink[0]) * supersample / (bounds[2] - bounds[0]),
+                    (double) (ink[3] - ink[1]) * supersample / (bounds[3] - bounds[1]));
+            if (fit < 0.98) {
+                java.awt.Font fitted = font.deriveFont((float) Math.max(1.0, cellPx * fit));
+                int[] fittedBounds = renderVectorCell(temp, fitted, ch);
+                if (fittedBounds != null) {
+                    bounds = fittedBounds;
+                } else {
+                    bounds = renderVectorCell(temp, font, ch);
+                    if (bounds == null) {
+                        continue;
+                    }
+                }
+            }
             int[] translate = VectorGlyphRaster.placement(
                     ink[0] * supersample, ink[1] * supersample, cellPx,
                     bounds[0], bounds[1], bounds[2] - bounds[0], bounds[3] - bounds[1]);
-            int dx = originX + (i % 16) * cellPx + translate[0] - bounds[0];
-            int dy = originY + (i / 16) * cellPx + translate[1] - bounds[1];
+            // placement() already returns the copy offset that lands the ink box on the bitmap
+            // ink box (bounds + translate == ink). Subtracting bounds again here shifted every
+            // glyph up/left by its ink origin and clipped it to a sliver (issue #1179).
+            int dx = originX + (i % 16) * cellPx + translate[0];
+            int dy = originY + (i / 16) * cellPx + translate[1];
             replaceCell(atlas, gray, temp, originX + (i % 16) * cellPx, originY + (i / 16) * cellPx,
                     cellPx, dx, dy);
         }
@@ -918,8 +942,9 @@ public final class FacetFontAtlas {
             g.setComposite(java.awt.AlphaComposite.Clear);
             g.fillRect(0, 0, temp.getWidth(), temp.getHeight());
             g.setComposite(java.awt.AlphaComposite.SrcOver);
-            int baseline = g.getFontMetrics(font).getAscent();
-            VectorGlyphRaster.renderCell(g, font, ch, temp.getWidth(), 0, baseline);
+            int pad = temp.getWidth() / 3;
+            int baseline = pad + g.getFontMetrics(font).getAscent();
+            VectorGlyphRaster.renderCell(g, font, ch, temp.getWidth(), pad, baseline);
         } finally {
             g.dispose();
         }
@@ -945,13 +970,13 @@ public final class FacetFontAtlas {
             }
             for (int y = 0; y < cellPx; y++) {
                 int ty = y + cellY - dy;
-                if (ty < 0 || ty >= cellPx) {
+                if (ty < 0 || ty >= temp.getHeight()) {
                     continue;
                 }
                 int row = ((cellY + y) * stride + cellX) * 2;
                 for (int x = 0; x < cellPx; x++) {
                     int tx = x + cellX - dx;
-                    if (tx < 0 || tx >= cellPx) {
+                    if (tx < 0 || tx >= temp.getWidth()) {
                         continue;
                     }
                     int argb = temp.getRGB(tx, ty);
@@ -971,12 +996,12 @@ public final class FacetFontAtlas {
         }
         for (int y = 0; y < cellPx; y++) {
             int ty = y + cellY - dy;
-            if (ty < 0 || ty >= cellPx) {
+            if (ty < 0 || ty >= temp.getHeight()) {
                 continue;
             }
             for (int x = 0; x < cellPx; x++) {
                 int tx = x + cellX - dx;
-                if (tx < 0 || tx >= cellPx) {
+                if (tx < 0 || tx >= temp.getWidth()) {
                     continue;
                 }
                 int argb = temp.getRGB(tx, ty);

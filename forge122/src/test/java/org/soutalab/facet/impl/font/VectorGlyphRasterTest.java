@@ -11,6 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import java.lang.reflect.Field;
 
 /**
  * The vector overlay's pure decision/placement contract (issue #1179): eligibility and tofu
@@ -104,5 +105,57 @@ class VectorGlyphRasterTest {
             }
         }
         assertTrue(interiorInk, "'A' must paint interior pixels, not just clip-edge spill");
+    }
+
+    @Test
+    void overlayReplacesCellWithUnclippedGlyphAtBitmapInkBox() throws Exception {
+        // End-to-end overlay (issue #1179): the two shipped bugs - baseline outside a cell-sized
+        // temp, and bounds subtracted twice in placement - each clipped glyphs to slivers while
+        // every helper test passed. Drive the real overlay over a synthetic sheet and judge the
+        // resulting cell pixels.
+        Font probe = new Font(Font.SANS_SERIF, Font.PLAIN, 16);
+        Assumptions.assumeTrue(probe.canDisplay('A') && probe.canDisplay('g'),
+                "logical font must display 'A' and 'g'");
+        Field supersample = FacetFontAtlas.class.getDeclaredField("supersample");
+        supersample.setAccessible(true);
+        Object saved = supersample.get(null);
+        supersample.set(null, 2);
+        try {
+            // Sheet: 16x16 cells of 8px. Bitmap ink for 'A' (cell 65) and 'g' (cell 103):
+            // a solid block at ink box x 1..7, y 1..8 inside each cell.
+            BufferedImage sheet = new BufferedImage(128, 128, BufferedImage.TYPE_INT_ARGB);
+            for (int cell : new int[] {'A', 'g'}) {
+                int cx = (cell % 16) * 8, cy = (cell / 16) * 8;
+                for (int y = 1; y < 8; y++) {
+                    for (int x = 1; x < 7; x++) {
+                        sheet.setRGB(cx + x, cy + y, 0xFFFFFFFF);
+                    }
+                }
+            }
+            BufferedImage atlas = new BufferedImage(256, 256, BufferedImage.TYPE_INT_ARGB);
+            FacetFontAtlas.overlayVectorGlyphs(atlas, sheet, 0, 0, 0);
+            for (int cell : new int[] {'A', 'g'}) {
+                int cx = (cell % 16) * 16, cy = (cell / 16) * 16;
+                int ink = 0, left = 16, top = 16, right = 0, bottom = 0;
+                for (int y = 0; y < 16; y++) {
+                    for (int x = 0; x < 16; x++) {
+                        if ((atlas.getRGB(cx + x, cy + y) >>> 24) != 0) {
+                            ink++;
+                            left = Math.min(left, x); right = Math.max(right, x + 1);
+                            top = Math.min(top, y); bottom = Math.max(bottom, y + 1);
+                        }
+                    }
+                }
+                // Not a sliver: a real glyph fills a substantial part of the 12x14 ink box.
+                assertTrue(ink > 40, (char) cell + " ink pixels=" + ink);
+                // Fitted to the bitmap ink box (x 2..14, y 2..16 at supersample 2), not shifted
+                // up/left out of it and not clipped at the cell top.
+                assertTrue(left >= 1 && right <= 15, (char) cell + " x " + left + ".." + right);
+                assertTrue(top >= 1, (char) cell + " top=" + top);
+                assertTrue(bottom - top >= 8, (char) cell + " height=" + (bottom - top));
+            }
+        } finally {
+            supersample.set(null, saved);
+        }
     }
 }
