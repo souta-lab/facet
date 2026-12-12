@@ -1,5 +1,6 @@
 package org.soutalab.facet.vulkan;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -24,7 +25,9 @@ import org.junit.jupiter.api.Test;
  * fragment mix expressions and the 0.3 factor are unchanged.
  * <p>
  * This is a source contract, not rendering evidence: the visual acceptance is a plain-path hurt leg in
- * darkness, registered separately.
+ * darkness, registered separately. The attenuation expressions are GLSL with no device-free Java seat, so
+ * those pins are structural (code shape is the contract, per AGENTS.md); the execution half compiles every
+ * named shader through the production compiler and reads the location-5 decoration back from the SPIR-V.
  */
 class HurtFlashLightmapAttenuationContractTest {
 
@@ -91,6 +94,55 @@ class HurtFlashLightmapAttenuationContractTest {
         String fragment = Files.readString(findShader("immediate_tex_color_lit_array.frag"));
         assertTrue(fragment.contains("colour.rgb = mix(colour.rgb, v_AlphaColour.yzw, -v_AlphaColour.x);"),
                 "the array fragment mix itself is unchanged - only the constant it receives moved");
+    }
+
+    @Test
+    void everyAttenuationShaderCompilesAndCarriesLocationFiveWhereDeclared() throws IOException {
+        String[][] shaders = {
+                {"model_instance.vert", "v"}, {"model_instance.frag", "f"},
+                {"immediate_tex_color_lit.vert", "v"}, {"immediate_tex_color_lit_records.vert", "v"},
+                {"immediate_tex_color_lit.frag", "f"},
+                {"immediate_tex_color_lit_array.vert", "v"}, {"immediate_tex_color_lit_array.frag", "f"}};
+        for (String[] shader : shaders) {
+            int[] words = compile(shader[0], shader[1].equals("v"));
+            if (shader[0].startsWith("immediate_tex_color_lit.")
+                    || shader[0].startsWith("immediate_tex_color_lit_records")) {
+                assertTrue(hasLocation(words, 5),
+                        shader[0] + " SPIR-V decorates an interface variable at location 5");
+            }
+        }
+    }
+
+    /** Compiles one shipped shader through the production compiler and checks the module shape. */
+    private static int[] compile(String name, boolean vertex) throws IOException {
+        String source = Files.readString(findShader(name));
+        byte[] spirv = org.soutalab.facet.vulkan.shader.ModShaderCompiler.compile(source, vertex);
+        assertTrue(spirv.length >= 20 && spirv.length % 4 == 0,
+                name + " compiles to a whole-word SPIR-V module");
+        int[] words = new int[spirv.length / 4];
+        java.nio.ByteBuffer.wrap(spirv).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                .asIntBuffer().get(words);
+        assertEquals(0x07230203, words[0], name + " SPIR-V magic");
+        assertTrue(words[3] > 0, name + " SPIR-V id bound is positive");
+        return words;
+    }
+
+    /** {@return whether the module carries an OpDecorate Location decoration of {@code location}}. */
+    private static boolean hasLocation(int[] words, int location) {
+        int pos = 5;
+        while (pos < words.length) {
+            int count = (words[pos] >>> 16) & 0xFFFF;
+            int opcode = words[pos] & 0xFFFF;
+            if (count == 0) {
+                return false;
+            }
+            // OpDecorate (71): target, decoration (30 = Location), value.
+            if (opcode == 71 && count >= 4 && words[pos + 2] == 30 && words[pos + 3] == location) {
+                return true;
+            }
+            pos += count;
+        }
+        return false;
     }
 
     /** The declared interface variables of one direction, as location -> "flat type name". */
