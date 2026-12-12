@@ -7,7 +7,16 @@ import org.soutalab.facet.core.shader.PackExecutionPlan.OrderedPass.ComputeDispa
 import org.soutalab.facet.core.shader.PackExecutionPlan.OrderedPass.ComputePass;
 import org.soutalab.facet.core.shader.PackExecutionPlan.OrderedPass.ComputeStage;
 import org.soutalab.facet.core.shader.PackExecutionPlan.OrderedPass.DeferredPass;
+import org.soutalab.facet.core.shader.PackExecutionPlan.OrderedPass.BeginPass;
+import org.soutalab.facet.core.shader.PackExecutionPlan.OrderedPass.DepthCopyPass;
+import org.soutalab.facet.core.shader.PackExecutionPlan.OrderedPass.FinalPass;
 import org.soutalab.facet.core.shader.PackExecutionPlan.OrderedPass.GBufferPass;
+import org.soutalab.facet.core.shader.PackExecutionPlan.OrderedPass.HandPass;
+import org.soutalab.facet.core.shader.PackExecutionPlan.OrderedPass.PreparePass;
+import org.soutalab.facet.core.shader.PackExecutionPlan.OrderedPass.ShadowCompositePass;
+import org.soutalab.facet.core.shader.PackExecutionPlan.OrderedPass.ShadowPass;
+import org.soutalab.facet.vulkan.FrameCoordinator;
+import org.soutalab.facet.vulkan.GpuPassTimingReport;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -18,6 +27,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -38,6 +48,18 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *       only when both endpoint availability words are set, at the
  *       two-long stride the availability layout imposes).</li>
  * </ul>
+ *
+ * <p>Structural-pin justification (AGENTS.md): {@code readBackTimings},
+ * {@code writeTimestamp}, and {@code reportTimings} are bound to a live
+ * Vulkan device and timestamp query pool, so the harvest shape above
+ * (written-prefix read, PARTIAL/availability bits and stride, endpoint
+ * availability gating, shadow-window ordering and reset) can only be
+ * pinned by source shape in a device-free test. The accessible
+ * production seats the harvest is built from - {@code timingLabel},
+ * {@code mergeStageTiming}, {@code shadowRenderedAvgUs},
+ * {@code printIfDue}'s due/empty gates, and the
+ * {@code timestampDeltaTicks} conversion the span loop applies - are
+ * executed directly below with boundary cases.
  */
 class PackStageTimingHarvestContractTest {
 
@@ -177,4 +199,110 @@ class PackStageTimingHarvestContractTest {
                 "gbuffers:gbuffers_translucent", 15L), sums);
     }
 
+    private static ComputePass compute(String name, ComputeStage stage) {
+        return new ComputePass(name, null, List.of(), List.of(), BarrierSpec.NONE,
+                stage, new ComputeDispatch.Absolute(1, 1, 1));
+    }
+
+    @Test
+    void timingLabelNamesEveryComputeStage() {
+        assertEquals("setup", PackFrameExecutor.timingLabel(compute("setup_a", ComputeStage.SETUP)));
+        assertEquals("begin", PackFrameExecutor.timingLabel(compute("begin_a", ComputeStage.BEGIN)));
+        assertEquals("shadow", PackFrameExecutor.timingLabel(compute("shadow_a", ComputeStage.SHADOW)),
+                "shadow compute folds into the shadow span the window judges");
+        assertEquals("prepare", PackFrameExecutor.timingLabel(compute("prepare_a", ComputeStage.PREPARE)));
+        assertEquals("deferred:deferred_a",
+                PackFrameExecutor.timingLabel(compute("deferred_a", ComputeStage.DEFERRED)));
+        assertEquals("composite:composite_a",
+                PackFrameExecutor.timingLabel(compute("composite_a", ComputeStage.COMPOSITE)));
+        assertEquals("final", PackFrameExecutor.timingLabel(compute("final_a", ComputeStage.FINAL)));
+    }
+
+    @Test
+    void timingLabelNamesEveryNonComputePassKind() {
+        assertEquals("shadow", PackFrameExecutor.timingLabel(
+                new ShadowPass("shadow", List.of(), List.of(), List.of(), BarrierSpec.NONE)));
+        assertEquals("begin", PackFrameExecutor.timingLabel(
+                new BeginPass("begin", null, List.of(), List.of(), BarrierSpec.NONE)));
+        assertEquals("shadowcomp", PackFrameExecutor.timingLabel(
+                new ShadowCompositePass("shadowcomp", null, List.of(), List.of(), BarrierSpec.NONE)));
+        assertEquals("hand", PackFrameExecutor.timingLabel(
+                new HandPass("hand", List.of(), List.of(), BarrierSpec.NONE)));
+        assertEquals("depthcopy", PackFrameExecutor.timingLabel(
+                new DepthCopyPass("depthcopy", "colortex0", "depthtex0", BarrierSpec.NONE)));
+        assertEquals("deferred:prepare", PackFrameExecutor.timingLabel(
+                new PreparePass("prepare", null, List.of(), List.of(), BarrierSpec.NONE)),
+                "prepare draw passes file under deferred, unlike prepare compute");
+        assertEquals("final", PackFrameExecutor.timingLabel(
+                new FinalPass("final", null, List.of(), BarrierSpec.NONE)));
+    }
+
+    @Test
+    void mergeStageTimingAccumulatesAndOnlyPrefixedLabelsFeedAParent() {
+        Map<String, Long> sums = new LinkedHashMap<>();
+        PackFrameExecutor.mergeStageTiming(sums, "shadow", 100L);
+        PackFrameExecutor.mergeStageTiming(sums, "shadow", 50L);
+        PackFrameExecutor.mergeStageTiming(sums, "composite", 7L);
+        PackFrameExecutor.mergeStageTiming(sums, "composited:x", 3L);
+        PackFrameExecutor.mergeStageTiming(sums, "Composite:x", 2L);
+        assertEquals(Map.of("shadow", 150L, "composite", 7L, "composited:x", 3L, "Composite:x", 2L), sums,
+                "plain, parent-named, near-prefix, and differently-cased labels gain no parent total");
+        PackFrameExecutor.mergeStageTiming(sums, "deferred:", 0L);
+        assertEquals(0L, sums.get("deferred:"));
+        assertEquals(0L, sums.get("deferred"), "a zero delta still creates the parent entry");
+        PackFrameExecutor.mergeStageTiming(sums, "gbuffers:gbuffers", -5L);
+        assertEquals(-5L, sums.get("gbuffers:gbuffers"));
+        assertEquals(-5L, sums.get("gbuffers"), "merge itself does not clamp; the harvest filters deltas");
+        assertThrows(NullPointerException.class,
+                () -> PackFrameExecutor.mergeStageTiming(sums, null, 1L));
+        assertThrows(NullPointerException.class,
+                () -> PackFrameExecutor.mergeStageTiming(null, "shadow", 1L));
+    }
+
+    @Test
+    void shadowRenderedAvgTruncatesToWholeMicroseconds() {
+        assertEquals(0L, GpuPassTimingReport.shadowRenderedAvgUs(999L, 1L));
+        assertEquals(1L, GpuPassTimingReport.shadowRenderedAvgUs(1_999L, 1L));
+        assertEquals(333L, GpuPassTimingReport.shadowRenderedAvgUs(1_000_000L, 3L));
+        assertEquals(0L, GpuPassTimingReport.shadowRenderedAvgUs(0L, 5L));
+        assertEquals(0L, GpuPassTimingReport.shadowRenderedAvgUs(5_000_000L, -1L),
+                "a non-positive rendered count reports 0, never a negative mean");
+    }
+
+    @Test
+    void printIfDueStaysSilentOffCadenceAndWithNothingToPrint() {
+        Map<String, Long> pack = Map.of("shadow", 1_000L);
+        assertFalse(GpuPassTimingReport.printIfDue(1L, Map.of(), pack,
+                0L, 0L, 0L, 0L, 0, 0L, 0L, 0L, "", 1_000L, 1L, 0L),
+                "off the 200-frame cadence nothing prints, so the window must not reset");
+        assertFalse(GpuPassTimingReport.printIfDue(199L, Map.of(), pack,
+                0L, 0L, 0L, 0L, 0, 0L, 0L, 0L, "", 1_000L, 1L, 0L));
+        assertFalse(GpuPassTimingReport.printIfDue(200L, Map.of(), Map.of(),
+                0L, 0L, 0L, 0L, 0, 0L, 0L, 0L, "", 0L, 0L, 0L),
+                "a due frame with no timings prints nothing");
+        assertFalse(GpuPassTimingReport.printIfDue(0L, Map.of(), Map.of(),
+                0L, 0L, 0L, 0L, 0, 0L, 0L, 0L, "", 0L, 0L, 0L));
+    }
+
+    @Test
+    void timestampDeltaTicksBoundsTheHarvestConversion() {
+        long mask = 0xFFFFL;
+        assertEquals(-1L, FrameCoordinator.timestampDeltaTicks(10L, 20L, 0L),
+                "no valid bits means no usable span");
+        assertEquals(0L, FrameCoordinator.timestampDeltaTicks(10L, 10L, mask));
+        assertEquals(10L, FrameCoordinator.timestampDeltaTicks(10L, 20L, mask));
+        assertEquals(20L, FrameCoordinator.timestampDeltaTicks(0xFFF6L, 10L, mask),
+                "a wrapped counter still yields the small positive delta");
+        assertEquals(0x7FFFL, FrameCoordinator.timestampDeltaTicks(0L, 0x7FFFL, mask));
+        assertEquals(-1L, FrameCoordinator.timestampDeltaTicks(0L, 0x8000L, mask),
+                "half the counter range is ambiguous and rejected");
+        assertEquals(-1L, FrameCoordinator.timestampDeltaTicks(20L, 10L, mask),
+                "an end before its start is rejected, not harvested as a huge span");
+    }
+
+    @Test
+    void stageQueryCapacityLeavesTheNeverWrittenTail() {
+        assertEquals(128, PackFrameExecutor.MAX_STAGE_QUERIES,
+                "writeTimestamp stops one short of this capacity, which is why the harvest reads a prefix");
+    }
 }
