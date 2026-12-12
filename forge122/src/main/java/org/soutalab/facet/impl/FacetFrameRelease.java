@@ -89,11 +89,17 @@ public final class FacetFrameRelease {
     }
 
     /** The retained frame bytes of one sprite: every frame element's whole mip chain, ints at 4 bytes. */
-    private static long frameBytes(TextureAtlasSprite sprite) {
+    static long frameBytes(int frames, java.util.function.IntFunction<int[][]> read) {
         long bytes = 0L;
-        int frames = sprite.getFrameCount();
         for (int f = 0; f < frames; f++) {
-            int[][] frame = sprite.getFrameTextureData(f);
+            int[][] frame;
+            try {
+                frame = read.apply(f);
+            } catch (RuntimeException unavailable) {
+                // Modded sprites can expose a logical animation length larger than
+                // their backing frames. Never clear a partially inspected sprite.
+                return -1L;
+            }
             if (frame == null) {
                 continue;
             }
@@ -137,17 +143,29 @@ public final class FacetFrameRelease {
         long staticBytes = 0L;
         long singleFrameSprites = 0L;
         long singleFrameBytes = 0L;
-        for (TextureAtlasSprite sprite : snapshot) {
+        long unreadable = 0L;
+        long[] releasable = new long[snapshot.size()];
+        java.util.Arrays.fill(releasable, -1L);
+        for (int i = 0; i < snapshot.size(); i++) {
+            TextureAtlasSprite sprite = snapshot.get(i);
             int frames = sprite.getFrameCount();
             if (frames == 0) {
                 continue;
             }
+            long bytes = frameBytes(frames, sprite::getFrameTextureData);
+            if (bytes < 0) {
+                if (++unreadable <= 3) {
+                    System.err.println("[Facet] Skipping unreadable sprite " + sprite.getIconName()
+                            + " in frame census (reported frames=" + frames + ")");
+                }
+                continue;
+            }
             sprites++;
-            long bytes = frameBytes(sprite);
             if (sprite.hasAnimationMetadata()) {
                 animated++;
                 animatedBytes += bytes;
             } else {
+                releasable[i] = bytes;
                 staticSprites++;
                 staticBytes += bytes;
                 if (frames == 1) {
@@ -165,22 +183,21 @@ public final class FacetFrameRelease {
                 + " static=" + staticSprites + " staticBytes=" + staticBytes
                 + " singleFrameStatic=" + singleFrameSprites + " singleFrameBytes=" + singleFrameBytes
                 + " captureBytes=" + captureBytes
-                + " releaseEnabled=" + shouldRelease);
+                + " releaseEnabled=" + shouldRelease + " unreadable=" + unreadable);
         if (!shouldRelease) {
             return;
         }
         long releasedSprites = 0L;
         long releasedBytes = 0L;
         long excludedSprites = 0L;
-        for (TextureAtlasSprite sprite : snapshot) {
-            if (sprite.hasAnimationMetadata() || sprite.getFrameCount() == 0) {
-                continue;
-            }
+        for (int i = 0; i < snapshot.size(); i++) {
+            if (releasable[i] < 0L) continue;
+            TextureAtlasSprite sprite = snapshot.get(i);
             if (excluded(sprite.getIconName())) {
                 excludedSprites++;
                 continue;
             }
-            releasedBytes += frameBytes(sprite);
+            releasedBytes += releasable[i];
             sprite.clearFramesTextureData();
             releasedSprites++;
         }
