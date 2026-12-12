@@ -4500,6 +4500,7 @@ public final class ValidationClient {
                 if (!facet$idleCapReported) {
                     facet$idleCapReported = true;
                     report.addProperty("idleCap", facet$idleCapStatus());
+                    report.addProperty("paceDivisor", facet$paceDivisorStatus());
                 }
                 // The cloud setting, for the same reason the time is pinned: the user's complaint names clouds, and no
                 // run of this fixture could contain a cloud pixel because nothing set the game's own cloud option. The
@@ -8970,6 +8971,14 @@ public final class ValidationClient {
             return org.soutalab.facet.vulkan.FacetFramePacing.idleCapStatus();
         } catch (RuntimeException | LinkageError absent) {
             return "unavailable: the frame pacing class could not be reached from this caller (" + absent + ")";
+        }
+    }
+
+    private static String facet$paceDivisorStatus() {
+        try {
+            return org.soutalab.facet.vulkan.FacetFramePacing.paceDivisorStatus();
+        } catch (RuntimeException | LinkageError absent) {
+            return "unavailable";
         }
     }
 
@@ -14228,6 +14237,7 @@ public final class ValidationClient {
             facet$setStatusFromPictures();
         }
         try {
+            report.addProperty("paceDivisor", facet$paceDivisorStatus());
             Path output = mc.gameDir.toPath().resolve("logs/facet-validation.json");
             Files.createDirectories(output.getParent());
             Files.write(output, (new GsonBuilder().setPrettyPrinting().create().toJson(report) + "\n").getBytes(StandardCharsets.UTF_8));

@@ -477,4 +477,33 @@ class FacetFramePacingTest {
                 "pushed values do not engage a disabled cap");
         FacetFramePacing.facet$resetForTest();
     }
+
+    @Test
+    void ownWaitDoesNotPreventDivisorRecovery() {
+        FacetFramePacing.facet$resetForTest();
+        try {
+            engageDivisorTwo();
+            long now = 1L;
+            FacetFramePacing.sampleWork(now, REFRESH_60HZ_NANOS, true);
+            for (int i = 0; i < 300; i++) {
+                now += 28_000_000L;
+                FacetFramePacing.finishRefreshWait(now);
+                now += 5_000_000L;
+                FacetFramePacing.sampleWork(now, REFRESH_60HZ_NANOS, true);
+            }
+            assertEquals(1, FacetFramePacing.currentDivisor());
+            assertTrue(FacetFramePacing.paceDivisorStatus().contains("peakDivisor=2"));
+        } finally {
+            FacetFramePacing.facet$resetForTest();
+        }
+    }
+
+    @Test
+    void fallbackRefreshNeverEnablesDivisorSleep() {
+        FacetFramePacing.facet$resetForTest();
+        for (int i = 1; i <= 90; i++) {
+            assertEquals(1, FacetFramePacing.sampleWork(i * 40_000_000L, REFRESH_60HZ_NANOS, false));
+        }
+        assertTrue(FacetFramePacing.paceDivisorStatus().contains("dividedFrames=0"));
+    }
 }

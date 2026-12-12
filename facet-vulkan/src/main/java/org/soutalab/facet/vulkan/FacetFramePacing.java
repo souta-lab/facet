@@ -159,6 +159,32 @@ public final class FacetFramePacing {
     private static int divisorDownStreak;
     private static int divisorUpStreak;
     private static long lastDivisorCallNanos;
+    private static boolean measuredRefresh;
+    private static int peakDivisor = 1;
+    private static long dividedFrames;
+
+    static int sampleWork(long now, long refresh, boolean measured) {
+        if (!measured || !DIVISOR_ENABLED) {
+            divisorChangedOnLastUpdate = false;
+            lastDivisorCallNanos = 0L;
+            return 1;
+        }
+        long cost = lastDivisorCallNanos == 0L ? 0L : now - lastDivisorCallNanos;
+        lastDivisorCallNanos = now;
+        int selected = facet$updateDivisor(cost, refresh);
+        if (selected > 1) {
+            peakDivisor = Math.max(peakDivisor, selected);
+            dividedFrames++;
+        }
+        return selected;
+    }
+
+    static void finishRefreshWait(long now) {
+        // The next observation starts after our own sleep. Counting the sleep as
+        // work makes an otherwise idle menu unable to climb back to refresh.
+        if (lastDivisorCallNanos != 0L) lastDivisorCallNanos = now;
+    }
+
     private static boolean divisorChangedOnLastUpdate;
 
     /** {@return whether divisor pacing is enabled} (the {@code facet.vulkan.paceDivisor} property). */
@@ -177,6 +203,8 @@ public final class FacetFramePacing {
             return "disabled";
         }
         return "enabled divisor=" + divisor + " costEmaMs=" + (divisorCostEmaNanos / 1_000_000L)
+                + " refreshSource=" + (measuredRefresh ? "SDL" : "fallback")
+                + " peakDivisor=" + peakDivisor + " dividedFrames=" + dividedFrames
                 + " fifoDivisor=" + (divisorFifoEnabled() ? "armed" : "off");
     }
 
@@ -413,6 +441,10 @@ public final class FacetFramePacing {
         // driving (a cap target is already an even cadence, and the FP-2 branch below owns it)
         // and no player target (a limit below refresh is already even, item 5).
         boolean fifoDivisorSeat = fifoPacing && divisorFifoEnabled() && !capDrives && targetFps == 0;
+        if (targetFps != 0 || (fifoPacing && !fifoDivisorSeat)) {
+            // An intervening player limit or cap is not a single expensive menu frame.
+            lastDivisorCallNanos = 0L;
+        }
         if (fifoPacing) {
             if (!fifoDivisorSeat
                     && (!capDrives || !facet$capBindsUnderFifo(capFps, refreshIntervalNanos()))) {
@@ -437,9 +469,7 @@ public final class FacetFramePacing {
             // target and never enters here (issue #1563 item 5 of the proposal).
             long refresh = refreshIntervalNanos();
             long nowForCost = System.nanoTime();
-            long frameCost = lastDivisorCallNanos == 0L ? 0L : nowForCost - lastDivisorCallNanos;
-            lastDivisorCallNanos = nowForCost;
-            int engaged = facet$updateDivisor(frameCost, refresh);
+            int engaged = sampleWork(nowForCost, refresh, measuredRefresh);
             interval = refresh * (long) engaged;
             if (fifoDivisorSeat && !facet$fifoDivisorSleepEngaged(true, engaged)) {
                 // FIFO stand-down while the frame fits the refresh interval: the tracker
@@ -475,6 +505,7 @@ public final class FacetFramePacing {
         // adding the interval to a target that is already in the past leaves every later frame late too, which is what
         // makes a capped run burst to recover the lag instead of holding the rate.
         now = System.nanoTime();
+        if (targetFps == 0) finishRefreshWait(now);
         if (now > nextFrameNanos) {
             nextFrameNanos = now + interval;
         } else {
@@ -503,8 +534,15 @@ public final class FacetFramePacing {
             lastRefreshQueryNanos = now;
             try {
                 SDL_DisplayMode mode = SDLVideo.SDL_GetCurrentDisplayMode(pacingDisplay());
-                if (mode != null && mode.refresh_rate() > 1.0F) {
-                    intervalNanos = (long) (1_000_000_000D / mode.refresh_rate());
+                if (mode != null && mode.refresh_rate() > 1.0F && Float.isFinite(mode.refresh_rate())) {
+                    long measured = (long) (1_000_000_000D / mode.refresh_rate());
+                    if (measured > 0 && (!measuredRefresh || intervalNanos != measured)) {
+                        measuredRefresh = true;
+                        intervalNanos = measured;
+                        divisor = 1;
+                        divisorCostEmaNanos = lastDivisorCallNanos = nextFrameNanos = 0L;
+                        divisorUpStreak = divisorDownStreak = 0;
+                    }
                 }
             } catch (RuntimeException | LinkageError ignored) {
                 // No SDL display query here: the last known interval applies.
@@ -610,6 +648,9 @@ public final class FacetFramePacing {
         divisorUpStreak = 0;
         lastDivisorCallNanos = 0L;
         divisorChangedOnLastUpdate = false;
+        measuredRefresh = true; // Simulate a display returning the pinned test interval.
+        peakDivisor = 1;
+        dividedFrames = 0L;
         divisorFifoOverride = null;
     }
 }
