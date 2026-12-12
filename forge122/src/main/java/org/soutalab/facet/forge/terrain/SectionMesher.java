@@ -248,36 +248,65 @@ public final class SectionMesher {
         hasGeneral = false;
 
         int[] states = snapshot.states();
+        long[] occl0 = occl[0];
+        long[] occl1 = occl[1];
+        long[] occl2 = occl[2];
+        long[] occl3 = occl[3];
+        long[] occl4 = occl[4];
+        long[] occl5 = occl[5];
+        int prevState = BlockFaceData.AIR;
+        int prevFlags = BlockFaceData.BOARD_IS_AIR;
         for (int i = 0; i < WorldSectionSnapshot.VOLUME; i++) {
             int state = states[i];
-            if (state == BlockFaceData.AIR || data.isAir(state)) {
+            if (state == BlockFaceData.AIR) {
+                continue;
+            }
+            int flags;
+            if (state == prevState) {
+                flags = prevFlags;
+            } else {
+                prevState = state;
+                flags = data.cellBoardFlags(state);
+                prevFlags = flags;
+            }
+            if ((flags & BlockFaceData.BOARD_IS_AIR) != 0) {
                 continue;
             }
             long bit = 1L << (i & 63);
             int word = i >>> 6;
-            for (int dir = 0; dir < TerrainDirs.COUNT; dir++) {
-                if (data.occludes(state, dir)) {
-                    occl[dir][word] |= bit;
-                }
+            int occlBits = flags & BlockFaceData.BOARD_OCCL_MASK;
+            if (occlBits == BlockFaceData.BOARD_OCCL_MASK) {
+                occl0[word] |= bit;
+                occl1[word] |= bit;
+                occl2[word] |= bit;
+                occl3[word] |= bit;
+                occl4[word] |= bit;
+                occl5[word] |= bit;
+            } else if (occlBits != 0) {
+                if ((occlBits & 1) != 0) occl0[word] |= bit;
+                if ((occlBits & 2) != 0) occl1[word] |= bit;
+                if ((occlBits & 4) != 0) occl2[word] |= bit;
+                if ((occlBits & 8) != 0) occl3[word] |= bit;
+                if ((occlBits & 16) != 0) occl4[word] |= bit;
+                if ((occlBits & 32) != 0) occl5[word] |= bit;
             }
-            if (data.isFullCube(state)) {
-                int layer = data.layer(state);
+            if ((flags & BlockFaceData.BOARD_FULL_CUBE) != 0) {
+                int layer = (flags >>> BlockFaceData.BOARD_LAYER_SHIFT) & BlockFaceData.BOARD_LAYER_MASK;
                 layerFull[layer][word] |= bit;
                 hasLayerFull[layer] = true;
             }
-            if (data.isLeaves(state)) {
+            if ((flags & BlockFaceData.BOARD_LEAVES) != 0) {
                 leaves[word] |= bit;
                 hasLeaves = true;
             }
-            if (data.cullsSameState(state)) {
+            if ((flags & BlockFaceData.BOARD_CULLS_SAME) != 0) {
                 mergeable[word] |= bit;
                 hasMergeable = true;
             }
-            if (data.noGreedyWhenPack(state)) {
+            if ((flags & BlockFaceData.BOARD_NO_GREEDY) != 0) {
                 noGreedy[word] |= bit;
             }
-            if (data.generalQuadCount(state) > 0 || data.fluidHeight(state) > 0.0f
-                    || data.isDynamicModel(state)) {
+            if ((flags & BlockFaceData.BOARD_HAS_GENERAL) != 0) {
                 generalCells[word] |= bit;
                 hasGeneral = true;
             }

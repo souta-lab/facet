@@ -20,7 +20,22 @@ final class SectionVisibilityBaker {
     private static final int INNER = 16;
     private static final int CELL_COUNT = INNER * INNER * INNER; // 4096
     private static final int MIN_OPAQUE_CUT = 256; // 16x16 minimum face-separating wall
+    private static final int WORDS = (WorldSectionSnapshot.VOLUME + 63) / 64;
+    private static final long[] INNER_MASK = new long[WORDS];
+    static {
+        for (int y = 1; y <= INNER; y++) {
+            int snapY = y * WorldSectionSnapshot.SIZE;
+            for (int z = 1; z <= INNER; z++) {
+                int snapYZ = (snapY + z) * WorldSectionSnapshot.SIZE;
+                for (int x = 1; x <= INNER; x++) {
+                    int idx = snapYZ + x;
+                    INNER_MASK[idx >>> 6] |= 1L << (idx & 63);
+                }
+            }
+        }
+    }
 
+    private final long[] allOpaqueWords = new long[WORDS];
     private final boolean[] opaque = new boolean[CELL_COUNT];
     private final int[] visited = new int[CELL_COUNT];
     private final short[] queue = new short[CELL_COUNT];
@@ -48,47 +63,52 @@ final class SectionVisibilityBaker {
         long[] o3 = occl[3];
         long[] o4 = occl[4];
         long[] o5 = occl[5];
-
-        int[] states = snapshot.states();
+        long[] allWords = allOpaqueWords;
         int opaqueCount = 0;
-        int minNonAirY = INNER;
-        int maxNonAirY = -1;
-        for (int y = 0; y < INNER; y++) {
-            int sy = y + 1;
-            int yBase = y << 8;
-            int snapY = sy * WorldSectionSnapshot.SIZE;
-            boolean rowHasNonAir = false;
-            for (int z = 0; z < INNER; z++) {
-                int sz = z + 1;
-                int yzBase = yBase | (z << 4);
-                int snapYZ = (snapY + sz) * WorldSectionSnapshot.SIZE;
-                for (int x = 0; x < INNER; x++) {
-                    int snapIdx = snapYZ + (x + 1);
-                    if (states[snapIdx] != 0) {
-                        rowHasNonAir = true;
-                    }
-                    int w = snapIdx >>> 6;
-                    long bit = 1L << (snapIdx & 63);
-                    long all = o0[w] & o1[w] & o2[w] & o3[w] & o4[w] & o5[w];
-                    boolean isOpaque = (all & bit) != 0L;
-                    opaque[yzBase | x] = isOpaque;
-                    if (isOpaque) {
-                        opaqueCount++;
-                    }
-                }
-            }
-            if (rowHasNonAir) {
-                if (y < minNonAirY) minNonAirY = y;
-                maxNonAirY = y;
-            }
+        for (int w = 0; w < WORDS; w++) {
+            long all = o0[w] & o1[w] & o2[w] & o3[w] & o4[w] & o5[w] & INNER_MASK[w];
+            allWords[w] = all;
+            opaqueCount += Long.bitCount(all);
         }
 
+        int[] states = snapshot.states();
+        int minNonAirY;
+        int maxNonAirY;
         int visMask;
-        if (opaqueCount < MIN_OPAQUE_CUT) {
-            visMask = SectionDesc.VIS_PAIR_MASK;
-        } else if (opaqueCount == CELL_COUNT) {
+        if (opaqueCount == CELL_COUNT) {
+            // Every inner cell is opaque (hence non-air): visibility is 0 and Y bounds span [0, 15].
             visMask = 0;
+            minNonAirY = 0;
+            maxNonAirY = INNER - 1;
+        } else if (opaqueCount < MIN_OPAQUE_CUT) {
+            // Too few opaque cells to separate any pair of faces: skip opaque[4096] fill & flood fill,
+            // and find tight Y bounds with early-out per slice from bottom and top.
+            visMask = SectionDesc.VIS_PAIR_MASK;
+            minNonAirY = findMinNonAirY(states);
+            maxNonAirY = minNonAirY < INNER ? findMaxNonAirY(states, minNonAirY) : -1;
         } else {
+            minNonAirY = INNER;
+            maxNonAirY = -1;
+            for (int y = 0; y < INNER; y++) {
+                int yBase = y << 8;
+                int snapY = (y + 1) * WorldSectionSnapshot.SIZE;
+                boolean rowHasNonAir = false;
+                for (int z = 0; z < INNER; z++) {
+                    int yzBase = yBase | (z << 4);
+                    int snapYZ = (snapY + z + 1) * WorldSectionSnapshot.SIZE;
+                    for (int x = 0; x < INNER; x++) {
+                        int snapIdx = snapYZ + (x + 1);
+                        if (!rowHasNonAir && states[snapIdx] != 0) {
+                            rowHasNonAir = true;
+                        }
+                        opaque[yzBase | x] = (allWords[snapIdx >>> 6] & (1L << (snapIdx & 63))) != 0L;
+                    }
+                }
+                if (rowHasNonAir) {
+                    if (y < minNonAirY) minNonAirY = y;
+                    maxNonAirY = y;
+                }
+            }
             visMask = floodFillBoundary();
         }
 
@@ -104,6 +124,36 @@ final class SectionVisibilityBaker {
                 | SectionDesc.FLAG_VISIBILITY_BAKED
                 | (skyExposed ? SectionDesc.FLAG_SKY_EXPOSED : 0)
                 | yBoundsBits;
+    }
+
+    private static int findMinNonAirY(int[] states) {
+        for (int y = 0; y < INNER; y++) {
+            int snapY = (y + 1) * WorldSectionSnapshot.SIZE;
+            for (int z = 0; z < INNER; z++) {
+                int snapYZ = (snapY + z + 1) * WorldSectionSnapshot.SIZE + 1;
+                for (int x = 0; x < INNER; x++) {
+                    if (states[snapYZ + x] != 0) {
+                        return y;
+                    }
+                }
+            }
+        }
+        return INNER;
+    }
+
+    private static int findMaxNonAirY(int[] states, int minNonAirY) {
+        for (int y = INNER - 1; y >= minNonAirY; y--) {
+            int snapY = (y + 1) * WorldSectionSnapshot.SIZE;
+            for (int z = 0; z < INNER; z++) {
+                int snapYZ = (snapY + z + 1) * WorldSectionSnapshot.SIZE + 1;
+                for (int x = 0; x < INNER; x++) {
+                    if (states[snapYZ + x] != 0) {
+                        return y;
+                    }
+                }
+            }
+        }
+        return minNonAirY;
     }
 
     private int floodFillBoundary() {

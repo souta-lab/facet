@@ -144,6 +144,7 @@ public final class ForgeBlockFaceData implements BlockFaceData {
     private long blockColorRegistration;
     private int blockColorMapSize; // handler-map size the array above was computed against; -1 = map unread
     private final boolean[] dynamicModel;  // per state: model reads the extended state (R-143)
+    private final int[] boardFlags;        // precomputed packed SectionMesher.buildBoards flags per state
     private final Tables tables;
     private final org.soutalab.facet.shader.block_rendering.BlockRenderingSettings packSettings;
     // 0 = unbuilt, 1 = built on demand. Atomic so the background row warmer's
@@ -264,7 +265,48 @@ public final class ForgeBlockFaceData implements BlockFaceData {
         this.blockColorMapSize = tables.blockColorMapSize;
         this.blockColorRegistration = tables.blockColorRegistration;
         this.dynamicModel = tables.dynamicModel;
+        this.boardFlags = precomputeBoardFlags(tables);
         this.terrainCtm = CtmAtlas.bind(sprites, this);
+    }
+
+    private static int[] precomputeBoardFlags(Tables t) {
+        int n = t.size;
+        int[] out = new int[n];
+        for (int s = 0; s < n; s++) {
+            if (s == BlockFaceData.AIR || (t.air != null && t.air[s])) {
+                out[s] = BlockFaceData.BOARD_IS_AIR;
+                continue;
+            }
+            int flags = 0;
+            if (t.occludes != null) {
+                int base = s * TerrainDirs.COUNT;
+                for (int dir = 0; dir < TerrainDirs.COUNT; dir++) {
+                    if (t.occludes[base + dir]) {
+                        flags |= 1 << dir;
+                    }
+                }
+            }
+            if (t.fullCube != null && t.fullCube[s]) {
+                int lay = t.layer != null ? (t.layer[s] & BlockFaceData.BOARD_LAYER_MASK) : 0;
+                flags |= BlockFaceData.BOARD_FULL_CUBE | (lay << BlockFaceData.BOARD_LAYER_SHIFT);
+            }
+            if (t.leaves != null && t.leaves[s]) {
+                flags |= BlockFaceData.BOARD_LEAVES;
+            }
+            if (t.cullsSame != null && t.cullsSame[s]) {
+                flags |= BlockFaceData.BOARD_CULLS_SAME;
+            }
+            if (t.noGreedy != null && t.noGreedy[s]) {
+                flags |= BlockFaceData.BOARD_NO_GREEDY;
+            }
+            if ((t.generalCount != null && t.generalCount[s] > 0)
+                    || (t.fluidHeight != null && t.fluidHeight[s] > 0.0f)
+                    || (t.dynamicModel != null && t.dynamicModel[s])) {
+                flags |= BlockFaceData.BOARD_HAS_GENERAL;
+            }
+            out[s] = flags;
+        }
+        return out;
     }
 
     /**
@@ -2581,6 +2623,11 @@ public final class ForgeBlockFaceData implements BlockFaceData {
     @Override
     public boolean isAir(int state) {
         return state < 0 || state >= stateCount || air[state];
+    }
+
+    @Override
+    public int cellBoardFlags(int state) {
+        return (state >= 0 && state < stateCount) ? boardFlags[state] : BlockFaceData.BOARD_IS_AIR;
     }
 
     @Override

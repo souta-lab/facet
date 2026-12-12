@@ -102,6 +102,12 @@ public final class SectionVisibilityGraph {
     private long[] cellAperture = new long[0];
     private int[] apertureEpoch = new int[0];
     private int bfsEpoch;
+    /** Flat per-8x4x8-region 3-state frustum cache (OUTSIDE/INTERSECT/INSIDE) for main-view BFS. */
+    private byte[] regionFrustumVerdict = new byte[0];
+    private int[] regionFrustumEpoch = new int[0];
+    private int regionFrustumStamp;
+    private int regionMinX, regionMinY, regionMinZ;
+    private int regionSizeX, regionSizeZ;
     /** Precomputed per-cell coordinates (D-3): replaces the BFS pop-time integer divisions. */
     private byte[] cellCoordX = new byte[0];
     private byte[] cellCoordY = new byte[0];
@@ -324,6 +330,7 @@ public final class SectionVisibilityGraph {
         int[] visibleSlotsOut = mainVisibleSlots;
         Arrays.fill(mainVisibleBits, 0, words, 0);
         beginBfs();
+        beginRegionFrustumCache();
         int head = 0;
         int tail = 0;
         int visible = 0;
@@ -369,8 +376,13 @@ public final class SectionVisibilityGraph {
                 int yzBase = yBase + z * gridSizeX;
                 for (int x = 0; x < gridSizeX; x++) {
                     int worldX = gridMinX + x;
-                    if (!frustum.intersectsSectionAabb(
-                            worldX * 16.0 - camX, worldY * 16.0 - camY, worldZ * 16.0 - camZ)) {
+                    byte rVerdict = classifySectionRegion(frustum, pose, worldX, worldY, worldZ);
+                    if (rVerdict == FrustumPlanes.OUTSIDE) {
+                        continue;
+                    }
+                    if (rVerdict == FrustumPlanes.INTERSECT
+                            && !frustum.intersectsSectionAabb(
+                                    worldX * 16.0 - camX, worldY * 16.0 - camY, worldZ * 16.0 - camZ)) {
                         continue;
                     }
                     int cell = yzBase + x;
@@ -392,8 +404,13 @@ public final class SectionVisibilityGraph {
                 int yzBase = z * gridSizeX;
                 for (int x = 0; x < gridSizeX; x++) {
                     int worldX = gridMinX + x;
-                    if (!frustum.intersectsSectionAabb(
-                            worldX * 16.0 - camX, worldY * 16.0 - camY, worldZ * 16.0 - camZ)) {
+                    byte rVerdict = classifySectionRegion(frustum, pose, worldX, worldY, worldZ);
+                    if (rVerdict == FrustumPlanes.OUTSIDE) {
+                        continue;
+                    }
+                    if (rVerdict == FrustumPlanes.INTERSECT
+                            && !frustum.intersectsSectionAabb(
+                                    worldX * 16.0 - camX, worldY * 16.0 - camY, worldZ * 16.0 - camZ)) {
                         continue;
                     }
                     int cell = yzBase + x;
@@ -501,8 +518,16 @@ public final class SectionVisibilityGraph {
                             continue;
                         }
                     } else {
-                        boolean inside = frustum.intersectsSectionAabbPadded(
-                                worldX * 16.0 - camX, worldY * 16.0 - camY, worldZ * 16.0 - camZ, 1.0);
+                        byte rVerdict = classifySectionRegion(frustum, pose, worldX, worldY, worldZ);
+                        boolean inside;
+                        if (rVerdict == FrustumPlanes.OUTSIDE) {
+                            inside = false;
+                        } else if (rVerdict == FrustumPlanes.INSIDE) {
+                            inside = true;
+                        } else {
+                            inside = frustum.intersectsSectionAabbPadded(
+                                    worldX * 16.0 - camX, worldY * 16.0 - camY, worldZ * 16.0 - camZ, 1.0);
+                        }
                         visitedEpoch[nCell] = bfsEpoch;
                         visitedOutDirs[nCell] = (byte) (nState | FRUSTUM_TESTED | (inside ? FRUSTUM_INSIDE : 0));
                         if (!inside) {
@@ -1141,6 +1166,42 @@ public final class SectionVisibilityGraph {
             bfsEpoch = 0;
         }
         bfsEpoch++;
+    }
+
+    private void beginRegionFrustumCache() {
+        regionMinX = gridMinX >> 3;
+        regionMinY = gridMinY >> 2;
+        regionMinZ = gridMinZ >> 3;
+        regionSizeX = ((gridMinX + gridSizeX - 1) >> 3) - regionMinX + 1;
+        int regionSizeY = ((gridMinY + gridSizeY - 1) >> 2) - regionMinY + 1;
+        regionSizeZ = ((gridMinZ + gridSizeZ - 1) >> 3) - regionMinZ + 1;
+        int rVol = regionSizeX * regionSizeY * regionSizeZ;
+        if (regionFrustumEpoch.length < rVol) {
+            regionFrustumVerdict = new byte[rVol];
+            regionFrustumEpoch = new int[rVol];
+            regionFrustumStamp = 0;
+        }
+        if (regionFrustumStamp == Integer.MAX_VALUE) {
+            java.util.Arrays.fill(regionFrustumEpoch, 0);
+            regionFrustumStamp = 0;
+        }
+        regionFrustumStamp++;
+    }
+
+    private byte classifySectionRegion(FrustumPlanes frustum, CameraPose pose,
+                                       int worldX, int worldY, int worldZ) {
+        int rx = (worldX >> 3) - regionMinX;
+        int ry = (worldY >> 2) - regionMinY;
+        int rz = (worldZ >> 3) - regionMinZ;
+        int rIdx = (ry * regionSizeZ + rz) * regionSizeX + rx;
+        if (regionFrustumEpoch[rIdx] == regionFrustumStamp) {
+            return regionFrustumVerdict[rIdx];
+        }
+        byte verdict = (byte) TerrainCullStage.classifyRegion(
+                frustum, pose, worldX & ~7, worldY & ~3, worldZ & ~7);
+        regionFrustumEpoch[rIdx] = regionFrustumStamp;
+        regionFrustumVerdict[rIdx] = verdict;
+        return verdict;
     }
 
     private int visitedMask(int cell) {
