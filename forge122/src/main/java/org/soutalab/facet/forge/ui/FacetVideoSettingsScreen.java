@@ -10,6 +10,7 @@ import org.lwjgl.input.Keyboard;
 import org.lwjgl.input.Mouse;
 import org.lwjgl.opengl.GL11;
 import org.soutalab.facet.forge.ui.OptionEntry.ConfigTarget;
+import org.soutalab.facet.forge.ui.OptionEntry.ButtonOption;
 import org.soutalab.facet.forge.ui.OptionEntry.CycleOption;
 import org.soutalab.facet.forge.ui.OptionEntry.OptionGroup;
 import org.soutalab.facet.forge.ui.OptionEntry.OptionPage;
@@ -698,6 +699,8 @@ public class FacetVideoSettingsScreen extends GuiScreen {
             drawToggleControl(toggle, layout.controlX(), layout.y(), layout.controlW(), layout.h(), enabled);
         } else if (entry instanceof CycleOption<?> cycle) {
             drawCycleControl(cycle, layout.controlX(), layout.y(), layout.controlW(), layout.h(), enabled);
+        } else if (entry instanceof ButtonOption button) {
+            drawButtonControl(button, layout.controlX(), layout.y(), layout.controlW(), layout.h(), enabled);
         }
     }
 
@@ -733,6 +736,19 @@ public class FacetVideoSettingsScreen extends GuiScreen {
         int textY = y + (h - this.fontRenderer.FONT_HEIGHT) / 2;
         this.fontRenderer.drawStringWithShadow(val, boxX - valW - 6, textY,
                 !enabled ? TEXT_DISABLED : (on ? TEXT_PRIMARY : TEXT_MUTED));
+    }
+
+    private void drawButtonControl(ButtonOption button, int cx, int y, int cw, int h, boolean enabled) {
+        int boxY = y + 2;
+        int boxH = h - 4;
+        Gui.drawRect(cx, boxY, cx + cw, boxY + boxH, BORDER);
+        Gui.drawRect(cx + 1, boxY + 1, cx + cw - 1, boxY + boxH - 1, enabled ? 0xFF2A3646 : 0xFF1A222E);
+
+        String caption = this.fontRenderer.trimStringToWidth(button.getDisplayValue(), cw - 8);
+        int captionW = this.fontRenderer.getStringWidth(caption);
+        int textY = y + (h - this.fontRenderer.FONT_HEIGHT) / 2;
+        this.fontRenderer.drawStringWithShadow(caption, cx + (cw - captionW) / 2, textY,
+                enabled ? TEXT_PRIMARY : TEXT_DISABLED);
     }
 
     private void drawCycleControl(CycleOption<?> cycle, int cx, int y, int cw, int h, boolean enabled) {
@@ -1058,6 +1074,9 @@ public class FacetVideoSettingsScreen extends GuiScreen {
                 } else if (entry instanceof CycleOption<?> cycle) {
                     int delta = (mouseButton == 1) ? -1 : 1;
                     cycle.cycle(delta);
+                    return;
+                } else if (entry instanceof ButtonOption button && mouseButton == 0) {
+                    button.press();
                     return;
                 }
             }
