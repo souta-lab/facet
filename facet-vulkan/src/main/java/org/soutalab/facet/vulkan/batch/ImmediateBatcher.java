@@ -236,14 +236,42 @@ public final class ImmediateBatcher {
         return this.store.size();
     }
 
+    private static final BatchPlan EMPTY_PLAN = new BatchPlan(
+            new int[0], new int[0], new int[0], new int[0],
+            new int[0], new int[0], new int[0], new int[0],
+            new boolean[0], 0, 0);
+
     /** Compiles the frame's captures into the indirect draw plan and ends the frame. */
     public BatchPlan endFrame() {
         int size = this.store.size();
+        if (size == 0) {
+            this.ring = null;
+            return EMPTY_PLAN;
+        }
+        final DrawItemStore items = this.store;
+        if (size == 1) {
+            planWorkspaceFor(1);
+            long sortKey = items.sortKey(0);
+            this.planPipelineKeys[0] = DrawSortKey.pipelineKey(sortKey);
+            this.planIndexCounts[0] = items.quadCount(0) * SharedQuadIndex.INDICES_PER_QUAD;
+            this.planInstanceCounts[0] = 1;
+            this.planFirstIndices[0] = items.firstQuad(0) * SharedQuadIndex.INDICES_PER_QUAD;
+            this.planVertexOffsets[0] = items.vertexOffset(0);
+            this.planFirstInstances[0] = items.instanceDataIndex(0);
+            this.planTextureSlots[0] = items.textureSlot(0);
+            this.planStateKeys[0] = DrawSortKey.stateKey(sortKey);
+            this.planTextureInRecord[0] =
+                    (items.flags(0) & DrawItemStore.FLAG_TEXTURE_IN_RECORD) != 0;
+            this.ring = null;
+            return new BatchPlan(
+                    this.planPipelineKeys, this.planIndexCounts, this.planInstanceCounts,
+                    this.planFirstIndices, this.planVertexOffsets, this.planFirstInstances,
+                    this.planTextureSlots, this.planStateKeys, this.planTextureInRecord, 1, 1);
+        }
         int[] order = orderFor(size);
         for (int i = 0; i < size; i++) {
             order[i] = i;
         }
-        final DrawItemStore items = this.store;
         // One lexicographic rank per item: (pass, ordered-after-opaque, then key or sequence).
         // Within a pass the opaque items go first in key order - forward rendering draws opaque
         // before translucent anyway - and the ordered items follow: distanced ones (world-space

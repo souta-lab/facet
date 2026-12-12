@@ -77,14 +77,53 @@ public final class DrawKeyRadixSort {
         if (size <= 1) {
             return;
         }
-        // The sequence fits in 24 bits, so at most three passes settle the secondary key;
-        // primaryKey leaves bits 0..15 zero for all items, and any byte lane where all
-        // items share one bucket is skipped in O(size) without scattering.
-        int[] src = countingPasses(order, scratchOrder, secondaryKeys, size, 0, 3, buckets);
-        if (src != order) {
-            System.arraycopy(src, 0, order, 0, size);
+        // Single O(size) pre-scan:
+        // 1. If the input is already sorted in unsigned (primary, secondary) order (common for
+        //    ordered GUI/HUD/font segments), return immediately with zero radix passes.
+        // 2. If secondaryKeys is already non-decreasing (the normal case for ImmediateBatcher,
+        //    where sequence numbers are assigned monotonically), skip all 3 secondary passes
+        //    because the primary LSD radix passes are stable.
+        // 3. Accumulate XOR difference masks across all items so any byte lane with zero
+        //    variation across the slice is skipped in O(1) instead of an O(size) scan.
+        int firstItem = order[0];
+        long firstPrimary = primaryKeys[firstItem];
+        long firstSecondary = secondaryKeys[firstItem];
+        long prevPrimary = firstPrimary;
+        long prevSecondary = firstSecondary;
+        long primaryDiff = 0L;
+        long secondaryDiff = 0L;
+        boolean allSorted = true;
+        boolean secondarySorted = true;
+        for (int i = 1; i < size; i++) {
+            int item = order[i];
+            long p = primaryKeys[item];
+            long s = secondaryKeys[item];
+            primaryDiff |= (p ^ firstPrimary);
+            secondaryDiff |= (s ^ firstSecondary);
+            if (allSorted) {
+                int cmpP = Long.compareUnsigned(prevPrimary, p);
+                if (cmpP > 0 || (cmpP == 0 && Long.compareUnsigned(prevSecondary, s) > 0)) {
+                    allSorted = false;
+                }
+            }
+            if (secondarySorted && Long.compareUnsigned(prevSecondary, s) > 0) {
+                secondarySorted = false;
+            }
+            prevPrimary = p;
+            prevSecondary = s;
         }
-        src = countingPasses(order, scratchOrder, primaryKeys, size, 0, 8, buckets);
+        if (allSorted) {
+            return;
+        }
+        int[] src = order;
+        int[] dst = scratchOrder;
+        if (!secondarySorted && secondaryDiff != 0L) {
+            src = countingPasses(src, dst, secondaryKeys, secondaryDiff, size, 0, 3, buckets);
+            dst = (src == order) ? scratchOrder : order;
+        }
+        if (primaryDiff != 0L) {
+            src = countingPasses(src, dst, primaryKeys, primaryDiff, size, 0, 8, buckets);
+        }
         if (src != order) {
             System.arraycopy(src, 0, order, 0, size);
         }
@@ -93,24 +132,16 @@ public final class DrawKeyRadixSort {
     /**
      * Runs LSD counting passes {@code [startPass, endPass)} over {@code keys[item]} starting from
      * {@code order} and ping-ponging with {@code scratch}; returns the array holding the
-     * result (either {@code order} or {@code scratch}). Passes where every item falls in the
-     * same byte bucket skip the prefix-sum and scatter entirely.
+     * result (either {@code order} or {@code scratch}). Passes whose byte lane has no differing
+     * bits in {@code diffMask} are skipped in O(1).
      */
-    private static int[] countingPasses(int[] order, int[] scratch, long[] keys, int size,
-                                        int startPass, int endPass, int[] buckets) {
+    private static int[] countingPasses(int[] order, int[] scratch, long[] keys, long diffMask,
+                                        int size, int startPass, int endPass, int[] buckets) {
         int[] src = order;
         int[] dst = scratch;
         for (int pass = startPass; pass < endPass; pass++) {
             int shift = pass * 8;
-            int firstBucket = (int) ((keys[src[0]] >>> shift) & 0xFF);
-            boolean singleBucket = true;
-            for (int i = 1; i < size; i++) {
-                if ((int) ((keys[src[i]] >>> shift) & 0xFF) != firstBucket) {
-                    singleBucket = false;
-                    break;
-                }
-            }
-            if (singleBucket) {
+            if (((diffMask >>> shift) & 0xFFL) == 0L) {
                 continue;
             }
             java.util.Arrays.fill(buckets, 0);
