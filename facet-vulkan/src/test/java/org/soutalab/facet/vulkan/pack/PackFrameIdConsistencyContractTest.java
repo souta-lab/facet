@@ -9,6 +9,8 @@ import java.nio.file.Paths;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -24,7 +26,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * seat family in the same step. The seat and the session are plain statics
  * and objects, so their half is behavioral here; the coordinator is
  * device-bound, so its wiring is pinned in source, in the form of
- * {@link PackSeatInstrumentContractTest}.
+ * {@link PackSeatInstrumentContractTest}. Per AGENTS.md those source pins
+ * are kept only because the coordinator/recorder wiring shape itself is
+ * the contract there (the single advance seat and the current-frame
+ * guards); every seat reachable without a device is executed directly.
  */
 class PackFrameIdConsistencyContractTest {
 
@@ -35,6 +40,7 @@ class PackFrameIdConsistencyContractTest {
     /** A sink that only records what the seat asked of it. */
     private static final class StubSink implements PackFrameSink {
         private long promotedFrame = Long.MIN_VALUE;
+        private int windowCloses;
 
         @Override
         public boolean promote(long frameId) {
@@ -44,6 +50,7 @@ class PackFrameIdConsistencyContractTest {
 
         @Override
         public void closePackWindow() {
+            windowCloses++;
         }
     }
 
@@ -124,6 +131,154 @@ class PackFrameIdConsistencyContractTest {
         assertEquals(700_101L, session.frameId());
         session.restampFrameId(700_102L);
         assertEquals(700_102L, session.frameId());
+    }
+
+    @Test
+    void nullSinkAndClosedSeatRestampsAreNoOps() {
+        StubSink sink = new StubSink();
+        long head = 701_001L;
+        try {
+            ShaderPackRuntime.beginNativeFrame(null, null, null, null, head, 1, sink);
+            ShaderPackRuntime.restampSeatFrameId(null, head, head + 1L);
+            assertEquals(head, ShaderPackRuntime.seatFrameId(),
+                    "a null sink never renames the seat");
+            ShaderPackRuntime.restampSeatFrameId(sink, head, head + 1L);
+            assertEquals(head + 1L, ShaderPackRuntime.seatFrameId());
+        } finally {
+            ShaderPackRuntime.endNativeFrame(ShaderPackRuntime.SeatCloseReason.BOUNDARY);
+        }
+        assertEquals(1, sink.windowCloses, "closing the seat closes its pack window once");
+        ShaderPackRuntime.SeatSnapshot closed = ShaderPackRuntime.seatSnapshot();
+        assertEquals(head + 1L, closed.frameId(), "a closed seat still reports its last frame id");
+        assertEquals(-1, closed.frameSlot());
+        assertNull(closed.swapchainTargets());
+        // The sink is cleared on close, so even a restamp naming the stale
+        // id exactly cannot resurrect or rename the closed seat.
+        ShaderPackRuntime.restampSeatFrameId(sink, head + 1L, head + 2L);
+        assertEquals(head + 1L, ShaderPackRuntime.seatFrameId());
+        assertEquals(-1, ShaderPackRuntime.seatFrameSlot());
+    }
+
+    @Test
+    void successiveAdvancesChainOnlyThroughTheCurrentId() {
+        StubSink sink = new StubSink();
+        long head = 701_101L;
+        try {
+            ShaderPackRuntime.beginNativeFrame(null, null, null, null, head, 0, sink);
+            // A same-id restamp is a harmless no-op, not a rename.
+            ShaderPackRuntime.restampSeatFrameId(sink, head, head);
+            assertEquals(head, ShaderPackRuntime.seatFrameId());
+            ShaderPackRuntime.restampSeatFrameId(sink, head, head + 1L);
+            // Replaying the first advance (stale ended id) must not move the
+            // seat again; only the advance ending the current id chains.
+            ShaderPackRuntime.restampSeatFrameId(sink, head, head + 1L);
+            assertEquals(head + 1L, ShaderPackRuntime.seatFrameId());
+            ShaderPackRuntime.restampSeatFrameId(sink, head + 1L, head + 2L);
+            assertEquals(head + 2L, ShaderPackRuntime.seatFrameId());
+            assertEquals(head + 2L, ShaderPackRuntime.seatSnapshot().frameId());
+            assertEquals(0, ShaderPackRuntime.seatFrameSlot(),
+                    "restamps rename the id only, never the slot");
+        } finally {
+            ShaderPackRuntime.endNativeFrame(ShaderPackRuntime.SeatCloseReason.BOUNDARY);
+        }
+    }
+
+    @Test
+    void seatReplacementTransfersRestampOwnershipToTheNewSink() {
+        StubSink first = new StubSink();
+        StubSink second = new StubSink();
+        long head = 701_201L;
+        try {
+            ShaderPackRuntime.beginNativeFrame(null, null, null, null, head, 1, first);
+            ShaderPackRuntime.beginNativeFrame(null, null, null, null, head + 10L, 0, second);
+            assertEquals(head + 10L, ShaderPackRuntime.seatFrameId());
+            assertEquals(0, ShaderPackRuntime.seatFrameSlot());
+            ShaderPackRuntime.restampSeatFrameId(first, head + 10L, head + 11L);
+            assertEquals(head + 10L, ShaderPackRuntime.seatFrameId(),
+                    "the replaced seat's sink no longer owns the restamp");
+            ShaderPackRuntime.restampSeatFrameId(second, head + 10L, head + 11L);
+            assertEquals(head + 11L, ShaderPackRuntime.seatFrameId());
+        } finally {
+            ShaderPackRuntime.endNativeFrame(ShaderPackRuntime.SeatCloseReason.BOUNDARY);
+        }
+        assertEquals(1, second.windowCloses);
+    }
+
+    @Test
+    void presentUnderADifferentIdThanThePackFrameCountsNormal() {
+        // The T0-1 split itself: pack work noted under the pre-advance id,
+        // the present naming the post-advance id, is not a pack present.
+        long head = 701_301L;
+        String before = PackFrameCorrespondence.summary();
+        PackFrameCorrespondence.notePackFrame(head,
+                List.of("begin", "gbuffers", "composite", "final"), false);
+        PackFrameCorrespondence.notePresent(head + 1L, 3L, 0, true);
+        String after = PackFrameCorrespondence.summary();
+        assertEquals(0, counter(after, "presentPack") - counter(before, "presentPack"));
+        assertEquals(1, counter(after, "presentNormal") - counter(before, "presentNormal"));
+        assertEquals(1, counter(after, "presents") - counter(before, "presents"));
+        // The stale pre-advance record was purged by that present, so a
+        // late present under the old id cannot claim it either.
+        PackFrameCorrespondence.notePresent(head, 3L, 1, true);
+        String late = PackFrameCorrespondence.summary();
+        assertEquals(0, counter(late, "presentPack") - counter(after, "presentPack"));
+        assertEquals(1, counter(late, "presentNormal") - counter(after, "presentNormal"));
+    }
+
+    @Test
+    void finalSkippedMissingFinalAndEmptyStagesCountNormal() {
+        long base = 701_401L;
+        String before = PackFrameCorrespondence.summary();
+        PackFrameCorrespondence.notePackFrame(base,
+                List.of("begin", "gbuffers", "composite", "final"), true);
+        PackFrameCorrespondence.notePresent(base, 3L, 0, true);
+        PackFrameCorrespondence.notePackFrame(base + 1L,
+                List.of("begin", "gbuffers", "composite"), false);
+        PackFrameCorrespondence.notePresent(base + 1L, 3L, 1, true);
+        PackFrameCorrespondence.notePackFrame(base + 2L, List.of(), false);
+        PackFrameCorrespondence.notePresent(base + 2L, 3L, 2, true);
+        String after = PackFrameCorrespondence.summary();
+        assertEquals(0, counter(after, "presentPack") - counter(before, "presentPack"),
+                "only a completed, unskipped final stage makes a pack present");
+        assertEquals(3, counter(after, "presentNormal") - counter(before, "presentNormal"));
+        assertEquals(1, counter(after, "finalSkipped") - counter(before, "finalSkipped"));
+        assertEquals(3, counter(after, "packFrames") - counter(before, "packFrames"));
+    }
+
+    @Test
+    void unpresentedPresentConsumesTheRecordWithoutCountingEitherWay() {
+        long frame = 701_501L;
+        String before = PackFrameCorrespondence.summary();
+        PackFrameCorrespondence.notePackFrame(frame,
+                List.of("begin", "composite", "final"), false);
+        PackFrameCorrespondence.notePresent(frame, 3L, 0, false);
+        String after = PackFrameCorrespondence.summary();
+        assertEquals(1, counter(after, "presents") - counter(before, "presents"));
+        assertEquals(0, counter(after, "presentPack") - counter(before, "presentPack"));
+        assertEquals(0, counter(after, "presentNormal") - counter(before, "presentNormal"));
+        // The record is consumed even when nothing was presented: a second
+        // present for the same id is a normal present, not a pack one.
+        PackFrameCorrespondence.notePresent(frame, 3L, 1, true);
+        String second = PackFrameCorrespondence.summary();
+        assertEquals(0, counter(second, "presentPack") - counter(after, "presentPack"));
+        assertEquals(1, counter(second, "presentNormal") - counter(after, "presentNormal"));
+    }
+
+    @Test
+    void captureSessionRestampAndResetKeepTheSameSession() {
+        Lane2CaptureSession session = new Lane2CaptureSession(701_601L);
+        Object ledger = session.ledger();
+        session.restampFrameId(701_601L);
+        assertEquals(701_601L, session.frameId(), "a same-id restamp is a no-op rename");
+        session.restampFrameId(701_602L);
+        assertEquals(701_602L, session.frameId());
+        assertSame(ledger, session.ledger(), "a restamp touches the id only");
+        session.reset(701_700L);
+        assertEquals(701_700L, session.frameId(), "reset reopens the session on the new frame");
+        assertSame(ledger, session.ledger());
+        session.restampFrameId(701_701L);
+        assertEquals(701_701L, session.frameId(),
+                "a reset session restamps across its own snapshot boundary");
     }
 
     private static String read(String repoRelative) throws IOException {
