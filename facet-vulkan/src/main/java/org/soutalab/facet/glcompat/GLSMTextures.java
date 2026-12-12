@@ -400,6 +400,12 @@ public final class GLSMTextures {
         if (target == GL11.GL_TEXTURE_2D) GLSMHooks.notifyTextureBindSync(unit, texture);
     }
 
+    /** Post-upload bookkeeping shared by the buffered glTexImage2D spellings: LTW notice, then mipmap generation. */
+    private static void finishTexImage2D(RecordMode mode, int target, int level, int format, boolean hasPixels) {
+        if (mode == RecordMode.NONE && RenderSystem.isLTW()) LTWWorkaround.onTexImage2D(target, level, format, hasPixels);
+        maybeGenerateMipmap(target, level);
+    }
+
     public static void glTexImage2D(int target, int level, int internalformat, int width, int height, int border, int format, int type, IntBuffer pixels) {
         rejectExitCapture();
         final int internalFormat = changeFormatIfDeprecated(internalformat);
@@ -415,8 +421,7 @@ public final class GLSMTextures {
                 EXECUTOR.texImage2D(target, level, internalFormat, width, height, border, format, pixelType, pixels);
             }
         });
-        if (mode == RecordMode.NONE && RenderSystem.isLTW()) LTWWorkaround.onTexImage2D(target, level, format, pixels != null);
-        maybeGenerateMipmap(target, level);
+        finishTexImage2D(mode, target, level, format, pixels != null);
 
     }
 
@@ -430,8 +435,7 @@ public final class GLSMTextures {
         runGpuBracket(GpuCommandType.TEX_IMAGE_2D, () -> getBoundTextureForGpuDiagnostics(), () -> packDimensions(width, height), true, () -> {
             EXECUTOR.texImage2D(target, level, internalFormat, width, height, border, format, pixelType, pixels);
         });
-        if (mode == RecordMode.NONE && RenderSystem.isLTW()) LTWWorkaround.onTexImage2D(target, level, format, pixels != null);
-        maybeGenerateMipmap(target, level);
+        finishTexImage2D(mode, target, level, format, pixels != null);
 
     }
 
@@ -445,8 +449,7 @@ public final class GLSMTextures {
         runGpuBracket(GpuCommandType.TEX_IMAGE_2D, () -> getBoundTextureForGpuDiagnostics(), () -> packDimensions(width, height), true, () -> {
             EXECUTOR.texImage2D(target, level, internalFormat, width, height, border, format, pixelType, pixels);
         });
-        if (mode == RecordMode.NONE && RenderSystem.isLTW()) LTWWorkaround.onTexImage2D(target, level, format, pixels != null);
-        maybeGenerateMipmap(target, level);
+        finishTexImage2D(mode, target, level, format, pixels != null);
 
     }
 
@@ -464,8 +467,7 @@ public final class GLSMTextures {
                 EXECUTOR.texImage2D(target, level, internalFormat, width, height, border, format, pixelType, pixels);
             }
         });
-        if (mode == RecordMode.NONE && RenderSystem.isLTW()) LTWWorkaround.onTexImage2D(target, level, format, pixels != null);
-        maybeGenerateMipmap(target, level);
+        finishTexImage2D(mode, target, level, format, pixels != null);
 
     }
 
@@ -515,30 +517,32 @@ public final class GLSMTextures {
 
     public static void glTexParameter(int target, int pname, IntBuffer params) {
         rejectExitCapture();
-        if (handleRemovedTexParam(target, pname, params.remaining() >= 1 ? params.get(params.position()) : 0)) return;
-        if (params.remaining() >= 1) {
-            final int val = params.get(params.position());
-            final int remapped = remapTexClamp(pname, val);
-            if (remapped != val) params.put(params.position(), remapped);
-            if (target == GL11.GL_TEXTURE_2D) {
-                updateTexParameteriCache(getBoundTextureInfo(), pname, remapped);
-            }
-        }
+        final int first = params.remaining() >= 1 ? params.get(params.position()) : 0;
+        if (handleRemovedTexParam(target, pname, first)) return;
+        if (params.remaining() >= 1) applyClampedFirstValue(target, pname, params, first);
         EXECUTOR.texParameteriv(target, pname, params);
+    }
+
+    /** Writes the clamp-remapped first element back and mirrors it into the 2D parameter cache. */
+    private static void applyClampedFirstValue(int target, int pname, IntBuffer params, int val) {
+        final int remapped = remapTexClamp(pname, val);
+        if (remapped != val) params.put(params.position(), remapped);
+        if (target == GL11.GL_TEXTURE_2D) updateTexParameteriCache(getBoundTextureInfo(), pname, remapped);
     }
 
     public static void glTexParameter(int target, int pname, FloatBuffer params) {
         rejectExitCapture();
-        if (handleRemovedTexParam(target, pname, params.remaining() >= 1 ? (int) params.get(params.position()) : 0)) return;
-        if (params.remaining() >= 1) {
-            final float val = params.get(params.position());
-            final float remapped = remapTexClamp(pname, val);
-            if (remapped != val) params.put(params.position(), remapped);
-            if (target == GL11.GL_TEXTURE_2D) {
-                updateTexParameterfCache(getBoundTextureInfo(), pname, remapped);
-            }
-        }
+        final float first = params.remaining() >= 1 ? params.get(params.position()) : 0f;
+        if (handleRemovedTexParam(target, pname, (int) first)) return;
+        if (params.remaining() >= 1) applyClampedFirstValue(target, pname, params, first);
         EXECUTOR.texParameterfv(target, pname, params);
+    }
+
+    /** Float twin of {@link #applyClampedFirstValue(int, int, IntBuffer, int)}. */
+    private static void applyClampedFirstValue(int target, int pname, FloatBuffer params, float val) {
+        final float remapped = remapTexClamp(pname, val);
+        if (remapped != val) params.put(params.position(), remapped);
+        if (target == GL11.GL_TEXTURE_2D) updateTexParameterfCache(getBoundTextureInfo(), pname, remapped);
     }
 
     public static void glTexParameteri(int target, int pname, int param) {
@@ -581,6 +585,23 @@ public final class GLSMTextures {
         return getTexParameterOrDefault(getBoundTextureForServerState(), pname, () -> EXECUTOR.getTexParameteri(target, pname));
     }
 
+    /** Cached-state queries cannot run while a display list compiles: fail with the query's own name. */
+    private static void failIfRecordingNoCachedInfo(String function, int texture) {
+        if (isRecordingDisplayList()) {
+            throw new IllegalStateException(String.format(
+                "%s called during display list recording with no cached TextureInfo for texture %d. " +
+                "Cannot query OpenGL state during compilation!", function, texture));
+        }
+    }
+
+    private static void failIfRecordingUncachedPname(String function, int pname, int texture) {
+        if (isRecordingDisplayList()) {
+            throw new IllegalStateException(String.format(
+                "%s called during display list recording with uncached pname 0x%s for texture %d. " +
+                "Cannot query OpenGL state during compilation!", function, Integer.toHexString(pname), texture));
+        }
+    }
+
     public static int glGetTexLevelParameteri(int target, int level, int pname) {
         rejectExitCapture();
         if (target != GL11.GL_TEXTURE_2D || shouldBypassCache()) {
@@ -588,11 +609,7 @@ public final class GLSMTextures {
         }
         final TextureInfo info = TextureInfoCache.INSTANCE.getInfo(getBoundTextureForServerState());
         if (info == null) {
-            if (isRecordingDisplayList()) {
-                throw new IllegalStateException(String.format(
-                    "glGetTexLevelParameteri called during display list recording with no cached TextureInfo for texture %d. " +
-                    "Cannot query OpenGL state during compilation!", getBoundTextureForServerState()));
-            }
+            failIfRecordingNoCachedInfo("glGetTexLevelParameteri", getBoundTextureForServerState());
             return EXECUTOR.getTexLevelParameteri(target, level, pname);
         }
         return switch (pname) {
@@ -600,11 +617,7 @@ public final class GLSMTextures {
             case GL11.GL_TEXTURE_HEIGHT -> info.getHeight();
             case GL11.GL_TEXTURE_INTERNAL_FORMAT -> info.getInternalFormat();
             default -> {
-                if (isRecordingDisplayList()) {
-                    throw new IllegalStateException(String.format(
-                        "glGetTexLevelParameteri called during display list recording with uncached pname 0x%s for texture %d. " +
-                        "Cannot query OpenGL state during compilation!", Integer.toHexString(pname), getBoundTextureForServerState()));
-                }
+                failIfRecordingUncachedPname("glGetTexLevelParameteri", pname, getBoundTextureForServerState());
                 yield EXECUTOR.getTexLevelParameteri(target, level, pname);
             }
         };
@@ -612,24 +625,25 @@ public final class GLSMTextures {
 
     public static void glGetTexImage(int target, int level, int format, int type, ByteBuffer pixels) {
         rejectExitCapture();
-        if (RenderSystem.isGLES()) {
+        if (!RenderSystem.isGLES()) {
+            suspendPixelPackBuffer();
+            EXECUTOR.getTexImage(target, level, format, type, pixels);
+            restorePixelPackBuffer();
+        } else {
+            // No direct readback on GLES: go through the FBO blit path instead.
             getTexImageViaFboReadPixels(target, level, format, type, pixels);
-            return;
         }
-        suspendPixelPackBuffer();
-        EXECUTOR.getTexImage(target, level, format, type, pixels);
-        restorePixelPackBuffer();
     }
 
     public static void glGetTexImage(int target, int level, int format, int type, IntBuffer pixels) {
         rejectExitCapture();
-        if (RenderSystem.isGLES()) {
+        if (!RenderSystem.isGLES()) {
+            suspendPixelPackBuffer();
+            EXECUTOR.getTexImage(target, level, format, type, pixels);
+            restorePixelPackBuffer();
+        } else {
             getTexImageViaFboReadPixels(target, level, format, type, pixels);
-            return;
         }
-        suspendPixelPackBuffer();
-        EXECUTOR.getTexImage(target, level, format, type, pixels);
-        restorePixelPackBuffer();
     }
 
     public static void glBindTextureUnit(int unit, int texture) {
@@ -669,9 +683,14 @@ public final class GLSMTextures {
                 EXECUTOR.texSubImage2D(target, level, xoffset, yoffset, width, height, format, pixelType, pixels);
             }
         });
+        finishTexSubImage2D(target, level);
+
+    }
+
+    /** Post-upload bookkeeping for glTexSubImage2D: cache notice, then mipmap generation. */
+    private static void finishTexSubImage2D(int target, int level) {
         TextureInfoCache.INSTANCE.onTexSubImage2D(target, level);
         maybeGenerateMipmap(target, level);
-
     }
 
     public static void glTexSubImage2D(int target, int level, int xoffset, int yoffset, int width, int height, int format, int type, IntBuffer pixels) {
@@ -687,8 +706,7 @@ public final class GLSMTextures {
                 EXECUTOR.texSubImage2D(target, level, xoffset, yoffset, width, height, format, pixelType, pixels);
             }
         });
-        TextureInfoCache.INSTANCE.onTexSubImage2D(target, level);
-        maybeGenerateMipmap(target, level);
+        finishTexSubImage2D(target, level);
 
     }
 
@@ -699,8 +717,7 @@ public final class GLSMTextures {
         runGpuBracket(GpuCommandType.TEX_SUB_IMAGE_2D, () -> getBoundTextureForGpuDiagnostics(), () -> packDimensions(width, height), false, () -> {
             EXECUTOR.texSubImage2D(target, level, xoffset, yoffset, width, height, format, pixelType, pixels_buffer_offset);
         });
-        TextureInfoCache.INSTANCE.onTexSubImage2D(target, level);
-        maybeGenerateMipmap(target, level);
+        finishTexSubImage2D(target, level);
 
     }
 
@@ -863,30 +880,22 @@ public final class GLSMTextures {
         }
 
     public static void setFilter(boolean bilinear, boolean mipmap) {
-            final int i, j;
-            if (bilinear) {
-                i = mipmap ? GL11.GL_LINEAR_MIPMAP_LINEAR : GL11.GL_LINEAR;
-                j = GL11.GL_LINEAR;
-            } else {
-                i = mipmap ? GL11.GL_LINEAR_MIPMAP_LINEAR : GL11.GL_NEAREST;
-                j = GL11.GL_NEAREST;
-            }
-            glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, i);
-            glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, j);
+            // A mipmapped min filter always selects the trilinear constant, bilinear or not.
+            final int minFilter = mipmap ? GL11.GL_LINEAR_MIPMAP_LINEAR : (bilinear ? GL11.GL_LINEAR : GL11.GL_NEAREST);
+            final int magFilter = bilinear ? GL11.GL_LINEAR : GL11.GL_NEAREST;
+            glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, minFilter);
+            glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, magFilter);
         }
 
     public static boolean updateTexParameteriCache(int target, int texture, int pname, int param) {
         rejectExitCapture();
-            if (target != GL11.GL_TEXTURE_2D) {
-                return true;
-            }
-            return updateTexParameteriCache(TextureInfoCache.INSTANCE.getInfo(texture), pname, param);
+            // Only 2D textures carry a cached parameter set; every other target passes through.
+            if (target == GL11.GL_TEXTURE_2D) return updateTexParameteriCache(TextureInfoCache.INSTANCE.getInfo(texture), pname, param);
+            return true;
         }
 
     static boolean updateTexParameteriCache(TextureInfo info, int pname, int param) {
-            if (info == null) {
-                return true;
-            }
+            if (info == null) return true;
             switch (pname) {
                 case GL11.GL_TEXTURE_MIN_FILTER -> {
                     if (!applyCachedIntParam(info::getMinFilter, info::setMinFilter, param)) return false;
@@ -918,16 +927,12 @@ public final class GLSMTextures {
 
     public static boolean updateTexParameterfCache(int target, int texture, int pname, float param) {
         rejectExitCapture();
-            if (target != GL11.GL_TEXTURE_2D) {
-                return true;
-            }
-            return updateTexParameterfCache(TextureInfoCache.INSTANCE.getInfo(texture), pname, param);
+            if (target == GL11.GL_TEXTURE_2D) return updateTexParameterfCache(TextureInfoCache.INSTANCE.getInfo(texture), pname, param);
+            return true;
         }
 
     static boolean updateTexParameterfCache(TextureInfo info, int pname, float param) {
-            if (info == null) {
-                return true;
-            }
+            if (info == null) return true;
             switch (pname) {
                 case EXTTextureFilterAnisotropic.GL_TEXTURE_MAX_ANISOTROPY_EXT -> {
                     if (!applyCachedFloatParam(info::getMaxAnisotropy, info::setMaxAnisotropy, param)) return false;
@@ -947,11 +952,7 @@ public final class GLSMTextures {
             final int boundTexture = getBoundTextureForServerState();
             final TextureInfo info = TextureInfoCache.INSTANCE.getInfo(boundTexture);
             if(info == null) {
-                if (isRecordingDisplayList()) {
-                    throw new IllegalStateException(String.format(
-                        "glGetTexParameterf called during display list recording with no cached TextureInfo for texture %d. " +
-                        "Cannot query OpenGL state during compilation!", boundTexture));
-                }
+                failIfRecordingNoCachedInfo("glGetTexParameterf", boundTexture);
                 return EXECUTOR.getTexParameterf(target, pname);
             }
 
@@ -959,11 +960,7 @@ public final class GLSMTextures {
                 case EXTTextureFilterAnisotropic.GL_TEXTURE_MAX_ANISOTROPY_EXT -> info.getMaxAnisotropy();
                 case GL14.GL_TEXTURE_LOD_BIAS -> info.getLodBias();
                 default -> {
-                    if (isRecordingDisplayList()) {
-                        throw new IllegalStateException(String.format(
-                            "glGetTexParameterf called during display list recording with uncached pname 0x%s for texture %d. " +
-                            "Cannot query OpenGL state during compilation!", Integer.toHexString(pname), boundTexture));
-                    }
+                    failIfRecordingUncachedPname("glGetTexParameterf", pname, boundTexture);
                     yield EXECUTOR.getTexParameterf(target, pname);
                 }
             };
@@ -1093,11 +1090,12 @@ public final class GLSMTextures {
 
     public static void glBindMultiTextureEXT(int texunit, int target, int texture) {
         requireNotRecording("glBindMultiTextureEXT in display lists not yet implemented");
-        if (!isValidTextureUnit(texunit - GL13.GL_TEXTURE0, texunit, "glBindMultiTextureEXT")) return;
-        final int saved = getActiveTextureUnit();
-        glActiveTexture(texunit);
-        glBindTexture(target, texture);
-        glActiveTexture(GL13.GL_TEXTURE0 + saved);
+        if (isValidTextureUnit(texunit - GL13.GL_TEXTURE0, texunit, "glBindMultiTextureEXT")) {
+            final int saved = getActiveTextureUnit();
+            glActiveTexture(texunit);
+            glBindTexture(target, texture);
+            glActiveTexture(GL13.GL_TEXTURE0 + saved);
+        }
     }
 
     private static boolean isValidTextureUnit(int unit, int rawEnum, String function) {
@@ -1181,26 +1179,24 @@ public final class GLSMTextures {
             });
         }
 
+    /** The three wrap coordinates are the only parameters whose legacy GL_CLAMP value is rewritten. */
+    private static boolean isWrapParameter(int pname) {
+            return pname == GL11.GL_TEXTURE_WRAP_S || pname == GL11.GL_TEXTURE_WRAP_T || pname == GL12.GL_TEXTURE_WRAP_R;
+        }
+
     public static int remapTexClamp(int pname, int param) {
-            if (param == GL11.GL_CLAMP && (pname == GL11.GL_TEXTURE_WRAP_S || pname == GL11.GL_TEXTURE_WRAP_T || pname == GL12.GL_TEXTURE_WRAP_R)) {
-                return GL12.GL_CLAMP_TO_EDGE;
-            }
-            return param;
+            return isWrapParameter(pname) && param == GL11.GL_CLAMP ? GL12.GL_CLAMP_TO_EDGE : param;
         }
 
     public static float remapTexClamp(int pname, float param) {
-            if ((int) param == GL11.GL_CLAMP && (pname == GL11.GL_TEXTURE_WRAP_S || pname == GL11.GL_TEXTURE_WRAP_T || pname == GL12.GL_TEXTURE_WRAP_R)) {
-                return (float) GL12.GL_CLAMP_TO_EDGE;
-            }
-            return param;
+            return isWrapParameter(pname) && (int) param == GL11.GL_CLAMP ? (float) GL12.GL_CLAMP_TO_EDGE : param;
         }
 
     public static void remapTexClampBuffer(int pname, IntBuffer params) {
-            if (params.remaining() >= 1) {
-                final int val = params.get(params.position());
-                final int remapped = remapTexClamp(pname, val);
-                if (remapped != val) params.put(params.position(), remapped);
-            }
+            if (params.remaining() < 1) return;
+            final int pos = params.position();
+            // Writing the remapped value back unconditionally is a no-op when the clamp does not apply.
+            params.put(pos, remapTexClamp(pname, params.get(pos)));
         }
 
     public static void glBindImageTexture(int unit, int texture, int level, boolean layered, int layer, int access, int format) {
@@ -1236,14 +1232,14 @@ public final class GLSMTextures {
      */
     private static void bindImageUnitByName(int unit, int texture) {
         if (texture == 0) {
+            // Clearing a unit still goes through the full bind so the tracked state stays consistent.
             glBindImageTexture(unit, 0, 0, false, 0, GL15.GL_READ_ONLY, GL30.GL_R8);
-            return;
+        } else if (!GLSMTextureLifetime.isDeferredDelete(texture)) {
+            final int format = TextureInfoCache.INSTANCE.getInfo(texture).getInternalFormat();
+            if (isImageFormat(format)) {
+                glBindImageTexture(unit, texture, 0, isLayeredImageTarget(GLSMTextureLifetime.targetOf(texture)), 0, GL15.GL_READ_WRITE, format);
+            }
         }
-        if (GLSMTextureLifetime.isDeferredDelete(texture)) return;
-        final int format = TextureInfoCache.INSTANCE.getInfo(texture).getInternalFormat();
-        if (!isImageFormat(format)) return;
-        final boolean layered = isLayeredImageTarget(GLSMTextureLifetime.targetOf(texture));
-        glBindImageTexture(unit, texture, 0, layered, 0, GL15.GL_READ_WRITE, format);
     }
 
     private static boolean isImageFormat(int format) {
