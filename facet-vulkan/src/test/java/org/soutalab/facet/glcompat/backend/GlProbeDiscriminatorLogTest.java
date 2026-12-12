@@ -25,6 +25,11 @@ import org.junit.jupiter.api.Test;
  * without the lazy sync the draw gate performs), and - in source form - the two hook
  * seats: the builder right after each allocate, and the assembler at a vertex array's
  * first draw, before the readiness gate.
+ * <p>
+ * Structural pin note (AGENTS.md): the hook-seat source pin covers device-bound
+ * builder/assembler seats; the log behaviour they feed - line formats for every
+ * branch/record combination, armed/disarmed playback lines, and reset clearing
+ * every bound and marker - is executed directly here.
  */
 final class GlProbeDiscriminatorLogTest {
 
@@ -161,6 +166,77 @@ final class GlProbeDiscriminatorLogTest {
 
         assertEquals(48, executor.bufferShadowCapacity(buffer),
                 "after bufferData the readout reports the shadow's capacity");
+    }
+
+    @Test
+    void compileLineNamesEveryBranchAndRecordCombination() {
+        GlProbeDiscriminatorLog.resetForTest();
+        GlProbeDiscriminatorLog.setEnabledForTest(true);
+        String out = captureStdout(() -> {
+            GlProbeDiscriminatorLog.noteListCompile(11, true, true, 48);
+            GlProbeDiscriminatorLog.noteListCompile(12, true, false, -1);
+            GlProbeDiscriminatorLog.noteListCompile(13, false, true, 0);
+            GlProbeDiscriminatorLog.noteListCompile(14, false, false, -1);
+        });
+        assertTrue(out.contains("FACET_GLPROBE_LIST_COMPILE buf=11 branch=storage record=present shadowCap=48"), out);
+        assertTrue(out.contains("buf=12 branch=storage record=absent shadowCap=-1"), out);
+        assertTrue(out.contains("buf=13 branch=upload record=present shadowCap=0"), out);
+        assertTrue(out.contains("buf=14 branch=upload record=absent shadowCap=-1"), out);
+        assertEquals(4, GlProbeDiscriminatorLog.compileLinesForTest());
+        assertEquals(0, GlProbeDiscriminatorLog.compileSuppressedForTest());
+    }
+
+    @Test
+    void playbackLinePrintsOnlyWhileArmed() {
+        GlProbeDiscriminatorLog.resetForTest();
+        GlProbeDiscriminatorLog.setEnabledForTest(false);
+        assertFalse(GlProbeDiscriminatorLog.enabled());
+        String disarmed = captureStdout(() -> GlProbeDiscriminatorLog.playbackLine("vao=1 attrib0=buf2"));
+        assertEquals("", disarmed, "a disarmed log prints no playback line");
+        GlProbeDiscriminatorLog.setEnabledForTest(true);
+        assertTrue(GlProbeDiscriminatorLog.enabled());
+        String armed = captureStdout(() -> GlProbeDiscriminatorLog.playbackLine("vao=1 attrib0=buf2"));
+        assertTrue(armed.contains("FACET_GLPROBE_LIST_PLAYBACK vao=1 attrib0=buf2"), armed);
+    }
+
+    @Test
+    void disarmedCompilesPastTheBoundSuppressAndMarkNothing() {
+        GlProbeDiscriminatorLog.resetForTest();
+        GlProbeDiscriminatorLog.setEnabledForTest(true);
+        for (int i = 0; i < GlProbeDiscriminatorLog.MAX_COMPILE_LINES; i++) {
+            GlProbeDiscriminatorLog.noteListCompile(300 + i, false, true, 8);
+        }
+        GlProbeDiscriminatorLog.setEnabledForTest(false);
+        String out = captureStdout(() -> GlProbeDiscriminatorLog.noteListCompile(999, true, true, 8));
+        assertEquals("", out);
+        assertEquals(0, GlProbeDiscriminatorLog.compileSuppressedForTest(),
+                "disarmed compiles are not suppressed readings - the bound never saw them");
+        assertFalse(GlProbeDiscriminatorLog.compileCapMarkedForTest());
+    }
+
+    @Test
+    void resetClearsBoundsMarkersAndSeenArrays() {
+        GlProbeDiscriminatorLog.resetForTest();
+        GlProbeDiscriminatorLog.setEnabledForTest(true);
+        captureStdout(() -> {
+            for (int i = 0; i < GlProbeDiscriminatorLog.MAX_COMPILE_LINES + 2; i++) {
+                GlProbeDiscriminatorLog.noteListCompile(400 + i, false, true, 8);
+            }
+            for (int vao = 600; vao < 600 + GlProbeDiscriminatorLog.MAX_PLAYBACK_VAOS; vao++) {
+                GlProbeDiscriminatorLog.firstPlayback(vao);
+            }
+            GlProbeDiscriminatorLog.firstPlayback(999_997);
+        });
+        assertTrue(GlProbeDiscriminatorLog.compileCapMarkedForTest());
+        assertTrue(GlProbeDiscriminatorLog.playbackCapMarkedForTest());
+        GlProbeDiscriminatorLog.resetForTest();
+        assertEquals(0, GlProbeDiscriminatorLog.compileLinesForTest());
+        assertEquals(0, GlProbeDiscriminatorLog.compileSuppressedForTest());
+        assertFalse(GlProbeDiscriminatorLog.compileCapMarkedForTest());
+        assertFalse(GlProbeDiscriminatorLog.playbackCapMarkedForTest());
+        assertEquals(0, GlProbeDiscriminatorLog.playbackSeenForTest());
+        assertTrue(GlProbeDiscriminatorLog.firstPlayback(600),
+                "an array seen before the reset is claimable again after it");
     }
 
     @Test
