@@ -385,6 +385,89 @@ class FacetFramePacingTest {
         FacetFramePacing.facet$resetForTest();
     }
 
+    // FIFO divisor sleep (issue #1563 item 2): behind -Dfacet.vulkan.paceDivisorFifo=true,
+    // default OFF; under FIFO the refresh seat sleeps toward the divisor interval only once
+    // sustained misses have engaged a divisor above 1.
+
+    @Test
+    void fifoDivisorSleepEngagesOnlyWhenArmedAndDivisorAboveOne() {
+        assertFalse(FacetFramePacing.facet$fifoDivisorSleepEngaged(false, 2),
+                "seat off: FIFO stands down whatever the divisor");
+        assertFalse(FacetFramePacing.facet$fifoDivisorSleepEngaged(false, 1));
+        assertFalse(FacetFramePacing.facet$fifoDivisorSleepEngaged(true, 1),
+                "divisor 1 is the plain FIFO stand-down: the frame fits the refresh interval");
+        assertFalse(FacetFramePacing.facet$fifoDivisorSleepEngaged(true, 0));
+        assertTrue(FacetFramePacing.facet$fifoDivisorSleepEngaged(true, 2));
+        assertTrue(FacetFramePacing.facet$fifoDivisorSleepEngaged(true, 5));
+    }
+
+    @Test
+    void fifoDivisorSeatDefaultsOff() {
+        FacetFramePacing.facet$resetForTest();
+        assertFalse(FacetFramePacing.divisorFifoEnabled(),
+                "the FIFO divisor seat is a debug property, off unless =true is passed");
+        assertTrue(FacetFramePacing.paceDivisorStatus().contains("fifoDivisor=off"),
+                "the validation-facing status names the seat's state");
+        FacetFramePacing.facet$resetForTest();
+    }
+
+    /** Drives the shared divisor tracker to divisor 2 with sustained 20 ms frames at 60 Hz. */
+    private static void engageDivisorTwo() {
+        for (int i = 0; i < 40; i++) {
+            FacetFramePacing.facet$updateDivisor(20_000_000L, REFRESH_60HZ_NANOS);
+        }
+        assertEquals(2, FacetFramePacing.currentDivisor());
+    }
+
+    @Test
+    void paceUnderFifoStandsDownWithDivisorEngagedWhileSeatIsOff() {
+        FacetFramePacing.facet$resetForTest();
+        engageDivisorTwo();
+        FacetFramePacing.setFifoPacing(true);
+        long start = System.nanoTime();
+        FacetFramePacing.facet$paceWithCap(0, 0);
+        FacetFramePacing.facet$paceWithCap(0, 0);
+        long elapsed = System.nanoTime() - start;
+        assertTrue(elapsed < 15_000_000L,
+                "default OFF: FIFO stands down even with a divisor engaged, took "
+                        + (elapsed / 1_000_000L) + " ms");
+        FacetFramePacing.facet$resetForTest();
+    }
+
+    @Test
+    void paceUnderFifoArmedSeatStandsDownWhileDivisorIsOne() {
+        FacetFramePacing.facet$resetForTest();
+        FacetFramePacing.facet$setDivisorFifoEnabledForTest(true);
+        FacetFramePacing.setFifoPacing(true);
+        long start = System.nanoTime();
+        for (int i = 0; i < 50; i++) {
+            FacetFramePacing.facet$paceWithCap(0, 0);
+        }
+        long elapsed = System.nanoTime() - start;
+        assertEquals(1, FacetFramePacing.currentDivisor(),
+                "fast frames never engage a divisor");
+        assertTrue(elapsed < 15_000_000L,
+                "armed but divisor 1: no sleep is added under FIFO, took "
+                        + (elapsed / 1_000_000L) + " ms");
+        FacetFramePacing.facet$resetForTest();
+    }
+
+    @Test
+    void paceUnderFifoArmedSeatSleepsTowardTheDivisorInterval() {
+        FacetFramePacing.facet$resetForTest();
+        engageDivisorTwo();
+        FacetFramePacing.facet$setDivisorFifoEnabledForTest(true);
+        FacetFramePacing.setFifoPacing(true);
+        FacetFramePacing.facet$paceWithCap(0, 0);
+        long start = System.nanoTime();
+        FacetFramePacing.facet$paceWithCap(0, 0);
+        long elapsed = System.nanoTime() - start;
+        assertTrue(elapsed >= 25_000_000L,
+                "armed with divisor 2 engaged, the FIFO seat sleeps toward the 33 ms divisor "
+                        + "interval, slept " + (elapsed / 1_000_000L) + " ms");
+        FacetFramePacing.facet$resetForTest();
+    }
+
     @Test
     void disabledIdleCapReportsDisabledRegardlessOfPushedValues() {
         FacetFramePacing.facet$resetForTest();

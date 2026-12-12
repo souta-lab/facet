@@ -114,10 +114,44 @@ public final class FacetFramePacing {
     // exceeds the current target, and steps back up one divisor at a time only after
     // DIVISOR_UP_STREAK_FRAMES consecutive frames with headroom below 80% of the next-lower
     // divisor interval. A divisor change re-anchors the schedule. The FIFO divisor sleep is a
-    // separate seat (debug property, default OFF) and is not part of this core: under FIFO this
-    // class still stands down exactly as before. -Dfacet.vulkan.paceDivisor=false opts out.
+    // separate seat (debug property, default OFF, item 2 below): with it off, under FIFO this
+    // class stands down exactly as before. -Dfacet.vulkan.paceDivisor=false opts out.
     private static final boolean DIVISOR_ENABLED = !"false".equalsIgnoreCase(
             System.getProperty("facet.vulkan.paceDivisor", "true"));
+    // FIFO divisor sleep (issue #1563 item 2, ruling point 3): under FIFO the divisor seat
+    // above still stands down by default - the WSI quantizes delivery to the refresh rate and
+    // sleeping on top was not to be shipped on assumption. Behind
+    // -Dfacet.vulkan.paceDivisorFifo=true (default OFF) the refresh seat under FIFO feeds the
+    // same divisor tracker and, only once sustained misses have engaged a divisor above 1,
+    // sleeps toward the divisor interval so submission aligns to every Nth vsync instead of
+    // missing at random. While the divisor is 1 the FIFO stand-down is unchanged, so the seat
+    // adds no latency to frames that fit the refresh interval. The A/B on a high-refresh panel
+    // decides whether this ever becomes a default; until then it is a measurement seat only.
+    private static final boolean DIVISOR_FIFO_PROPERTY = "true".equalsIgnoreCase(
+            System.getProperty("facet.vulkan.paceDivisorFifo", "false"));
+    /** Test seam override for the FIFO divisor property; null means the property rules. */
+    private static volatile Boolean divisorFifoOverride;
+
+    /** {@return whether the FIFO divisor sleep seat is armed} (the {@code facet.vulkan.paceDivisorFifo} property, default OFF). */
+    public static boolean divisorFifoEnabled() {
+        Boolean override = divisorFifoOverride;
+        return override != null ? override.booleanValue() : DIVISOR_FIFO_PROPERTY;
+    }
+
+    /** Test seam: arms or disarms the FIFO divisor seat without a launch property. Production code never calls this. */
+    static void facet$setDivisorFifoEnabledForTest(boolean enabled) {
+        divisorFifoOverride = enabled;
+    }
+
+    /**
+     * {@return whether the FIFO divisor seat sleeps on this frame}: only while the seat is
+     * armed and sustained misses have engaged a divisor above 1. Divisor 1 is the plain FIFO
+     * stand-down - the frame fits the refresh interval and the WSI already delivers it evenly.
+     * Pure, so the boundary is the one the contract tests pin.
+     */
+    static boolean facet$fifoDivisorSleepEngaged(boolean seatArmed, int engagedDivisor) {
+        return seatArmed && engagedDivisor > 1;
+    }
     static final int DIVISOR_DOWN_STREAK_FRAMES = 30;
     static final int DIVISOR_UP_STREAK_FRAMES = 240;
     private static int divisor = 1;
@@ -142,7 +176,8 @@ public final class FacetFramePacing {
         if (!DIVISOR_ENABLED) {
             return "disabled";
         }
-        return "enabled divisor=" + divisor + " costEmaMs=" + (divisorCostEmaNanos / 1_000_000L);
+        return "enabled divisor=" + divisor + " costEmaMs=" + (divisorCostEmaNanos / 1_000_000L)
+                + " fifoDivisor=" + (divisorFifoEnabled() ? "armed" : "off");
     }
 
     /**
@@ -374,8 +409,13 @@ public final class FacetFramePacing {
             targetFps = targetFps > 0 ? Math.min(targetFps, capFps) : capFps;
             capDrives = targetFps == capFps;
         }
+        // The FIFO divisor seat (item 2) applies only to the refresh target itself: no cap
+        // driving (a cap target is already an even cadence, and the FP-2 branch below owns it)
+        // and no player target (a limit below refresh is already even, item 5).
+        boolean fifoDivisorSeat = fifoPacing && divisorFifoEnabled() && !capDrives && targetFps == 0;
         if (fifoPacing) {
-            if (!capDrives || !facet$capBindsUnderFifo(capFps, refreshIntervalNanos())) {
+            if (!fifoDivisorSeat
+                    && (!capDrives || !facet$capBindsUnderFifo(capFps, refreshIntervalNanos()))) {
                 return;
             }
         } else if (targetFps < 0) {
@@ -401,6 +441,13 @@ public final class FacetFramePacing {
             lastDivisorCallNanos = nowForCost;
             int engaged = facet$updateDivisor(frameCost, refresh);
             interval = refresh * (long) engaged;
+            if (fifoDivisorSeat && !facet$fifoDivisorSleepEngaged(true, engaged)) {
+                // FIFO stand-down while the frame fits the refresh interval: the tracker
+                // above keeps learning from the delivered cadence, but no sleep is added
+                // until sustained misses engage a divisor. The schedule is left untouched;
+                // a later engagement re-anchors through the change path below.
+                return;
+            }
             if (divisorChangedOnLastUpdate) {
                 // Re-anchor on every divisor change: the old schedule was built on the old
                 // interval and would burst or stall against the new one.
@@ -563,5 +610,6 @@ public final class FacetFramePacing {
         divisorUpStreak = 0;
         lastDivisorCallNanos = 0L;
         divisorChangedOnLastUpdate = false;
+        divisorFifoOverride = null;
     }
 }
