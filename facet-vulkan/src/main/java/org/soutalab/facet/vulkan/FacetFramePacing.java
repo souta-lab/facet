@@ -2,6 +2,7 @@ package org.soutalab.facet.vulkan;
 
 import org.lwjgl.sdl.SDL_DisplayMode;
 import org.lwjgl.sdl.SDLVideo;
+import org.soutalab.facet.core.DebugProps;
 
 /**
  * The GL-less frame cap, applied at the point the game's own limiter used to sleep.
@@ -127,8 +128,7 @@ public final class FacetFramePacing {
     // missing at random. While the divisor is 1 the FIFO stand-down is unchanged, so the seat
     // adds no latency to frames that fit the refresh interval. The A/B on a high-refresh panel
     // decides whether this ever becomes a default; until then it is a measurement seat only.
-    private static final boolean DIVISOR_FIFO_PROPERTY = "true".equalsIgnoreCase(
-            System.getProperty("facet.vulkan.paceDivisorFifo", "false"));
+    private static final boolean DIVISOR_FIFO_PROPERTY = DebugProps.bool("facet.vulkan.paceDivisorFifo");
     /** Test seam override for the FIFO divisor property; null means the property rules. */
     private static volatile Boolean divisorFifoOverride;
 
