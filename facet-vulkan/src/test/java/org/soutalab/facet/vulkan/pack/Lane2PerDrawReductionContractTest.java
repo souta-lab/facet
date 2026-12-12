@@ -9,12 +9,20 @@ import org.junit.jupiter.api.Test;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
+
+import org.soutalab.facet.core.shader.PackDrawData;
+import org.soutalab.facet.core.shader.PackVertexRepack;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Contract tests for L2 C-12 per-draw fixed-cost reductions in {@link PackLane2Windows}
  * and {@link PackFrameExecutor} (q-facet-v040-0765).
+ * <p>
+ * Structural pin note (AGENTS.md): the source pins below cover device-bound
+ * per-draw recording seats; the staged-cache, scratch-record, and one-shot
+ * facts seats they rely on are executed directly.
  */
 class Lane2PerDrawReductionContractTest {
 
@@ -148,5 +156,70 @@ class Lane2PerDrawReductionContractTest {
         String session = readSource(SESSION);
         assertTrue(session.contains("public void resolveInputFacts(long id, InputFacts facts)"),
                 "session must offer the one-shot facts resolution");
+    }
+
+    private static List<PackVertexRepack.Attribute> attributes() {
+        return List.of(
+                new PackVertexRepack.Attribute("position", 3, PackVertexRepack.Scalar.FLOAT, 0),
+                new PackVertexRepack.Attribute("color", 4, PackVertexRepack.Scalar.FLOAT, 1));
+    }
+
+    @Test
+    void stagedCacheHitsOnlyForTheSameInputAndAttributes() {
+        PackLane2Windows windows = new PackLane2Windows(new Lane2CaptureSession(1L));
+        assertEquals(-1, windows.findCachedStagedVertexIndex(5L, attributes()),
+                "an empty cache misses");
+        windows.cacheStagedVertices(5L, attributes(), 777L, 128L, 42);
+        assertEquals(4, windows.findCachedStagedVertexIndex(5L, attributes()));
+        assertEquals(777L, windows.cachedStagedBuffer(4));
+        assertEquals(-1, windows.findCachedStagedVertexIndex(6L, attributes()),
+                "a different input id misses even with identical attributes");
+        assertEquals(-1, windows.findCachedStagedVertexIndex(5L, List.of(
+                        new PackVertexRepack.Attribute("position", 3, PackVertexRepack.Scalar.FLOAT, 0))),
+                "a different attribute list misses");
+        assertEquals(-1, windows.findCachedStagedVertexIndex(0L, attributes()),
+                "id 0 is never a staged input");
+        windows.clearStagedVertexCache();
+        assertEquals(-1, windows.findCachedStagedVertexIndex(5L, attributes()),
+                "clearing the cache (window entry) invalidates every staged entry");
+    }
+
+    @Test
+    void attributesEqualIsExactAndNullSafe() {
+        assertTrue(PackLane2Windows.attributesEqual(attributes(), attributes()));
+        assertTrue(PackLane2Windows.attributesEqual(null, null));
+        assertFalse(PackLane2Windows.attributesEqual(attributes(), null));
+        assertFalse(PackLane2Windows.attributesEqual(null, attributes()));
+        assertFalse(PackLane2Windows.attributesEqual(attributes(), List.of()));
+        assertFalse(PackLane2Windows.attributesEqual(attributes(), List.of(
+                new PackVertexRepack.Attribute("color", 4, PackVertexRepack.Scalar.FLOAT, 1),
+                new PackVertexRepack.Attribute("position", 3, PackVertexRepack.Scalar.FLOAT, 0))),
+                "attribute order is part of the layout");
+    }
+
+    @Test
+    void drawRecordScratchIsOneAlignedRecord() {
+        java.lang.foreign.MemorySegment scratch = PackLane2Windows.newDrawRecordScratch();
+        assertEquals(PackDrawData.STRIDE_BYTES, scratch.byteSize());
+        assertEquals(352, PackDrawData.STRIDE_BYTES);
+        scratch.set(java.lang.foreign.ValueLayout.JAVA_INT, 320L, 12345);
+        assertEquals(12345, scratch.get(java.lang.foreign.ValueLayout.JAVA_INT, 320L),
+                "the renderStage int at offset 320 is writable in the scratch record");
+    }
+
+    @Test
+    void resolveInputFactsAnswersNeutralValuesForAnAbsentInput() {
+        Lane2CaptureSession session = new Lane2CaptureSession(9L);
+        Lane2CaptureSession.InputFacts facts = new Lane2CaptureSession.InputFacts();
+        facts.present = true;
+        facts.renderedItemId = 99;
+        facts.textureView = 55L;
+        session.resolveInputFacts(12345L, facts);
+        assertFalse(facts.present);
+        assertEquals(-1, facts.renderedItemId);
+        assertEquals(0L, facts.textureView);
+        assertEquals(0, facts.vertexCount);
+        assertNull(facts.constants);
+        assertNull(facts.segment);
     }
 }
