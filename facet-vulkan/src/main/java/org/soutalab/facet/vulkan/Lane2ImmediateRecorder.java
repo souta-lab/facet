@@ -874,7 +874,18 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
         if (image == 0L) {
             return "none";
         }
-        int[] pixels = this.owner.facet$readImageRectangle(image, x, y, size, size);
+        boolean frame = this.frameTarget != null && this.frameTarget.colorImage() == image;
+        // A standalone diagnostic cannot consume the acquire semaphore or precede the
+        // command buffer recording the first layout transition of a borrowed image.
+        if (frame && (x < 0 || y < 0 || size > this.targetWidth - x || size > this.targetHeight - y)) {
+            return "outside";
+        }
+        if (frame && this.frameTarget instanceof GllessFrameTarget target && target.hasLivePresentBorrow()) {
+            return "borrowed";
+        }
+        int layout = frame ? this.frameTarget.colorImageLayout() : org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_GENERAL;
+        if (layout == org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_UNDEFINED) return "undefined";
+        int[] pixels = this.owner.facet$readImageRectangle(image, x, y, size, size, layout);
         if (pixels == null || pixels.length < size * size) {
             return "unreadable";
         }
@@ -16320,7 +16331,9 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
         // per menu-phase window names the drain identity and the queue in arrival order
         // (target:texture), which is the fact that separates that overwrite from a group
         // that never drew.
-        if (!this.worldPassActive && this.menuWindowCensus < 64) {
+        boolean traceMenuWindow = (PRESENT_PATCH_TRACE || MENU_GUI_PROBE)
+                && !this.worldPassActive && this.menuWindowCensus < 64;
+        if (traceMenuWindow) {
             this.menuWindowCensus++;
             StringBuilder queue = new StringBuilder();
             int shown = 0;
@@ -16421,7 +16434,7 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
                     // and button rectangles at each menu window boundary separates "the GUI never
                     // landed in the frame image" from "it landed and a later window or the present
                     // replaced it". Bounded with the window census; menu phase only.
-                    if (!this.worldPassActive && this.menuWindowCensus > 0 && this.menuWindowCensus <= 64
+                    if (traceMenuWindow
                             && this.frameTarget.colorImage() != 0L) {
                         System.out.println("[Facet] FACET_MENU_PATCH window=" + this.menuWindowCensus
                                 + " identity=" + (identity == 0L ? "0"
@@ -16766,8 +16779,7 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
                     // rotated image, so it cannot say what this window left. Read the same
                     // rectangles here, after the main menu window's submission, on the image
                     // handle the window drew into - before the present rotates it away.
-                    if (!this.worldPassActive && this.targetRegistry.currentIsMain()
-                            && this.menuWindowCensus > 0 && this.menuWindowCensus <= 64
+                    if (traceMenuWindow && this.targetRegistry.currentIsMain()
                             && this.frameTarget.colorImage() != 0L) {
                         System.out.println("[Facet] FACET_MENU_PATCH_POST window=" + this.menuWindowCensus
                                 + " hudRedirect=" + (this.hudCacheRedirectActive ? 1 : 0)
