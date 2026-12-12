@@ -1,6 +1,8 @@
 package org.soutalab.facet.vulkan.pack;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -15,6 +17,7 @@ import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.soutalab.facet.core.shader.PackExecutionPlan;
+import org.soutalab.facet.core.shader.PackImageNames;
 import org.soutalab.facet.shader.compiler.CompiledShaderPack;
 import org.soutalab.facet.shader.compiler.FacetPackCompiler;
 import org.soutalab.facet.shader.compiler.NamedDescriptorBinding;
@@ -193,5 +196,51 @@ class PackHardwareSamplerResolutionContractTest {
             return Files.readString(direct);
         }
         return Files.readString(Path.of("facet-vulkan").resolve(direct));
+    }
+
+    @Test
+    void hardwareSamplerMappingIsExactAndLookalikesPassThrough() {
+        assertEquals("shadowtex0", PackImageNames.hardwareSamplerTarget("shadowtex0HW"));
+        assertEquals("shadowtex1", PackImageNames.hardwareSamplerTarget("shadowtex1HW"));
+        assertTrue(PackImageNames.isHardwareSamplerSpelling("shadowtex0HW"));
+        assertTrue(PackImageNames.isHardwareSamplerSpelling("shadowtex1HW"));
+        // Only the two defined spellings map: other indices, colour targets,
+        // case variants and suffixed lookalikes are different names.
+        for (String name : new String[]{"shadowtex2HW", "shadowtexHW", "colortex0HW",
+                "Shadowtex0HW", "shadowtex0hw", "shadowtex0HW2", "shadowtex0", "shadowtex1",
+                "gtexture", ""}) {
+            assertEquals(name, PackImageNames.hardwareSamplerTarget(name), name);
+            assertFalse(PackImageNames.isHardwareSamplerSpelling(name), name);
+        }
+        assertNull(PackImageNames.hardwareSamplerTarget(null));
+        assertFalse(PackImageNames.isHardwareSamplerSpelling(null));
+        // HW spellings are sampled, never storage: canonical() must not fold
+        // them and the storage predicate must stay false (issue #451 seat).
+        assertEquals("shadowtex0HW", PackImageNames.canonical("shadowtex0HW"));
+        assertFalse(PackImageNames.isStorageImageSpelling("shadowtex0HW"));
+        assertFalse(PackImageNames.isStorageImageSpelling("shadowtex1HW"));
+    }
+
+    @Test
+    void canonicalStorageSpellingsRespectTheirRanges() {
+        assertEquals("colortex0", PackImageNames.canonical("colorimg0"));
+        assertEquals("colortex15", PackImageNames.canonical("colorimg15"));
+        assertEquals("colorimg16", PackImageNames.canonical("colorimg16"),
+                "out-of-range spellings are not image spellings and pass through");
+        assertEquals("shadowcolor0", PackImageNames.canonical("shadowcolorimg0"));
+        assertEquals("shadowcolor7", PackImageNames.canonical("shadowcolorimg7"));
+        assertEquals("shadowcolorimg8", PackImageNames.canonical("shadowcolorimg8"));
+        assertTrue(PackImageNames.isStorageImageSpelling("colorimg3"));
+        assertFalse(PackImageNames.isStorageImageSpelling("colortex3"));
+        assertFalse(PackImageNames.isStorageImageSpelling(null));
+        assertNull(PackImageNames.canonical(null));
+        // Atlas spellings: exactly the defined set.
+        for (String name : new String[]{"tex", "texture", "gtexture", "iris_texture_var"}) {
+            assertTrue(PackImageNames.isAtlasName(name), name);
+        }
+        for (String name : new String[]{"tex2", "Texture", "gtextures", ""}) {
+            assertFalse(PackImageNames.isAtlasName(name), name);
+        }
+        assertFalse(PackImageNames.isAtlasName(null));
     }
 }
