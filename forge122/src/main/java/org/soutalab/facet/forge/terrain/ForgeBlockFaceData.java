@@ -2346,10 +2346,12 @@ public final class ForgeBlockFaceData implements BlockFaceData {
             float ny = (byte) ((packed >>> 8) & 0xFF) / 127.0f;
             float nz = (byte) ((packed >>> 16) & 0xFF) / 127.0f;
             normalPacked = org.soutalab.facet.core.geometry.GeneralQuad.packNormal(nx, ny, nz);
-        } else {
+        } else if (quad.getFace() != null) {
             net.minecraft.util.math.Vec3i vec = quad.getFace().getDirectionVec();
             normalPacked = org.soutalab.facet.core.geometry.GeneralQuad.packNormal(
                     vec.getX(), vec.getY(), vec.getZ());
+        } else {
+            normalPacked = org.soutalab.facet.core.geometry.GeneralQuad.packNormal(0.0f, 1.0f, 0.0f);
         }
         meta.add(sprites.indexFor(quad.getSprite()));
         meta.add(normalPacked);
