@@ -12,7 +12,12 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** Immediate pipeline preparation and blend state follow the target's dynamic attachment signature. */
+/** Immediate pipeline preparation and blend state follow the target's dynamic attachment signature.
+ * <p>
+ * The prepare/dispatch wiring pins are structural (they sit inside device-bound recording paths with
+ * no device-free seat, per AGENTS.md); the execution half drives the colour fold and the target-key
+ * packing directly over their full input ranges.
+ */
 class ImmediateMultiColorPassContractTest {
 
     private static final String BACKEND =
@@ -112,6 +117,47 @@ class ImmediateMultiColorPassContractTest {
                 "the texture, item, block and colour factories all receive the count");
         assertTrue(host.contains("facet$recordsParticlePipeline(format, key, targetKey,"),
                 "the particle family receives it through its dedicated accessor");
+    }
+
+    @Test
+    @DisplayName("the colour fold separates every count and preserves flags for any base key")
+    void colorFoldSeparatesEveryCountForAnyKey() {
+        long[] keys = {0L, 1L, 0x1234_5678_9ABL, -1L, Long.MIN_VALUE,
+                Lane2ImmediateRecorder.LINE_KEY_BIT, 0x7FFF_FFFF_FFFF_FFFFL};
+        for (long key : keys) {
+            java.util.Set<Long> seen = new java.util.HashSet<>();
+            seen.add(Lane2ImmediateRecorder.facet$pipelineColorKey(key, 1));
+            for (int count = 2; count <= 8; count++) {
+                long folded = Lane2ImmediateRecorder.facet$pipelineColorKey(key, count);
+                assertTrue(seen.add(folded),
+                        "count " + count + " must not collide for key " + key);
+                assertEquals(key & Lane2ImmediateRecorder.LINE_KEY_BIT,
+                        folded & Lane2ImmediateRecorder.LINE_KEY_BIT,
+                        "the line flag survives the fold at count " + count);
+            }
+            assertEquals(key, Lane2ImmediateRecorder.facet$pipelineColorKey(key, -3),
+                    "a negative count reads as one colour, like zero");
+        }
+    }
+
+    @Test
+    @DisplayName("the target key packs and unpacks format, count and depth without cross-talk")
+    void targetKeyRoundTripsEveryField() {
+        int[] formats = {0, 37, 44, 97, Integer.MAX_VALUE, -1};
+        int[] depths = {0, 124, 126, 130, 65535};
+        for (int format : formats) {
+            for (int depth : depths) {
+                for (int count = 0; count <= 8; count++) {
+                    long key = Lane2ImmediateRecorder.facet$immediateTargetKey(format, count, depth);
+                    assertEquals(format, Lane2ImmediateRecorder.facet$targetColorFormat(key));
+                    assertEquals(count, Lane2ImmediateRecorder.facet$targetColorCount(key));
+                    assertEquals(depth, Lane2ImmediateRecorder.facet$targetDepthFormat(key));
+                }
+            }
+        }
+        assertNotEquals(Lane2ImmediateRecorder.facet$immediateTargetKey(44, 1, 126),
+                Lane2ImmediateRecorder.facet$immediateTargetKey(44, 2, 126),
+                "a two-colour target is a different preparation signature");
     }
 
     private static String read(String repoRelative) throws IOException {
