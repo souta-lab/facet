@@ -54,13 +54,13 @@ import static org.lwjgl.vulkan.VK10.VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
 import static org.lwjgl.vulkan.VK10.VK_SAMPLER_MIPMAP_MODE_LINEAR;
 import static org.lwjgl.vulkan.VK10.VK_SHARING_MODE_EXCLUSIVE;
 import static org.lwjgl.vulkan.VK10.VK_SUCCESS;
-import static org.lwjgl.vulkan.VK10.VK_TILING_OPTIMAL;
+import static org.lwjgl.vulkan.VK10.VK_IMAGE_TILING_OPTIMAL;
 import static org.lwjgl.vulkan.VK10.vkBindBufferMemory;
 import static org.lwjgl.vulkan.VK10.vkBindImageMemory;
-import static org.lwjgl.vulkan.VK10.vkCmdBeginRendering;
+import static org.lwjgl.vulkan.VK13.vkCmdBeginRendering;
 import static org.lwjgl.vulkan.VK10.vkCmdCopyBufferToImage;
 import static org.lwjgl.vulkan.VK10.vkCmdCopyImage;
-import static org.lwjgl.vulkan.VK10.vkCmdEndRendering;
+import static org.lwjgl.vulkan.VK13.vkCmdEndRendering;
 import static org.lwjgl.vulkan.VK10.vkCreateBuffer;
 import static org.lwjgl.vulkan.VK10.vkCreateImage;
 import static org.lwjgl.vulkan.VK10.vkCreateImageView;
@@ -387,7 +387,7 @@ public final class PanoramaVulkanSink implements PanoramaCommandSink {
         LongBuffer handle = stack.mallocLong(1);
         VkImageCreateInfo info = VkImageCreateInfo.calloc(stack).sType$Default()
                 .imageType(VK_IMAGE_TYPE_2D).format(FORMAT).mipLevels(1).arrayLayers(layers)
-                .samples(VK_SAMPLE_COUNT_1_BIT).tiling(VK_TILING_OPTIMAL).usage(usage)
+                .samples(VK_SAMPLE_COUNT_1_BIT).tiling(VK_IMAGE_TILING_OPTIMAL).usage(usage)
                 .sharingMode(VK_SHARING_MODE_EXCLUSIVE).initialLayout(VK_IMAGE_LAYOUT_UNDEFINED);
         info.extent().set(SIZE, SIZE, 1);
         check(vkCreateImage(device, info, null, handle), "panorama image");
