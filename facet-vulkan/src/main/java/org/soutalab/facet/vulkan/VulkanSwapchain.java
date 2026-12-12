@@ -2180,6 +2180,11 @@ public final class VulkanSwapchain {
      * {@link #discardPreRecorded()}.
      */
     private long[] preRecordedInitBlits = new long[0];
+    /**
+     * The alpha-only masked draw the composed present fills the presented image's alpha with after
+     * its blit (issue #1178), created on first use. See {@link #recordPresentBlit}.
+     */
+    private MaskedClearDraw presentAlphaFillDraw;
     private long preRecordedSourceImage = VK_NULL_HANDLE;
     private int preRecordedSourceLayout = -1;
     private int preRecordedSourceLayoutAfter = -1;
@@ -3623,9 +3628,73 @@ public final class VulkanSwapchain {
             vkCmdBlitImage(commands, sourceImage, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, this.images[imageIndex],
                     VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, region, VK_FILTER_NEAREST);
         }
+        // Issue #1178: the blit copies the source frame image's alpha verbatim, so neither the
+        // initialization variant's opaque clear (recorded before the blit) nor the frame target's
+        // acquire-time alpha pin can guarantee the presented alpha: a frame whose source alpha is
+        // 0 - the main menu's depth-only-clear frames are the measured case, presented through this
+        // composed path whenever a readback bypasses the borrow - presents with alpha 0 on every
+        // pixel. The guarantee therefore sits after the blit, as an alpha-only masked fill (channel
+        // mask 8, alpha 1, RGB untouched) recorded over the swapchain image's own view. A generation
+        // without views (transfer-only usage) cannot take the fill; see presentedAlphaFillWanted.
+        boolean alphaFilled = false;
+        if (!PRESENT_MARKER && presentedAlphaFillWanted(this.views, imageIndex)) {
+            recordSwapchainLayoutBarrier(stack, commands, this.images[imageIndex],
+                    VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                    VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+                    VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
+            presentAlphaFillDraw().recordDynamic(commands, stack, new long[] {this.views[imageIndex]},
+                    this.format, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, 8,
+                    new float[] {0.0f, 0.0f, 0.0f, 1.0f}, this.width, this.height);
+            alphaFilled = true;
+        }
         transitionForBlitSourceBack(stack, commands, sourceImage, sourceLayoutAfter);
-        transitionToPresent(stack, commands, this.images[imageIndex]);
+        if (alphaFilled) {
+            recordSwapchainLayoutBarrier(stack, commands, this.images[imageIndex],
+                    VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+                    VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, 0,
+                    VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT);
+        } else {
+            transitionToPresent(stack, commands, this.images[imageIndex]);
+        }
         return vkEndCommandBuffer(commands) == VK_SUCCESS;
+    }
+
+    /**
+     * {@return whether the composed present can fill the presented alpha of the image at
+     * {@code imageIndex}}: the fill is a masked draw over the image's view, so the generation must
+     * have created one for this image (views exist exactly in colour-attachment generations, the
+     * ones the direct present can borrow from - and the composed fallback within such a generation,
+     * a borrow bypassed for a readback, is the measured #1178 seat). Pure, so the contract can be
+     * checked without a device.
+     */
+    static boolean presentedAlphaFillWanted(long[] views, int imageIndex) {
+        return views != null && imageIndex >= 0 && imageIndex < views.length
+                && views[imageIndex] != VK_NULL_HANDLE;
+    }
+
+    /** {@return the alpha-only masked draw for the composed present, created on first use}. */
+    private MaskedClearDraw presentAlphaFillDraw() {
+        if (this.presentAlphaFillDraw == null) {
+            this.presentAlphaFillDraw = new MaskedClearDraw(this.context);
+        }
+        return this.presentAlphaFillDraw;
+    }
+
+    /** Records one layout barrier on a swapchain image with caller-chosen access and stage masks. */
+    private void recordSwapchainLayoutBarrier(MemoryStack stack, VkCommandBuffer commands, long image,
+            int oldLayout, int newLayout, int srcAccess, int dstAccess, int srcStage, int dstStage) {
+        VkImageMemoryBarrier.Buffer barrier = VkImageMemoryBarrier.calloc(1, stack);
+        barrier.get(0).sType$Default()
+                .srcAccessMask(srcAccess)
+                .dstAccessMask(dstAccess)
+                .oldLayout(oldLayout)
+                .newLayout(newLayout)
+                .srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
+                .dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
+                .image(image);
+        barrier.get(0).subresourceRange().set(VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1);
+        BackendCallCounters.noteBarrier();
+        vkCmdPipelineBarrier(commands, srcStage, dstStage, 0, null, null, barrier);
     }
 
     /**

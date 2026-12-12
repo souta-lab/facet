@@ -83,4 +83,22 @@ class SwapchainImageInitializationTest {
         assertFalse(VulkanSwapchain.initializationFailed(failed, 3));
         assertFalse(VulkanSwapchain.initializationFailed(null, 0));
     }
+
+    // Issue #1178: the presented-alpha fill after the composed present's blit is a masked draw
+    // over the swapchain image's view, so it is wanted exactly for images that have one.
+    @Test
+    void presentedAlphaFillNeedsAViewForThatImage() {
+        long[] views = new long[] {11L, 12L, 13L};
+        assertTrue(VulkanSwapchain.presentedAlphaFillWanted(views, 0));
+        assertTrue(VulkanSwapchain.presentedAlphaFillWanted(views, 2));
+    }
+
+    @Test
+    void presentedAlphaFillSkipsTransferOnlyAndOutOfRangeImages() {
+        assertFalse(VulkanSwapchain.presentedAlphaFillWanted(new long[0], 0));
+        assertFalse(VulkanSwapchain.presentedAlphaFillWanted(null, 0));
+        assertFalse(VulkanSwapchain.presentedAlphaFillWanted(new long[] {11L}, -1));
+        assertFalse(VulkanSwapchain.presentedAlphaFillWanted(new long[] {11L}, 1));
+        assertFalse(VulkanSwapchain.presentedAlphaFillWanted(new long[] {0L}, 0));
+    }
 }
