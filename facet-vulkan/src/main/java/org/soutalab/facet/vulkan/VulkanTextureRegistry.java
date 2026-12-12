@@ -494,8 +494,19 @@ public final class VulkanTextureRegistry {
      * mirror from the previous owner's pixels by reading the map directly.
      */
     private java.awt.image.BufferedImage currentAnnouncedImage(int glTextureId) {
-        java.awt.image.BufferedImage image = currentAnnouncedImage(glTextureId);
+        java.awt.image.BufferedImage image = this.announcedImages.get(glTextureId);
         if (image == null) {
+            return null;
+        }
+        if (!this.announcedLeaseGenerations.containsKey(glTextureId)) {
+            // An announced image with no lease stamp at all: the map's default return for a
+            // missing stamp is 0, which is also the generation of a name no gen seat has ever
+            // handed out, so a stamp comparison alone would silently pass this entry as
+            // lease-current. An unstamped entry cannot be attributed to any lease of the
+            // name, so it is dropped like a stale one rather than answered.
+            removeAnnouncedImage(glTextureId);
+            clearGeneration(glTextureId);
+            this.leaseStaleAnnouncementsDropped++;
             return null;
         }
         if (!facet$announcedLeaseCurrent(this.announcedLeaseGenerations.get(glTextureId),

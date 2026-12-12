@@ -83,19 +83,27 @@ public final class FacetBackends {
             PENDING_TEXTURE_UPLOADS.clear();
         }
         for (Object[] entry : pending) {
-            int glTextureId = ((Integer) entry[0]).intValue();
-            if (entry.length > 2 && ((Integer) entry[2]).intValue()
-                    != GlsmNameLedger.current().leaseGeneration(glTextureId)) {
-                // The name moved to a new lease while the announcement waited: these pixels
-                // belong to the previous owner of the integer, not to the texture now under it.
-                pendingTextureUploadsDropped++;
-                continue;
-            }
+            // The whole per-entry read sits inside the guard: the list was already cleared
+            // above, so a malformed entry (a stamp that is not an Integer, a missing name)
+            // must count as dropped and let the remaining entries replay, not abort the
+            // replay of everything after it.
             try {
-                backend.announceTextureUpload(glTextureId,
-                        (java.awt.image.BufferedImage) entry[1]);
-            } catch (Throwable ignored) {
-                // An announcement must never break backend installation; the mirror simply keeps what it had.
+                int glTextureId = ((Integer) entry[0]).intValue();
+                if (entry.length > 2 && ((Integer) entry[2]).intValue()
+                        != GlsmNameLedger.current().leaseGeneration(glTextureId)) {
+                    // The name moved to a new lease while the announcement waited: these pixels
+                    // belong to the previous owner of the integer, not to the texture now under it.
+                    pendingTextureUploadsDropped++;
+                    continue;
+                }
+                try {
+                    backend.announceTextureUpload(glTextureId,
+                            (java.awt.image.BufferedImage) entry[1]);
+                } catch (Throwable ignored) {
+                    // An announcement must never break backend installation; the mirror simply keeps what it had.
+                }
+            } catch (Throwable malformed) {
+                pendingTextureUploadsDropped++;
             }
         }
     }
