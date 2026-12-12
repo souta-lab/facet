@@ -12,6 +12,12 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+/**
+ * Execution tests for the Phi-web split pass (issue #451): the pass is driven on
+ * compiled and synthetic SPIR-V modules and judged on its output words. The only
+ * non-executed seat is the optional giant-module fixture, which runs when that
+ * file is present on the machine; every gate below is executed unconditionally.
+ */
 class SpirvPhiWebSplitPassTest {
 
     private static int[] toWords(byte[] bytes) {
@@ -45,8 +51,7 @@ class SpirvPhiWebSplitPassTest {
         assertSame(words, SpirvPhiWebSplitPass.rewrite(words));
     }
 
-    @Test
-    void splitsLateUsedPhiWebOnSyntheticSpirvModule() {
+    private static int[] syntheticLatePhiModule() {
         // Minimal deterministic Fragment SPIR-V module with entry UBO float load,
         // 2-branch merge block with 2 OpPhis, an intermediate gap, and late uses.
         List<Integer> w = new ArrayList<>();
@@ -104,7 +109,12 @@ class SpirvPhiWebSplitPassTest {
         emit(w, 253); // OpReturn
         emit(w, 56);  // OpFunctionEnd
 
-        int[] words = w.stream().mapToInt(Integer::intValue).toArray();
+        return w.stream().mapToInt(Integer::intValue).toArray();
+    }
+
+    @Test
+    void splitsLateUsedPhiWebOnSyntheticSpirvModule() {
+        int[] words = syntheticLatePhiModule();
         int[] rewritten = SpirvPhiWebSplitPass.rewrite(words, 10, 2, 1, 1, 3);
         assertNotSame(words, rewritten, "expected synthetic late-used Phi web to be split");
         assertTrue(rewritten.length > words.length);
@@ -118,6 +128,58 @@ class SpirvPhiWebSplitPassTest {
             pos += wc;
         }
         assertTrue(foundXor, "expected OpBitwiseXor (198) bit-exact split instruction");
+    }
+
+    @Test
+    void malformedAndUndersizedModulesPassThroughUntouched() {
+        assertSame(null, SpirvPhiWebSplitPass.rewrite(null));
+        int[] empty = new int[0];
+        assertSame(empty, SpirvPhiWebSplitPass.rewrite(empty));
+        int[] badMagic = {0xDEADBEEF, 0x00010500, 0, 40, 0, 0, 0, 0, 0, 0, 0, 0};
+        assertSame(badMagic, SpirvPhiWebSplitPass.rewrite(badMagic, 5, 1, 1, 1, 1),
+                "a module without the SPIR-V magic is never rewritten");
+        int[] words = syntheticLatePhiModule();
+        assertSame(words, SpirvPhiWebSplitPass.rewrite(words, words.length + 1, 2, 1, 1, 3),
+                "below the module-size gate the input array is returned as-is");
+        assertSame(words, SpirvPhiWebSplitPass.rewrite(words),
+                "the synthetic module is far below the production size gate");
+    }
+
+    @Test
+    void eachStructuralGateRefusesTheSplitOnItsOwn() {
+        int[] words = syntheticLatePhiModule();
+        assertSame(words, SpirvPhiWebSplitPass.rewrite(words, 10, 3, 1, 1, 3),
+                "fewer merge Phis than the gate: no split");
+        assertSame(words, SpirvPhiWebSplitPass.rewrite(words, 10, 2, 10_000, 1, 3),
+                "upstream instruction count below the gate: no split");
+        assertSame(words, SpirvPhiWebSplitPass.rewrite(words, 10, 2, 1, 10_000, 3),
+                "downstream instruction count below the gate: no split");
+        assertSame(words, SpirvPhiWebSplitPass.rewrite(words, 10, 2, 1, 1, 10_000),
+                "late uses inside the gap gate: no split");
+    }
+
+    @Test
+    void splitPreservesHeaderAndEntryPoint() {
+        int[] words = syntheticLatePhiModule();
+        int[] rewritten = SpirvPhiWebSplitPass.rewrite(words, 10, 2, 1, 1, 3);
+        assertNotSame(words, rewritten);
+        assertEquals(words[0], rewritten[0], "magic preserved");
+        assertEquals(words[1], rewritten[1], "SPIR-V version preserved");
+        assertEquals(words[2], rewritten[2], "generator preserved");
+        assertEquals(words[4], rewritten[4], "schema preserved");
+        assertTrue(rewritten[3] > words[3], "ID bound grows for the split copies");
+        // The entry point instruction survives verbatim at the head of the module.
+        for (int i = 5; i < 11; i++) {
+            assertEquals(words[i], rewritten[i], "entry point word " + i + " preserved");
+        }
+        // Every rewritten instruction word count still tiles the module exactly.
+        int pos = 5;
+        while (pos < rewritten.length) {
+            int wc = (rewritten[pos] >>> 16) & 0xFFFF;
+            assertTrue(wc > 0, "instruction at " + pos + " has a positive word count");
+            pos += wc;
+        }
+        assertEquals(rewritten.length, pos, "instructions tile the rewritten module");
     }
 
     @Test
