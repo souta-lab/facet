@@ -16,8 +16,9 @@ import java.util.function.Supplier;
 /**
  * Lightweight native option model for {@link FacetVideoSettingsScreen}.
  *
- * <p>Supports exactly the three control types used by Facet's video settings:
- * {@link SliderOption}, {@link ToggleOption}, and {@link CycleOption}.
+ * <p>Supports the control types used by Facet's video settings:
+ * {@link SliderOption}, {@link ToggleOption}, {@link CycleOption}, and the
+ * value-less {@link ButtonOption}.
  */
 public abstract class OptionEntry<T> {
 
@@ -236,6 +237,37 @@ public abstract class OptionEntry<T> {
         @Override
         public String getDisplayValue() {
             return this.labelProvider.apply(getValue());
+        }
+    }
+
+    /**
+     * Momentary push-button control. It carries no value of its own: pressing
+     * it runs an action (opening a picker, a folder, ...), so it never
+     * reports a change and the screen's pending/apply flow ignores it. A
+     * setting the action leads to is applied through the entry that owns the
+     * value - the font file button, for example, fills the picked path into
+     * the font file cycle's pending value.
+     */
+    public static final class ButtonOption extends OptionEntry<String> {
+        private final String captionKey;
+        private final Runnable action;
+
+        public ButtonOption(String nameKey, String tooltipKey, ConfigTarget target,
+                            Set<OptionFlag> flags, String captionKey, Runnable action) {
+            super(nameKey, tooltipKey, target, flags, () -> "", value -> {
+            });
+            this.captionKey = Objects.requireNonNull(captionKey, "captionKey");
+            this.action = Objects.requireNonNull(action, "action");
+        }
+
+        /** Runs the button's action. */
+        public void press() {
+            this.action.run();
+        }
+
+        @Override
+        public String getDisplayValue() {
+            return I18n.format(this.captionKey);
         }
     }
 

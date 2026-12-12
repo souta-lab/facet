@@ -114,6 +114,32 @@ class CustomFontTest {
     }
 
     @Test
+    void settingValueSpellsPickedFilesSoResolveReadsThemBack(@TempDir Path tempDir) throws Exception {
+        Path gameDir = tempDir.resolve("game");
+        Path fontsDir = Files.createDirectories(gameDir.resolve(CustomFont.DIRECTORY_NAME));
+        Path inFonts = Files.write(fontsDir.resolve("Picked.ttf"), new byte[] {0});
+        Path elsewhereInGame = Files.write(
+                Files.createDirectories(gameDir.resolve("packs")).resolve("Other.otf"), new byte[] {0});
+        Path outside = Files.write(tempDir.resolve("Outside.ttc"), new byte[] {0});
+
+        assertEquals("fonts/Picked.ttf", CustomFont.toSettingValue(inFonts, gameDir),
+                "a pick from the fonts folder stores the cycle's own spelling");
+        assertEquals(Path.of("packs", "Other.otf").toString(),
+                CustomFont.toSettingValue(elsewhereInGame, gameDir),
+                "a pick elsewhere in the game directory stores a relative path");
+        assertEquals(outside.toAbsolutePath().normalize().toString(),
+                CustomFont.toSettingValue(outside, gameDir),
+                "a pick outside the game directory stores the absolute path");
+        assertEquals("", CustomFont.toSettingValue(null, gameDir));
+
+        // Every stored spelling resolves back to the file it was stored from.
+        assertEquals(inFonts, CustomFont.resolve(CustomFont.toSettingValue(inFonts, gameDir), gameDir));
+        assertEquals(elsewhereInGame,
+                CustomFont.resolve(CustomFont.toSettingValue(elsewhereInGame, gameDir), gameDir));
+        assertEquals(outside, CustomFont.resolve(CustomFont.toSettingValue(outside, gameDir), gameDir));
+    }
+
+    @Test
     void fontFileNameRecognitionIsByExtension() {
         assertTrue(CustomFont.isFontFileName("My Font.ttf"));
         assertTrue(CustomFont.isFontFileName("My Font.OTF"));

@@ -199,3 +199,6 @@ facet.options.font_filter.smooth=滑らか
 facet.options.font_file.name=カスタムフォント
 facet.options.font_file.tooltip=グリフアトラスを描き直す元になるフォントファイル（TTF/OTF）です。ゲームディレクトリの fonts フォルダに入れたファイルから選びます。パスは facet-options.json に直接書くこともできます。ファイルが無い・読めない場合は標準フォントに戻ります。次のリソース再読み込みで反映されます。
 facet.options.font_file.default=標準
+facet.options.font_file_browse.name=ファイルからフォントを選ぶ
+facet.options.font_file_browse.tooltip=OS のファイルダイアログで、このコンピュータ上のフォントファイル（TTF/OTF/TTC）を選びます。選んだファイルが上のカスタムフォント設定に入り、反映のされ方も同じで、次のリソース再読み込みで有効になります。
+facet.options.font_file_browse.caption=参照...
