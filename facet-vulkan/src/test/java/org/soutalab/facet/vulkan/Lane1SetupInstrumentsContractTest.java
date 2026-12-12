@@ -20,6 +20,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * outer lane1_barriers nest gone from both. The seats live inside device-bound
  * recording methods, so the wiring is pinned by source contracts in the shape
  * {@code DrawpathTerrainHealthContractTest} established.
+ * <p>
+ * Issue #451 conversion: bracket registration and the barrier counter seat
+ * are executed below; the remaining pins are structural - the bracket seats
+ * sit inside device-bound recording, so their placement shape is the
+ * contract, per AGENTS.md.
  */
 class Lane1SetupInstrumentsContractTest {
 
@@ -230,5 +235,41 @@ class Lane1SetupInstrumentsContractTest {
                 "auxUsedMB=", "refusedAxis=", "refusedGeneral=", "refusedAux=", "refusedCap="}) {
             assertTrue(frontend.contains(key), "the slab segment carries " + key);
         }
+    }
+
+    // ------------------------------------------------------------ execution
+
+    @Test
+    void setupBracketsAreRegisteredInTheTimingsTable() {
+        for (String name : new String[]{"stEvents", "stUpdate", "stUpload", "stPrepare",
+                "stAsync", "stLightFingerprint", "stBuildIssue", "stToRaw", "stSlabAlloc",
+                "stSlabWrite", "stSortedPut", "setupTerrain"}) {
+            assertTrue(FramePassTimings.passBeginCalls(name) >= 0,
+                    name + " is a registered bracket (an unregistered name reads -1)");
+        }
+        assertEquals(-1L, FramePassTimings.passBeginCalls("stNoSuchBracket"),
+                "an unregistered bracket name reads -1, never a neighbour's count");
+        String summary = FramePassTimings.passBeginCallsSummary();
+        for (String name : new String[]{"stEvents=", "stUpload=", "stSlabWrite="}) {
+            assertTrue(summary.contains(name),
+                    "the begin-calls summary names " + name + ": " + summary);
+        }
+    }
+
+    @Test
+    void setupBracketsOpenAndCloseWithoutAFrame() {
+        // With the timings off and no frame open, a bracket pair is a counted
+        // no-op: it must never throw into the driver's boundaries.
+        for (String name : new String[]{"stEvents", "stUpload", "stSlabAlloc", "stSortedPut"}) {
+            FramePassTimings.begin(name);
+            FramePassTimings.end(name);
+        }
+        FramePassTimings.end("stEvents");
+    }
+
+    @Test
+    void barrierCounterSeatAcceptsNotes() {
+        BackendCallCounters.noteBarrier();
+        BackendCallCounters.noteBarrier();
     }
 }
