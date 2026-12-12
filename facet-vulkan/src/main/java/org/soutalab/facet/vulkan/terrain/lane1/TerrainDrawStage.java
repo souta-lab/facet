@@ -822,49 +822,92 @@ public final class TerrainDrawStage implements PackTerrainDriver {
 
     /** Opens a new build's region verdict table: O(1), no clearing pass over the arrays. */
     private void beginRegionVerdictBuild() {
+        if (regionBuildEpoch == Integer.MAX_VALUE) {
+            Arrays.fill(regionVerdictEpoch, 0);
+            regionBuildEpoch = 0;
+        }
         regionBuildEpoch++;
         regionVerdictCount = 0;
         regionHeadValid = false;
     }
 
+    private void growRegionVerdictTable() {
+        int newCap = Math.max(64, regionVerdictKeys.length * 2);
+        long[] newKeys = new long[newCap];
+        int[] newEpoch = new int[newCap];
+        long[] newBits = new long[(newCap + 31) >>> 5];
+        int mask = newCap - 1;
+        int epoch = regionBuildEpoch;
+        for (int i = 0; i < regionVerdictKeys.length; i++) {
+            if (regionVerdictEpoch[i] != epoch) {
+                continue;
+            }
+            long key = regionVerdictKeys[i];
+            long verdict = (regionVerdictBits[i >>> 5] >>> ((i & 31) << 1)) & 3L;
+            long h = key * 0x9E3779B97F4A7C15L;
+            int slot = (int) (h ^ (h >>> 32)) & mask;
+            while (newEpoch[slot] == epoch) {
+                slot = (slot + 1) & mask;
+            }
+            newKeys[slot] = key;
+            newEpoch[slot] = epoch;
+            int word = slot >>> 5;
+            int shift = (slot & 31) << 1;
+            newBits[word] = (newBits[word] & ~(3L << shift)) | (verdict << shift);
+        }
+        regionVerdictKeys = newKeys;
+        regionVerdictEpoch = newEpoch;
+        regionVerdictBits = newBits;
+    }
+
     /**
-     * This build's verdict for one region, memoized in the stage's primitive verdict
-     * table: the head cache answers the common consecutive case with one long
-     * comparison, the encounter-order table answers repeats, and a miss computes the
-     * verdict once through {@link TerrainCullStage#regionVisible} (TP-3) and records
-     * it - key, epoch stamp and verdict bit - for the rest of the build.
+     * This build's 3-state verdict for one region, memoized in the stage's primitive
+     * open-addressed hash table: the head cache answers the consecutive case with one long
+     * comparison, O(1) open-addressed probing answers repeats, and a miss computes the
+     * verdict once through {@link TerrainCullStage#classifyRegion} and records it
+     * (key, epoch stamp, 2-bit verdict) for the rest of the build.
      */
     private byte regionVerdict(long regionKey, FrustumPlanes frustum, CameraPose pose,
                                int sectionX, int sectionY, int sectionZ) {
         if (regionHeadValid && regionHeadKey == regionKey) {
             return regionHeadVerdict;
         }
-        for (int i = 0; i < regionVerdictCount; i++) {
-            if (regionVerdictEpoch[i] == regionBuildEpoch
-                    && regionVerdictKeys[i] == regionKey) {
-                byte verdict = (byte) ((regionVerdictBits[i >>> 5] >>> ((i & 31) << 1)) & 3L);
-                regionHeadKey = regionKey;
-                regionHeadVerdict = verdict;
-                regionHeadValid = true;
-                return verdict;
+        int cap = regionVerdictKeys.length;
+        int epoch = regionBuildEpoch;
+        if (cap > 0) {
+            int mask = cap - 1;
+            long h = regionKey * 0x9E3779B97F4A7C15L;
+            int slot = (int) (h ^ (h >>> 32)) & mask;
+            while (regionVerdictEpoch[slot] == epoch) {
+                if (regionVerdictKeys[slot] == regionKey) {
+                    byte verdict = (byte) ((regionVerdictBits[slot >>> 5] >>> ((slot & 31) << 1)) & 3L);
+                    regionHeadKey = regionKey;
+                    regionHeadVerdict = verdict;
+                    regionHeadValid = true;
+                    return verdict;
+                }
+                slot = (slot + 1) & mask;
             }
         }
         byte verdict = (byte) TerrainCullStage.classifyRegion(frustum, pose,
                 RegionSlotAllocator.regionOriginX(sectionX),
                 RegionSlotAllocator.regionOriginY(sectionY),
                 RegionSlotAllocator.regionOriginZ(sectionZ));
-        if (regionVerdictCount == regionVerdictKeys.length) {
-            int capacity = Math.max(64, regionVerdictKeys.length * 2);
-            regionVerdictKeys = Arrays.copyOf(regionVerdictKeys, capacity);
-            regionVerdictEpoch = Arrays.copyOf(regionVerdictEpoch, capacity);
-            regionVerdictBits = Arrays.copyOf(regionVerdictBits, (capacity + 31) >>> 5);
+        if ((regionVerdictCount + 1) * 2 > regionVerdictKeys.length) {
+            growRegionVerdictTable();
         }
-        int at = regionVerdictCount++;
-        regionVerdictKeys[at] = regionKey;
-        regionVerdictEpoch[at] = regionBuildEpoch;
-        int word = at >>> 5;
-        int shift = (at & 31) << 1;
+        int mask = regionVerdictKeys.length - 1;
+        long h = regionKey * 0x9E3779B97F4A7C15L;
+        int slot = (int) (h ^ (h >>> 32)) & mask;
+        while (regionVerdictEpoch[slot] == epoch) {
+            slot = (slot + 1) & mask;
+        }
+        regionVerdictKeys[slot] = regionKey;
+        regionVerdictEpoch[slot] = epoch;
+        int word = slot >>> 5;
+        int shift = (slot & 31) << 1;
         regionVerdictBits[word] = (regionVerdictBits[word] & ~(3L << shift)) | ((verdict & 3L) << shift);
+        regionVerdictCount++;
         regionHeadKey = regionKey;
         regionHeadVerdict = verdict;
         regionHeadValid = true;

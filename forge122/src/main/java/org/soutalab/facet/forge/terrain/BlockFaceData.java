@@ -253,6 +253,49 @@ public interface BlockFaceData {
         return false;
     }
 
+    /** Bit layout for {@link #cellBoardFlags(int)} used by {@link SectionMesher} board construction. */
+    int BOARD_OCCL_MASK = 0x3F;           // bits 0..5: occludes(dir 0..5)
+    int BOARD_FULL_CUBE = 1 << 6;         // bit 6: isFullCube
+    int BOARD_LAYER_SHIFT = 7;            // bits 7..8: layer (0..3)
+    int BOARD_LAYER_MASK = 0x3;
+    int BOARD_LEAVES = 1 << 9;            // bit 9: isLeaves
+    int BOARD_CULLS_SAME = 1 << 10;       // bit 10: cullsSameState
+    int BOARD_NO_GREEDY = 1 << 11;        // bit 11: noGreedyWhenPack
+    int BOARD_HAS_GENERAL = 1 << 12;      // bit 12: generalQuadCount > 0 || fluidHeight > 0 || isDynamicModel
+    int BOARD_IS_AIR = 1 << 13;           // bit 13: isAir
+
+    /**
+     * Packed bitmask of all per-cell attributes read by {@link SectionMesher#buildBoards},
+     * replacing 12+ virtual interface calls per non-air cell with one table lookup.
+     */
+    default int cellBoardFlags(int state) {
+        if (state == AIR || isAir(state)) {
+            return BOARD_IS_AIR;
+        }
+        int flags = 0;
+        for (int dir = 0; dir < TerrainDirs.COUNT; dir++) {
+            if (occludes(state, dir)) {
+                flags |= 1 << dir;
+            }
+        }
+        if (isFullCube(state)) {
+            flags |= BOARD_FULL_CUBE | ((layer(state) & BOARD_LAYER_MASK) << BOARD_LAYER_SHIFT);
+        }
+        if (isLeaves(state)) {
+            flags |= BOARD_LEAVES;
+        }
+        if (cullsSameState(state)) {
+            flags |= BOARD_CULLS_SAME;
+        }
+        if (noGreedyWhenPack(state)) {
+            flags |= BOARD_NO_GREEDY;
+        }
+        if (generalQuadCount(state) > 0 || fluidHeight(state) > 0.0f || isDynamicModel(state)) {
+            flags |= BOARD_HAS_GENERAL;
+        }
+        return flags;
+    }
+
     /** A reusable view of one baked-model quad, in block-local coordinates. */
     final class ModelQuadView {
         /** 12 floats: corner 0..3, each (x, y, z), block-local. */
