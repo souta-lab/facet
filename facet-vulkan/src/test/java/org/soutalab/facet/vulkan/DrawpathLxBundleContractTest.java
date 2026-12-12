@@ -8,6 +8,8 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -165,5 +167,41 @@ class DrawpathLxBundleContractTest {
                 "execution refusals are in the verify body");
         assertTrue(diagnostics.contains("\" nativePassCompileRefusals=\" + funnel.nativePassRegistry.compileRefusalCount()"),
                 "compile refusals are in the verify body");
+    }
+
+    @Test
+    void everyStageResolvesByItsDiagnosticIdAndNoOther() {
+        for (StageGate.Stage stage : StageGate.Stage.values()) {
+            assertSame(stage, StageGate.stageNamed(stage.id()),
+                    "the id printed in diagnostics resolves back to its stage");
+            assertEquals("facet.vulkan.stage." + stage.id(), stage.switchProperty(),
+                    "the kill-switch property is derived from the same id");
+        }
+        assertNull(StageGate.stageNamed("no-such-stage"));
+        assertNull(StageGate.stageNamed(""));
+    }
+
+    @Test
+    void theStageGateSummaryCarriesEveryStageWithItsCounters() {
+        String summary = StageGate.system().summary();
+        for (StageGate.Stage stage : StageGate.Stage.values()) {
+            assertTrue(summary.contains(stage.id() + "="),
+                    "every stage is named in the summary: " + summary);
+        }
+        assertTrue(summary.contains(" failures=") && summary.contains(" trips=")
+                        && summary.endsWith("]"),
+                "each stage carries its failure and trip counters: " + summary);
+    }
+
+    @Test
+    void refusalCategoryKeysAreUnique() {
+        java.util.Set<String> keys = new java.util.HashSet<>();
+        for (org.soutalab.facet.glcompat.backend.DirectGlRefusalCensus.Reason category
+                : org.soutalab.facet.glcompat.backend.DirectGlRefusalCensus.Reason.values()) {
+            assertTrue(keys.add(category.key()),
+                    "two categories sharing a key would merge in the verify line: " + category.key());
+        }
+        assertEquals(org.soutalab.facet.glcompat.backend.DirectGlRefusalCensus.Reason.values().length,
+                keys.size());
     }
 }
