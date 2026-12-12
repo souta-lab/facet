@@ -9,6 +9,8 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -24,6 +26,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * nothing in these pins may acquire a guard, a skip or an early return - the
  * consumption the census reads still hands the buffer to the executor exactly
  * as it did before the census existed.
+ * <p>
+ * Issue #451 conversion: the device-free seats (the sink's default read, the
+ * executor started counter and its summary, the VERIFY fragment, and the
+ * close-reason classification over no open seat) are executed below; the
+ * remaining pins are structural - the census seats sit inside device-bound
+ * recording methods, so their placement shape is the contract, per AGENTS.md.
  */
 class PackSeatInstrumentContractTest {
 
@@ -208,6 +216,85 @@ class PackSeatInstrumentContractTest {
         String lastBody = methodBody(runtime, "public static String packClosedLast()");
         assertTrue(lastBody.contains("\"none\""),
                 "an unfired census reads none, never a zero tuple a reader could mistake for frame 0");
+    }
+
+
+    // ------------------------------------------------------------ execution
+
+    @Test
+    void defaultSinkReadOptsOutAndTheReadingCarriesItsTruth() {
+        PackFrameSink sink = new PackFrameSink() {
+            @Override
+            public boolean promote(long frameId) {
+                return false;
+            }
+
+            @Override
+            public void closePackWindow() {
+            }
+        };
+        assertNull(sink.seatBufferState(7L, 0), "a sink that cannot read opts out with null");
+        assertNull(sink.seatBufferState(-1L, 3), "the opt-out holds for any seat identity");
+        PackFrameSink.SeatBufferRead read = new PackFrameSink.SeatBufferRead(false, 42L);
+        assertFalse(read.recording(), "the reading carries the raw recording truth");
+        assertEquals(42L, read.currentFrameId(), "and the reader's current frame id");
+        assertEquals(read, new PackFrameSink.SeatBufferRead(false, 42L),
+                "readings with the same truth are equal");
+    }
+
+    @Test
+    void execStartedCountsAndPrintsBesidePackFrames() {
+        long before = PackFrameCorrespondence.execStarted();
+        PackFrameCorrespondence.noteExecStarted();
+        PackFrameCorrespondence.noteExecStarted();
+        assertEquals(before + 2, PackFrameCorrespondence.execStarted(),
+                "each note counts exactly one started execution");
+        String summary = PackFrameCorrespondence.summary();
+        int started = summary.indexOf("packExecStarted=" + (before + 2));
+        int frames = summary.indexOf(" packFrames=");
+        assertTrue(started >= 0, "the summary carries the live started count: " + summary);
+        assertTrue(frames > started, "packFrames prints after its started half");
+    }
+
+    @Test
+    void verifySummaryPrintsTheSeatReadingsInOrder() {
+        String summary = ShaderPackRuntime.verifySummary();
+        String[] keys = {"packExecStarted=", " packFrames=", " seatsOpened=",
+                " seatsClosed=[boundary=", " stall=", " abandon=", " nextBeginGuard=",
+                " overwritten=", " seatsConsumed=", " seatsConsumedStale="};
+        int at = -1;
+        for (String key : keys) {
+            int next = summary.indexOf(key, at + 1);
+            assertTrue(next > at, "the VERIFY fragment prints " + key + " in order: " + summary);
+            at = next;
+        }
+        assertTrue(summary.contains("packExecStarted=" + PackFrameCorrespondence.execStarted()),
+                "the fragment reads the live started counter");
+        assertTrue(ShaderPackRuntime.packClosedAttempts() >= 0,
+                "the closed-attempt reading is a count, never negative");
+        assertTrue(ShaderPackRuntime.packClosedLast() != null
+                        && !ShaderPackRuntime.packClosedLast().isEmpty(),
+                "the last closed attempt always names itself or reads none");
+    }
+
+    @Test
+    void closingWithNoOpenSeatCountsNothingForAnyReason() {
+        assertEquals(4, ShaderPackRuntime.SeatCloseReason.values().length,
+                "exactly four classified close reasons");
+        String before = ShaderPackRuntime.verifySummary();
+        for (ShaderPackRuntime.SeatCloseReason reason : ShaderPackRuntime.SeatCloseReason.values()) {
+            ShaderPackRuntime.endNativeFrame(reason);
+        }
+        String after = ShaderPackRuntime.verifySummary();
+        assertEquals(seatFragment(before), seatFragment(after),
+                "closes over no open seat move no lifetime counter");
+    }
+
+    private static String seatFragment(String summary) {
+        int start = summary.indexOf(" seatsOpened=");
+        int end = summary.indexOf(" oneShotWaitTimeouts=");
+        assertTrue(start >= 0 && end > start, "the seat fragment exists: " + summary);
+        return summary.substring(start, end);
     }
 
     /** Test working directories differ between the module gate and a repo-root run; both shapes are tried. */
