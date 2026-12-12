@@ -171,12 +171,12 @@ public final class GLSMBuffers {
     }
 
     public static void nglBufferData(int target, long size, long data, int usage) {
-            if (data == 0L) {
-                glBufferData(target, size, usage);
-                return;
-            }
+        if (data != 0L) {
             glBufferData(target, MemoryUtilities.memByteBuffer(data, checkedSize(size)), usage);
+            return;
         }
+        glBufferData(target, size, usage);
+    }
 
     private static int bufferForTarget(GLContextState glCtx, int target) {
         return switch (target) {
@@ -204,17 +204,17 @@ public final class GLSMBuffers {
 
     /** A map that can write changes the contents without a respecification call, so derived data goes stale. */
     private static void onBufferMap(int target, int access) {
-        if (access == GL15.GL_READ_ONLY) return;
-        onBufferWriteMap(target);
+        if (access != GL15.GL_READ_ONLY) onBufferWriteMap(target);
     }
 
     private static void onBufferMapRange(int target, int access) {
         if ((access & GL30.GL_MAP_WRITE_BIT) == 0) return;
-        if ((access & GL44.GL_MAP_PERSISTENT_BIT) != 0) {
-            markPersistentlyMapped(target);
+        final boolean persistent = (access & GL44.GL_MAP_PERSISTENT_BIT) != 0;
+        if (!persistent) {
+            onBufferWriteMap(target);
             return;
         }
-        onBufferWriteMap(target);
+        markPersistentlyMapped(target);
     }
 
     private static void onBufferWriteMap(int target) {
@@ -301,7 +301,8 @@ public final class GLSMBuffers {
 
     private static void trackIndexedBufferBinding(GLContextState glCtx, int target, int index, int buffer) {
         final int[] bindings = indexedBufferBindings(glCtx, target, index);
-        if (bindings != null) bindings[index] = buffer;
+        if (bindings == null) return;
+        bindings[index] = buffer;
     }
 
     public static int getIndexedBufferBinding(int target, int index) {
