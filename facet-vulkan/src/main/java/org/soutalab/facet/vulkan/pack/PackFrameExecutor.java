@@ -556,6 +556,8 @@ public final class PackFrameExecutor implements AutoCloseable {
     private final boolean shadowReusePreserveCustomImagesEnabled;
     private final boolean shadowCacheEnabled;
     private final ArrayList<PackAttachments.HalfResScratch> halfResScratchList = new ArrayList<>();
+    private final float[] lodComposeMvScratch = new float[16];
+    private final float[] lodComposeProjScratch = new float[16];
     private final boolean cloudsOff;
     private final org.soutalab.facet.shader.shaderpack.ParticleRenderingSettings particleOrdering;
 
@@ -4254,7 +4256,8 @@ public final class PackFrameExecutor implements AutoCloseable {
         for (int i = 0; i < outputs.size(); i++) {
             attachments.transitionHalfResToSampled(halfResScratchList.get(i));
             String outName = outputs.get(i);
-            attachments.transitionToAttachment(cmd, outName, flipTargets.contains(outName));
+            // PackBilateralUpsampler overwrites every pixel with blending off and LOAD_OP_DONT_CARE.
+            attachments.transitionToAttachment(cmd, outName, flipTargets.contains(outName), true);
             PackExecutionPlan.UpsampleMode mode = halfResPlan.outputUpsamples().getOrDefault(
                     org.soutalab.facet.core.shader.PackImageNames.canonical(outName),
                     PackExecutionPlan.UpsampleMode.DEPTH_BILATERAL);
@@ -4504,8 +4507,8 @@ public final class PackFrameExecutor implements AutoCloseable {
         }
 
         var fs = pack.frameState();
-        float[] mv = new float[16];
-        float[] proj = new float[16];
+        float[] mv = lodComposeMvScratch;
+        float[] proj = lodComposeProjScratch;
         org.joml.Matrix4fc gmv = fs.gbufferModelView();
         mv[0] = gmv.m00(); mv[1] = gmv.m01(); mv[2] = gmv.m02(); mv[3] = gmv.m03();
         mv[4] = gmv.m10(); mv[5] = gmv.m11(); mv[6] = gmv.m12(); mv[7] = gmv.m13();
