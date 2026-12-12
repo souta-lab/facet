@@ -7,6 +7,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -32,6 +35,11 @@ import org.junit.jupiter.api.Test;
  * <p>
  * These are contract tests over the source seats, not evidence about rendering: the native
  * behaviour is exercised by the fixture legs, registered separately.
+ * <p>
+ * Execution half (issue #451): the retire queue's device-tag discipline - the mechanism L-1
+ * depends on - is driven directly below. The remaining source pins are structural seats per
+ * AGENTS.md: which production call sites carry the tag, the pool free-set bit, and the
+ * teardown gate/order are device-bound shapes no headless run can observe.
  */
 class DsLifetimeAppendsContractTest {
 
@@ -119,6 +127,71 @@ class DsLifetimeAppendsContractTest {
         int ring = gated.indexOf("destroyUploadRing();");
         assertTrue(bindless < quad && quad < staging && staging < ring,
                 "the fixed order inside the gate is unchanged: bindless, quad index, staging, ring");
+    }
+
+
+    // -- execution: the retire queue's device-tag discipline (L-1 mechanism) ----
+
+    @Test
+    void aTaggedEntryDrainsOnlyForItsOwnDevice() {
+        long device = 0xD51_0001L;
+        long other = 0xD51_0002L;
+        AtomicInteger ran = new AtomicInteger();
+        VulkanRetireQueue.retire(device, ran::incrementAndGet);
+        assertEquals(1, VulkanRetireQueue.pendingFor(device));
+        assertEquals(0, VulkanRetireQueue.flushFor(other),
+                "another device's drain must not run this entry");
+        assertEquals(0, ran.get());
+        assertEquals(1, VulkanRetireQueue.flushFor(device));
+        assertEquals(1, ran.get());
+        assertEquals(0, VulkanRetireQueue.pendingFor(device));
+    }
+
+    @Test
+    void anUntaggedEntryMatchesNoRealDevice() {
+        long device = 0xD51_0003L;
+        AtomicInteger ran = new AtomicInteger();
+        VulkanRetireQueue.retire(ran::incrementAndGet);
+        try {
+            assertEquals(0, VulkanRetireQueue.flushFor(device),
+                    "the L-1 leak in miniature: no production drain runs an untagged entry");
+            assertEquals(0, VulkanRetireQueue.dropFor(device),
+                    "nor does a real device's drop remove it");
+            assertEquals(0, ran.get());
+        } finally {
+            VulkanRetireQueue.flushFor(0L);
+        }
+        assertEquals(1, ran.get(), "only the unscoped/zero drain ever reaches it");
+    }
+
+    @Test
+    void dropForCountsAndDiscardsOnlyItsOwnDevice() {
+        long device = 0xD51_0004L;
+        long other = 0xD51_0005L;
+        AtomicInteger ran = new AtomicInteger();
+        VulkanRetireQueue.retire(device, ran::incrementAndGet);
+        VulkanRetireQueue.retire(other, ran::incrementAndGet);
+        VulkanRetireQueue.retire(device, ran::incrementAndGet);
+        assertEquals(2, VulkanRetireQueue.dropFor(device));
+        assertEquals(0, ran.get(), "dropped entries are counted, never performed");
+        assertEquals(0, VulkanRetireQueue.pendingFor(device));
+        assertEquals(1, VulkanRetireQueue.flushFor(other),
+                "the surviving device's entry is untouched by the drop");
+        assertEquals(1, ran.get());
+    }
+
+    @Test
+    void aDrainRunsItsEntriesInQueueOrderAndSurvivesAFailure() {
+        long device = 0xD51_0006L;
+        List<String> order = new ArrayList<String>();
+        VulkanRetireQueue.retire(device, () -> order.add("first"));
+        VulkanRetireQueue.retire(device, () -> {
+            throw new IllegalStateException("destroy failed");
+        });
+        VulkanRetireQueue.retire(device, () -> order.add("third"));
+        assertEquals(3, VulkanRetireQueue.flushFor(device),
+                "a failing destroyer is leaked, not fatal to the batch");
+        assertEquals(List.of("first", "third"), order);
     }
 
     // -- helpers ---------------------------------------------------------------
