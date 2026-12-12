@@ -900,4 +900,59 @@ class InstanceDataStoreTest {
         store.delete();
         ring.delete();
     }
+
+    /** A delegating ring that counts {@code mappedAddress} resolutions. */
+    private static final class CountingRing implements InstanceDataStore.RingSource {
+        private final TestRing inner;
+        private int mappedAddressCalls;
+
+        CountingRing(TestRing inner) {
+            this.inner = inner;
+        }
+
+        @Override public int slots() { return this.inner.slots(); }
+        @Override public long slotCapacity(int slot) { return this.inner.slotCapacity(slot); }
+        @Override public long alloc(int slot, long size, long alignment) {
+            return this.inner.alloc(slot, size, alignment);
+        }
+        @Override public long mappedAddress(int slot, long offset) {
+            this.mappedAddressCalls++;
+            return this.inner.mappedAddress(slot, offset);
+        }
+        @Override public long buffer(int slot) { return this.inner.buffer(slot); }
+        @Override public long descriptorBase(int slot) { return this.inner.descriptorBase(slot); }
+        @Override public String kind() { return "test-counting"; }
+        @Override public long usedBytes(int slot) { return this.inner.usedBytes(slot); }
+        @Override public void beginSlot(int slot) { this.inner.beginSlot(slot); }
+        @Override public void delete() { this.inner.delete(); }
+    }
+
+    @Test
+    void recordResolvesTheSliceBaseOncePerSelectionNotPerRecord() {
+        // The per-record seat PR #1594's follow-on named: record() used to resolve the
+        // slice's host address through the ring source on every record - an interface
+        // dispatch plus the source's slot validation and deleted check, per record. The
+        // base is a pure function of the slice offset, so it is now resolved when the
+        // slice is carved or moved, and records (and recordAddress reads) reuse it.
+        TestRing backing = new TestRing(2, 1L << 20);
+        CountingRing ring = new CountingRing(backing);
+        InstanceDataStore store = new InstanceDataStore(ring, 1L);
+        store.selectSlot(0);
+        int afterSelect = ring.mappedAddressCalls;
+        assertEquals(1, afterSelect);
+        for (int i = 0; i < 300; i++) {
+            assertEquals(i, store.record(pushBlock(256, i & 0xFF), -1));
+            assertEquals(backing.mappedAddress(0, store.descriptorDynamicOffset()
+                    + (long) i * InstanceDataStore.RECORD_BYTES), store.recordAddress(i));
+        }
+        // 300 records cross one growth (at the 257th): exactly one extra resolution for
+        // the moved slice, none per record and none per recordAddress read. (The direct
+        // backing.mappedAddress calls above bypass the counting wrapper.)
+        assertEquals(afterSelect + 1, ring.mappedAddressCalls);
+        // The bytes still land where the ring's own addressing names them.
+        long base = store.descriptorDynamicOffset();
+        assertEquals(1, backing.byteAt(0, base + InstanceDataStore.RECORD_BYTES));
+        assertEquals(299 & 0xFF, backing.byteAt(0, base + 299L * InstanceDataStore.RECORD_BYTES));
+        store.delete();
+    }
 }
