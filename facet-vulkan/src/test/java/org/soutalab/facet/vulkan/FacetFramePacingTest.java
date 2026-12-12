@@ -318,6 +318,73 @@ class FacetFramePacingTest {
         assertEquals(0, checks.get(), "the probe is sampled only between slices");
     }
 
+    // Divisor pacing (issue #1563 item 1): smallest fitting divisor, hysteresis both ways.
+
+    @Test
+    void smallestFittingDivisorBoundaries() {
+        long interval240 = 1_000_000_000L / 240L;
+        assertEquals(1, FacetFramePacing.facet$smallestFittingDivisor(4_000_000L, interval240));
+        assertEquals(1, FacetFramePacing.facet$smallestFittingDivisor(interval240, interval240),
+                "a cost exactly at the interval still fits divisor 1");
+        assertEquals(2, FacetFramePacing.facet$smallestFittingDivisor(6_800_000L, interval240),
+                "the measured 6.8 ms menu frame at 240 Hz fits the x2 divisor (8.33 ms)");
+        assertEquals(5, FacetFramePacing.facet$smallestFittingDivisor(18_900_000L, interval240));
+        assertEquals(1, FacetFramePacing.facet$smallestFittingDivisor(10_000_000L, 0L),
+                "no refresh answer, no divisor");
+    }
+
+    @Test
+    void divisorStepsDownOnlyAfterASustainedMissStreak() {
+        FacetFramePacing.facet$resetForTest();
+        long interval240 = 1_000_000_000L / 240L;
+        for (int i = 0; i < FacetFramePacing.DIVISOR_DOWN_STREAK_FRAMES - 1; i++) {
+            assertEquals(1, FacetFramePacing.facet$updateDivisor(6_800_000L, interval240),
+                    "frame " + i + ": a forming streak must not move the divisor yet");
+        }
+        assertEquals(2, FacetFramePacing.facet$updateDivisor(6_800_000L, interval240),
+                "the streak completing steps down to the fitting divisor");
+        assertEquals(2, FacetFramePacing.currentDivisor());
+        FacetFramePacing.facet$resetForTest();
+    }
+
+    @Test
+    void singleSlowFrameNeverMovesTheDivisor() {
+        FacetFramePacing.facet$resetForTest();
+        long interval240 = 1_000_000_000L / 240L;
+        assertEquals(1, FacetFramePacing.facet$updateDivisor(50_000_000L, interval240));
+        for (int i = 0; i < 60; i++) {
+            assertEquals(1, FacetFramePacing.facet$updateDivisor(3_000_000L, interval240),
+                    "the EMA must decay back under the interval after one spike");
+        }
+        FacetFramePacing.facet$resetForTest();
+    }
+
+    @Test
+    void divisorStepsBackUpOnlyAfterLongHeadroom() {
+        FacetFramePacing.facet$resetForTest();
+        long interval240 = 1_000_000_000L / 240L;
+        for (int i = 0; i < 40; i++) {
+            FacetFramePacing.facet$updateDivisor(6_800_000L, interval240);
+        }
+        assertEquals(2, FacetFramePacing.currentDivisor());
+        for (int i = 0; i < FacetFramePacing.DIVISOR_UP_STREAK_FRAMES - 1; i++) {
+            assertEquals(2, FacetFramePacing.facet$updateDivisor(2_000_000L, interval240),
+                    "headroom frame " + i + ": recovery is slower than the step down");
+        }
+        assertEquals(1, FacetFramePacing.facet$updateDivisor(2_000_000L, interval240));
+        FacetFramePacing.facet$resetForTest();
+    }
+
+    @Test
+    void divisorStatusNamesTheEngagement() {
+        FacetFramePacing.facet$resetForTest();
+        assertTrue(FacetFramePacing.divisorPacingEnabled(),
+                "divisor pacing rides paceToRefresh and is on unless -Dfacet.vulkan.paceDivisor=false");
+        assertTrue(FacetFramePacing.paceDivisorStatus().contains("divisor=1"),
+                "the validation-facing status names the engaged divisor");
+        FacetFramePacing.facet$resetForTest();
+    }
+
     @Test
     void disabledIdleCapReportsDisabledRegardlessOfPushedValues() {
         FacetFramePacing.facet$resetForTest();
