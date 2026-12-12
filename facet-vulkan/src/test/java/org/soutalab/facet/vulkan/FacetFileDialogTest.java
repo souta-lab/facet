@@ -40,8 +40,8 @@ class FacetFileDialogTest {
     void firstEntryOfTheResultListIsThePick() {
         try (MemoryStack stack = MemoryStack.stackPush()) {
             PointerBuffer list = stack.mallocPointer(3);
-            list.put(0, stack.UTF8("/home/player/fonts/First.ttf").address());
-            list.put(1, stack.UTF8("/home/player/fonts/Second.otf").address());
+            list.put(0, MemoryUtil.memAddress(stack.UTF8("/home/player/fonts/First.ttf")));
+            list.put(1, MemoryUtil.memAddress(stack.UTF8("/home/player/fonts/Second.otf")));
             list.put(2, MemoryUtil.NULL);
             assertEquals("/home/player/fonts/First.ttf",
                     FacetFileDialog.firstSelectedPath(list.address()),
