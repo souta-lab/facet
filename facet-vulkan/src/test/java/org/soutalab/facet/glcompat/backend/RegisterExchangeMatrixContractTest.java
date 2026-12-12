@@ -1,6 +1,9 @@
 package org.soutalab.facet.glcompat.backend;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -45,6 +48,12 @@ import org.soutalab.facet.vulkan.lane2.Lane2StateMirror;
  * unattached negative case reproduces the legs' identity result, an excursion's
  * matrix outcome is written back to every Lane 2 store, and the production
  * attach/wrap seats are pinned in source form where a CPU-only JVM cannot drive them.
+ * <p>
+ * Issue #451 conversion: the bridge behaviour above is executed against the
+ * production dispatcher and stores; the two source pins that remain are
+ * structural seats (backend construction needs a live Vulkan context and the
+ * raw call-list route lives in the forge122 hint), so their code shape is the
+ * contract, per AGENTS.md.
  */
 final class RegisterExchangeMatrixContractTest {
 
@@ -214,6 +223,56 @@ final class RegisterExchangeMatrixContractTest {
                 "and to the funnel's immediate state, the store Lane 2's draws read");
         assertMatrixEquals(CAMERA_VIEW, immediate.matrix(Lane2ImmediateState.MATRIX_MODE_MODELVIEW),
                 "and the model-view write-back leaves the camera view in place");
+    }
+
+
+    @Test
+    void attachReplacesAndNullDetaches() {
+        assertSame(Lane2StateMirror.current().register(), DirectGlDispatcher.register(),
+                "the frame owner's attach publishes the mirror register");
+        DirectGlDispatcher.attachRegister(null);
+        assertNull(DirectGlDispatcher.register(), "attaching null detaches");
+        DirectGlDispatcher.attachRegister(Lane2StateMirror.current().register());
+        assertSame(Lane2StateMirror.current().register(), DirectGlDispatcher.register(),
+                "re-attach after detach publishes the register again");
+    }
+
+    @Test
+    void nestedExcursionSeedsOnceAndWritesBackOnlyAtTheOuterExit() {
+        writeCameraTheProductionWay();
+        assertFalse(DirectGlDispatcher.inLane3(), "outside any excursion");
+        DirectGlDispatcher.enterLane3();
+        try {
+            assertTrue(DirectGlDispatcher.inLane3(), "inside the outer excursion");
+            // Converter-side change, then a nested entry: the nested enter must
+            // not reseed over it, and the nested exit must not write back early.
+            GLSMMatrices.glMatrixMode(GL_PROJECTION);
+            GLSMMatrices.glLoadIdentity();
+            GLSMMatrices.glOrtho(0.0, 854.0, 480.0, 0.0, 0.1, 1000.0);
+            GLSMMatrices.glMatrixMode(GL_MODELVIEW);
+            DirectGlDispatcher.enterLane3();
+            try {
+                assertMatrixEquals(new Matrix4f().ortho(0.0f, 854.0f, 480.0f, 0.0f, 0.1f, 1000.0f),
+                        GLStateManager.getProjectionMatrix(),
+                        "the nested enter does not reseed the tracked projection");
+            } finally {
+                DirectGlDispatcher.exitLane3();
+            }
+            assertTrue(DirectGlDispatcher.inLane3(), "the nested exit leaves the outer excursion open");
+            // Until the outer exit the mirror still holds the seeded camera
+            // projection: the nested exit performs no write-back of its own.
+            float[] mirrorProjection = new float[16];
+            Lane2StateMirror.current().projectionMatrix(mirrorProjection);
+            assertMatrixEquals(CAMERA_PROJECTION, mirrorProjection,
+                    "the nested exit writes nothing back yet");
+        } finally {
+            DirectGlDispatcher.exitLane3();
+        }
+        assertFalse(DirectGlDispatcher.inLane3(), "the outer exit closes the excursion");
+        float[] mirrorProjection = new float[16];
+        Lane2StateMirror.current().projectionMatrix(mirrorProjection);
+        assertMatrixEquals(new Matrix4f().ortho(0.0f, 854.0f, 480.0f, 0.0f, 0.1f, 1000.0f),
+                mirrorProjection, "the outer exit writes the outcome back");
     }
 
     // ------------------------------------------------------------ production seats
