@@ -7061,43 +7061,8 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
         }
     }
 
-    /*
-     * Hand-bracket clear attribution (q-facet-v040-0773, item 29a successor to the depth-only
-     * census above). The depth-only census keys on (effective mask == 0x100 && drawIsMain), so a
-     * hand clear whose effective mask picked up or lost a bit, or whose draw binding was not main,
-     * is invisible to it - exactly the three candidate seats for the held gun sinking into a wall
-     * at 0.45 m (leg729). These counters and the bounded FACET_HAND_CLEAR prints key on the
-     * renderHand bracket instead (FramePassTimings' hand section), and record the raw mask, the
-     * effective mask, drawIsMain, the draw framebuffer name, the live depth-write state and the
-     * route, per clear. handClearsSeen is the positive control: in a first-person scene it must
-     * advance about once a frame; zero while hand draws are presented means the hand clear takes
-     * an entrance that never reaches flushBeforeClear.
-     */
-
-    /** Clears of any mask issued inside the renderHand bracket. */
-    long handClearsSeen;
-    /** Hand-bracket clears carried by the queue (including the duplicate-issue reservation hit). */
-    long handClearsCarried;
-    long handClearsCarriedDup;
-    /** Hand-bracket clears not carried: they fall to the pending latch at the next pass begin. */
-    long handClearsLatch;
-    /** Hand-bracket clears not carried and ordered by a window of their own. */
-    long handClearsOrderingFlush;
-    /** Hand-bracket clears not carried and deferred onto the next main group (item 29 (a)). */
-    long handClearsDeferred;
-    /** Hand-bracket clears refused because a window was being recorded. */
-    long handClearsBusy;
-    /** Hand-bracket clears naming neither colour nor depth. */
-    long handClearsNoOwnedAttachment;
-    /** Refusal reasons among the not-carried hand-bracket clears. */
-    long handClearsRefusedNoGroup;
-    long handClearsRefusedForeign;
-    long handClearsRefusedOther;
-    /** Individual {@code FACET_HAND_CLEAR} lines already printed; the census is the unbounded record. */
-    long handClearPrints;
-
-    /** How many individual {@code FACET_HAND_CLEAR} lines print before only the census remains. */
-    static final int HAND_CLEAR_PRINT_LIMIT = 32;
+    private final HandClearCensus handClearCensus = new HandClearCensus();
+    private final java.util.function.BooleanSupplier handDepthWrites = this::facet$depthWritesLive;
 
     /**
      * {@return the refusal reason a carry decision recorded, from the per-reason counter deltas}.
@@ -7189,61 +7154,13 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
         return clear.depth;
     }
 
-    /** Records one hand-bracket clear's route, printing the first few individually. */
     void facet$noteHandBracketClear(int mask, String route, String refusalReason) {
-        this.handClearsSeen++;
-        switch (route) {
-            case "carried" -> this.handClearsCarried++;
-            case "carried-dup" -> {
-                this.handClearsCarried++;
-                this.handClearsCarriedDup++;
-            }
-            case "latch" -> this.handClearsLatch++;
-            case "ordering-flush" -> this.handClearsOrderingFlush++;
-            case "deferred" -> this.handClearsDeferred++;
-            case "busy" -> this.handClearsBusy++;
-            case "no-owned-attachment" -> this.handClearsNoOwnedAttachment++;
-            default -> {
-                return;
-            }
-        }
-        if ("latch".equals(route) || "ordering-flush".equals(route) || "deferred".equals(route)) {
-            switch (refusalReason) {
-                case "noGroup" -> this.handClearsRefusedNoGroup++;
-                case "foreign" -> this.handClearsRefusedForeign++;
-                case "none" -> {
-                }
-                default -> this.handClearsRefusedOther++;
-            }
-        }
-        if (this.handClearPrints < HAND_CLEAR_PRINT_LIMIT) {
-            this.handClearPrints++;
-            System.out.println("[Facet] FACET_HAND_CLEAR rawMask=0x"
-                    + Integer.toHexString(mask)
-                    + " effectiveMask=0x" + Integer.toHexString(FramebufferClearState.effectiveClearMask(mask))
-                    + " drawIsMain=" + FramebufferBindings.current().drawIsMain()
-                    + " drawFbo=" + FramebufferBindings.current().drawFramebuffer()
-                    + " depthWrite=" + facet$depthWritesLive()
-                    + " depth=" + FramebufferClearState.current().depth()
-                    + " route=" + route + " refusal=" + refusalReason);
-        }
+        handClearCensus.record(mask, route, refusalReason, handDepthWrites);
     }
 
-    /** {@return the hand-bracket clear census, so a leg separates the hand clear's seat}. */
     String handClearSummary() {
-        return "seen=" + this.handClearsSeen
-                + " carried=" + this.handClearsCarried
-                + " carriedDup=" + this.handClearsCarriedDup
-                + " latch=" + this.handClearsLatch
-                + " orderingFlush=" + this.handClearsOrderingFlush
-                + " deferred=" + this.handClearsDeferred
-                + " busy=" + this.handClearsBusy
-                + " noOwned=" + this.handClearsNoOwnedAttachment
-                + " refusedNoGroup=" + this.handClearsRefusedNoGroup
-                + " refusedForeign=" + this.handClearsRefusedForeign
-                + " refusedOther=" + this.handClearsRefusedOther;
+        return handClearCensus.summary();
     }
-
 
     /*
      * JM bracket group/window attribution (q-facet-v040-0777, item 20-継2 successor).
