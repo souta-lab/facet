@@ -9,6 +9,7 @@ import java.nio.file.Paths;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -19,6 +20,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * diagnostic line - are exactly the parts a device-less test cannot execute, so they are pinned
  * as source facts the conformance audit can re-check. Behaviour that CAN run headless lives in
  * {@link InstanceDataStoreTest} and the bindless package's own tests.
+ *
+ * <p>Issue #451: the wiring facts that can be judged headlessly are executed
+ * by reflection below (deleted classes truly absent from the classpath, the
+ * advance/overflow seats present with their signatures, the unified store's
+ * record layout constants). The remaining source pins are structural per
+ * AGENTS.md: they name device-bound connection points (context ownership,
+ * teardown order, registry injection, release draining) whose shape is the
+ * contract and which need a live device/frame to execute.
  */
 class Stage5Stage3WiringTest {
 
@@ -190,5 +199,37 @@ class Stage5Stage3WiringTest {
             return Paths.get("");
         }
         return Paths.get("..");
+    }
+
+    @Test
+    void deletedClassesAreAbsentAndBindingSeatsExist() throws Exception {
+        assertThrows(ClassNotFoundException.class,
+                () -> Class.forName("org.soutalab.facet.vulkan.VulkanTextureArray"),
+                "the per-backend texture array class is deleted, not merely unused");
+        assertThrows(ClassNotFoundException.class,
+                () -> Class.forName("org.soutalab.facet.vulkan.IndirectImmediateRuns"));
+        Class<?> binding = Class.forName(
+                "org.soutalab.facet.vulkan.bindless.BindlessTextureBinding");
+        assertEquals(int.class, binding.getMethod("advance", long.class).getReturnType(),
+                "releases advance against the merged completed value");
+        assertEquals(int.class, binding.getMethod("overflowRegistrations").getReturnType(),
+                "the overflow counter the diagnostics line reads");
+        assertTrue(java.lang.reflect.Modifier.isFinal(binding.getModifiers()));
+    }
+
+    @Test
+    void unifiedStoreRecordLayoutConstantsHold() throws Exception {
+        // Same package: the record stride and index offsets are the layout
+        // the shader side reads; they must stay inside one record.
+        assertEquals(256, InstanceDataStore.RECORD_BYTES);
+        var arrayOffset = InstanceDataStore.class.getDeclaredField("ARRAY_INDEX_OFFSET");
+        arrayOffset.setAccessible(true);
+        var lightmapOffset = InstanceDataStore.class.getDeclaredField("LIGHTMAP_INDEX_OFFSET");
+        lightmapOffset.setAccessible(true);
+        int array = arrayOffset.getInt(null);
+        int lightmap = lightmapOffset.getInt(null);
+        assertTrue(array >= 0 && array + 4 <= InstanceDataStore.RECORD_BYTES);
+        assertTrue(lightmap >= 0 && lightmap + 4 <= InstanceDataStore.RECORD_BYTES);
+        assertTrue(Math.abs(array - lightmap) >= 4, "the two indices never overlap");
     }
 }
