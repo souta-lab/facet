@@ -506,10 +506,53 @@ public final class FacetVideoSettingsPages {
                             facetOpts.font.fontFilter = v;
                             EngineSettingsBridge.applyFont(facetOpts);
                         }
+                ),
+                new CycleOption<>(
+                        "facet.options.font_file.name",
+                        "facet.options.font_file.tooltip",
+                        ConfigTarget.FACET,
+                        ASSET_RELOAD,
+                        fontFileChoices(),
+                        FacetVideoSettingsPages::fontFileLabel,
+                        () -> facetOpts.font.fontFile,
+                        v -> {
+                            facetOpts.font.fontFile = v;
+                            EngineSettingsBridge.applyFont(facetOpts);
+                        }
                 )
         ));
 
         return new OptionPage("quality", "facet.options.pages.quality", List.of(details, mipmaps, zoom, font));
+    }
+
+    /**
+     * The custom font cycle's values: the built-in font (the empty path) followed by
+     * one {@code fonts/<name>} entry per font file discovered in the game directory's
+     * fonts folder. Discovery is a convenience listing only - a path written into the
+     * config file by hand keeps working through the atlas resolver whether or not it
+     * appears here, and a folder that cannot be listed simply leaves Default.
+     */
+    private static List<String> fontFileChoices() {
+        List<String> choices = new ArrayList<>();
+        choices.add("");
+        Minecraft mc = Minecraft.getMinecraft();
+        if (mc != null && mc.gameDir != null) {
+            for (java.nio.file.Path file
+                    : org.soutalab.facet.impl.font.CustomFont.discover(mc.gameDir.toPath())) {
+                choices.add(org.soutalab.facet.impl.font.CustomFont.DIRECTORY_NAME
+                        + "/" + file.getFileName());
+            }
+        }
+        return choices;
+    }
+
+    /** The custom font cycle's row label: Default for the empty path, the file name otherwise. */
+    private static String fontFileLabel(String path) {
+        if (path == null || path.isEmpty()) {
+            return I18n.format("facet.options.font_file.default");
+        }
+        java.nio.file.Path fileName = java.nio.file.Path.of(path).getFileName();
+        return fileName != null ? fileName.toString() : path;
     }
 
     // ---- Shader packs ----------------------------------------------------------------------------
