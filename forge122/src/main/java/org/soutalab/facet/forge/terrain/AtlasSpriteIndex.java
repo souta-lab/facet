@@ -63,6 +63,15 @@ public final class AtlasSpriteIndex {
 
     static boolean computeSpriteOpaque(TextureAtlasSprite sprite) {
         if (sprite == null) return false;
+        if (sprite instanceof org.soutalab.facet.forge.util.SpriteTransparencyLevel.Holder holder) {
+            org.soutalab.facet.forge.util.SpriteTransparencyLevel level = holder.embeddium$getTransparencyLevel();
+            if (level == org.soutalab.facet.forge.util.SpriteTransparencyLevel.OPAQUE) {
+                return true;
+            }
+            if (level != null) {
+                return false;
+            }
+        }
         try {
             if (sprite.getFrameCount() != 1) return false;
             int[][] frame0 = sprite.getFrameTextureData(0);

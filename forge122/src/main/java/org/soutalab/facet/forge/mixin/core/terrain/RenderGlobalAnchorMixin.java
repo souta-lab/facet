@@ -255,7 +255,11 @@ public abstract class RenderGlobalAnchorMixin {
         // sweep's driven set starts empty, and this loop's drives fill it
         // before the sweep reads it at the end of the same call.
         renderer.clearMainDrivenEntities();
+        org.soutalab.facet.impl.render.entity.EntityShadowBatch facet$shadowBatch =
+                org.soutalab.facet.impl.render.entity.EntityShadowBatch.instance();
+        facet$shadowBatch.begin();
         org.soutalab.facet.vulkan.FramePassTimings.begin("entCull");
+        try {
         for(Entity entity : celeritas$collectedEntities[pass]) {
             boolean facet$isItemFrame = org.soutalab.facet.vulkan.UpstreamArrivalCensus.ENABLED
                     && entity instanceof net.minecraft.entity.item.EntityItemFrame;
@@ -284,7 +288,12 @@ public abstract class RenderGlobalAnchorMixin {
                     org.soutalab.facet.vulkan.UpstreamArrivalCensus.noteDispatch();
                 }
                 org.soutalab.facet.vulkan.FramePassTimings.beginUnclassified("entDraw");
-                this.renderManager.renderEntityStatic(entity, partialTicks, false);
+                facet$shadowBatch.setTopLevelEntity(entity);
+                try {
+                    this.renderManager.renderEntityStatic(entity, partialTicks, false);
+                } finally {
+                    facet$shadowBatch.setTopLevelEntity(null);
+                }
                 renderer.noteMainPassEntityDriven(entity);
                 org.soutalab.facet.vulkan.FramePassTimings.endUnclassified("entDraw");
 
@@ -299,6 +308,9 @@ public abstract class RenderGlobalAnchorMixin {
             } else if (facet$isItemFrame) {
                 org.soutalab.facet.vulkan.UpstreamArrivalCensus.noteCullGate();
             }
+        }
+        } finally {
+            facet$shadowBatch.flush();
         }
         org.soutalab.facet.vulkan.FramePassTimings.end("entCull");
         facet$shadowSupplyEntitySweep(partialTicks, pass, renderViewX, renderViewY, renderViewZ);

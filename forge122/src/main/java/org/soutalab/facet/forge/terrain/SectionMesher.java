@@ -45,6 +45,10 @@ import org.soutalab.facet.core.geometry.PackedAxisQuad;
  * section once warm. Not thread-safe; the build scheduler gives each platform thread its own.
  */
 public final class SectionMesher {
+
+    /** Kill switch ({@code -Dfacet.debug.probes=facet.terrain.noPackAxisPassPromote=true}). */
+    private static final boolean PACK_AXIS_PASS_PROMOTE_DISABLED =
+            org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.terrain.noPackAxisPassPromote");
     private static final int WORDS = (WorldSectionSnapshot.VOLUME + 63) / 64;
     /** The rendered surface height of a resting full fluid cell (vanilla water/lava). */
     private static final float FLUID_SURFACE = 0.875f;
@@ -711,9 +715,14 @@ public final class SectionMesher {
         if (out.midBlockEnabled()) {
             axisMidBlockFields(dir, data.lightValue(state));
         }
-        int emitLayer = (layer == TerrainLayer.CUTOUT.ordinal() && !options.packInUse()
-                && data.isSpriteOpaque(texture))
-                ? TerrainLayer.SOLID.ordinal() : layer;
+        boolean promoteAxisCutout = layer == TerrainLayer.CUTOUT.ordinal()
+                && data.isSpriteOpaque(texture)
+                && (!options.packInUse()
+                        || (!PACK_AXIS_PASS_PROMOTE_DISABLED
+                                && tile == null
+                                && !data.isLeaves(state)
+                                && data.faceAlpha(state, dir) == 255));
+        int emitLayer = promoteAxisCutout ? TerrainLayer.SOLID.ordinal() : layer;
         out.addAxisQuad(emitLayer, quad, aux,
                 (int) light, (int) (light >>> 32), midU, midV, midBlockFields);
         // Built-in terrain draws CUTOUT after SOLID with an equal-depth test.
