@@ -75,3 +75,15 @@ greedy merging and plane-pure flat-water greedy merging in the forge122
 content-equality dedupe in `TerrainDrawStage`. The implementations are
 facet-native implementations of those designs; provenance is also noted
 in the affected source files.
+## Celeritas-derived optimizations (LGPL-3.0)
+
+The lossless culling, sorting and batching optimizations adopted in
+PRs #1540 and #1554 originate from Celeritas (the `stonecutter` branch,
+LGPL-3.0): receiver-driven shadow visibility and the SWAR angular
+aperture frustum clamping (`SectionVisibilityGraph` /
+`FastFrustumClamping`), the per-section translucent sort plan cache and
+tight per-section Y bounds (`TerrainDrawStage` / `SectionDesc` /
+`SectionVisibilityBaker`), the CUTOUT-to-SOLID pass promotion
+(`AtlasSpriteIndex` / `SectionMesher`), and entity drop-shadow batching
+(`EntityShadowBatch`). The implementations are facet-native; provenance
+is also noted in the affected source files.
