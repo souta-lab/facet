@@ -347,6 +347,30 @@ public final class FacetFontAtlas {
     }
 
     /**
+     * Re-runs the built atlas texture's own load path after a font settings change
+     * (issue #1562). {@code AtlasTexture.loadTexture} gates on
+     * {@link #fontSettingsReloadNeeded} and the pack signature, so it re-rasterises
+     * only when the pushed settings (or the packs) actually differ from the built
+     * raster - and it touches no other texture, sprite or model. A no-op while the
+     * atlas has not been built yet (the pushed values are picked up by the first
+     * build) or while no client exists, so config-load callers stay safe.
+     */
+    public static void reloadFontAtlasIfBuilt() {
+        if (buildFailed || atlasTexture == null) {
+            return;
+        }
+        Minecraft mc = Minecraft.getMinecraft();
+        if (mc == null || mc.getResourceManager() == null) {
+            return;
+        }
+        try {
+            atlasTexture.loadTexture(mc.getResourceManager());
+        } catch (IOException | RuntimeException failure) {
+            noteLoadFailure("font atlas targeted reload", failure);
+        }
+    }
+
+    /**
      * {@return the UV rectangle of unicode glyph {@code ch} in atlas space}.
      * <p>
      * The geometry is the vanilla {@code renderUnicodeChar} layout, shifted by the page's atlas origin:
