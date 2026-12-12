@@ -48,6 +48,11 @@ import static org.lwjgl.vulkan.VK10.VK_SHADER_STAGE_VERTEX_BIT;
  * resolution stamp itself is never folded on the graph path), and the
  * pool retires only when a retirement names a view or sampler a live
  * variant references (UO-2).
+ * <p>
+ * Issue #451 conversion: mip-request answers, empty/duplicate transition
+ * inputs and variant-budget edges are executed below; the remaining pins
+ * are structural - executor/manager wiring inside device-bound seats is
+ * code shape, per AGENTS.md.
  */
 class CompiledPackGraphEquivalenceTest {
 
@@ -235,6 +240,77 @@ class CompiledPackGraphEquivalenceTest {
         String close = methodBody(manager, "public void close()");
         assertTrue(close.contains("graphPool"),
                 "close destroys the live graph pool with the other pools");
+    }
+
+
+    // ------------------------------------------------------------ execution
+
+    @Test
+    void mipRequestAnswersFollowShadowAndRegistrationRules() {
+        Map<String, List<String>> mip = Map.of("progA", List.of("colortex1"), "progEmpty", List.of());
+        assertTrue(PackFrameExecutor.isMipRequested(mip, "progA", "shadowtex0"));
+        assertTrue(PackFrameExecutor.isMipRequested(mip, "progA", "shadowcolor1"),
+                "shadow colour targets keep mips like shadow depth");
+        assertTrue(PackFrameExecutor.isMipRequested(mip, "progA", "colortex1"));
+        assertFalse(PackFrameExecutor.isMipRequested(mip, "progA", "colortex0"));
+        assertFalse(PackFrameExecutor.isMipRequested(mip, "progEmpty", "colortex0"),
+                "a registered pass with an empty list requests no mips");
+        assertTrue(PackFrameExecutor.isMipRequested(mip, "unregistered", "colortex0"),
+                "an unregistered pass answers true, as the legacy walk did");
+        assertTrue(PackFrameExecutor.isMipRequested(mip, "unregistered", "shadowtex2"));
+    }
+
+    @Test
+    void transitionOpsHandleEmptyAndDuplicateBindings() {
+        assertTrue(CompiledPackGraph.buildTransitionOps(
+                List.of(), Map.of(), name -> true, "progA", Map.of()).isEmpty(),
+                "no bindings, no ops");
+        List<LayoutBinding> dup = List.of(
+                new LayoutBinding(0, DescriptorBindingPlan.Kind.SAMPLED_IMAGE,
+                        VK_SHADER_STAGE_VERTEX_BIT, 1),
+                new LayoutBinding(0, DescriptorBindingPlan.Kind.SAMPLED_IMAGE,
+                        VK_SHADER_STAGE_FRAGMENT_BIT, 1),
+                new LayoutBinding(1, DescriptorBindingPlan.Kind.STORAGE_IMAGE,
+                        VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 1));
+        List<TransitionOp> ops = CompiledPackGraph.buildTransitionOps(
+                dup, Map.of(0, "colortex0", 1, "colortex1"), name -> true, "progA", Map.of());
+        assertEquals(3, ops.size(), "duplicate binding numbers each produce their own op");
+        assertEquals(PackAttachments.pipelineStageMaskForShaderStages(VK_SHADER_STAGE_VERTEX_BIT),
+                ops.get(0).consumerStages());
+        assertEquals(PackAttachments.pipelineStageMaskForShaderStages(VK_SHADER_STAGE_FRAGMENT_BIT),
+                ops.get(1).consumerStages(), "each op folds its own binding's stage mask");
+        assertEquals(PackAttachments.pipelineStageMaskForShaderStages(
+                        VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT),
+                ops.get(2).consumerStages(), "multi-stage bindings fold the union");
+        assertTrue(ops.stream().allMatch(TransitionOp::mipNeeded),
+                "unregistered program: every op keeps mips");
+        assertTrue(CompiledPackGraph.buildTransitionOps(
+                dup, Map.of(0, "colortex0", 1, "colortex1"), name -> false, "progA", Map.of())
+                .isEmpty(), "no live attachments, no ops - never an exception");
+    }
+
+    @Test
+    void variantBudgetAndSearchEdges() {
+        assertTrue(CompiledPackGraph.admitsVariant(0));
+        assertTrue(CompiledPackGraph.admitsVariant(CompiledPackGraph.MAX_VARIANTS_PER_SEAT - 1));
+        assertFalse(CompiledPackGraph.admitsVariant(CompiledPackGraph.MAX_VARIANTS_PER_SEAT + 5),
+                "counts past the cap stay refused");
+        CompiledPackGraph.Variant[] variants = new CompiledPackGraph.Variant[2];
+        variants[0] = new CompiledPackGraph.Variant();
+        variants[0].built = true;
+        variants[0].phaseKey = 7L;
+        variants[0].set = 10L;
+        variants[1] = new CompiledPackGraph.Variant();
+        variants[1].built = true;
+        variants[1].phaseKey = 7L;
+        variants[1].set = 20L;
+        assertEquals(10L, CompiledPackGraph.findByPhaseKey(variants, 2, 7L).set,
+                "duplicate keys serve the earliest built variant");
+        assertTrue(CompiledPackGraph.findByPhaseKey(variants, 2, -1L) == null,
+                "a negative key matches nothing built");
+        variants[0].phaseKey = -1L;
+        assertEquals(10L, CompiledPackGraph.findByPhaseKey(variants, 2, -1L).set,
+                "key comparison is exact bits, sign included");
     }
 
     // ------------------------------------------------------------ source helpers
