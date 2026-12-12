@@ -751,9 +751,9 @@ public final class VAOManager {
         }
         if (currentConventional == null) return;
         for (int i = 0; i < CONV_COUNT; i++) {
-            final Attrib slot = currentConventional[i];
-            if (slot != null) {
-                saveSlot(out.conventional, i, slot);
+            final Attrib conv = currentConventional[i];
+            if (conv != null) {
+                saveSlot(out.conventional, i, conv);
                 out.conventionalPresent |= 1 << i;
             }
         }
