@@ -3550,6 +3550,19 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
     final it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap unit1SinglePixelTextures =
             new it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap();
 
+    {
+        // L-7 (#1561): the absent-key default is opaque white, whose decode is null - the same answer
+        // facet$resolveUnit1Tint gives for a missing entry - so a single get() there cannot confuse
+        // "not a 1x1 texture" with any stored pixel (a stored opaque-white pixel decodes to null too,
+        // and every other stored value, including 0x00000000, is returned as stored).
+        this.unit1SinglePixelTextures.defaultReturnValue(0xFFFFFFFF);
+    }
+
+    /** L-7 (#1561): last unit-1 tint decode, memoised - the decode is a pure function of the argb. */
+    int unit1TintDecodeCacheArgb;
+
+    float[] unit1TintDecodeCache;
+
     /** Maximum pixel count eligible for bit-exact {@code DynamicTexture} content deduplication (64x64). */
     static final int DYNAMIC_TEXTURE_DEDUP_MAX_PIXELS = 64 * 64;
 
@@ -12240,6 +12253,9 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
             // batches whose key already differs, and a noMerge leg kept the shipped group count (r65nomerge: 115-117 a
             // frame against the control's 117-120), so it measured nothing.
             float[] offerUnit1Tint = facet$resolveUnit1Tint(formatId);
+            // L-2 (#1561): cleared here so a short-circuited fast predicate (which may never reach
+            // facet$groupMaterialMatches) cannot leave a previous offer's matrix verdict behind.
+            this.facet$materialMatrixKnown = false;
             boolean fastMerged = !NO_MERGE && retained == null && this.currentImmediateMesh != null
                     && this.currentGroupFormatId == formatId
                     && java.util.Arrays.equals(this.currentGroupUnit1Tint, offerUnit1Tint)
@@ -12371,12 +12387,19 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
             // renderer does that between most of its parts. Measured: replacing these two comparisons with a counter
             // made the build 6.2% SLOWER (control ratio 1.062x over four clean repetitions), because the groups it
             // split were ones this comparison correctly kept together.
-            boolean matrixMoved = !java.util.Arrays.equals(this.currentGroupProjection, this.glProjection)
-                    || this.currentGroupClipDepthMode
-                            != org.soutalab.facet.vulkan.ClipControlState.current().depthMode()
-                    || (this.currentGroupPreTransformed
-                            ? !facet$axisAlignedModelView()
-                            : !java.util.Arrays.equals(this.currentGroupModelView, this.glModelView));
+            // L-2 (#1561): when the fast predicate reached its matrix terms for this same offer, its
+            // verdict is reused - nothing between the two points (mirror supply, offer-state
+            // materialisation, prepareImmediate) writes the matrices, the group's copies or the clip
+            // depth mode, so the recomputation could only repeat the same answer. When the fast
+            // predicate short-circuited earlier, the comparisons run here as before.
+            boolean matrixMoved = this.facet$materialMatrixKnown
+                    ? this.facet$materialMatrixMoved
+                    : !java.util.Arrays.equals(this.currentGroupProjection, this.glProjection)
+                            || this.currentGroupClipDepthMode
+                                    != org.soutalab.facet.vulkan.ClipControlState.current().depthMode()
+                            || (this.currentGroupPreTransformed
+                                    ? !facet$axisAlignedModelView()
+                                    : !java.util.Arrays.equals(this.currentGroupModelView, this.glModelView));
             if (matrixMoved && this.currentImmediateMesh != null) {
                 this.immediateStatistics.noteMatrixSplits();
             }
@@ -13948,7 +13971,19 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
      * than repeated: the lookups those objects come from are input-keyed, so equal inputs return the same objects.
      * Each condition mirrors the slow predicate verbatim and is annotated there.
      */
+    /**
+     * L-2 (#1561): the matrix half of the last {@link #facet$groupMaterialMatches} evaluation in
+     * the current offer, for the slow path in {@code submitImmediateBatchBody} to reuse instead of
+     * recomputing. {@code facet$materialMatrixKnown} is false when that evaluation short-circuited
+     * before the matrix terms (or never ran for this offer); the slow path then computes the
+     * comparisons itself, exactly as before.
+     */
+    boolean facet$materialMatrixMoved;
+
+    boolean facet$materialMatrixKnown;
+
     boolean facet$groupMaterialMatches(int formatId) {
+        this.facet$materialMatrixKnown = false;
         // The pass identity: a batch for another render target or viewport is not this group's (audit S10).
         if (this.currentGroupTarget != this.targetRegistry.currentIdentity()
                 || this.currentGroupViewport != this.currentViewportKey) {
@@ -13987,16 +14022,23 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
             return false;
         }
         if (!java.util.Arrays.equals(this.currentGroupProjection, this.glProjection)) {
+            this.facet$materialMatrixMoved = true;
+            this.facet$materialMatrixKnown = true;
             return false;
         }
         if (this.currentGroupClipDepthMode
                 != org.soutalab.facet.vulkan.ClipControlState.current().depthMode()) {
+            this.facet$materialMatrixMoved = true;
+            this.facet$materialMatrixKnown = true;
             return false;
         }
         // A pre-transformed group asks only that the live matrix stays exactly bakeable; an ordinary one asks for equality.
-        return this.currentGroupPreTransformed
+        boolean modelViewMatches = this.currentGroupPreTransformed
                 ? facet$axisAlignedModelView()
                 : java.util.Arrays.equals(this.currentGroupModelView, this.glModelView);
+        this.facet$materialMatrixMoved = !modelViewMatches;
+        this.facet$materialMatrixKnown = true;
+        return modelViewMatches;
     }
 
 
@@ -22393,10 +22435,27 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
             return null;
         }
         int unit1Tex = this.immediateState.boundTextureName(1);
-        if (unit1Tex == 0 || !this.unit1SinglePixelTextures.containsKey(unit1Tex)) {
+        if (unit1Tex == 0) {
             return null;
         }
-        return facet$decodeUnit1Argb(this.unit1SinglePixelTextures.get(unit1Tex));
+        // L-7 (#1561): one probe instead of containsKey + get. The map's default return value is
+        // 0xFFFFFFFF (set at the field), which decodes to null - exactly the answer for a texture
+        // with no 1x1 entry - so the single get cannot confuse an absent key with a stored pixel.
+        int argb = this.unit1SinglePixelTextures.get(unit1Tex);
+        if (argb == 0xFFFFFFFF) {
+            return null;
+        }
+        // The decode is a pure function of the argb and the result is only ever read (compared with
+        // Arrays.equals, hashed, copied into the push block), never written through, so the last
+        // decode is reused instead of allocating a fresh float[4] per batch.
+        float[] cached = this.unit1TintDecodeCache;
+        if (cached != null && this.unit1TintDecodeCacheArgb == argb) {
+            return cached;
+        }
+        float[] decoded = facet$decodeUnit1Argb(argb);
+        this.unit1TintDecodeCacheArgb = argb;
+        this.unit1TintDecodeCache = decoded;
+        return decoded;
     }
 
     /** Decodes a Java ARGB pixel (0xAARRGGBB) to normalized RGBA floats, or null for opaque white (no-op). */
