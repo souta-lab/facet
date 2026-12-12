@@ -319,4 +319,37 @@ class TranslucentInSectionOrderContractTest {
         assertNull(store.translucentCentroidsRef(9, 9, 9),
                 "a non-resident section has no retained centroids");
     }
+
+    @Test
+    void perSectionPlanCachePreservesExactOrderAcrossRotationSmallMoveAndBoundaryCrossing() {
+        TerrainWorld world = oneSectionWorld(List.of(xPlane(2), xPlane(6), xPlane(12)), List.of());
+
+        PackedDraws sink = new PackedDraws();
+        TerrainDrawStage stage = new TerrainDrawStage(world, new TerrainCullStage(world), sink);
+
+        // 1. Camera at x = 20 looking west: farthest-first order is (2, 6, 12) -> merged [0] count 18.
+        stage.prepareMainView(new CameraPose(20.0, 4.5, 4.5, 90f, 0f), allInside(), 1L);
+        stage.recordTerrainPass(new FakeStream(), TerrainPassKind.MAIN_TRANSLUCENT, program(), targets());
+        int[] firstPacked = sink.copy.clone();
+        assertEquals(List.of(0), sink.firstQuads());
+        assertEquals(List.of(18), sink.indexCounts());
+
+        // 2. Pure rotation at the exact same position: must hit the per-section cache and emit identical commands.
+        stage.prepareMainView(new CameraPose(20.0, 4.5, 4.5, 135f, -20f), allInside(), 2L);
+        stage.recordTerrainPass(new FakeStream(), TerrainPassKind.MAIN_TRANSLUCENT, program(), targets());
+        assertArrayEquals(firstPacked, sink.copy, "pure rotation must reuse exact packed plan");
+
+        // 3. Small translation well within the triangle-inequality safe radius (< 0.5 * min(d_{k-1} - d_k) = 2.0):
+        //    order cannot change, so cached plan remains bit-identical.
+        stage.prepareMainView(new CameraPose(19.2, 4.6, 4.4, 90f, 0f), allInside(), 3L);
+        stage.recordTerrainPass(new FakeStream(), TerrainPassKind.MAIN_TRANSLUCENT, program(), targets());
+        assertArrayEquals(firstPacked, sink.copy, "small move inside safe radius must reuse exact packed plan");
+
+        // 4. Move to x = -20 (past all quads): cache invalidates and order reverses to [2, 1, 0].
+        stage.prepareMainView(new CameraPose(-20.0, 4.5, 4.5, -90f, 0f), allInside(), 4L);
+        stage.recordTerrainPass(new FakeStream(), TerrainPassKind.MAIN_TRANSLUCENT, program(), targets());
+        assertEquals(List.of(2, 1, 0), sink.firstQuads(),
+                "crossing quad midpoints must re-sort accurately");
+        assertEquals(List.of(6, 6, 6), sink.indexCounts());
+    }
 }

@@ -295,9 +295,26 @@ public final class TerrainDrawStage implements PackTerrainDriver {
         long cachedQuads;
         boolean cachedPackedValid;
         long cachedPackedEpoch;
+        // Per-section translucent quad-sort plan cache (flat slot-indexed array, zero boxing).
+        // Each entry carries its own translucentGeneration stamp for O(1) invalidation and
+        // reuses the exact packed runs while the camera stays within the exact safe radius.
+        CachedSectionPlan[] sectionPlanCache = new CachedSectionPlan[0];
+        long sectionPlanCacheHits;
         // Instrument: how many times this pass rebuilt its order (one re-sort plus one plan
         // rebuild), read by the contract tests and useful in a leg's census.
         long rebuilds;
+    }
+
+    private static final class CachedSectionPlan {
+        long generation = -1L;
+        double originX;
+        double originY;
+        double originZ;
+        double safeRadiusSq;
+        int quadCount;
+        int axisBase;
+        int generalBase;
+        int[] packedRuns;
     }
 
     private final TranslucentOrder mainTranslucent = new TranslucentOrder();
@@ -770,7 +787,7 @@ public final class TerrainDrawStage implements PackTerrainDriver {
         double[] mainPlaneSweep = TerrainCullStage.shadowPlaneSweep(mainFrustum,
                 shadowLightDirX, shadowLightDirY, shadowLightDirZ, shadowDistance,
                 shadowPlaneSweepScratch);
-        int[] visBits = visibilityGraph.computeShadowVisibility(view);
+        int[] visBits = visibilityGraph.computeShadowVisibility(view, mainPose, mainFrustum, pose);
         int[] candidateSlots = view.translucentSlots;
         int candidateCount = view.translucentCount;
         SectionDesc[] descriptors = view.descs;
@@ -1830,7 +1847,7 @@ public final class TerrainDrawStage implements PackTerrainDriver {
         state.sortedVisibleHash = translucentVisibleHash;
         state.cachedPackedValid = false;
         state.rebuilds++;
-        buildTranslucentPlans(state, count);
+        buildTranslucentPlans(state, count, translucentGeneration);
     }
 
     /**
@@ -1863,7 +1880,7 @@ public final class TerrainDrawStage implements PackTerrainDriver {
      * quad count, and the sink's indirect budget falls back to direct draws past it -
      * the same fallback the unplanned emission already uses.
      */
-    private void buildTranslucentPlans(TranslucentOrder state, int entries) {
+    private void buildTranslucentPlans(TranslucentOrder state, int entries, long translucentGeneration) {
         if (state.planStart.length < entries) {
             int capacity = Math.max(entries, Math.max(16, state.planStart.length * 2));
             state.planStart = Arrays.copyOf(state.planStart, capacity);
@@ -1885,6 +1902,38 @@ public final class TerrainDrawStage implements PackTerrainDriver {
                     || centroids == null || centroids.length < quadCount * 3) {
                 continue;
             }
+            SectionDesc desc = cacheDescs[i];
+            int slot = cacheSlots[i];
+            int axisBase = (int) (desc.axisSlabOffset() / 16L) + range.axisQuadOffset();
+            int generalBase = (int) (desc.generalSlabOffset() / GeneralQuad.BYTE_SIZE)
+                    + range.generalQuadOffset();
+            CachedSectionPlan cached = (slot >= 0 && slot < state.sectionPlanCache.length)
+                    ? state.sectionPlanCache[slot] : null;
+            if (cached != null
+                    && cached.generation == translucentGeneration
+                    && cached.quadCount == quadCount
+                    && cached.axisBase == axisBase
+                    && cached.generalBase == generalBase) {
+                double mdx = state.originX - cached.originX;
+                double mdy = state.originY - cached.originY;
+                double mdz = state.originZ - cached.originZ;
+                double moveSq = mdx * mdx + mdy * mdy + mdz * mdz;
+                if (moveSq == 0.0 || moveSq < cached.safeRadiusSq) {
+                    int runCount = cached.packedRuns.length >>> 2;
+                    int neededInts = (planUsed + runCount) * 4;
+                    if (state.plan.length < neededInts) {
+                        int capacity = Math.max(neededInts, Math.max(64, state.plan.length * 2));
+                        state.plan = Arrays.copyOf(state.plan, capacity);
+                    }
+                    System.arraycopy(cached.packedRuns, 0, state.plan, planUsed * 4, cached.packedRuns.length);
+                    state.planStart[e] = planUsed;
+                    state.planCount[e] = runCount;
+                    state.planQuads[e] = quadCount;
+                    planUsed += runCount;
+                    state.sectionPlanCacheHits++;
+                    continue;
+                }
+            }
             if (state.quadOrder.length < quadCount) {
                 int capacity = Math.max(quadCount, Math.max(16, state.quadOrder.length * 2));
                 state.quadOrder = Arrays.copyOf(state.quadOrder, capacity);
@@ -1892,7 +1941,6 @@ public final class TerrainDrawStage implements PackTerrainDriver {
                 state.quadDistances = Arrays.copyOf(state.quadDistances, capacity);
                 state.quadDistanceScratch = new double[capacity];
             }
-            SectionDesc desc = cacheDescs[i];
             double baseX = desc.sectionX() * 16.0 - state.originX;
             double baseY = desc.sectionY() * 16.0 - state.originY;
             double baseZ = desc.sectionZ() * 16.0 - state.originZ;
@@ -1904,10 +1952,30 @@ public final class TerrainDrawStage implements PackTerrainDriver {
                 state.quadDistances[q] = dx * dx + dy * dy + dz * dz;
             }
             mergeSortQuadsBackToFront(state, 0, quadCount);
-            int slot = cacheSlots[i];
-            int axisBase = (int) (desc.axisSlabOffset() / 16L) + range.axisQuadOffset();
-            int generalBase = (int) (desc.generalSlabOffset() / GeneralQuad.BYTE_SIZE)
-                    + range.generalQuadOffset();
+            // Exact triangle-inequality safe radius: no pair of distinct-centroid quads can flip
+            // order while the camera stays strictly within 0.499 * min_k (r_{k-1} - r_k).
+            double minGap = Double.POSITIVE_INFINITY;
+            double prevDist = Math.sqrt(state.quadDistances[0]);
+            for (int s = 1; s < quadCount; s++) {
+                double curDist = Math.sqrt(state.quadDistances[s]);
+                if (state.quadDistances[s - 1] == state.quadDistances[s]) {
+                    int qa = state.quadOrder[s - 1] * 3;
+                    int qb = state.quadOrder[s] * 3;
+                    if (centroids[qa] != centroids[qb]
+                            || centroids[qa + 1] != centroids[qb + 1]
+                            || centroids[qa + 2] != centroids[qb + 2]) {
+                        minGap = 0.0;
+                        break;
+                    }
+                } else {
+                    double gap = prevDist - curDist;
+                    if (gap < minGap) {
+                        minGap = gap;
+                    }
+                }
+                prevDist = curDist;
+            }
+            double safeRadius = (minGap > 0.0 && Double.isFinite(minGap)) ? 0.499 * minGap : 0.0;
             int start = planUsed;
             int runStart = 0;
             for (int s = 1; s <= quadCount; s++) {
@@ -1940,9 +2008,32 @@ public final class TerrainDrawStage implements PackTerrainDriver {
                 planUsed++;
                 runStart = s;
             }
+            int runCount = planUsed - start;
             state.planStart[e] = start;
-            state.planCount[e] = planUsed - start;
+            state.planCount[e] = runCount;
             state.planQuads[e] = quadCount;
+
+            if (slot >= 0) {
+                if (slot >= state.sectionPlanCache.length) {
+                    int newLen = Math.max(slot + 1, Math.max(16, state.sectionPlanCache.length * 2));
+                    state.sectionPlanCache = Arrays.copyOf(state.sectionPlanCache, newLen);
+                }
+                CachedSectionPlan entry = cached != null ? cached : new CachedSectionPlan();
+                entry.generation = translucentGeneration;
+                entry.originX = state.originX;
+                entry.originY = state.originY;
+                entry.originZ = state.originZ;
+                entry.safeRadiusSq = safeRadius * safeRadius;
+                entry.quadCount = quadCount;
+                entry.axisBase = axisBase;
+                entry.generalBase = generalBase;
+                int packedLen = runCount * 4;
+                if (entry.packedRuns == null || entry.packedRuns.length != packedLen) {
+                    entry.packedRuns = new int[packedLen];
+                }
+                System.arraycopy(state.plan, start * 4, entry.packedRuns, 0, packedLen);
+                state.sectionPlanCache[slot] = entry;
+            }
         }
         state.planCommandTotal = planUsed;
     }

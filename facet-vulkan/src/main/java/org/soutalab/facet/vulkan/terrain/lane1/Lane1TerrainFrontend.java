@@ -499,6 +499,8 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
     private byte[] c4BucketScratch = new byte[0];
     private final long[] uploadedVisMaskEpoch = new long[FRAME_SLOTS];
     private final int[] uploadedVisMaskWords = new int[FRAME_SLOTS];
+    private final long[] uploadedShadowVisMaskEpoch = new long[FRAME_SLOTS];
+    private final int[] uploadedShadowVisMaskWords = new int[FRAME_SLOTS];
     private final long[] stagedTranslucentEpoch = new long[FRAME_SLOTS];
     private final boolean[] stagedTranslucentGeneral = new boolean[FRAME_SLOTS];
     private final int[] stagedTranslucentEnd = new int[FRAME_SLOTS];
@@ -509,6 +511,7 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
     private final long[] stagedTranslucentIndirectAddr = new long[FRAME_SLOTS];
     {
         java.util.Arrays.fill(uploadedVisMaskEpoch, -1L);
+        java.util.Arrays.fill(uploadedShadowVisMaskEpoch, -1L);
     }
 
     /** The one C3-LUT buffer, shared by every set: its content is kind- and slot-independent. */
@@ -3174,7 +3177,7 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
         ensureShadowCullResources(slot);
         syncRegionRecords(slot);
         syncFaceCounts(slot, shadowCullFaceCounts[slot], syncedShadowFaceSeq);
-        uploadShadowVisMask(slot);
+        uploadShadowVisMask(slot, world.mainPose(), world.mainFrustum(), shadowPose);
         ShadowCullGpuParams.Packed params = ShadowCullGpuParams.pack(
                 mapped(shadowCullParams[slot], ShadowCullGpuParams.UBO_BYTES),
                 world.shadowCulling(),
@@ -3341,7 +3344,7 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
         syncFaceCounts(slot, cullFaceCounts[slot], syncedCullFaceSeq);
         uploadMainVisMask(slot, world.mainPose(), frustum);
         syncFaceCounts(slot, shadowCullFaceCounts[slot], syncedShadowFaceSeq);
-        uploadShadowVisMask(slot);
+        uploadShadowVisMask(slot, mainPose, mainFrustum, shadowPose);
 
         boolean hiZActive = this.hiZ && hiZValid && hasPrevView
                 && pyramid != null && pyramid.built && prevCameraSection != null;
@@ -4265,14 +4268,22 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
         }
     }
 
-    private void uploadShadowVisMask(int slot) {
+    private void uploadShadowVisMask(int slot, CameraPose mainPose,
+                                     FrustumPlanes mainFrustum, CameraPose shadowPose) {
         MemorySegment dst = mapped(shadowCullVisMask[slot], SECTION_BITS_BYTES);
         int words = (descCount + 31) >>> 5;
         TerrainSectionStore.SlotView view = store.slotView();
         if (view.slotHighWater == descCount) {
-            int[] bits = drawStage.visibilityGraph().computeShadowVisibility(view);
-            MemorySegment.copy(bits, 0, dst, ValueLayout.JAVA_INT, 0L, words);
+            SectionVisibilityGraph vg = drawStage.visibilityGraph();
+            int[] bits = vg.computeShadowVisibility(view, mainPose, mainFrustum, shadowPose);
+            long epoch = vg.shadowCacheEpoch();
+            if (uploadedShadowVisMaskEpoch[slot] != epoch || uploadedShadowVisMaskWords[slot] != words) {
+                MemorySegment.copy(bits, 0, dst, ValueLayout.JAVA_INT, 0L, words);
+                uploadedShadowVisMaskEpoch[slot] = epoch;
+                uploadedShadowVisMaskWords[slot] = words;
+            }
         } else {
+            uploadedShadowVisMaskEpoch[slot] = -1L;
             for (int i = 0; i < words; i++) {
                 dst.set(ValueLayout.JAVA_INT, (long) i * Integer.BYTES, ~0);
             }

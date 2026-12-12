@@ -205,7 +205,7 @@ public final class PatchGroups {
               "features.render.MultipartBakedModelMixin"
         );
         group("entities", "entities", true,
-              "range limiting, the light cache and some TESRs return to the vanilla path; the design marks this group as still to be audited, so it stays essential until that read is done",
+              "range limiting, the light cache, entity shadow batching and some TESRs return to the vanilla path; the design marks this group as still to be audited, so it stays essential until that read is done",
               "core.EntityItemRangeMixin",
               "core.EntityTypeRangeMixin",
               "core.EntityLightCacheMixin",
@@ -217,7 +217,8 @@ public final class PatchGroups {
               "core.RenderManagerEntityIdMixin",
               "core.ItemRendererRenderedItemIdMixin",
               "features.render.tileentity.TileEntityRenderDispatcherMixin",
-              "features.render.tileentity.piston.TileEntityPistonRendererMixin"
+              "features.render.tileentity.piston.TileEntityPistonRendererMixin",
+              "features.render.entity.RenderShadowMixin"
         );
         group("textures", "textures", true,
               "parallel decoding and mip generation stop, but two interfaces here are cast by non-mixin code (SpriteUtil, VintageChunkBuildContext), so removing the group is a ClassCastException",

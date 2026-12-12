@@ -241,4 +241,89 @@ class SectionVisibilityGraphTest {
             assertTrue(graph.isShadowVisible(i));
         }
     }
+
+    @Test
+    void towardLightDirectionsAndNonDominantAxesMaskMatchLightVector() {
+        // Overhead sun: toward light is +Y (0, 1, 0).
+        int overheadDirs = SectionVisibilityGraph.towardLightDirections(0f, 1f, 0f);
+        assertTrue((overheadDirs & (1 << 1)) != 0, "UP must be enabled");
+        assertEquals(0, overheadDirs & (1 << 0), "DOWN must be disabled");
+        // X and Z are non-dominant (bits 2 and 1), Y is dominant (bit 0 clear).
+        assertEquals(0b110, SectionVisibilityGraph.nonDominantAxesMask(0f, 1f, 0f));
+
+        // Angled sun (+X, +Y, 0) with Y strictly dominant over X.
+        int angledDirs = SectionVisibilityGraph.towardLightDirections(0.5f, 0.866f, 0f);
+        assertTrue((angledDirs & (1 << 1)) != 0 && (angledDirs & (1 << 5)) != 0);
+        assertEquals(0, angledDirs & (1 << 0));
+        assertEquals(0, angledDirs & (1 << 4));
+        assertEquals(0b110, SectionVisibilityGraph.nonDominantAxesMask(0.5f, 0.866f, 0f));
+
+        // Diagonal tie (+X == +Y): neither X nor Y is strictly non-dominant, only Z (bit 1) is.
+        assertEquals(0b010, SectionVisibilityGraph.nonDominantAxesMask(0.7071f, 0.7071f, 0f));
+    }
+
+    @Test
+    void receiverShadowReachesFloatingIslandOverGroundAndCullsAboveSealedCave() {
+        TerrainSectionStore store = newStore();
+        int opaqueBaked = SectionDesc.FLAG_VISIBILITY_BAKED;
+        int openBaked = SectionDesc.VIS_PAIR_MASK | SectionDesc.FLAG_VISIBILITY_BAKED;
+
+        // Column x=0: ground at sy=0 (opaque), air at sy=1 (not uploaded), floating island at sy=2 (opaque).
+        store.uploadRaw(0, 0, 0, emptyWithFlags(opaqueBaked), 1L);
+        store.uploadRaw(0, 2, 0, emptyWithFlags(opaqueBaked), 1L);
+
+        // Column x=4: camera inside open cave at (4,0,0), double opaque overburden at sy=1 and sy=2,
+        // surface structure at sy=3.
+        store.uploadRaw(4, 0, 0, emptyWithFlags(openBaked), 1L);
+        store.uploadRaw(4, 1, 0, emptyWithFlags(opaqueBaked), 1L);
+        store.uploadRaw(4, 2, 0, emptyWithFlags(opaqueBaked), 1L);
+        store.uploadRaw(4, 3, 0, emptyWithFlags(opaqueBaked), 1L);
+
+        TerrainSectionStore.SlotView view = store.slotView();
+        int groundSlot = slotOf(view, 0, 0, 0);
+        int islandSlot = slotOf(view, 0, 2, 0);
+        int caveOverburden2 = slotOf(view, 4, 2, 0);
+        int caveSurface3 = slotOf(view, 4, 3, 0);
+
+        // Sun straight overhead: shadow camera looks straight down (pitch = +90 -> forward = (0,-1,0), towardLight = (0,+1,0)).
+        CameraPose overheadShadow = new CameraPose(8.0, 200.0, 8.0, 0f, 90f);
+
+        // Case A: camera outdoors at (0, 1, 0) looking at ground (0, 0, 0).
+        SectionVisibilityGraph graph = new SectionVisibilityGraph();
+        CameraPose outdoorCam = new CameraPose(8.0, 24.0, 8.0, 0f, 0f);
+        graph.computeShadowVisibility(view, outdoorCam, ALL_OPEN_FRUSTUM, overheadShadow);
+        assertTrue(graph.isShadowVisible(groundSlot), "visible ground must be shadow-visible");
+        assertTrue(graph.isShadowVisible(islandSlot),
+                "floating island directly toward light above visible ground must stay a caster");
+
+        long epochAfterFirst = graph.shadowCacheEpoch();
+        graph.computeShadowVisibility(view, outdoorCam, ALL_OPEN_FRUSTUM, overheadShadow);
+        assertEquals(epochAfterFirst, graph.shadowCacheEpoch(),
+                "steady frame must hit receiver shadow visibility cache");
+
+        // Case B: camera sealed inside cave at (4, 0, 0), surrounded horizontally by opaque walls.
+        TerrainSectionStore caveStore = newStore();
+        for (int dx = -1; dx <= 1; dx++) {
+            for (int dz = -1; dz <= 1; dz++) {
+                if (dx != 0 || dz != 0) {
+                    caveStore.uploadRaw(dx, 0, dz, emptyWithFlags(opaqueBaked), 1L);
+                }
+                caveStore.uploadRaw(dx, 1, dz, emptyWithFlags(opaqueBaked), 1L);
+                caveStore.uploadRaw(dx, 2, dz, emptyWithFlags(opaqueBaked), 1L);
+            }
+        }
+        caveStore.uploadRaw(0, 0, 0, emptyWithFlags(openBaked), 1L);
+        caveStore.uploadRaw(0, 3, 0, emptyWithFlags(opaqueBaked), 1L);
+
+        TerrainSectionStore.SlotView caveView = caveStore.slotView();
+        int overburdenSlot = slotOf(caveView, 0, 2, 0);
+        int surfaceSlot = slotOf(caveView, 0, 3, 0);
+        SectionVisibilityGraph caveGraph = new SectionVisibilityGraph();
+        CameraPose caveCam = new CameraPose(8.0, 8.0, 8.0, 0f, 0f);
+        caveGraph.computeShadowVisibility(caveView, caveCam, ALL_OPEN_FRUSTUM, overheadShadow);
+        assertTrue(caveGraph.isShadowVisible(overburdenSlot),
+                "blocker directly above visible ceiling stays conservatively marked as caster");
+        assertFalse(caveGraph.isShadowVisible(surfaceSlot),
+                "surface section behind opaque overburden must be culled from shadow pass");
+    }
 }

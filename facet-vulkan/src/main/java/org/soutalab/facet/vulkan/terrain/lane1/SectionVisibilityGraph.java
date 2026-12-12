@@ -21,6 +21,14 @@ public final class SectionVisibilityGraph {
     /** Kill switch ({@code -Dfacet.debug.probes=facet.lane1.noVisGraph=true}) for A/B measurements. */
     private static final boolean ENABLED =
             !org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.lane1.noVisGraph");
+    /** Kill switch ({@code -Dfacet.debug.probes=facet.lane1.noReceiverShadowVis=true}) for receiver-driven shadow BFS. */
+    private static final boolean RECEIVER_SHADOW_ENABLED =
+            !org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.lane1.noReceiverShadowVis");
+    private static final float LIGHT_AXIS_EPSILON = 1e-4f;
+    private static final int NORTH = 2;
+    private static final int SOUTH = 3;
+    private static final int WEST = 4;
+    private static final int EAST = 5;
 
     private static final int DOWN = 0;
     private static final int UP = 1;
@@ -116,12 +124,21 @@ public final class SectionVisibilityGraph {
         return mainCacheEpoch;
     }
 
-    // Cached shadow-view result (depends only on store generation!)
+    // Cached shadow-view result
     private long shadowCacheGen = -1L;
     private boolean shadowCacheSlotView;
+    private boolean shadowCacheReceiverDriven;
+    private long shadowCacheMainEpoch = -1L;
+    private int shadowCacheTowardLight = -1;
+    private int shadowCacheNonDomMask = -1;
+    private long shadowCacheEpoch;
     private int[] shadowVisibleBits = new int[0];
     private int shadowVisibleCount;
     private int shadowSectionCount;
+
+    public long shadowCacheEpoch() {
+        return shadowCacheEpoch;
+    }
 
     public static boolean isEnabled() {
         return ENABLED;
@@ -467,6 +484,204 @@ public final class SectionVisibilityGraph {
      * zero-allocation {@link TerrainSectionStore.SlotView}. Bit {@code slot} corresponds to
      * stable slot {@code slot}.
      */
+    /**
+     * Receiver-driven, light-monotone shadow visibility search (inspired by Celeritas's
+     * {@code ShadowOcclusionCuller}): a section can only cast a visible shadow if it lies on
+     * a light ray reaching a main-pass visible section. Seeds from {@code mainVisibleBits}
+     * (plus the camera's own section cell) and expands only toward the light through
+     * {@link SectionDesc#canSeeThrough}, stopping at blockers (which are kept as casters).
+     * Falls back to sky-reachable BFS when main/shadow camera inputs are absent or when
+     * {@code facet.lane1.noReceiverShadowVis=true} is set.
+     */
+    public int[] computeShadowVisibility(TerrainSectionStore.SlotView view,
+                                         CameraPose mainPose,
+                                         FrustumPlanes mainFrustum,
+                                         CameraPose shadowPose) {
+        if (!RECEIVER_SHADOW_ENABLED || mainPose == null || mainFrustum == null || shadowPose == null) {
+            return computeShadowVisibility(view);
+        }
+        int slotCount = view.slotHighWater;
+        int words = (slotCount + 31) >>> 5;
+        if (shadowVisibleBits.length < words) {
+            shadowVisibleBits = new int[Math.max(words, 16)];
+        }
+        if (!ENABLED || view.activeCount == 0) {
+            fillAllVisible(shadowVisibleBits, slotCount);
+            shadowVisibleCount = view.activeCount;
+            shadowSectionCount = view.activeCount;
+            shadowCacheGen = view.generation;
+            shadowCacheSlotView = true;
+            shadowCacheReceiverDriven = true;
+            shadowCacheEpoch++;
+            return shadowVisibleBits;
+        }
+        // Ensure main visibility is fresh (O(1) cache hit on steady frames).
+        computeMainVisibility(view, mainPose, mainFrustum);
+        if (!gridValid || !hasAnyBakedFlags) {
+            fillAllVisible(shadowVisibleBits, slotCount);
+            shadowVisibleCount = view.activeCount;
+            shadowSectionCount = view.activeCount;
+            shadowCacheGen = view.generation;
+            shadowCacheSlotView = true;
+            shadowCacheReceiverDriven = true;
+            shadowCacheEpoch++;
+            return shadowVisibleBits;
+        }
+        // Shadow camera forward points FROM light TO scene; negate to get unit vector TOWARD light.
+        double yaw = Math.toRadians(shadowPose.yawDegrees());
+        double pitch = Math.toRadians(shadowPose.pitchDegrees());
+        double cosPitch = Math.cos(pitch);
+        float towardLightX = (float) (Math.sin(yaw) * cosPitch);
+        float towardLightY = (float) Math.sin(pitch);
+        float towardLightZ = (float) (-Math.cos(yaw) * cosPitch);
+
+        int towardLight = towardLightDirections(towardLightX, towardLightY, towardLightZ);
+        int nonDomAxes = nonDominantAxesMask(towardLightX, towardLightY, towardLightZ);
+        long gen = view.generation;
+        if (shadowCacheReceiverDriven && shadowCacheSlotView
+                && shadowCacheGen == gen
+                && shadowCacheMainEpoch == mainCacheEpoch
+                && shadowCacheTowardLight == towardLight
+                && shadowCacheNonDomMask == nonDomAxes) {
+            return shadowVisibleBits;
+        }
+        shadowCacheGen = gen;
+        shadowCacheSlotView = true;
+        shadowCacheReceiverDriven = true;
+        shadowCacheMainEpoch = mainCacheEpoch;
+        shadowCacheTowardLight = towardLight;
+        shadowCacheNonDomMask = nonDomAxes;
+        shadowCacheEpoch++;
+        shadowSectionCount = view.activeCount;
+        return runReceiverShadowBfs(words, mainPose, towardLight, nonDomAxes);
+    }
+
+    static int towardLightDirections(float lightX, float lightY, float lightZ) {
+        int dirs = 0;
+        if (lightX <= LIGHT_AXIS_EPSILON) dirs |= (1 << WEST);
+        if (lightX >= -LIGHT_AXIS_EPSILON) dirs |= (1 << EAST);
+        if (lightY <= LIGHT_AXIS_EPSILON) dirs |= (1 << DOWN);
+        if (lightY >= -LIGHT_AXIS_EPSILON) dirs |= (1 << UP);
+        if (lightZ <= LIGHT_AXIS_EPSILON) dirs |= (1 << NORTH);
+        if (lightZ >= -LIGHT_AXIS_EPSILON) dirs |= (1 << SOUTH);
+        return dirs;
+    }
+
+    /**
+     * Bit 0 = Y axis (DOWN/UP), bit 1 = Z axis (NORTH/SOUTH), bit 2 = X axis (WEST/EAST).
+     * An axis bit is set when its light component is strictly shorter than the dominant axis,
+     * so straight-through face pairs along that axis cannot be crossed by a light ray.
+     */
+    static int nonDominantAxesMask(float lightX, float lightY, float lightZ) {
+        float ax = Math.abs(lightX), ay = Math.abs(lightY), az = Math.abs(lightZ);
+        float max = Math.max(ax, Math.max(ay, az));
+        int mask = 0;
+        if (ay < max - LIGHT_AXIS_EPSILON) mask |= 1; // Y = dirs 0,1 (d >>> 1 == 0)
+        if (az < max - LIGHT_AXIS_EPSILON) mask |= 2; // Z = dirs 2,3 (d >>> 1 == 1)
+        if (ax < max - LIGHT_AXIS_EPSILON) mask |= 4; // X = dirs 4,5 (d >>> 1 == 2)
+        return mask;
+    }
+
+    private int[] runReceiverShadowBfs(int words, CameraPose mainPose, int towardLight, int nonDomAxes) {
+        Arrays.fill(shadowVisibleBits, 0, words, 0);
+        beginBfs();
+        int head = 0;
+        int tail = 0;
+        int visible = 0;
+
+        // Seed every main-pass visible resident cell as a shadow receiver root.
+        int[] written = gridWrittenCells;
+        int writtenCount = gridWrittenCount;
+        int[] mainBits = mainVisibleBits;
+        for (int i = 0; i < writtenCount; i++) {
+            int cell = written[i];
+            int slotPlus1 = slotAtCell[cell];
+            if (slotPlus1 <= 0) {
+                continue;
+            }
+            int slot = slotPlus1 - 1;
+            int w = slot >>> 5;
+            if (w < mainBits.length && (mainBits[w] & (1 << (slot & 31))) != 0) {
+                if (setBit(shadowVisibleBits, slot)) {
+                    visible++;
+                }
+                tail = enqueue(tail, cell, ROOT_ENTRY, 0);
+            }
+        }
+        // Conservatively seed the camera's own section cell (handles entities/air in the camera cell).
+        int camX = ((int) Math.floor(mainPose.x()) >> 4) - gridMinX;
+        int camY = ((int) Math.floor(mainPose.y()) >> 4) - gridMinY;
+        int camZ = ((int) Math.floor(mainPose.z()) >> 4) - gridMinZ;
+        if (camX >= 0 && camX < gridSizeX && camY >= 0 && camY < gridSizeY && camZ >= 0 && camZ < gridSizeZ) {
+            int camCell = camX + gridSizeX * (camZ + gridSizeZ * camY);
+            int camSlotPlus1 = slotAtCell[camCell];
+            if (camSlotPlus1 > 0 && setBit(shadowVisibleBits, camSlotPlus1 - 1)) {
+                visible++;
+            }
+            tail = enqueue(tail, camCell, ROOT_ENTRY, 0);
+        }
+
+        while (head < tail) {
+            int packed = queue[head++];
+            int cell = packed & 0x7FFFFF;
+            int entryFace = (packed >>> 23) & 7;
+
+            int allowedOut;
+            if (entryFace == ROOT_ENTRY) {
+                allowedOut = towardLight;
+            } else {
+                int flags = flagsAtCell[cell];
+                int straightOut = entryFace ^ 1;
+                boolean dropStraight = (nonDomAxes & (1 << (entryFace >>> 1))) != 0;
+                allowedOut = 0;
+                int rem = towardLight & ~(1 << entryFace);
+                if (dropStraight) {
+                    rem &= ~(1 << straightOut);
+                }
+                while (rem != 0) {
+                    int d = Integer.numberOfTrailingZeros(rem);
+                    rem &= rem - 1;
+                    if (SectionDesc.canSeeThrough(flags, entryFace, d)) {
+                        allowedOut |= (1 << d);
+                    }
+                }
+            }
+
+            int already = visitedMask(cell);
+            int newOut = allowedOut & ~already;
+            if (newOut == 0) {
+                continue;
+            }
+            storeVisitedMask(cell, already | newOut);
+
+            int x = cellCoordX[cell];
+            int y = cellCoordY[cell];
+            int z = cellCoordZ[cell];
+            int rem = newOut;
+            while (rem != 0) {
+                int d = Integer.numberOfTrailingZeros(rem);
+                rem &= rem - 1;
+                int nx = x + DX[d];
+                int ny = y + DY[d];
+                int nz = z + DZ[d];
+                if (nx < 0 || nx >= gridSizeX || ny < 0 || ny >= gridSizeY || nz < 0 || nz >= gridSizeZ) {
+                    continue;
+                }
+                int nCell = cell + dCell[d];
+                int slotPlus1 = slotAtCell[nCell];
+                if (slotPlus1 > 0 && setBit(shadowVisibleBits, slotPlus1 - 1)) {
+                    visible++;
+                }
+                if ((visitedMask(nCell) & towardLight) != towardLight) {
+                    tail = enqueue(tail, nCell, d ^ 1, 0);
+                }
+            }
+        }
+
+        shadowVisibleCount = visible;
+        return shadowVisibleBits;
+    }
+
     public int[] computeShadowVisibility(TerrainSectionStore.SlotView view) {
         int slotCount = view.slotHighWater;
         int words = (slotCount + 31) >>> 5;
@@ -474,11 +689,13 @@ public final class SectionVisibilityGraph {
             shadowVisibleBits = new int[Math.max(words, 16)];
         }
         long gen = view.generation;
-        if (shadowCacheGen == gen && shadowCacheSlotView) {
+        if (!shadowCacheReceiverDriven && shadowCacheGen == gen && shadowCacheSlotView) {
             return shadowVisibleBits;
         }
         shadowCacheGen = gen;
         shadowCacheSlotView = true;
+        shadowCacheReceiverDriven = false;
+        shadowCacheEpoch++;
         shadowSectionCount = view.activeCount;
 
         if (!ENABLED || view.activeCount == 0) {
@@ -511,11 +728,13 @@ public final class SectionVisibilityGraph {
             shadowVisibleBits = new int[Math.max(words, 16)];
         }
         long gen = snapshot.generation();
-        if (shadowCacheGen == gen && !shadowCacheSlotView) {
+        if (!shadowCacheReceiverDriven && shadowCacheGen == gen && !shadowCacheSlotView) {
             return shadowVisibleBits;
         }
         shadowCacheGen = gen;
         shadowCacheSlotView = false;
+        shadowCacheReceiverDriven = false;
+        shadowCacheEpoch++;
         shadowSectionCount = sectionCount;
 
         if (!ENABLED || sectionCount == 0) {
