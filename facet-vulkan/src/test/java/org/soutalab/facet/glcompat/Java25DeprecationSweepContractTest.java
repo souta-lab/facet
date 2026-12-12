@@ -27,6 +27,11 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
  *       {@code ModelPrimitiveView} base, and TerrainDrawStage's legacy sink
  *       form.</li>
  * </ol>
+ * <p>
+ * Structural seat (per AGENTS.md): item 2 is a banned-identifier / removed-form
+ * pin - the code shape itself is the contract, since a removed form has no
+ * behavior left to execute. Item 1 is executed directly below, exhaustively
+ * over the byte range.
  */
 final class Java25DeprecationSweepContractTest {
 
@@ -46,6 +51,62 @@ final class Java25DeprecationSweepContractTest {
                             .memASCII(address, SAMPLE.length));
         } finally {
             org.soutalab.facet.glcompat.gtnh.bytebuf.MemoryUtilities.memFree(buffer);
+        }
+    }
+
+    @Test
+    void memAsciiDecodesEveryByteValueToItsLatin1Char() {
+        ByteBuffer buffer =
+                org.soutalab.facet.glcompat.gtnh.bytebuf.MemoryUtilities.memAlloc(256);
+        try {
+            for (int i = 0; i < 256; i++) {
+                buffer.put((byte) i);
+            }
+            buffer.flip();
+            long address =
+                    org.soutalab.facet.glcompat.gtnh.bytebuf.MemoryUtilities.memAddress(buffer);
+            String decoded = org.soutalab.facet.glcompat.gtnh.bytebuf.MemoryUtilities
+                    .memASCII(address, 256);
+            assertEquals(256, decoded.length());
+            for (int i = 0; i < 256; i++) {
+                assertEquals((char) i, decoded.charAt(i),
+                        "byte " + i + " must decode to U+" + Integer.toHexString(i));
+            }
+            // A subrange decode reads exactly the addressed window, nothing around it.
+            assertEquals("\u00C3\u00FF", org.soutalab.facet.glcompat.gtnh.bytebuf
+                    .MemoryUtilities.memASCII(address + 0xC3, 1) + org.soutalab.facet.glcompat
+                    .gtnh.bytebuf.MemoryUtilities.memASCII(address + 0xFF, 1));
+            assertEquals("", org.soutalab.facet.glcompat.gtnh.bytebuf.MemoryUtilities
+                    .memASCII(address, 0), "a zero-length decode is the empty string");
+        } finally {
+            org.soutalab.facet.glcompat.gtnh.bytebuf.MemoryUtilities.memFree(buffer);
+        }
+    }
+
+    @Test
+    void memAsciiSafeFormsRefuseNullAndRoundTrip() {
+        assertEquals(null, org.soutalab.facet.glcompat.gtnh.bytebuf.MemoryUtilities
+                .memASCIISafe(0L), "the null address decodes to null, not a crash");
+        assertEquals(null, org.soutalab.facet.glcompat.gtnh.bytebuf.MemoryUtilities
+                .memASCIISafe(0L, 4));
+        assertEquals(null, org.soutalab.facet.glcompat.gtnh.bytebuf.MemoryUtilities
+                .memASCIISafe((ByteBuffer) null));
+        assertEquals(null, org.soutalab.facet.glcompat.gtnh.bytebuf.MemoryUtilities
+                .memASCIISafe((CharSequence) null));
+        ByteBuffer encoded = org.soutalab.facet.glcompat.gtnh.bytebuf.MemoryUtilities
+                .memASCIISafe(SAMPLE_DECODED, false);
+        try {
+            assertEquals(SAMPLE.length, encoded.remaining());
+            for (byte expected : SAMPLE) {
+                assertEquals(expected, encoded.get(),
+                        "encoding keeps the low byte of each char, the decode's inverse");
+            }
+            encoded.flip();
+            assertEquals(SAMPLE_DECODED, org.soutalab.facet.glcompat.gtnh.bytebuf
+                    .MemoryUtilities.memASCIISafe(encoded),
+                    "encode then decode is the identity on the sample");
+        } finally {
+            org.soutalab.facet.glcompat.gtnh.bytebuf.MemoryUtilities.memFree(encoded);
         }
     }
 
