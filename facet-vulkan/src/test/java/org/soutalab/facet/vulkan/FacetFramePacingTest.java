@@ -337,14 +337,95 @@ class FacetFramePacingTest {
     void divisorStepsDownOnlyAfterASustainedMissStreak() {
         FacetFramePacing.facet$resetForTest();
         long interval240 = 1_000_000_000L / 240L;
-        for (int i = 0; i < FacetFramePacing.DIVISOR_DOWN_STREAK_FRAMES - 1; i++) {
+        // The 1/30 EMA warmed up from zero crosses interval x1.05 after ~31 frames of the
+        // measured 6.8 ms menu cost; the 30-frame streak then has to complete on top of it.
+        for (int i = 0; i < 45; i++) {
             assertEquals(1, FacetFramePacing.facet$updateDivisor(6_800_000L, interval240),
-                    "frame " + i + ": a forming streak must not move the divisor yet");
+                    "frame " + i + ": EMA warm-up plus a forming streak must not move the divisor");
         }
-        assertEquals(2, FacetFramePacing.facet$updateDivisor(6_800_000L, interval240),
-                "the streak completing steps down to the fitting divisor");
+        int engagedAt = -1;
+        for (int i = 45; i < 90; i++) {
+            if (FacetFramePacing.facet$updateDivisor(6_800_000L, interval240) == 2) {
+                engagedAt = i;
+                break;
+            }
+        }
+        assertTrue(engagedAt >= 45 && engagedAt < 90,
+                "sustained 6.8 ms frames engage divisor 2 within ~0.5 s of menu frames, at " + engagedAt);
         assertEquals(2, FacetFramePacing.currentDivisor());
         FacetFramePacing.facet$resetForTest();
+    }
+
+    @Test
+    void divisorStepDownNeedsEmaAboveIntervalByFivePercent() {
+        FacetFramePacing.facet$resetForTest();
+        long interval240 = 1_000_000_000L / 240L;
+        long justInside = interval240 * 104L / 100L;
+        for (int i = 0; i < 300; i++) {
+            assertEquals(1, FacetFramePacing.facet$updateDivisor(justInside, interval240),
+                    "cost EMA at interval x1.04 never steps down");
+        }
+        long justOutside = interval240 * 106L / 100L;
+        int engagedAt = -1;
+        for (int i = 0; i < 200; i++) {
+            if (FacetFramePacing.facet$updateDivisor(justOutside, interval240) == 2) {
+                engagedAt = i;
+                break;
+            }
+        }
+        assertTrue(engagedAt >= 0, "cost EMA at interval x1.06 sustained steps down to divisor 2");
+        FacetFramePacing.facet$resetForTest();
+    }
+
+    @Test
+    void divisorSelectionCoversTheEmaWithFifteenPercentHeadroom() {
+        FacetFramePacing.facet$resetForTest();
+        long interval240 = 1_000_000_000L / 240L;
+        // A sustained 9 ms cost: by the time the streak completes the EMA is ~7.4 ms, which
+        // fits the x2 slot (8.33 ms) bare but not with the 15% headroom (7.4 x1.15 > 8.33),
+        // so engagement selects divisor 3 directly rather than landing on a slot the p95 misses.
+        int engaged = 1;
+        for (int i = 0; i < 120 && engaged == 1; i++) {
+            engaged = FacetFramePacing.facet$updateDivisor(9_000_000L, interval240);
+        }
+        assertEquals(3, engaged, "smallest divisor with divisor x interval >= EMA x1.15");
+        FacetFramePacing.facet$resetForTest();
+    }
+
+    @Test
+    void divisorUpStreakFramesSpanTwoSecondsAtTheDividedCadence() {
+        long interval240 = 1_000_000_000L / 240L;
+        assertEquals(240, FacetFramePacing.facet$divisorUpStreakFrames(2, interval240),
+                "divisor 2 at 240 Hz: 240 frames x 8.33 ms = 2 s");
+        assertEquals(160, FacetFramePacing.facet$divisorUpStreakFrames(3, interval240));
+        assertEquals(480, FacetFramePacing.facet$divisorUpStreakFrames(1, interval240));
+        assertEquals(60, FacetFramePacing.facet$divisorUpStreakFrames(2, REFRESH_60HZ_NANOS),
+                "divisor 2 at 60 Hz: 60 frames x 33.3 ms = 2 s");
+        assertEquals(1, FacetFramePacing.facet$divisorUpStreakFrames(2, 0L),
+                "no refresh answer, no streak");
+    }
+
+    @Test
+    void deadlineAdvancesByExactlyOneDivisorInterval() {
+        long interval = 8_333_333L;
+        long next = 1_000_000_000L;
+        assertEquals(next + interval,
+                FacetFramePacing.facet$advanceDeadline(next, next - 2_000_000L, interval),
+                "slept to the deadline: advance exactly one interval");
+        assertEquals(next + interval,
+                FacetFramePacing.facet$advanceDeadline(next, next + 700_000L, interval),
+                "0.7 ms park overshoot keeps the phase instead of re-anchoring (the #1563 cost)");
+        assertEquals(next + interval,
+                FacetFramePacing.facet$advanceDeadline(next, next + interval, interval),
+                "behind by exactly one interval still phase-locks");
+        long stalled = next + interval + 1L;
+        assertEquals(stalled + interval,
+                FacetFramePacing.facet$advanceDeadline(next, stalled, interval),
+                "behind by more than one interval re-anchors");
+        long longStall = next + 10L * interval;
+        assertEquals(longStall + interval,
+                FacetFramePacing.facet$advanceDeadline(next, longStall, interval),
+                "a long stall re-anchors instead of bursting to recover the phase");
     }
 
     @Test
@@ -352,9 +433,9 @@ class FacetFramePacingTest {
         FacetFramePacing.facet$resetForTest();
         long interval240 = 1_000_000_000L / 240L;
         assertEquals(1, FacetFramePacing.facet$updateDivisor(50_000_000L, interval240));
-        for (int i = 0; i < 60; i++) {
+        for (int i = 0; i < 120; i++) {
             assertEquals(1, FacetFramePacing.facet$updateDivisor(3_000_000L, interval240),
-                    "the EMA must decay back under the interval after one spike");
+                    "one spike contributes 1/30 of its cost to the EMA and never engages");
         }
         FacetFramePacing.facet$resetForTest();
     }
@@ -363,15 +444,30 @@ class FacetFramePacingTest {
     void divisorStepsBackUpOnlyAfterLongHeadroom() {
         FacetFramePacing.facet$resetForTest();
         long interval240 = 1_000_000_000L / 240L;
-        for (int i = 0; i < 40; i++) {
+        for (int i = 0; i < 90; i++) {
             FacetFramePacing.facet$updateDivisor(6_800_000L, interval240);
         }
         assertEquals(2, FacetFramePacing.currentDivisor());
-        for (int i = 0; i < FacetFramePacing.DIVISOR_UP_STREAK_FRAMES - 1; i++) {
+        // 3.4 ms fits the refresh interval bare but not the 75% headroom line (3.125 ms):
+        // the EMA settles above the line, so no step up however long it runs.
+        for (int i = 0; i < 600; i++) {
+            assertEquals(2, FacetFramePacing.facet$updateDivisor(3_400_000L, interval240),
+                    "EMA above interval x0.75 never steps back up");
+        }
+        // 2 ms is under the line: the EMA crosses it, then ~2 s of divided-cadence frames
+        // (240 at divisor 2 / 240 Hz) must sustain before the step up.
+        for (int i = 0; i < 200; i++) {
             assertEquals(2, FacetFramePacing.facet$updateDivisor(2_000_000L, interval240),
                     "headroom frame " + i + ": recovery is slower than the step down");
         }
-        assertEquals(1, FacetFramePacing.facet$updateDivisor(2_000_000L, interval240));
+        int recoveredAt = -1;
+        for (int i = 200; i < 400; i++) {
+            if (FacetFramePacing.facet$updateDivisor(2_000_000L, interval240) == 1) {
+                recoveredAt = i;
+                break;
+            }
+        }
+        assertTrue(recoveredAt >= 200, "sustained headroom under interval x0.75 steps back up");
         FacetFramePacing.facet$resetForTest();
     }
 
@@ -413,7 +509,7 @@ class FacetFramePacingTest {
 
     /** Drives the shared divisor tracker to divisor 2 with sustained 20 ms frames at 60 Hz. */
     private static void engageDivisorTwo() {
-        for (int i = 0; i < 40; i++) {
+        for (int i = 0; i < 140; i++) {
             FacetFramePacing.facet$updateDivisor(20_000_000L, REFRESH_60HZ_NANOS);
         }
         assertEquals(2, FacetFramePacing.currentDivisor());

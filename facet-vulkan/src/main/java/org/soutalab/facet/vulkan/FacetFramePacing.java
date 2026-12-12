@@ -110,11 +110,15 @@ public final class FacetFramePacing {
     // Divisor pacing (issue #1563, design call 2026-12-12): when the effective target is the
     // refresh interval itself and a frame persistently costs more than that interval, the sleep
     // target becomes the smallest divisor interval the frame actually fits (interval x2, x3, ...),
-    // so the delivered cadence is even instead of missing vsyncs at random. Hysteresis: the
-    // divisor steps down only after DIVISOR_DOWN_STREAK_FRAMES consecutive frames whose cost EMA
-    // exceeds the current target, and steps back up one divisor at a time only after
-    // DIVISOR_UP_STREAK_FRAMES consecutive frames with headroom below 80% of the next-lower
-    // divisor interval. A divisor change re-anchors the schedule. The FIFO divisor sleep is a
+    // so the delivered cadence is even instead of missing vsyncs at random. Hysteresis, tuned
+    // from the #1563 measurements on a 240 Hz panel (menu cost ~6.2-6.7 ms against a 4.17 ms
+    // interval, divisor 2): the cost EMA (weight 1/30) steps the divisor down after
+    // DIVISOR_DOWN_STREAK_FRAMES consecutive frames above the current divisor interval by more
+    // than 5%, choosing the smallest divisor whose interval covers the EMA with 15% headroom;
+    // it steps back up one divisor at a time only after ~2 s of EMA below 75% of the next-lower
+    // divisor interval. A divisor change re-anchors the schedule; otherwise the deadline
+    // advances by exactly one divisor interval (see facet$advanceDeadline). The FIFO divisor
+    // sleep is a
     // separate seat (debug property, default OFF, item 2 below): with it off, under FIFO this
     // class stands down exactly as before. -Dfacet.vulkan.paceDivisor=false opts out.
     private static final boolean DIVISOR_ENABLED = !"false".equalsIgnoreCase(
@@ -128,6 +132,12 @@ public final class FacetFramePacing {
     // missing at random. While the divisor is 1 the FIFO stand-down is unchanged, so the seat
     // adds no latency to frames that fit the refresh interval. The A/B on a high-refresh panel
     // decides whether this ever becomes a default; until then it is a measurement seat only.
+    // Scope: this seat is the refresh target only - pace(0), out of a world (menu/HUD). In a
+    // world the call site passes the player's limit or -1, never 0, so in-world FIFO is parked
+    // by construction until frame cost comes down. Splash/loading keeps its existing zero-sleep
+    // gate throttle and gets no sleep seat here: the item-4 split ruling found the loading seats
+    // have no backlog-depth signal and no per-seat tracker, so the no-starvation condition
+    // cannot be guaranteed there; the divisor half stays with menu/HUD only.
     private static final boolean DIVISOR_FIFO_PROPERTY = DebugProps.bool("facet.vulkan.paceDivisorFifo");
     /** Test seam override for the FIFO divisor property; null means the property rules. */
     private static volatile Boolean divisorFifoOverride;
@@ -153,7 +163,8 @@ public final class FacetFramePacing {
         return seatArmed && engagedDivisor > 1;
     }
     static final int DIVISOR_DOWN_STREAK_FRAMES = 30;
-    static final int DIVISOR_UP_STREAK_FRAMES = 240;
+    /** Sustained headroom required before stepping back up: ~2 s at the divided cadence. */
+    static final long DIVISOR_UP_HEADROOM_NANOS = 2_000_000_000L;
     private static int divisor = 1;
     private static long divisorCostEmaNanos;
     private static int divisorDownStreak;
@@ -203,6 +214,7 @@ public final class FacetFramePacing {
             return "disabled";
         }
         return "enabled divisor=" + divisor + " costEmaMs=" + (divisorCostEmaNanos / 1_000_000L)
+                + "." + ((divisorCostEmaNanos / 100_000L) % 10L)
                 + " refreshSource=" + (measuredRefresh ? "SDL" : "fallback")
                 + " peakDivisor=" + peakDivisor + " dividedFrames=" + dividedFrames
                 + " fifoDivisor=" + (divisorFifoEnabled() ? "armed" : "off");
@@ -222,30 +234,38 @@ public final class FacetFramePacing {
 
     /**
      * Feeds one frame's cost into the divisor tracker and {@return the divisor in force after the
-     * update}. The EMA (1/8 weight) smooths single spikes; the streaks are the hysteresis, so one
-     * slow frame never moves the target and recovery is deliberately slower than the step down.
-     * Sets {@link #divisorChangedOnLastUpdate} when the divisor moved, so the caller re-anchors.
+     * update}. The EMA (1/30 weight, ~0.5 s at menu rates) smooths single spikes; the streaks are
+     * the hysteresis, so one slow frame never moves the target and recovery is deliberately
+     * slower than the step down. Sets {@link #divisorChangedOnLastUpdate} when the divisor
+     * moved, so the caller re-anchors.
      */
     static int facet$updateDivisor(long frameCostNanos, long refreshIntervalNanos) {
         divisorChangedOnLastUpdate = false;
         if (!DIVISOR_ENABLED || refreshIntervalNanos <= 0L || frameCostNanos <= 0L) {
             return divisor;
         }
-        divisorCostEmaNanos = divisorCostEmaNanos == 0L
-                ? frameCostNanos
-                : divisorCostEmaNanos + (frameCostNanos - divisorCostEmaNanos) / 8L;
+        // Warmed up from zero rather than seeded with the first frame: a single spike then
+        // contributes only 1/30 of its cost and can never engage a divisor on its own, while a
+        // sustained menu cost still crosses the step-down threshold within ~0.5 s.
+        divisorCostEmaNanos += (frameCostNanos - divisorCostEmaNanos) / 30L;
         long currentTarget = refreshIntervalNanos * (long) divisor;
-        if (divisorCostEmaNanos > currentTarget) {
+        if (divisorCostEmaNanos * 20L > currentTarget * 21L) {
+            // Cost EMA above the current divisor interval by more than 5%, sustained.
             divisorUpStreak = 0;
             if (++divisorDownStreak >= DIVISOR_DOWN_STREAK_FRAMES) {
-                divisor = facet$smallestFittingDivisor(divisorCostEmaNanos, refreshIntervalNanos);
+                // Smallest divisor whose interval covers the EMA with 15% headroom, so the
+                // p95-p50 spread still lands inside the slot.
+                divisor = facet$smallestFittingDivisor(
+                        divisorCostEmaNanos * 115L / 100L, refreshIntervalNanos);
                 divisorDownStreak = 0;
                 divisorChangedOnLastUpdate = true;
             }
         } else if (divisor > 1
-                && frameCostNanos * 5L < (long) (divisor - 1) * refreshIntervalNanos * 4L) {
+                && divisorCostEmaNanos * 4L < (long) (divisor - 1) * refreshIntervalNanos * 3L) {
+            // Cost EMA below 75% of the next-lower divisor interval, sustained ~2 s: the
+            // headroom the p95 needs to fit that interval before stepping back up.
             divisorDownStreak = 0;
-            if (++divisorUpStreak >= DIVISOR_UP_STREAK_FRAMES) {
+            if (++divisorUpStreak >= facet$divisorUpStreakFrames(divisor, refreshIntervalNanos)) {
                 divisor--;
                 divisorUpStreak = 0;
                 divisorChangedOnLastUpdate = true;
@@ -255,6 +275,39 @@ public final class FacetFramePacing {
             divisorUpStreak = 0;
         }
         return divisor;
+    }
+
+    /**
+     * {@return the frames at the divided cadence spanning {@link #DIVISOR_UP_HEADROOM_NANOS}}:
+     * while divided, frames arrive one divisor interval apart, so the ~2 s of sustained
+     * headroom is that span divided by the divisor interval (240 frames at divisor 2 on a
+     * 240 Hz panel, 60 at divisor 2 on a 60 Hz panel). Pure, so the boundary is the one the
+     * contract tests pin.
+     */
+    static int facet$divisorUpStreakFrames(int engagedDivisor, long refreshIntervalNanos) {
+        long dividedInterval = refreshIntervalNanos * (long) Math.max(1, engagedDivisor);
+        if (dividedInterval <= 0L) {
+            return 1;
+        }
+        // Nearest frame: the integer refresh interval truncates (1e9/240 = 4166666 ns), and
+        // a ceiling would read that truncation as a whole extra frame of headroom.
+        long frames = (DIVISOR_UP_HEADROOM_NANOS + dividedInterval / 2L) / dividedInterval;
+        return frames > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) Math.max(1L, frames);
+    }
+
+    /**
+     * {@return the next deadline on the refresh/divisor seat}: advance by exactly one divisor
+     * interval, so a small park overshoot does not drift the phase - re-anchoring on any
+     * overshoot cost ~0.7 ms every frame (~9% of rate, the cap-120 legs of #1563: 9.0 ms
+     * achieved against an 8.33 ms target). Re-anchor only when behind by more than one whole
+     * divisor interval, where phase-locking would burst to recover a stall instead of holding
+     * the cadence. Pure, so the boundary is the one the contract tests pin.
+     */
+    static long facet$advanceDeadline(long nextFrameNanos, long nowNanos, long intervalNanos) {
+        if (nowNanos - nextFrameNanos > intervalNanos) {
+            return nowNanos + intervalNanos;
+        }
+        return nextFrameNanos + intervalNanos;
     }
     /** The last per-frame target and its interval, so a constant cap does not pay a division every frame. */
     private static int cachedTargetFps = Integer.MIN_VALUE;
@@ -486,7 +539,11 @@ public final class FacetFramePacing {
             }
         }
         long now = System.nanoTime();
-        if (nextFrameNanos == 0L || now - nextFrameNanos > interval * 4L) {
+        if (nextFrameNanos == 0L || (targetFps != 0 && now - nextFrameNanos > interval * 4L)) {
+            // First frame anchors. The refresh/divisor seat (target 0) does not take the
+            // 4-interval early re-anchor: its deadline discipline below re-anchors only when
+            // behind by more than one divisor interval, and a frame that far behind simply
+            // does not sleep this call.
             nextFrameNanos = now + interval;
             return;
         }
@@ -501,12 +558,17 @@ public final class FacetFramePacing {
                 return;
             }
         }
-        // Catch up rather than carry the overshoot: a coarse timer (Windows sleeps in ticks) can return late, and
-        // adding the interval to a target that is already in the past leaves every later frame late too, which is what
-        // makes a capped run burst to recover the lag instead of holding the rate.
         now = System.nanoTime();
-        if (targetFps == 0) finishRefreshWait(now);
-        if (now > nextFrameNanos) {
+        if (targetFps == 0) {
+            finishRefreshWait(now);
+            // Deadline discipline (#1563): phase-locked advance by exactly one divisor
+            // interval, re-anchoring only when behind by more than one whole interval.
+            nextFrameNanos = facet$advanceDeadline(nextFrameNanos, now, interval);
+        } else if (now > nextFrameNanos) {
+            // Cap/player seat unchanged: catch up rather than carry the overshoot - a coarse
+            // timer (Windows sleeps in ticks) can return late, and adding the interval to a
+            // target already in the past leaves every later frame late too, which is what
+            // makes a capped run burst to recover the lag instead of holding the rate.
             nextFrameNanos = now + interval;
         } else {
             nextFrameNanos += interval;
