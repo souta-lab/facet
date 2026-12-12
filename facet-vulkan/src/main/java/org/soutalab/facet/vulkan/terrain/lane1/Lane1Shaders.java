@@ -35,6 +35,10 @@ public final class Lane1Shaders {
             vec3 relativeSectionOrigin(ivec3 section, ivec3 cameraSection, vec3 cameraFrac) {
                 return vec3(section - cameraSection) * 16.0 - cameraFrac;
             }
+            vec2 sectionYBounds(int flags) {
+                if ((flags & 0x20000) == 0) return vec2(0.0, 16.0);
+                return vec2(float((flags >> 18) & 15), float(((flags >> 22) & 15) + 1));
+            }
             """;
 
     /**
@@ -349,11 +353,15 @@ public final class Lane1Shaders {
                 if ((visMask[slot >> 5u] & (1u << (slot & 31u))) == 0u) return;
                 SectionDesc d = descs[slot];
                 if ((d.axisCount | d.generalCount) == 0u) return;
-                vec3 mn = relativeSectionOrigin(d.section, pc.cameraSection, pc.cameraFrac.xyz);
-                vec3 mx = mn + 16.0;
+                vec3 secOrigin = relativeSectionOrigin(d.section, pc.cameraSection, pc.cameraFrac.xyz);
+                vec2 yb = sectionYBounds(d.flags);
+                vec3 mn = vec3(secOrigin.x, secOrigin.y + yb.x, secOrigin.z);
+                vec3 mx = vec3(secOrigin.x + 16.0, secOrigin.y + yb.y, secOrigin.z + 16.0);
                 if (!frustumVisible(mn, mx)) return;
-                vec3 prevMn = relativeSectionOrigin(d.section, hiz.prevCamSection.xyz, hiz.prevCamFracAndHiZ.xyz);
-                if (!hiZVisible(prevMn, prevMn + 16.0)) {
+                mn = secOrigin;
+                vec3 prevOrigin = relativeSectionOrigin(d.section, hiz.prevCamSection.xyz, hiz.prevCamFracAndHiZ.xyz);
+                if (!hiZVisible(vec3(prevOrigin.x, prevOrigin.y + yb.x, prevOrigin.z),
+                                vec3(prevOrigin.x + 16.0, prevOrigin.y + yb.y, prevOrigin.z + 16.0))) {
                     // Clear only when frustum-visible AND Hi-Z-occluded (buffer pre-filled with ~0u).
                     atomicAnd(visibleBits[slot >> 5u], ~(1u << (slot & 31u)));
                     return;
@@ -361,7 +369,7 @@ public final class Lane1Shaders {
                 atomicAdd(counts[6], 1u);
                 // Front-to-back distance-ring bucketing for SOLID axis (regions 0=near, 4=mid, 5=far)
                 // so Early-Z rejects occluded far sections behind foreground terrain.
-                vec3 center = mn + 8.0;
+                vec3 center = secOrigin + 8.0;
                 float dist2 = dot(center, center);
                 uint solidAxisRegion = dist2 < 1024.0 ? 0u : (dist2 < 4096.0 ? 4u : 5u);
                 // comp-c1-rings: the same front-to-back ring split for CUTOUT
@@ -590,22 +598,26 @@ public final class Lane1Shaders {
                 if ((shadowVisMask[slot >> 5u] & (1u << (slot & 31u))) == 0u) return;
                 SectionDesc d = descs[slot];
                 if ((d.axisCount | d.generalCount) == 0u) return;
-                vec3 mn = relativeSectionOrigin(d.section, u.shadowCamSection.xyz, u.shadowCamFrac.xyz);
-                vec3 mx = mn + 16.0;
+                vec3 sOrigin = relativeSectionOrigin(d.section, u.shadowCamSection.xyz, u.shadowCamFrac.xyz);
+                vec2 yb = sectionYBounds(d.flags);
+                vec3 mn = vec3(sOrigin.x, sOrigin.y + yb.x, sOrigin.z);
+                vec3 mx = vec3(sOrigin.x + 16.0, sOrigin.y + yb.y, sOrigin.z + 16.0);
                 if (u.shadowCamFrac.w >= 0.0) {
-                    vec3 center = mn + 8.0;
+                    vec3 center = sOrigin + 8.0;
                     if (dot(center, center) > u.shadowCamFrac.w) return;
                 }
-                vec3 mMin = relativeSectionOrigin(d.section, u.mainCamSection.xyz, u.mainCamFrac.xyz);
+                vec3 mOrigin = relativeSectionOrigin(d.section, u.mainCamSection.xyz, u.mainCamFrac.xyz);
+                vec3 mMin = vec3(mOrigin.x, mOrigin.y + yb.x, mOrigin.z);
+                vec3 mMax = vec3(mOrigin.x + 16.0, mOrigin.y + yb.y, mOrigin.z + 16.0);
                 bool keep = false;
                 if (u.mainCamFrac.w > 0.0) {
-                    vec3 dv = max(vec3(0.0), max(mMin, -(mMin + 16.0)));
+                    vec3 dv = max(vec3(0.0), max(mMin, -mMax));
                     keep = dot(dv, dv) <= u.mainCamFrac.w;
                 }
                 if (!keep) {
                     if (!planesVisible(mn, mx, u.shadowPlanes)) return;
-                    if (!planesVisible(mMin, mMin + 16.0, u.sweptMainPlanes)) return;
-                    if (!silhouetteVisible(mMin, mMin + 16.0)) return;
+                    if (!planesVisible(mMin, mMax, u.sweptMainPlanes)) return;
+                    if (!silhouetteVisible(mMin, mMax)) return;
                 }
                 atomicAdd(counts[6], 1u);
                 // Translucent draws use the CPU back-to-front order.

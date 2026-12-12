@@ -21,6 +21,12 @@ public final class SectionVisibilityGraph {
     /** Kill switch ({@code -Dfacet.debug.probes=facet.lane1.noVisGraph=true}) for A/B measurements. */
     private static final boolean ENABLED =
             !org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.lane1.noVisGraph");
+    /** Kill switch ({@code -Dfacet.debug.probes=facet.lane1.noApertureClamp=true}) for SWAR angular aperture clamping. */
+    private static final boolean APERTURE_CLAMP_ENABLED =
+            !org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.lane1.noApertureClamp");
+    /** Kill switch ({@code -Dfacet.debug.probes=facet.lane1.noAngleRefine=true}) for non-dominant straight-through pruning. */
+    private static final boolean ANGLE_REFINE_ENABLED =
+            !org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.lane1.noAngleRefine");
     /** Kill switch ({@code -Dfacet.debug.probes=facet.lane1.noReceiverShadowVis=true}) for receiver-driven shadow BFS. */
     private static final boolean RECEIVER_SHADOW_ENABLED =
             !org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.lane1.noReceiverShadowVis");
@@ -93,6 +99,8 @@ public final class SectionVisibilityGraph {
      * frames because the pose key changes every frame).
      */
     private int[] visitedEpoch = new int[0];
+    private long[] cellAperture = new long[0];
+    private int[] apertureEpoch = new int[0];
     private int bfsEpoch;
     /** Precomputed per-cell coordinates (D-3): replaces the BFS pop-time integer divisions. */
     private byte[] cellCoordX = new byte[0];
@@ -332,8 +340,17 @@ public final class SectionVisibilityGraph {
         step[4] = -1;
         step[5] = 1;
 
+        final boolean clampActive = APERTURE_CLAMP_ENABLED && (relY >= 0 && relY < gridSizeY);
+        final int camAngleX = (int) Math.round(camX) - 8;
+        final int camAngleY = (int) Math.round(camY) - 8;
+        final int camAngleZ = (int) Math.round(camZ) - 8;
+
         if (relY >= 0 && relY < gridSizeY) {
             int startCell = relX + gridSizeX * (relZ + gridSizeZ * relY);
+            if (clampActive) {
+                apertureEpoch[startCell] = bfsEpoch;
+                cellAperture[startCell] = FastFrustumClamping.FULL;
+            }
             int slotPlus1 = slotAtCell[startCell];
             if (slotPlus1 > 0) {
                 int slot = slotPlus1 - 1;
@@ -398,19 +415,62 @@ public final class SectionVisibilityGraph {
             int entryFace = (packed >>> 23) & 7;
             int dirsVisited = (packed >>> 26) & 0x3F;
 
+            int y = cellCoordY[cell];
+            int z = cellCoordZ[cell];
+            int x = cellCoordX[cell];
+            int curWorldX = gridMinX + x;
+            int curWorldY = gridMinY + y;
+            int curWorldZ = gridMinZ + z;
+
+            long aperture = FastFrustumClamping.FULL;
+            if (clampActive) {
+                aperture = (apertureEpoch[cell] == bfsEpoch) ? cellAperture[cell] : FastFrustumClamping.FULL;
+                if (entryFace != ROOT_ENTRY) {
+                    int rx = Math.abs(curWorldX - camSX);
+                    int ry = Math.abs(curWorldY - camSY);
+                    int rz = Math.abs(curWorldZ - camSZ);
+                    int shift = FastFrustumClamping.normalizationShift(Math.max(rx, Math.max(ry, rz)));
+                    aperture = FastFrustumClamping.clip(aperture, rx >>> shift, ry >>> shift, rz >>> shift);
+                    if (aperture == FastFrustumClamping.EMPTY) {
+                        continue;
+                    }
+                    int curSlotPlus1 = slotAtCell[cell];
+                    if (curSlotPlus1 > 0) {
+                        int slot = curSlotPlus1 - 1;
+                        if (setBit(mainVisibleBits, slot)) {
+                            visibleSlotsOut[visible++] = slot;
+                        }
+                    }
+                }
+            }
+
             int flags = flagsAtCell[cell];
             int allowedOut;
             if (entryFace == ROOT_ENTRY) {
                 allowedOut = ALL_DIRS;
-            } else if ((flags & SectionDesc.FLAG_VISIBILITY_BAKED) == 0) {
-                allowedOut = ALL_DIRS & ~(1 << entryFace) & ~OPPOSITE_MASK_64[dirsVisited];
             } else {
                 int blocked = (1 << entryFace) | OPPOSITE_MASK_64[dirsVisited];
-                allowedOut = 0;
-                for (int candidates = ALL_DIRS & ~blocked; candidates != 0; candidates &= candidates - 1) {
-                    int d = Integer.numberOfTrailingZeros(candidates);
-                    if (SectionDesc.canSeeThrough(flags, entryFace, d)) {
-                        allowedOut |= (1 << d);
+                if (ANGLE_REFINE_ENABLED) {
+                    int adx = Math.abs((curWorldX << 4) - camAngleX);
+                    int ady = Math.abs((curWorldY << 4) - camAngleY);
+                    int adz = Math.abs((curWorldZ << 4) - camAngleZ);
+                    int axis = entryFace >>> 1;
+                    boolean dropStraight = (axis == 0 && ady < Math.max(adx, adz))
+                            || (axis == 1 && adz < Math.max(adx, ady))
+                            || (axis == 2 && adx < Math.max(ady, adz));
+                    if (dropStraight) {
+                        blocked |= (1 << (entryFace ^ 1));
+                    }
+                }
+                if ((flags & SectionDesc.FLAG_VISIBILITY_BAKED) == 0) {
+                    allowedOut = ALL_DIRS & ~blocked;
+                } else {
+                    allowedOut = 0;
+                    for (int candidates = ALL_DIRS & ~blocked; candidates != 0; candidates &= candidates - 1) {
+                        int d = Integer.numberOfTrailingZeros(candidates);
+                        if (SectionDesc.canSeeThrough(flags, entryFace, d)) {
+                            allowedOut |= (1 << d);
+                        }
                     }
                 }
             }
@@ -421,10 +481,6 @@ public final class SectionVisibilityGraph {
                 continue;
             }
             storeVisitedMask(cell, already | newOut);
-
-            int y = cellCoordY[cell];
-            int z = cellCoordZ[cell];
-            int x = cellCoordX[cell];
 
             for (int bits = newOut; bits != 0; bits &= bits - 1) {
                 int d = Integer.numberOfTrailingZeros(bits);
@@ -454,11 +510,20 @@ public final class SectionVisibilityGraph {
                         }
                     }
                 }
-                int slotPlus1 = slotAtCell[nCell];
-                if (slotPlus1 > 0) {
-                    int slot = slotPlus1 - 1;
-                    if (setBit(mainVisibleBits, slot)) {
-                        visibleSlotsOut[visible++] = slot;
+                if (clampActive) {
+                    if (apertureEpoch[nCell] != bfsEpoch) {
+                        apertureEpoch[nCell] = bfsEpoch;
+                        cellAperture[nCell] = aperture;
+                    } else {
+                        cellAperture[nCell] = FastFrustumClamping.hull(cellAperture[nCell], aperture);
+                    }
+                } else {
+                    int slotPlus1 = slotAtCell[nCell];
+                    if (slotPlus1 > 0) {
+                        int slot = slotPlus1 - 1;
+                        if (setBit(mainVisibleBits, slot)) {
+                            visibleSlotsOut[visible++] = slot;
+                        }
                     }
                 }
                 if ((visitedMask(nCell) & ALL_DIRS) != ALL_DIRS) {
@@ -1008,6 +1073,8 @@ public final class SectionVisibilityGraph {
             flagsAtCell = new int[volume];
             visitedOutDirs = new byte[volume];
             visitedEpoch = new int[volume];
+            cellAperture = new long[volume];
+            apertureEpoch = new int[volume];
             bfsEpoch = 0;
             gridWrittenCount = 0;
         } else {
@@ -1064,10 +1131,13 @@ public final class SectionVisibilityGraph {
     private void beginBfs() {
         if (visitedEpoch.length < gridVolume) {
             visitedEpoch = new int[gridVolume];
+            cellAperture = new long[gridVolume];
+            apertureEpoch = new int[gridVolume];
             bfsEpoch = 0;
         }
         if (bfsEpoch == Integer.MAX_VALUE) {
             java.util.Arrays.fill(visitedEpoch, 0);
+            java.util.Arrays.fill(apertureEpoch, 0);
             bfsEpoch = 0;
         }
         bfsEpoch++;
