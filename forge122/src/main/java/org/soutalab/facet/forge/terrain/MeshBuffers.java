@@ -303,6 +303,23 @@ public final class MeshBuffers {
         noteTextureIndex(textureIndex);
     }
 
+    /**
+     * Adds one general quad whose sprite tiles across {@code tileU x tileV} cells (1..16)
+     * when {@code tileU > 1 || tileV > 1}, packing the tile header into word 20's spare bits.
+     */
+    public void addTiledGeneralQuad(int layer, float[] positions, int textureIndex, int lightWord,
+                                    int normalPacked, int flags, int[] uvPacked, int shade, int alpha,
+                                    int tileU, int tileV,
+                                    int cornerLight0, int cornerLight1, float midU, float midV,
+                                    short aux, int[] midBlock) {
+        addGeneralQuad(layer, positions, textureIndex, lightWord, normalPacked, flags,
+                uvPacked, shade, alpha, cornerLight0, cornerLight1, midU, midV, aux, midBlock);
+        if (tileU > 1 || tileV > 1) {
+            int base = (generalCounts[layer] - 1) * GeneralQuad.WORD_COUNT;
+            generalWords[layer][base + 20] = GeneralQuad.packTiledShadeWord(shade, alpha, tileU, tileV);
+        }
+    }
+
     // The raw backing arrays, for the store's zero-materialisation upload path
     // (SectionGeometryRaw). The arrays are live: they grow by replacement and their counts
     // reset on the next build, so a reader must consume them synchronously and retain

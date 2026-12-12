@@ -314,6 +314,7 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
     private final boolean hiZExplicitlyForced;
     /** Adaptive yield gate for vanilla (non-pack) Hi-Z pyramid construction. */
     private final VanillaHiZAdaptiveGate vanillaHiZGate = new VanillaHiZAdaptiveGate();
+    private final StaticCullReuseGate staticCullGate = new StaticCullReuseGate(FRAME_SLOTS);
     /** Whether the cull dispatch recorded into each frame slot ran vanilla Hi-Z occlusion tests. */
     private final boolean[] cullSlotVanillaHiZ = new boolean[FRAME_SLOTS];
     /**
@@ -1023,6 +1024,7 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
             frustum = null;
             hiZValid = false;
             vanillaHiZGate.reset();
+            staticCullGate.reset();
             occlusionManager.clearWorld();
             java.util.Arrays.fill(cullSectionCounts, 0);
             java.util.Arrays.fill(cullSlotVanillaHiZ, false);
@@ -2843,8 +2845,9 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
         // from this now-reused frame slot (the scheduler already waited on its fence).
         if (cullSectionCounts[slot] > 0 && cullVisibleBits[slot] != null) {
             MemorySegment visibleBits = mapped(cullVisibleBits[slot], SECTION_BITS_BYTES);
+            int gpuOccluded = OcclusionCullManager.countGpuOccludedBits(visibleBits, cullSectionCounts[slot]);
+            staticCullGate.onHiZDrain(slot, gpuOccluded);
             if (cullSlotVanillaHiZ[slot]) {
-                int gpuOccluded = OcclusionCullManager.countGpuOccludedBits(visibleBits, cullSectionCounts[slot]);
                 vanillaHiZGate.onVanillaHiZDrain(gpuOccluded);
                 cullSlotVanillaHiZ[slot] = false;
             }
@@ -2913,6 +2916,25 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
                 mapped(boxCullQueries[slot], OcclusionCullManager.BOX_BUFFER_BYTES),
                 boxCullKeys[slot], prevCamX, prevCamY, prevCamZ) : 0;
         boxCullCounts[slot] = boxCount;
+
+        boolean twoStageForGate = twoStageCullArmed();
+        if (cullRecorded[slot]
+                && !org.soutalab.facet.vulkan.SectionQuadCensus.hasWatchedSections()
+                && staticCullGate.canReuse(slot, store.generation(), descCount,
+                        cameraSection, frustum, twoStageForGate, hiZActive, boxCount)) {
+            // Reusing the slot's already-completed indirect commands & counters on a bit-identical
+            // static camera (and zero-occluded Hi-Z when Hi-Z is active). Keep feeding the adaptive
+            // vanilla Hi-Z gate with 0 occluded so it can still enter backoff cleanly.
+            if (hiZActive && !lastViewWasPack) {
+                vanillaHiZGate.onVanillaHiZDrain(0);
+            }
+            cullSectionCounts[slot] = 0;
+            cullSlotVanillaHiZ[slot] = false;
+            indirectCommandBuffer = commandBuffer.address();
+            indirectSlot = slot;
+            drawStage.armIndirect(frameId);
+            return;
+        }
 
         try (MemoryStack stack = MemoryStack.stackPush()) {
             long commands = cullCommands[slot].buffer();
@@ -3022,6 +3044,8 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
                 VK10.vkCmdDispatch(commandBuffer, lastMainCullGroups, 1, 1);
             }
             cullRecorded[slot] = true;
+            staticCullGate.recordDispatch(slot, store.generation(), descCount,
+                    cameraSection, frustum, twoStage, hiZActive);
 
             if (boxCount > 0) {
                 if (boxCullImages[slot] != source) {

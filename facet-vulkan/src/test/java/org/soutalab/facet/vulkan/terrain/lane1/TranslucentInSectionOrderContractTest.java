@@ -20,6 +20,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 /**
@@ -351,5 +352,35 @@ class TranslucentInSectionOrderContractTest {
         assertEquals(List.of(2, 1, 0), sink.firstQuads(),
                 "crossing quad midpoints must re-sort accurately");
         assertEquals(List.of(6, 6, 6), sink.indexCounts());
+    }
+
+    @Test
+    void equalOrderResortReusesCachedPackedCommandsAndEpoch() {
+        TerrainWorld world = oneSectionWorld(List.of(xPlane(2), xPlane(6), xPlane(12)), List.of());
+
+        PackedDraws sink = new PackedDraws();
+        TerrainDrawStage stage = new TerrainDrawStage(world, new TerrainCullStage(world), sink);
+
+        // Initial pass at x = 20 looking west -> builds packed cache.
+        stage.prepareMainView(new CameraPose(20.0, 4.5, 4.5, 90f, 0f), allInside(), 1L);
+        stage.recordTerrainPass(new FakeStream(), TerrainPassKind.MAIN_TRANSLUCENT, program(), targets());
+        long initialEpoch = stage.mainTranslucentPackedEpoch();
+        int[] initialPacked = sink.copy.clone();
+        assertTrue(initialEpoch > 0L);
+
+        // Move > 1.0 block (so ensureTranslucentOrder re-sorts) while remaining strictly east of all quads:
+        // resulting section order and in-section quad permutation are identical, so cachedPackedValid & epoch stay.
+        stage.prepareMainView(new CameraPose(25.0, 4.5, 4.5, 90f, 0f), allInside(), 2L);
+        stage.recordTerrainPass(new FakeStream(), TerrainPassKind.MAIN_TRANSLUCENT, program(), targets());
+        assertEquals(initialEpoch, stage.mainTranslucentPackedEpoch(),
+                "content-identical resort must keep packed epoch unchanged");
+        assertEquals(1L, stage.translucentPackedReuseOnEqualOrder(TerrainPassKind.MAIN_TRANSLUCENT));
+        assertArrayEquals(initialPacked, sink.copy);
+
+        // Move to x = -20 (flips quad order): cache invalidates and epoch advances.
+        stage.prepareMainView(new CameraPose(-20.0, 4.5, 4.5, -90f, 0f), allInside(), 3L);
+        stage.recordTerrainPass(new FakeStream(), TerrainPassKind.MAIN_TRANSLUCENT, program(), targets());
+        assertTrue(stage.mainTranslucentPackedEpoch() > initialEpoch,
+                "changed draw order must invalidate packed cache and advance epoch");
     }
 }

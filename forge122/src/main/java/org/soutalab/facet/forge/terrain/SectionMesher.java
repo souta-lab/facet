@@ -58,6 +58,27 @@ public final class SectionMesher {
     private final long[][] occl = new long[TerrainDirs.COUNT][WORDS];
     private final long[][] layerFull = new long[TerrainLayer.COUNT][WORDS];
     private boolean currentPackInUse;
+    private boolean currentGreedyEnabled;
+    // Scratch buffer for plane-pure flat-water greedy merging (Meshelium flat-water census):
+    // when a section's entire TRANSLUCENT layer lies on one horizontal liquid surface plane
+    // (pack-OFF, greedy-ON), draw order among coplanar quads is mathematically irrelevant and
+    // identical flat water cells merge into tiled GeneralQuads (up to 16x16).
+    private static final int FLAT_WATER_MAX = 256;
+    private int flatWaterCount;
+    private int flatWaterPlaneY;
+    private float flatWaterSurfaceY;
+    private boolean flatWaterSinglePlane;
+    private final int[] flatWaterX = new int[FLAT_WATER_MAX];
+    private final int[] flatWaterZ = new int[FLAT_WATER_MAX];
+    private final int[] flatWaterTex = new int[FLAT_WATER_MAX];
+    private final int[] flatWaterLightWord = new int[FLAT_WATER_MAX];
+    private final int[] flatWaterFlags = new int[FLAT_WATER_MAX];
+    private final int[] flatWaterAlpha = new int[FLAT_WATER_MAX];
+    private final int[] flatWaterL0 = new int[FLAT_WATER_MAX];
+    private final int[] flatWaterL1 = new int[FLAT_WATER_MAX];
+    private final int[] flatWaterState = new int[FLAT_WATER_MAX];
+    private final int[] flatWaterGrid = new int[FLAT_WATER_MAX];
+    private final boolean[] flatWaterUsed = new boolean[FLAT_WATER_MAX];
     private final long[] leaves = new long[WORDS];
     private final long[] mergeable = new long[WORDS];
     private final long[] noGreedy = new long[WORDS];
@@ -118,6 +139,9 @@ public final class SectionMesher {
     /** Meshes one snapshot into {@code out} (reset first). */
     public void mesh(WorldSectionSnapshot snapshot, BlockFaceData data, MesherOptions options, MeshBuffers out) {
         this.currentPackInUse = options.packInUse();
+        this.currentGreedyEnabled = options.greedyEnabled();
+        this.flatWaterCount = 0;
+        this.flatWaterSinglePlane = true;
         out.reset(options.requirements().needsAuxiliaryColumn(),
                 options.requirements().needsMidTexCoordColumn(),
                 options.requirements().needsMidBlockColumn());
@@ -129,6 +153,7 @@ public final class SectionMesher {
         emitGeneralQuads(snapshot, data, out);
         emitBlockEntityQuads(snapshot, data, out);
         emitFluids(snapshot, data, out);
+        flushFlatWater(out);
         endPathCensus(snapshot);
     }
 
@@ -533,26 +558,83 @@ public final class SectionMesher {
                     long keyB = gridKeyB[g];
                     long keyC = gridKeyC[g];
                     int overlay = gridOverlay[g];
+                    int f00 = (int) (keyC & 0xFFFFL);
+                    int f10 = (int) ((keyC >>> 16) & 0xFFFFL);
+                    int f01 = (int) ((keyC >>> 32) & 0xFFFFL);
+                    int f11 = (int) ((keyC >>> 48) & 0xFFFFL);
                     int width = 1;
-                    while (u + width < WorldSectionSnapshot.INNER) {
-                        int n = v * 16 + u + width;
-                        if (!gridFilled[n] || gridUsed[n] || gridKeyA[n] != keyA || gridKeyB[n] != keyB
-                                || gridKeyC[n] != keyC || gridOverlay[n] != overlay) {
-                            break;
-                        }
-                        width++;
-                    }
                     int height = 1;
-                    grow:
-                    while (v + height < WorldSectionSnapshot.INNER) {
-                        for (int du = 0; du < width; du++) {
-                            int n = (v + height) * 16 + u + du;
+                    long mergedLight = keyC;
+                    if (f00 == f10 && f00 == f01 && f00 == f11) {
+                        // Fast path: uniform corner light/AO (constant affine field).
+                        while (u + width < WorldSectionSnapshot.INNER) {
+                            int n = v * 16 + u + width;
                             if (!gridFilled[n] || gridUsed[n] || gridKeyA[n] != keyA || gridKeyB[n] != keyB
                                     || gridKeyC[n] != keyC || gridOverlay[n] != overlay) {
-                                break grow;
+                                break;
+                            }
+                            width++;
+                        }
+                        growFlat:
+                        while (v + height < WorldSectionSnapshot.INNER) {
+                            for (int du = 0; du < width; du++) {
+                                int n = (v + height) * 16 + u + du;
+                                if (!gridFilled[n] || gridUsed[n] || gridKeyA[n] != keyA || gridKeyB[n] != keyB
+                                        || gridKeyC[n] != keyC || gridOverlay[n] != overlay) {
+                                    break growFlat;
+                                }
+                            }
+                            height++;
+                        }
+                    } else {
+                        // Exact integer affine merge (Meshelium): GPU linear interpolation across
+                        // a 4-vertex quad reproduces every original interior corner bit-identically
+                        // iff all three channels (blockLight*4, skyLight*4, aoStep) satisfy
+                        // v(i, j) == v00 + i * du + j * dv over the merged lattice.
+                        int b00 = f00 & 0x3F;
+                        int s00 = (f00 >>> 6) & 0x3F;
+                        int a00 = (f00 >>> 12) & 0xF;
+                        int duB = (f10 & 0x3F) - b00;
+                        int duS = ((f10 >>> 6) & 0x3F) - s00;
+                        int duA = ((f10 >>> 12) & 0xF) - a00;
+                        int dvB = (f01 & 0x3F) - b00;
+                        int dvS = ((f01 >>> 6) & 0x3F) - s00;
+                        int dvA = ((f01 >>> 12) & 0xF) - a00;
+                        boolean planar = (f11 & 0x3F) == b00 + duB + dvB
+                                && ((f11 >>> 6) & 0x3F) == s00 + duS + dvS
+                                && ((f11 >>> 12) & 0xF) == a00 + duA + dvA;
+                        if (planar) {
+                            while (u + width < WorldSectionSnapshot.INNER) {
+                                int n = v * 16 + u + width;
+                                if (!gridFilled[n] || gridUsed[n] || gridKeyA[n] != keyA || gridKeyB[n] != keyB
+                                        || gridOverlay[n] != overlay
+                                        || !matchesAffineCell(gridKeyC[n], b00, s00, a00,
+                                                duB, duS, duA, dvB, dvS, dvA, width, 0)) {
+                                    break;
+                                }
+                                width++;
+                            }
+                            growAffine:
+                            while (v + height < WorldSectionSnapshot.INNER) {
+                                for (int du = 0; du < width; du++) {
+                                    int n = (v + height) * 16 + u + du;
+                                    if (!gridFilled[n] || gridUsed[n] || gridKeyA[n] != keyA || gridKeyB[n] != keyB
+                                            || gridOverlay[n] != overlay
+                                            || !matchesAffineCell(gridKeyC[n], b00, s00, a00,
+                                                    duB, duS, duA, dvB, dvS, dvA, du, height)) {
+                                        break growAffine;
+                                    }
+                                }
+                                height++;
+                            }
+                            if (width > 1 || height > 1) {
+                                long out00 = keyC & 0xFFFFL;
+                                long out10 = (gridKeyC[v * 16 + u + width - 1] >>> 16) & 0xFFFFL;
+                                long out01 = (gridKeyC[(v + height - 1) * 16 + u] >>> 32) & 0xFFFFL;
+                                long out11 = (gridKeyC[(v + height - 1) * 16 + u + width - 1] >>> 48) & 0xFFFFL;
+                                mergedLight = out00 | (out10 << 16) | (out01 << 32) | (out11 << 48);
                             }
                         }
-                        height++;
                     }
                     for (int dv = 0; dv < height; dv++) {
                         for (int du = 0; du < width; du++) {
@@ -562,13 +644,42 @@ public final class SectionMesher {
                     greedyCell[axis] = a;
                     greedyCell[uAxis] = u;
                     greedyCell[vAxis] = v;
-                    // Every cell in the rectangle has the same four fields. Each
-                    // outer corner therefore uses the same slot of this shared key.
                     emitQuad(snapshot, data, options, out, dir, layer,
-                            greedyCell[0], greedyCell[1], greedyCell[2], width, height, keyC);
+                            greedyCell[0], greedyCell[1], greedyCell[2], width, height, mergedLight);
                 }
             }
         }
+    }
+
+
+    /**
+     * Returns whether the unit face packed in {@code cellKeyC} matches the exact integer affine
+     * light/AO lattice {@code v(i, j) = v00 + i*du + j*dv} at cell offset {@code (du, dv)}.
+     */
+    private static boolean matchesAffineCell(long cellKeyC,
+                                             int b00, int s00, int a00,
+                                             int duB, int duS, int duA,
+                                             int dvB, int dvS, int dvA,
+                                             int du, int dv) {
+        int cb = b00 + du * duB + dv * dvB;
+        int cs = s00 + du * duS + dv * dvS;
+        int ca = a00 + du * duA + dv * dvA;
+        int f00 = (int) (cellKeyC & 0xFFFFL);
+        if ((f00 & 0x3F) != cb || ((f00 >>> 6) & 0x3F) != cs || ((f00 >>> 12) & 0xF) != ca) {
+            return false;
+        }
+        int f10 = (int) ((cellKeyC >>> 16) & 0xFFFFL);
+        if ((f10 & 0x3F) != cb + duB || ((f10 >>> 6) & 0x3F) != cs + duS || ((f10 >>> 12) & 0xF) != ca + duA) {
+            return false;
+        }
+        int f01 = (int) ((cellKeyC >>> 32) & 0xFFFFL);
+        if ((f01 & 0x3F) != cb + dvB || ((f01 >>> 6) & 0x3F) != cs + dvS || ((f01 >>> 12) & 0xF) != ca + dvA) {
+            return false;
+        }
+        int f11 = (int) ((cellKeyC >>> 48) & 0xFFFFL);
+        return (f11 & 0x3F) == cb + duB + dvB
+                && ((f11 >>> 6) & 0x3F) == cs + duS + dvS
+                && ((f11 >>> 12) & 0xF) == ca + duA + dvA;
     }
 
     /** Fills the 16&times;16 merge-key grid of one (dir, slice) from the current face mask. */
@@ -600,12 +711,12 @@ public final class SectionMesher {
                     texture = tile.texture();
                     cellKey = tile.cell();
                 }
-                int sky = snapshot.faceSkyLight(i, dir);
-                int block = snapshot.faceBlockLight(i, dir);
                 int tint = snapshot.tintAt(i, data.faceTintIndex(state, dir));
+                // Per-corner smooth light/AO is checked via exact integer affine continuity in
+                // gridKeyC; both built-in and pack terrain shaders sample d.lightBase rather than
+                // PackedAxisQuad's per-face sky/block nibble, so omitting sky/block from keyA
+                // lets exact linear light ramps merge across multiple blocks bit-identically.
                 long keyA = (texture & 0xFFFFFL)
-                        | ((long) sky << 36)
-                        | ((long) block << 40)
                         | ((tint != WorldSectionSnapshot.NO_TINT ? 1L : 0L) << 44);
                 if (options.requirements().mcEntity()) {
                     keyA |= (long) (data.mcEntityId(state) & 0xFFFF) << 45;
@@ -1477,15 +1588,152 @@ public final class SectionMesher {
                             generalPositions[c * 3 + 2] - bz, emission);
                 }
             }
+            int l0 = cornerFields[0] | (cornerFields[1] << 16);
+            int l1 = cornerFields[2] | (cornerFields[3] << 16);
+            if (upFace && !currentPackInUse && currentGreedyEnabled
+                    && layer == TerrainLayer.TRANSLUCENT.ordinal()
+                    && !out.midEnabled() && !out.auxEnabled() && !out.midBlockEnabled()
+                    && h00 == h01 && h01 == h11 && h11 == h10
+                    && uvs == GeneralQuad.FULL_SPRITE_UV_PACKED
+                    && flatWaterSinglePlane) {
+                float surfaceY = by + Math.max(0.0f, h00 - FLUID_TOP_EPSILON);
+                if (flatWaterCount == 0) {
+                    flatWaterPlaneY = by;
+                    flatWaterSurfaceY = surfaceY;
+                } else if (by != flatWaterPlaneY || surfaceY != flatWaterSurfaceY
+                        || flatWaterCount >= FLAT_WATER_MAX) {
+                    flatWaterSinglePlane = false;
+                    flushFlatWaterUnmerged(out);
+                }
+                if (flatWaterSinglePlane) {
+                    int idx = flatWaterCount++;
+                    flatWaterX[idx] = bx;
+                    flatWaterZ[idx] = bz;
+                    flatWaterTex[idx] = tex;
+                    flatWaterLightWord[idx] = lightWord;
+                    flatWaterFlags[idx] = flags;
+                    flatWaterAlpha[idx] = alpha;
+                    flatWaterL0[idx] = l0;
+                    flatWaterL1[idx] = l1;
+                    flatWaterState[idx] = state;
+                    continue;
+                }
+            }
             out.addGeneralQuad(layer, generalPositions, tex, lightWord,
                     GeneralQuad.packNormal(
                             TerrainDirs.DX[dir], TerrainDirs.DY[dir], TerrainDirs.DZ[dir]),
                     flags, uvs, TerrainDirs.SHADE[dir], alpha,
-                    cornerFields[0] | (cornerFields[1] << 16),
-                    cornerFields[2] | (cornerFields[3] << 16),
-                    midU, midV, aux, midBlockFields);
+                    l0, l1, midU, midV, aux, midBlockFields);
             countPath(state, false);
         }
+    }
+
+
+    private void flushFlatWaterUnmerged(MeshBuffers out) {
+        if (flatWaterCount == 0) {
+            return;
+        }
+        int layer = TerrainLayer.TRANSLUCENT.ordinal();
+        int normal = GeneralQuad.packNormal(0, 1, 0);
+        int shade = TerrainDirs.SHADE[TerrainDirs.UP];
+        float h = flatWaterSurfaceY;
+        float[] p = generalPositions;
+        for (int k = 0; k < flatWaterCount; k++) {
+            float x0 = flatWaterX[k];
+            float x1 = x0 + 1.0f;
+            float z0 = flatWaterZ[k];
+            float z1 = z0 + 1.0f;
+            setCorner(p, 0, x0, h, z0);
+            setCorner(p, 1, x0, h, z1);
+            setCorner(p, 2, x1, h, z1);
+            setCorner(p, 3, x1, h, z0);
+            out.addGeneralQuad(layer, p, flatWaterTex[k], flatWaterLightWord[k], normal,
+                    flatWaterFlags[k], GeneralQuad.FULL_SPRITE_UV_PACKED, shade, flatWaterAlpha[k],
+                    flatWaterL0[k], flatWaterL1[k], 0.0f, 0.0f, (short) 0, midBlockFields);
+            countPath(flatWaterState[k], false);
+        }
+        flatWaterCount = 0;
+    }
+
+    private void flushFlatWater(MeshBuffers out) {
+        if (flatWaterCount == 0) {
+            return;
+        }
+        int layer = TerrainLayer.TRANSLUCENT.ordinal();
+        if (!flatWaterSinglePlane || flatWaterCount < 2
+                || out.axisCount(layer) != 0 || out.generalCount(layer) != 0) {
+            flushFlatWaterUnmerged(out);
+            return;
+        }
+        java.util.Arrays.fill(flatWaterGrid, -1);
+        java.util.Arrays.fill(flatWaterUsed, false);
+        for (int k = 0; k < flatWaterCount; k++) {
+            flatWaterGrid[flatWaterZ[k] * 16 + flatWaterX[k]] = k;
+        }
+        int normal = GeneralQuad.packNormal(0, 1, 0);
+        int shade = TerrainDirs.SHADE[TerrainDirs.UP];
+        float h = flatWaterSurfaceY;
+        float[] p = generalPositions;
+        for (int z = 0; z < WorldSectionSnapshot.INNER; z++) {
+            for (int x = 0; x < WorldSectionSnapshot.INNER; x++) {
+                int g = z * 16 + x;
+                int k = flatWaterGrid[g];
+                if (k < 0 || flatWaterUsed[g]) {
+                    continue;
+                }
+                int tex = flatWaterTex[k];
+                int lw = flatWaterLightWord[k];
+                int fl = flatWaterFlags[k];
+                int al = flatWaterAlpha[k];
+                int l0 = flatWaterL0[k];
+                int l1 = flatWaterL1[k];
+                int extentX = 1;
+                while (x + extentX < WorldSectionSnapshot.INNER) {
+                    int ng = z * 16 + x + extentX;
+                    int nk = flatWaterGrid[ng];
+                    if (nk < 0 || flatWaterUsed[ng]
+                            || flatWaterTex[nk] != tex || flatWaterLightWord[nk] != lw
+                            || flatWaterFlags[nk] != fl || flatWaterAlpha[nk] != al
+                            || flatWaterL0[nk] != l0 || flatWaterL1[nk] != l1) {
+                        break;
+                    }
+                    extentX++;
+                }
+                int extentZ = 1;
+                growWater:
+                while (z + extentZ < WorldSectionSnapshot.INNER) {
+                    for (int dx = 0; dx < extentX; dx++) {
+                        int ng = (z + extentZ) * 16 + x + dx;
+                        int nk = flatWaterGrid[ng];
+                        if (nk < 0 || flatWaterUsed[ng]
+                                || flatWaterTex[nk] != tex || flatWaterLightWord[nk] != lw
+                                || flatWaterFlags[nk] != fl || flatWaterAlpha[nk] != al
+                                || flatWaterL0[nk] != l0 || flatWaterL1[nk] != l1) {
+                            break growWater;
+                        }
+                    }
+                    extentZ++;
+                }
+                for (int dz = 0; dz < extentZ; dz++) {
+                    for (int dx = 0; dx < extentX; dx++) {
+                        flatWaterUsed[(z + dz) * 16 + x + dx] = true;
+                    }
+                }
+                float x0 = x;
+                float x1 = x + extentX;
+                float z0 = z;
+                float z1 = z + extentZ;
+                setCorner(p, 0, x0, h, z0);
+                setCorner(p, 1, x0, h, z1);
+                setCorner(p, 2, x1, h, z1);
+                setCorner(p, 3, x1, h, z0);
+                out.addTiledGeneralQuad(layer, p, tex, lw, normal, fl,
+                        GeneralQuad.FULL_SPRITE_UV_PACKED, shade, al,
+                        extentX, extentZ, l0, l1, 0.0f, 0.0f, (short) 0, midBlockFields);
+                countPath(flatWaterState[k], false);
+            }
+        }
+        flatWaterCount = 0;
     }
 
     /**
