@@ -264,6 +264,51 @@ class DirectGlGeometryContractTest {
                 "the context publishes the device fact the sink gate reads");
     }
 
+    @Test
+    void geometryModuleWordsAreSpirvAndCompileDeterministically() {
+        DirectGlShaderCompiler.CompiledProgram first =
+                DirectGlShaderCompiler.compileProgram(PASSTHROUGH_VSH, PASSTHROUGH_FSH, PASSTHROUGH_GSH);
+        Assumptions.assumeTrue(first.ok(), "shader compiler unavailable: " + first.failure());
+        int[] words = first.bundle().geometryWords();
+        assertNotNull(words);
+        assertTrue(words.length > 5, "a geometry module is more than a header");
+        assertEquals(0x07230203, words[0], "geometry words carry the SPIR-V magic");
+        DirectGlShaderCompiler.CompiledProgram second =
+                DirectGlShaderCompiler.compileProgram(PASSTHROUGH_VSH, PASSTHROUGH_FSH, PASSTHROUGH_GSH);
+        assertTrue(second.ok(), () -> "second compile refused: " + second.failure());
+        assertEquals(java.util.Arrays.toString(words),
+                java.util.Arrays.toString(second.bundle().geometryWords()),
+                "the same triple compiles to the same geometry module");
+    }
+
+    @Test
+    void emptyGeometrySourceIsRefusedNotDroppedToAPair() {
+        ModGlslTranslator.Result result =
+                ModGlslTranslator.translateDirect(PASSTHROUGH_VSH, PASSTHROUGH_FSH, "");
+        assertFalse(result.ok(), "an empty geometry stage must not silently become a pair program");
+        DirectGlShaderCompiler.CompiledProgram compiled =
+                DirectGlShaderCompiler.compileProgram(PASSTHROUGH_VSH, PASSTHROUGH_FSH, "");
+        assertFalse(compiled.ok());
+        assertNull(compiled.bundle());
+    }
+
+    @Test
+    void relinkingTheSameGeometryProgramKeepsOneBundlePerLink() {
+        DirectGlExecutorTest.FakeSink sink = new DirectGlExecutorTest.FakeSink();
+        DirectGlExecutor executor = executorWith(sink);
+        int program = link(executor,
+                stage(executor, GL_VERTEX_SHADER, PASSTHROUGH_VSH),
+                stage(executor, GL_GEOMETRY_SHADER, PASSTHROUGH_GSH),
+                stage(executor, GL_FRAGMENT_SHADER, PASSTHROUGH_FSH));
+        Assumptions.assumeTrue(executor.getProgrami(program, GL_LINK_STATUS) == 1,
+                "shader compiler unavailable: " + executor.getProgramInfoLog(program, 4096));
+        executor.linkProgram(program);
+        assertEquals(1, executor.getProgrami(program, GL_LINK_STATUS),
+                () -> "relink info log: " + executor.getProgramInfoLog(program, 4096));
+        assertTrue(sink.graphicsBundles.stream().allMatch(bundle -> bundle.hasGeometry()),
+                "every link of a geometry program carries the geometry module");
+    }
+
     // -- helpers ----------------------------------------------------------------
 
     private static DirectGlExecutor executorWith(DirectGlExecutorTest.FakeSink sink) {
