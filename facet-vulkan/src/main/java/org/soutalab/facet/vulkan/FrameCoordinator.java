@@ -628,7 +628,8 @@ public final class FrameCoordinator implements org.soutalab.facet.vulkan.pack.Pa
      */
     VkCommandBuffer facet$openFrameCommandBuffer() {
         return this.frameBufferOpen && !this.gpuStalled && this.commandState != null
-                && this.commandState.recording() ? this.commandBuffer : null;
+                && this.commandState.recording() && !this.commandState.inRenderPass()
+                ? this.commandBuffer : null;
     }
 
     public static boolean captureActiveAny() {
@@ -2789,6 +2790,8 @@ public void setLastFrameReachedQueue(boolean reached) {
 
 
     private java.util.function.LongConsumer hiZReduction;
+    /** Whether vanilla Hi-Z was already built at endWorldPass() before GUI/overlay draws (#1121). */
+    boolean vanillaHiZBuiltThisFrame;
 
     /**
      * The host seat for the fixed template's S3 stage (FrameCoordinator calls this at its
@@ -2797,6 +2800,13 @@ public void setLastFrameReachedQueue(boolean reached) {
      * stage unrecorded, the same as a frame the finish path abandons.
      */
     void facet$recordHiZBuild() {
+        // #1121: Vanilla Hi-Z was already built at endWorldPass() from the world depth
+        // buffer, before setupOverlayRendering() clears depth and before HUD/GuiIngameMenu
+        // draw ortho quads (z=0.50, depthWrite=true). Keep the world-end hiZReduction
+        // intact and skip rebuilding here so post-GUI depth cannot overwrite the pyramid.
+        if (this.vanillaHiZBuiltThisFrame) {
+            return;
+        }
         this.hiZReduction = null;
         if (this.commandBuffer == null || this.funnel.frameTarget == null || this.gpuStalled
                 || this.owner.lane1 == null) {
@@ -2826,6 +2836,35 @@ public void setLastFrameReachedQueue(boolean reached) {
         if (this.frameTemplate == FrameTemplate.PACK_EXECUTOR) {
             return;
         }
+        facet$recordHiZSpan();
+    }
+
+    /**
+     * #1121: Build the vanilla Hi-Z pyramid at the world-to-GUI boundary (endWorldPass),
+     * right after terrain and world Lane 2 draws have flushed and before setupOverlayRendering()
+     * clears depth or HUD/GuiIngameMenu draw ortho quads (z=0.50) into the frame target.
+     */
+    void facet$recordWorldPassHiZBuild() {
+        if (this.vanillaHiZBuiltThisFrame || this.frameTemplate == FrameTemplate.PACK_EXECUTOR) {
+            return;
+        }
+        if (this.commandBuffer == null || this.funnel == null || this.funnel.frameTarget == null
+                || this.gpuStalled || this.owner == null || this.owner.lane1 == null
+                || this.commandState == null || !this.commandState.recording()
+                || this.commandState.inRenderPass()) {
+            return;
+        }
+        // Discharge any deferred window release barrier so the depth attachment is ready
+        // for the Hi-Z compute shader's layout transition.
+        if (this.funnel.frameTarget instanceof GllessFrameTarget gllessTarget) {
+            gllessTarget.dischargeDeferredRelease(this.commandBuffer);
+        }
+        markStage(Stage.HIZ_BUILD);
+        facet$recordHiZSpan();
+        this.vanillaHiZBuiltThisFrame = true;
+    }
+
+    private void facet$recordHiZSpan() {
         // K3's term (G2-31, D11-a shape): the HiZ build files as its own non-overlapping
         // span, the cull seat's twin; the pre-D11-a outer lane1_barriers nest around both
         // seats is gone (no barrier-bearing Lane 1 recording exists outside the two spans).
@@ -3923,6 +3962,7 @@ public void setLastFrameReachedQueue(boolean reached) {
         this.packWindowFrameId = -1L;
         java.util.Arrays.fill(this.stageEntered, false);
         this.lastStage = null;
+        this.vanillaHiZBuiltThisFrame = false;
     }
 
     /** Whether a stack-frame class is one of the three seats the monolith split into (E7): the
