@@ -28,6 +28,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * no-fault disposition and the latch itself are untouched) are exactly the ones whose drift would either
  * re-break the injection or change production behaviour. The proof on a real device - FACET_STALL
  * exactly once and a run that ends without hanging - is the post-landing leg's, not this gate's.
+ * Those pins are the structural seats per AGENTS.md (issue #451); the retry bound, the fault
+ * switch's default are executed directly below.
  */
 class FenceWaitFaultRetryContractTest {
 
@@ -134,6 +136,25 @@ class FenceWaitFaultRetryContractTest {
                 "nothing clears the latch, by design: readers refuse work whose buffers may be in flight");
         assertTrue(countOccurrences(source, "gpuStalled") >= 30,
                 "the reader-guard surface stands (33 occurrences measured on the redesign tree)");
+    }
+
+
+    // -- execution: the bound, the switch default, and the latch ----------------
+
+    @Test
+    void theRetryCourseIsBoundedAndNominallyFiveSecondsPerWait() {
+        assertEquals(3, FrameCoordinator.IDLE_WAIT_RETRIES,
+                "the initial wait plus three retries is the full bounded course");
+        assertEquals(5_000_000_000L, FrameCoordinator.IDLE_TIMEOUT_NANOS,
+                "each wait is nominally five seconds");
+        assertTrue(FrameCoordinator.IDLE_WAIT_RETRIES > 0,
+                "the loop can actually re-await before latching");
+    }
+
+    @Test
+    void theFaultSwitchIsOffWithoutTheInjectionProperty() {
+        assertFalse(FrameCoordinator.FENCE_WAIT_FAULT,
+                "no injection property in the test JVM: production disposition is the real one");
     }
 
     private static String readBackend() throws IOException {
