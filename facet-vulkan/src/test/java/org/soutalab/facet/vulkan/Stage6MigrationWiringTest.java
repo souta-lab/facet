@@ -10,6 +10,7 @@ import java.nio.file.Paths;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -21,7 +22,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * chain is the particle fallback, the non-quad emitter and the generalized direct twin
  * draw. The device-bound halves (a twin actually drawing) are the leg windows' evidence;
  * the pure decisions (the emitter's issue forms, the order classification, the record
- * ABI) have their own behavioural tests beside this one.
+ * ABI) have their own behavioural tests beside this one. The source pins are
+ * structural (the code shape itself is the contract for the device-bound seats,
+ * per AGENTS.md); the seats that run headless - deleted-class absence, twin
+ * presence, group defaults, the order classification - are executed below.
  */
 class Stage6MigrationWiringTest {
 
@@ -246,5 +250,77 @@ class Stage6MigrationWiringTest {
             return Paths.get("");
         }
         return Paths.get("..");
+    }
+
+    @Test
+    @DisplayName("the deleted classes are absent from the classpath and the twins are present")
+    void deletedClassesAbsentAndTwinsPresent() {
+        String pkg = "org.soutalab.facet.vulkan.";
+        for (String deleted : new String[]{
+                "VulkanImmediateTexturePipeline", "VulkanImmediateItemPipeline",
+                "VulkanImmediateBlockPipeline", "VulkanImmediatePipeline",
+                "IndirectImmediateRuns", "ImmediateDrawRecords"}) {
+            assertThrows(ClassNotFoundException.class, () -> Class.forName(pkg + deleted),
+                    deleted + " must not load: the record-reading forms are the only forms");
+        }
+        for (String twin : new String[]{
+                "VulkanImmediateTextureRecordsPipeline", "VulkanImmediateItemRecordsPipeline",
+                "VulkanImmediateBlockRecordsPipeline", "VulkanImmediateColourRecordsPipeline",
+                "ImmediateRecordsPipelines", "Lane2ImmediateRecorder"}) {
+            assertTrue(loadable(pkg + twin), twin + " is the live form");
+        }
+    }
+
+    private static boolean loadable(String name) {
+        try {
+            Class.forName(name, false, Stage6MigrationWiringTest.class.getClassLoader());
+            return true;
+        } catch (ClassNotFoundException e) {
+            return false;
+        }
+    }
+
+    @Test
+    @DisplayName("a group built off the accept path keeps the quad mode and unit point size")
+    void groupDefaultsAreQuadAndUnitPoint() {
+        ImmediateGroup group = new ImmediateGroup(null, null, null, 0, 0, 0L, null, 0L);
+        assertEquals(org.lwjgl.opengl.GL11.GL_QUADS, group.drawMode);
+        assertEquals(1.0f, group.pointSize);
+        assertEquals(28, VulkanImmediateItemRecordsPipeline.VERTEX_BYTES,
+                "the item family's fixed stride the eligibility seat pins");
+        assertEquals(28, VulkanImmediateBlockRecordsPipeline.VERTEX_BYTES,
+                "the block family's fixed stride the eligibility seat pins");
+    }
+
+    @Test
+    @DisplayName("texgen and combine4 are distinct formats inside the format count")
+    void texgenAndCombine4FormatsAreDistinct() {
+        assertEquals(12, VulkanImmediateFormats.POSITION_COLOR_TEXGEN);
+        assertEquals(13, VulkanImmediateFormats.COMBINE4);
+        assertTrue(VulkanImmediateFormats.POSITION_COLOR_TEXGEN
+                != VulkanImmediateFormats.COMBINE4);
+        assertEquals(VulkanImmediateFormats.COMBINE4 + 1, VulkanImmediateFormats.COUNT);
+    }
+
+    @Test
+    @DisplayName("the order classification the translucent rule consults, executed")
+    void batchOrderFreeClassification() {
+        assertFalse(Lane2ImmediateRecorder.facet$batchOrderFree(groupWithState(null)),
+                "no state is never order-free");
+        assertFalse(Lane2ImmediateRecorder.facet$batchOrderFree(groupWithState(new int[4])),
+                "a short state array is never order-free");
+        assertTrue(Lane2ImmediateRecorder.facet$batchOrderFree(
+                groupWithState(new int[]{0, 0, 0, 1, 1})),
+                "blend off with depth test and write on is order-free");
+        assertFalse(Lane2ImmediateRecorder.facet$batchOrderFree(
+                groupWithState(new int[]{1, 0, 0, 1, 1})), "blending keeps order");
+        assertFalse(Lane2ImmediateRecorder.facet$batchOrderFree(
+                groupWithState(new int[]{0, 0, 0, 0, 1})), "no depth test keeps order");
+        assertFalse(Lane2ImmediateRecorder.facet$batchOrderFree(
+                groupWithState(new int[]{0, 0, 0, 1, 0})), "no depth write keeps order");
+    }
+
+    private static ImmediateGroup groupWithState(int[] state) {
+        return new ImmediateGroup(null, null, null, 0, 0, 0L, state, 0L);
     }
 }
