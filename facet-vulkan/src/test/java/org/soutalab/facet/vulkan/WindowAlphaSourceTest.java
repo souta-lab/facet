@@ -2,6 +2,7 @@ package org.soutalab.facet.vulkan;
 
 import org.junit.jupiter.api.Test;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -33,10 +34,41 @@ class WindowAlphaSourceTest {
 
     @Test
     void aGameFramebufferKeepsItsAlpha() {
-        // A chain pair is a game framebuffer: it has the alpha channel the game asked for, so no forcing.
+        // A chain pair is a game framebuffer: it has the alpha channel the game asked for, so a copy
+        // that reads it as that framebuffer (not as a name-0 resolution) keeps its alpha.
+        assertFalse(TextureCopyService.windowAlphaSource(0, 7L, FRAME, DEFAULT_PAIR, CHAIN_PAIR, false));
         assertFalse(TextureCopyService.windowAlphaSource(0, 7L, FRAME, DEFAULT_PAIR, CHAIN_PAIR));
         assertFalse(TextureCopyService.windowAlphaSource(3, 0L, FRAME, DEFAULT_PAIR, FRAME));
         assertFalse(TextureCopyService.windowAlphaSource(3, 0L, FRAME, DEFAULT_PAIR, DEFAULT_PAIR));
+        assertFalse(TextureCopyService.windowAlphaSource(3, 0L, FRAME, DEFAULT_PAIR, CHAIN_PAIR, true));
+    }
+
+    @Test
+    void chainPairResolvedFromNameZeroIsAWindowSource() {
+        // Seat A1: ownedReadImage has branches that return the chain pair for a read of GL name 0
+        // (the panorama's faces route there while the copy binds name 0). The reader's GL source is
+        // the default framebuffer, which has no alpha bits, so the origin - not the resolved
+        // image - decides: alpha 1 is owed for any image a name-0 read resolved to.
+        assertTrue(TextureCopyService.windowAlphaSource(0, 7L, FRAME, DEFAULT_PAIR, CHAIN_PAIR, true));
+        assertTrue(TextureCopyService.windowAlphaSource(0, 0L, FRAME, DEFAULT_PAIR, FRAME, true));
+        assertTrue(TextureCopyService.windowAlphaSource(0, 7L, FRAME, DEFAULT_PAIR, DEFAULT_PAIR, true));
+    }
+
+    @Test
+    void opaqueCopySourceKindFollowsTheResolvedImage() {
+        // Seat A2: the native opaque copy binds a view, and a view only describes its own image, so
+        // the selection follows the resolved image - default pair and chain pair sources must not
+        // fall back to the frame image's view.
+        assertEquals(TextureCopyService.WINDOW_COPY_SOURCE_FRAME,
+                TextureCopyService.windowCopySourceKind(FRAME, FRAME, DEFAULT_PAIR, false));
+        assertEquals(TextureCopyService.WINDOW_COPY_SOURCE_DEFAULT_PAIR,
+                TextureCopyService.windowCopySourceKind(DEFAULT_PAIR, FRAME, DEFAULT_PAIR, false));
+        assertEquals(TextureCopyService.WINDOW_COPY_SOURCE_CHAIN_PAIR,
+                TextureCopyService.windowCopySourceKind(CHAIN_PAIR, FRAME, DEFAULT_PAIR, true));
+        assertEquals(TextureCopyService.WINDOW_COPY_SOURCE_NONE,
+                TextureCopyService.windowCopySourceKind(CHAIN_PAIR, FRAME, DEFAULT_PAIR, false));
+        assertEquals(TextureCopyService.WINDOW_COPY_SOURCE_NONE,
+                TextureCopyService.windowCopySourceKind(0L, FRAME, DEFAULT_PAIR, false));
     }
 
     @Test

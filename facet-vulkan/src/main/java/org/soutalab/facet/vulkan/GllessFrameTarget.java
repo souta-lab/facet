@@ -2118,6 +2118,16 @@ public final class GllessFrameTarget implements FrameImageTarget {
     }
 
     /**
+     * {@return the default pair's generation}: advances whenever the pair's images are created or
+     * replaced, so a consumer that bound the pair's view can tell when it went stale - the same
+     * contract {@link #chainPairGeneration} gives for chain pairs.
+     */
+    public long offTargetGeneration() {
+        checkAlive();
+        return this.defaultPair.generation;
+    }
+
+    /**
      * The depth attachment view the default pair tests against, or 0 before the first {@link #ensureOffTarget}:
      * the attachment view (both aspects on a stencil-bearing format), because every consumer of this accessor
      * attaches it to a framebuffer - the sampling view stays with {@code Pair.depthView} for descriptors.
