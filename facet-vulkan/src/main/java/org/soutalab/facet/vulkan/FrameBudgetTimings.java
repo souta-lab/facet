@@ -183,9 +183,16 @@ public final class FrameBudgetTimings {
             lastBoundaryNanos = now;
             return;
         }
+        recordBoundary(now);
+    }
+
+    static void recordBoundary(long now) {
         long previous = lastBoundaryNanos;
         lastBoundaryNanos = now;
         if (previous == 0L) {
+            // Loading and menu submissions precede the first world boundary.
+            // Their cost belongs to no measured world frame.
+            clearFrameCounters();
             return;
         }
         long frameNanos = now - previous;
@@ -726,6 +733,13 @@ public final class FrameBudgetTimings {
                 System.out.println(tailLine);
             }
         }
+        clearFrameCounters();
+        if (written % REPORT_EVERY_FRAMES == 0) {
+            printWindow();
+        }
+    }
+
+    private static void clearFrameCounters() {
         currentRecord = 0L;
         currentBatch = 0L;
         currentSubmit = 0L;
@@ -737,9 +751,6 @@ public final class FrameBudgetTimings {
         currentWinHeadWorst = 0L;
         currentGpu = 0L;
         currentTerrainGpu = 0L;
-        if (written % REPORT_EVERY_FRAMES == 0) {
-            printWindow();
-        }
     }
 
     /** {@return whether the present cadence is being measured}, for the call site's own conditional work. */

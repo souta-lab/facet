@@ -16,6 +16,26 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 class FrameBudgetTimingsTest {
 
     @Test
+    void firstWorldBoundaryDiscardsMenuWork() throws ReflectiveOperationException {
+        var clock = FrameBudgetTimings.class.getDeclaredField("lastBoundaryNanos");
+        var batch = FrameBudgetTimings.class.getDeclaredField("currentBatch");
+        clock.setAccessible(true);
+        batch.setAccessible(true);
+        long previous = clock.getLong(null);
+        long before = batch.getLong(null);
+        try {
+            clock.setLong(null, 0L);
+            batch.setLong(null, 3_485_300_000L);
+            FrameBudgetTimings.recordBoundary(100L);
+            assertEquals(100L, clock.getLong(null));
+            assertEquals(0L, batch.getLong(null));
+        } finally {
+            clock.setLong(null, previous);
+            batch.setLong(null, before);
+        }
+    }
+
+    @Test
     void presentIntervalIsOptInAndSeparateFromTheSplit() {
         // The harness's presentInterval=true turns on the cadence alone; a normal run must not pay for it, and this
         // is the only assertion that catches the default being flipped.
