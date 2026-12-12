@@ -5,6 +5,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import org.junit.jupiter.api.Test;
+import org.lwjgl.vulkan.VK13;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -127,6 +128,60 @@ class DirectGlSideTransitionNarrowingContractTest {
         assertTrue(helper.contains("oldLayout == VK_IMAGE_LAYOUT_UNDEFINED ? 0 : srcStageMask")
                         && helper.contains("oldLayout == VK_IMAGE_LAYOUT_UNDEFINED ? 0 : srcAccessMask"),
                 "the parameterized form keeps the UNDEFINED-old-layout empty source side");
+    }
+
+    @Test
+    void theMaskConstantsCarryExactlyTheNarrowedBits() throws Exception {
+        assertEquals(VK13.VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+                constant("SIDE_SAMPLING_STAGE"), "sampling stage is fragment only");
+        assertEquals(VK13.VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                constant("SIDE_SAMPLING_ACCESS"), "sampling access is sampled-read only");
+        assertEquals(VK13.VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                constant("SIDE_COLOR_ATTACHMENT_STAGE"), "colour stage is attachment-output only");
+        assertEquals(VK13.VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT
+                        | VK13.VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                constant("SIDE_COLOR_ATTACHMENT_ACCESS"), "colour accesses are read|write");
+        assertEquals(VK13.VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT
+                        | VK13.VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+                constant("SIDE_DEPTH_ATTACHMENT_STAGE"), "depth stages are early|late fragment tests");
+        assertEquals(VK13.VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT
+                        | VK13.VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+                constant("SIDE_DEPTH_ATTACHMENT_ACCESS"), "depth accesses are read|write");
+    }
+
+    @Test
+    void noNarrowedMaskLeaksWholePipelineMemoryOrTransferBits() throws Exception {
+        long stageLeak = VK13.VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT
+                | VK13.VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT
+                | VK13.VK_PIPELINE_STAGE_2_TRANSFER_BIT
+                | VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+        long accessLeak = VK13.VK_ACCESS_2_MEMORY_READ_BIT
+                | VK13.VK_ACCESS_2_MEMORY_WRITE_BIT
+                | VK13.VK_ACCESS_2_TRANSFER_READ_BIT
+                | VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT;
+        for (String stage : new String[]{"SIDE_SAMPLING_STAGE", "SIDE_COLOR_ATTACHMENT_STAGE",
+                "SIDE_DEPTH_ATTACHMENT_STAGE"}) {
+            assertEquals(0L, constant(stage) & stageLeak,
+                    stage + " carries no whole-pipeline or transfer stage bit");
+            assertTrue(constant(stage) != 0L, stage + " is a real dependency, not empty");
+        }
+        for (String access : new String[]{"SIDE_SAMPLING_ACCESS", "SIDE_COLOR_ATTACHMENT_ACCESS",
+                "SIDE_DEPTH_ATTACHMENT_ACCESS"}) {
+            assertEquals(0L, constant(access) & accessLeak,
+                    access + " carries no memory-wide or transfer access bit");
+            assertTrue(constant(access) != 0L, access + " is a real dependency, not empty");
+        }
+        // The three seats are distinct dependencies: sampling never aliases an
+        // attachment seat, so a swapped argument cannot pass by coincidence.
+        assertTrue(constant("SIDE_SAMPLING_STAGE") != constant("SIDE_COLOR_ATTACHMENT_STAGE"));
+        assertTrue(constant("SIDE_SAMPLING_STAGE") != constant("SIDE_DEPTH_ATTACHMENT_STAGE"));
+        assertTrue(constant("SIDE_COLOR_ATTACHMENT_ACCESS") != constant("SIDE_DEPTH_ATTACHMENT_ACCESS"));
+    }
+
+    private static long constant(String name) throws Exception {
+        java.lang.reflect.Field field = VulkanDirectGlSink.class.getDeclaredField(name);
+        field.setAccessible(true);
+        return field.getLong(null);
     }
 
     // -- helpers ----------------------------------------------------------------
