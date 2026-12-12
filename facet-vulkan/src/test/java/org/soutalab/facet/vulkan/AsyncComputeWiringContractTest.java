@@ -7,6 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -17,6 +18,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * cross-queue timeline waits into {@code submitChunk} without chaining duplicate
  * {@code VkTimelineSemaphoreSubmitInfo} structs, tears down {@code AsyncComputeQueue} before
  * {@code vkDestroyDevice}.
+ * <p>
+ * The wiring pins are structural (device creation and submit paths have no device-free seat, per
+ * AGENTS.md); the execution half drives the dedicated-compute family selection the wiring consults.
  */
 class AsyncComputeWiringContractTest {
 
@@ -43,6 +47,41 @@ class AsyncComputeWiringContractTest {
             return fromModule;
         }
         throw new IllegalStateException("cannot locate " + repoRelative + " from " + Paths.get("").toAbsolutePath());
+    }
+
+    @Test
+    void dedicatedComputeSelectionPrefersTransferAndNeverReusesGraphics() {
+        int graphics = org.lwjgl.vulkan.VK10.VK_QUEUE_GRAPHICS_BIT
+                | org.lwjgl.vulkan.VK10.VK_QUEUE_COMPUTE_BIT
+                | org.lwjgl.vulkan.VK10.VK_QUEUE_TRANSFER_BIT;
+        int computeOnly = org.lwjgl.vulkan.VK10.VK_QUEUE_COMPUTE_BIT;
+        int computeTransfer = computeOnly | org.lwjgl.vulkan.VK10.VK_QUEUE_TRANSFER_BIT;
+        int transferOnly = org.lwjgl.vulkan.VK10.VK_QUEUE_TRANSFER_BIT;
+        // A later compute+transfer family beats an earlier compute-only one.
+        assertEquals(2, QueueFamilySelection.chooseDedicatedComputeQueueFamily(
+                new int[] {graphics, computeOnly, computeTransfer}, new int[] {1, 1, 1}, 0));
+        // Without transfer anywhere, the first compute-only family wins.
+        assertEquals(1, QueueFamilySelection.chooseDedicatedComputeQueueFamily(
+                new int[] {graphics, computeOnly, computeOnly}, new int[] {1, 2, 1}, 0));
+        // The graphics family itself is never reused, even when it is the only compute seat.
+        assertEquals(-1, QueueFamilySelection.chooseDedicatedComputeQueueFamily(
+                new int[] {graphics, transferOnly}, new int[] {1, 1}, 0));
+        // A second graphics+compute family is not dedicated compute.
+        assertEquals(-1, QueueFamilySelection.chooseDedicatedComputeQueueFamily(
+                new int[] {graphics, graphics}, new int[] {1, 1}, 0));
+        // Zero-count families are skipped, including a transfer-preferred one.
+        assertEquals(1, QueueFamilySelection.chooseDedicatedComputeQueueFamily(
+                new int[] {graphics, computeOnly, computeTransfer}, new int[] {1, 1, 0}, 0));
+        // Degenerate inputs select nothing rather than throwing.
+        assertEquals(-1, QueueFamilySelection.chooseDedicatedComputeQueueFamily(null, null, 0));
+        assertEquals(-1, QueueFamilySelection.chooseDedicatedComputeQueueFamily(
+                new int[0], new int[0], 0));
+        assertEquals(-1, QueueFamilySelection.chooseDedicatedComputeQueueFamily(
+                new int[] {graphics, computeTransfer}, new int[] {1}, 0),
+                "a truncated count array bounds the scan");
+        // A graphics index outside the array excludes nothing.
+        assertEquals(0, QueueFamilySelection.chooseDedicatedComputeQueueFamily(
+                new int[] {computeTransfer}, new int[] {1}, 7));
     }
 
     @Test
