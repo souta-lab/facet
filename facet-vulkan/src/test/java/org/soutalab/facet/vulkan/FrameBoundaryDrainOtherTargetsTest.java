@@ -183,6 +183,61 @@ class FrameBoundaryDrainOtherTargetsTest {
                 "the dropped group leaves the queue at the boundary, as before");
     }
 
+    @Test
+    void drainServesEveryOtherTargetAndLeavesTheBoundGroup() throws Exception {
+        Lane2ImmediateRecorder backend = newBackendForDrainTest();
+        backend.targetRegistry.noteBind(MAIN_IDENTITY, true, "frame-image");
+        queueGroup(backend, OTHER_IDENTITY, 2);
+        queueGroup(backend, OTHER_IDENTITY + 1L, 3);
+        queueGroup(backend, MAIN_IDENTITY, 4);
+
+        backend.facet$drainUnflushedTargetGroups();
+
+        assertEquals(1, backend.targetStatistics.drainedOtherTargetPasses(),
+                "the first other target's serve flush consumes the whole queue in this harness, "
+                        + "so the second target has nothing left to drain");
+        assertTrue(backend.immediateGroups.isEmpty(),
+                "every queued group leaves through the drain flush, none through the drop");
+        assertEquals(MAIN_IDENTITY, backend.targetRegistry.currentIdentity(),
+                "the registry ends back on the frame's bind after every serve");
+        assertTrue(backend.targetRegistry.currentIsMain());
+    }
+
+    @Test
+    void repeatedBoundaryAfterDrainCountsNothingTwice() throws Exception {
+        Lane2ImmediateRecorder backend = newBackendForDrainTest();
+        backend.targetRegistry.noteBind(MAIN_IDENTITY, true, "frame-image");
+        queueGroup(backend, OTHER_IDENTITY, 5);
+
+        backend.facet$frameBoundary();
+        int drainedAfterFirst = backend.targetStatistics.drainedOtherTargetPasses();
+        long droppedAfterFirst = backend.immediateStatistics.orderingFlushDroppedBatches();
+        backend.facet$frameBoundary();
+
+        assertEquals(drainedAfterFirst, backend.targetStatistics.drainedOtherTargetPasses(),
+                "the second boundary finds nothing queued and claims no further pass");
+        assertEquals(0, backend.targetStatistics.unflushedTargetGroupsDropped());
+        assertEquals(droppedAfterFirst, backend.immediateStatistics.orderingFlushDroppedBatches(),
+                "no group is consumed twice");
+        assertTrue(backend.immediateGroups.isEmpty());
+    }
+
+    @Test
+    void busyWindowServeRefusesWithoutMovingTheRegistry() throws Exception {
+        Lane2ImmediateRecorder backend = newBackendForDrainTest();
+        backend.targetRegistry.noteBind(MAIN_IDENTITY, true, "frame-image");
+        queueGroup(backend, OTHER_IDENTITY, 5);
+        backend.immediateWindowBusy = true;
+
+        boolean served = backend.facet$serveQueuedTarget(
+                OTHER_IDENTITY, false, MAIN_IDENTITY, true);
+
+        assertFalse(served, "a mid-flush window cannot be re-entered for the drain");
+        assertEquals(1, backend.immediateGroups.size(), "the group stays queued for the drop");
+        assertEquals(0, backend.targetStatistics.drainedOtherTargetPasses());
+        assertEquals(MAIN_IDENTITY, backend.targetRegistry.currentIdentity());
+    }
+
     /**
      * The wiring the harness cannot reach: the world boundary lives on captureWorldSnapshot, whose
      * full state no device-less harness installs, so its drain-before-drop order is pinned on the
