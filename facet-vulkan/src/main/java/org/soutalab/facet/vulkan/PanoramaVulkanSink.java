@@ -436,7 +436,7 @@ public final class PanoramaVulkanSink implements PanoramaCommandSink {
                     "panorama staging memory");
             stagingMemory = handle.get(0);
             check(vkBindBufferMemory(device, staging, stagingMemory, 0), "panorama staging bind");
-            java.nio.PointerBuffer data = stack.mallocPointer(1);
+            org.lwjgl.PointerBuffer data = stack.mallocPointer(1);
             check(vkMapMemory(device, stagingMemory, 0, total, 0, data), "panorama staging map");
             ByteBuffer mapped = org.lwjgl.system.MemoryUtil.memByteBuffer(data.get(0), total);
             for (int face = 0; face < PanoramaNativeGate.FACE_COUNT; face++) {
