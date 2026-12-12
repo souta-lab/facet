@@ -1,6 +1,8 @@
 package org.soutalab.facet.vulkan.pack;
 
 import org.junit.jupiter.api.Test;
+import org.soutalab.facet.core.shader.PackDrawData;
+import org.soutalab.facet.core.shader.PackStageSlice;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -38,6 +40,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * shape is pinned at the source seams, in the idiom of
  * {@link PackDescriptorSupplyContractTest}; the bracket stack itself is a
  * pure class, pinned by behaviour in {@code EntityIdStackTest}.
+ * <p>
+ * Issue #451 conversion: the record layout the patch writes through
+ * ({@link PackDrawData}) and the stage-slice set are executed below - the
+ * alias seats are per-draw fields and the named frame uniforms are not, by
+ * construction. The remaining pins are structural: the patch, record
+ * initialisation and capture seats sit inside Vulkan recording, so their
+ * wiring shape is the contract, per AGENTS.md.
  */
 class PackLane2WindowUniformContractTest {
 
@@ -231,4 +240,55 @@ class PackLane2WindowUniformContractTest {
                         + " a captured draw would be counted twice (hunt L-E D-5)");
     }
 
+
+    // ------------------------------------------------------------ execution
+
+    @Test
+    void aliasSeatsArePerDrawFieldsAndNamedFrameUniformsAreNot() {
+        for (String alias : new String[]{"iris_ModelViewMatrix", "iris_ModelViewMatrixInverse",
+                "iris_NormalMatrix", "iris_ProjectionMatrix", "iris_ProjectionMatrixInverse",
+                "currentRenderedItemId", "entityColor"}) {
+            assertTrue(PackDrawData.isDrawField(alias),
+                    "the per-draw alias seat is a record field: " + alias);
+            assertEquals(PackDrawData.field(alias).offsetBytes(), PackDrawData.offsetOf(alias),
+                    "the field table and the offset switch agree for " + alias);
+        }
+        for (String named : new String[]{"gbufferModelView", "gbufferModelViewInverse",
+                "gbufferProjection", "gbufferProjectionInverse",
+                "shadowModelView", "shadowModelViewInverse"}) {
+            assertFalse(PackDrawData.isDrawField(named),
+                    "a named frame uniform is never a per-draw record field (O-4): " + named);
+            assertEquals(-1, PackDrawData.offsetOf(named),
+                    "and has no record offset to write through: " + named);
+        }
+        assertFalse(PackDrawData.isDrawField(null), "null is not a draw field");
+        assertEquals(-1, PackDrawData.offsetOf(null), "null has no record offset");
+        assertEquals(-1, PackDrawData.offsetOf("noSuchUniform"), "unknown names have no offset");
+    }
+
+    @Test
+    void recordFieldsAreDistinctAndFitTheStride() {
+        boolean[] covered = new boolean[PackDrawData.STRIDE_BYTES];
+        for (PackDrawData.Field field : PackDrawData.FIELDS) {
+            assertTrue(field.offsetBytes() >= 0
+                            && field.offsetBytes() + field.sizeBytes() <= PackDrawData.STRIDE_BYTES,
+                    field.planName() + " fits the draw record stride");
+            for (int i = field.offsetBytes(); i < field.offsetBytes() + field.sizeBytes(); i++) {
+                assertFalse(covered[i],
+                        field.planName() + " overlaps another field at byte " + i);
+                covered[i] = true;
+            }
+        }
+        assertEquals(9, PackDrawData.FIELDS.size(), "nine per-draw fields ride the record");
+    }
+
+    @Test
+    void stageSlicesAreTheThreeDistinctStageViews() {
+        assertEquals(3, PackStageSlice.values().length, "gbuffer, shadow and fullscreen slices");
+        assertTrue(PackStageSlice.SHADOW != PackStageSlice.GBUFFER,
+                "the shadow window's slice is not the gbuffer slice (S-4)");
+        assertTrue(PackStageSlice.FULLSCREEN != PackStageSlice.GBUFFER
+                        && PackStageSlice.FULLSCREEN != PackStageSlice.SHADOW,
+                "the fullscreen slice is its own stage view");
+    }
 }
