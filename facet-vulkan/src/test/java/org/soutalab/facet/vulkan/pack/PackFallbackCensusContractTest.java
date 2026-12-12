@@ -7,6 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -19,6 +20,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * (atlas, lightmap) the environment answered empty is a null supply, the
  * terrain gtexture's live hypothesis; a recorded name nothing answers is
  * unresolved; a binding with no recorded name is neither.
+ * <p>
+ * The branch-coverage pins are structural (the terminal branches live inside the device-bound
+ * executor with no device-free seat, per AGENTS.md); the execution half drives the census counters
+ * and the name classifiers the branches consult.
  */
 class PackFallbackCensusContractTest {
 
@@ -85,6 +90,47 @@ class PackFallbackCensusContractTest {
         assertTrue(summary.contains(
                         " packFallbackFirstFrame=" + PackTextures.fallbackFirstFrame()),
                 "the summary prints the first fallen frame: " + summary);
+    }
+
+    @Test
+    void classifierSpellingsMatchTheCensusReasons() {
+        for (String atlas : new String[] {"tex", "texture", "gtexture", "iris_texture_var"}) {
+            assertTrue(PackFrameEnvironment.isAtlasTextureName(atlas),
+                    atlas + " is an environment-owned atlas spelling (NULL_SUPPLY)");
+            assertFalse(PackFrameEnvironment.isLightmapTextureName(atlas));
+        }
+        assertTrue(PackFrameEnvironment.isLightmapTextureName("lightmap"));
+        assertFalse(PackFrameEnvironment.isAtlasTextureName("lightmap"),
+                "the lightmap is its own environment seat, not an atlas spelling");
+        for (String other : new String[] {"", "colortex0", "depthtex0", "normals", "specular",
+                "Lightmap", "gtexture0", "tex "}) {
+            assertFalse(PackFrameEnvironment.isAtlasTextureName(other),
+                    "'" + other + "' is not an atlas spelling");
+            assertFalse(PackFrameEnvironment.isLightmapTextureName(other),
+                    "'" + other + "' is not the lightmap spelling");
+        }
+        assertFalse(PackFrameEnvironment.isAtlasTextureName(null));
+        assertFalse(PackFrameEnvironment.isLightmapTextureName(null));
+        assertEquals(3, PackTextures.FallbackReason.values().length,
+                "the census splits into exactly the three named reasons");
+    }
+
+    @Test
+    void repeatedFallsKeepTheTotalEqualToTheSumOfTheSplits() {
+        long total = PackTextures.fallbackTotal();
+        long splits = PackTextures.fallbackNullSupply()
+                + PackTextures.fallbackNameUnresolved() + PackTextures.fallbackOther();
+        for (int i = 0; i < 5; i++) {
+            PackTextures.noteFallback(PackTextures.FallbackReason.NULL_SUPPLY, 2L);
+        }
+        for (int i = 0; i < 3; i++) {
+            PackTextures.noteFallback(PackTextures.FallbackReason.NAME_UNRESOLVED, 2L);
+        }
+        PackTextures.noteFallback(PackTextures.FallbackReason.OTHER, 2L);
+        assertEquals(total + 9, PackTextures.fallbackTotal());
+        assertEquals(splits + 9, PackTextures.fallbackNullSupply()
+                        + PackTextures.fallbackNameUnresolved() + PackTextures.fallbackOther(),
+                "every fall lands in exactly one split, so the splits sum to the total's advance");
     }
 
     @Test
