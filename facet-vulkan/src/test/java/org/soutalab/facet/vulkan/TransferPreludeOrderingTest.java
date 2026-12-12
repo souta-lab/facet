@@ -95,6 +95,37 @@ class TransferPreludeOrderingTest {
     }
 
     @Test
+    void barrierMasksAreFreshArraysAndMutationDoesNotStick() {
+        long[] pre = VulkanContext.facet$preludePreBarrier2();
+        long[] post = VulkanContext.facet$preludePostBarrier2();
+        assertEquals(4, pre.length);
+        assertEquals(4, post.length);
+        long preSrc = pre[0];
+        long postDst = post[3];
+        pre[0] = 0L;
+        post[3] = 0L;
+        assertEquals(preSrc, VulkanContext.facet$preludePreBarrier2()[0],
+                "each call hands out its own mask array");
+        assertEquals(postDst, VulkanContext.facet$preludePostBarrier2()[3]);
+    }
+
+    @Test
+    void preludeBarrierChainIsClosedUnderItsOwnStages() {
+        long[] pre = VulkanContext.facet$preludePreBarrier2();
+        long[] post = VulkanContext.facet$preludePostBarrier2();
+        assertTrue((pre[0] & pre[2]) != 0L,
+                "the pre barrier waits on the transfer stage the copies run on");
+        assertEquals(pre[3] & VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT, post[1],
+                "exactly the copies' write access is flushed by the post barrier");
+        assertTrue((post[3] & VK13.VK_ACCESS_2_TRANSFER_READ_BIT) != 0L,
+                "a later transfer may read what the prelude copied");
+        assertEquals(0L, post[1] & VK13.VK_ACCESS_2_TRANSFER_READ_BIT,
+                "reads are not flushed as writes");
+        assertTrue(VulkanContext.UNIFIED_TRANSFER_PRELUDE,
+                "the prelude is default-on; settle/drain seats opt out per call, not by probe");
+    }
+
+    @Test
     void flushIsProbeGatedAndSettleForcesTheStandaloneSubmit() throws IOException {
         String source = read(CONTEXT);
         assertFalse(source.contains("probeBool(\"facet.vulkan.unifiedTransferPrelude\")"),
