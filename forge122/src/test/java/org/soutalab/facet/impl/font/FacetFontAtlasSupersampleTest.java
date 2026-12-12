@@ -4,6 +4,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.awt.image.BufferedImage;
 import java.lang.reflect.Field;
 import java.util.HashMap;
 import java.util.Map;
@@ -130,5 +131,23 @@ class FacetFontAtlasSupersampleTest {
         assertEquals((stripY + 16 * 4) / 4608.0F, uv[1], 1e-7);
         assertEquals((8 * 4 + 4.99F * 4) / 5120, uv[2], 1e-7);
         assertEquals((stripY + 16 * 4 + 7.99F * 4) / 4608, uv[3], 1e-7);
+    }
+
+    @Test
+    void unevenSheetsKeepTheFinalTexelAndBothRasterisersAgree() throws Exception {
+        set("supersample", 2);
+        BufferedImage sheet = new BufferedImage(49, 51, BufferedImage.TYPE_INT_ARGB);
+        sheet.setRGB(48, 50, 0xffeeeeee);
+        sheet.setRGB(2, 0, 0xffffffff);
+        var gray = org.soutalab.facet.vulkan.GrayAlphaImage.create(98, 102);
+        var color = new BufferedImage(98, 102, BufferedImage.TYPE_INT_ARGB);
+        assertTrue(FacetFontAtlas.blitSupersampledGray(gray, sheet, 0, 0));
+        FacetFontAtlas.blitSupersampledArgb(color, sheet, 0, 0);
+        assertEquals(0xffeeeeee, color.getRGB(97, 101));
+        assertEquals(0xffffffff, color.getRGB(5, 0));
+        assertEquals(0, color.getRGB(6, 0));
+        for (int y = 0; y < 102; y++) {
+            for (int x = 0; x < 98; x++) assertEquals(gray.getRGB(x, y), color.getRGB(x, y));
+        }
     }
 }
