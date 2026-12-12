@@ -7,7 +7,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -23,6 +25,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * choice and the array-twin refusal. The payload set itself is pinned as a value by
  * {@code VulkanImmediateFormatsLayoutTest.carriesNormalNamesExactlyTheLitCapableLayouts}; what a frame does
  * with the lit pipelines is a GPU leg's evidence, not this test's.
+ * <p>
+ * Structural pin note (AGENTS.md): the wiring pins below cover device-bound
+ * creation/prepare/shader seats; the decisions they route on - the exact
+ * carriesNormal set over every id, the standard key's lit follow for every
+ * format, and the standard state's lighting seat - are executed directly here.
  */
 class Bh29NormalLitContractTest {
 
@@ -48,6 +55,81 @@ class Bh29NormalLitContractTest {
             return fromModule;
         }
         return direct;
+    }
+
+    @Test
+    void carriesNormalNamesExactlyFiveLayoutsOverEveryId() {
+        java.util.Set<Integer> lit = new java.util.HashSet<>();
+        for (int id = -2; id <= VulkanImmediateFormats.COUNT + 2; id++) {
+            if (VulkanImmediateFormats.carriesNormal(id)) {
+                lit.add(id);
+            }
+        }
+        assertEquals(java.util.Set.of(
+                        VulkanImmediateFormats.ITEM,
+                        VulkanImmediateFormats.POSITION_TEX_COLOR_NORMAL,
+                        VulkanImmediateFormats.POSITION_TEX_NORMAL,
+                        VulkanImmediateFormats.POSITION_NORMAL,
+                        VulkanImmediateFormats.POSITION_TEX_NORMAL_FLOAT),
+                lit, "exactly ITEM plus the four BH-29 layouts carry a consumable normal");
+        assertFalse(VulkanImmediateFormats.carriesNormal(VulkanImmediateFormats.BLOCK),
+                "BLOCK's normal belongs to the block renderer's own lighting");
+        assertFalse(VulkanImmediateFormats.carriesNormal(VulkanImmediateFormats.PARTICLE));
+    }
+
+    @Test
+    void standardKeyFollowsLitBitOnlyForNormalFormats() throws Exception {
+        Lane2ImmediateRecorder recorder = TestInstances.allocate(Lane2ImmediateRecorder.class);
+        int[] litState = new int[16];
+        litState[8] = 1;
+        int[] unlitState = new int[16];
+        for (int format = 1; format < VulkanImmediateFormats.COUNT; format++) {
+            long litKey = recorder.facet$immediateStandardKey(format, 0L, litState);
+            long unlitKey = recorder.facet$immediateStandardKey(format, 0L, unlitState);
+            if (VulkanImmediateFormats.carriesNormal(format)) {
+                assertNotEquals(unlitKey, litKey,
+                        "format " + format + " must substitute the lit standard when lighting is on");
+            } else {
+                assertEquals(unlitKey, litKey,
+                        "format " + format + " has no lit form; the lighting bit must not split its standard");
+            }
+            assertEquals(litKey, recorder.facet$immediateStandardKey(format, 0L, litState.clone()),
+                    "the standard key is deterministic for format " + format);
+        }
+    }
+
+    @Test
+    void standardKeyToleratesShortStateAndPreservesKeyFlags() throws Exception {
+        Lane2ImmediateRecorder recorder = TestInstances.allocate(Lane2ImmediateRecorder.class);
+        int format = VulkanImmediateFormats.POSITION_TEX_NORMAL;
+        long shortState = recorder.facet$immediateStandardKey(format, 0L, new int[8]);
+        long unlit = recorder.facet$immediateStandardKey(format, 0L, new int[16]);
+        assertEquals(unlit, shortState,
+                "a state array too short to carry the lighting seat reads as unlit, never crashes");
+        long flagged = recorder.facet$immediateStandardKey(format,
+                Lane2ImmediateRecorder.LINE_KEY_BIT, new int[16]);
+        assertTrue((flagged & Lane2ImmediateRecorder.LINE_KEY_BIT) != 0,
+                "key flag bits ride through the standard substitution");
+        assertEquals(unlit, flagged & ~Lane2ImmediateRecorder.LINE_KEY_BIT,
+                "flags aside, the flagged key is the same standard");
+    }
+
+    @Test
+    void standardStateLightingSeatIsStateIndexEight() {
+        int[] lit = Lane2ImmediateRecorder.facet$immediateStandardState(1, true, false, false, true);
+        int[] unlit = Lane2ImmediateRecorder.facet$immediateStandardState(1, true, false, false, false);
+        assertEquals(16, lit.length);
+        assertEquals(1, lit[8], "the lit standard carries lighting at state[8]");
+        assertEquals(0, unlit[8]);
+        for (int i = 0; i < lit.length; i++) {
+            if (i != 8) {
+                assertEquals(unlit[i], lit[i], "lit and unlit standards differ only at state[8], index " + i);
+            }
+        }
+        assertNotEquals(
+                Lane2ImmediateRecorder.facet$stateKey(VulkanImmediateFormats.POSITION_NORMAL, lit),
+                Lane2ImmediateRecorder.facet$stateKey(VulkanImmediateFormats.POSITION_NORMAL, unlit),
+                "the state key separates the lit standard from the unlit one");
     }
 
     /**
