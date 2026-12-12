@@ -199,7 +199,11 @@ class FacetTerrainDriverTest {
             }
             Method drain = FacetTerrainDriver.class.getDeclaredMethod("drainFinishedBuilds");
             drain.setAccessible(true);
-            drain.invoke(driver);
+            // Cold iterator/class initialization can consume the 400 us frame budget.
+            // Exercise the real per-frame drain until both entries have been removed.
+            for (int frame = 0; frame < 8 && !pending.isEmpty(); frame++) {
+                drain.invoke(driver);
+            }
             assertTrue(pending.isEmpty(), "both completed builds drained");
             assertTrue(stamps.isEmpty() && generations.isEmpty(),
                     "the drain takes the stamps out with the entries");
@@ -1123,6 +1127,17 @@ class FacetTerrainDriverTest {
         assertFalse(since.containsKey(ghost), "the ghost's age stamp goes with it");
         assertFalse(starved.containsKey(ghost), "the ghost's cooldown goes with it");
         assertTrue(pending.isEmpty(), "the ghost's pending build is cancelled out");
+    }
+
+    @Test
+    void deferredWarmupSpendsTheSameBudgetAsASubmittedSnapshot() {
+        for (int residents : new int[] {0, 255, 256}) {
+            long budget = FacetTerrainDriver.snapshotBudgetNanos(residents);
+            assertTrue(FacetTerrainDriver.snapshotAttemptAllowed(0, budget, residents));
+            assertTrue(FacetTerrainDriver.snapshotAttemptAllowed(1, budget - 1, residents));
+            assertFalse(FacetTerrainDriver.snapshotAttemptAllowed(1, budget, residents));
+            assertFalse(FacetTerrainDriver.snapshotAttemptAllowed(2, budget + 1, residents));
+        }
     }
 
     @Test

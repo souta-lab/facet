@@ -2608,6 +2608,11 @@ public final class FacetTerrainDriver {
         long budgetStart = System.nanoTime();
         int snapshots = 0;
         for (int i = 0; i < picks; i++) {
+            // Charge warm-up even when a cold palette defers the build or capture fails.
+            // Gate the next attempt so every continue path observes the same deadline.
+            if (!snapshotAttemptAllowed(i, System.nanoTime() - budgetStart, resident.size())) {
+                break;
+            }
             long k = buildPickKeys[i];
             if (pending.containsKey(k)) {
                 // Re-dirtied while its build is in flight (R2-7): the picker
@@ -2786,16 +2791,12 @@ public final class FacetTerrainDriver {
             pending.put(k, future);
             pendingSinceMillis.put(k, System.currentTimeMillis());
             pendingBuildGenerations.put(k, faceDataGeneration);
-            if ((System.nanoTime() - budgetStart) >= snapshotBudgetNanos(resident.size())) {
-                // The frame's snapshot wall budget is spent (warmrise W1-4, extended
-                // to the load-in phase by q-facet-v040-0842): the remaining picks stay
-                // in dirty for the next frame. The check runs only after an issue, so
-                // the first pick of a frame always lands and the queue can never
-                // starve outright.
-                break;
-            }
         }
         frameSnapshots = snapshots;
+    }
+
+    static boolean snapshotAttemptAllowed(int attempt, long elapsedNanos, int residents) {
+        return attempt == 0 || elapsedNanos < snapshotBudgetNanos(residents);
     }
 
     /**
