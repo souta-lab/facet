@@ -1,21 +1,42 @@
 package org.soutalab.facet.vulkan.pack;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * The lifecycle seats of the Neon pack diagnosis (NEON-PACK-DIAGNOSIS-2026-11-30,
- * T1-5a/5b/5c/5d/5e/5g), pinned in the source-shape form of
- * {@link PackSeatInstrumentContractTest}: the runtime seats are device-bound, so
- * the shapes are pinned here and the behaviour is carried by
- * {@link PackActivationMachineTest}'s transition tests. The seats pinned:
+ * T1-5a/5b/5c/5d/5e/5g). Two halves, per the repository rule that contract tests
+ * execute the production path and source-shape pins are only for where the
+ * shape itself is the contract:
+ * <ul>
+ *   <li>Execution: the device-free seats are driven directly - a frame seat
+ *       whose driver factory throws an {@code Error} (or a
+ *       {@code RuntimeException}) settles through {@code frameFailed} into
+ *       BACKOFF and retries only after the seat-frame budget, both frame-exit
+ *       paths settle an outstanding attempt exactly once, a compile-failed
+ *       activation retains its selection and retries only through the explicit
+ *       option-apply seat, and deactivating mid-attempt leaves nothing for the
+ *       exit paths to double-settle.</li>
+ *   <li>Structural pins: the remaining seats cannot execute in this module -
+ *       {@code ShaderPackAccess} and the world-pass-end mixin live in forge122
+ *       (not on this test classpath), and the final-stage success gate sits
+ *       behind a live Vulkan executor. For those, which seat calls which is
+ *       itself the wiring contract, so the call shapes are pinned in the
+ *       source-shape form of {@link PackSeatInstrumentContractTest} and the
+ *       behaviour behind them is carried by
+ *       {@link PackActivationMachineTest}'s transition tests.</li>
+ * </ul>
+ * The seats pinned:
  * <ul>
  *   <li>5b - {@code ShaderPackRuntime.recordFrame} catches {@code Throwable}, so an
  *       {@code Error} settles through {@code frameFailed} + executor retirement
@@ -147,6 +168,216 @@ class PackLifecycleContractTest {
                 "the fingerprint enumerates the whole shaders/ tree - dimension programs"
                         + " live in shaders/world0/ and includes under lib/, one level below"
                         + " the direct children the original walk stopped at (BH13-2)");
+    }
+
+
+    // ---- Execution: the device-free lifecycle seats, driven directly ----
+
+    @TempDir
+    Path shaderpacksRoot;
+
+    /**
+     * T1-5b executed: an {@code Error} thrown inside the frame seat (here by the
+     * terrain-driver factory, the first thing {@code recordFrame} touches when
+     * no executor exists yet) must not escape {@code onFrame} unsettled - it
+     * settles as a frame failure into BACKOFF, and the retry is granted only
+     * after the full first-backoff seat-frame budget, never earlier.
+     */
+    @Test
+    void errorInTheFrameSeatSettlesAsAFailureAndRetriesAfterTheBudget() {
+        ShaderPackRuntime runtime = new ShaderPackRuntime(shaderpacksRoot);
+        PackActivationMachine machine = runtime.activationMachine();
+        machine.activated("pack", 0L);
+        int[] factoryCalls = {0};
+
+        boolean recorded = runtime.onFrame(null, null, null, null, context -> {
+            factoryCalls[0]++;
+            throw new AssertionError("driver factory died with an Error");
+        }, 1L, 0);
+
+        assertFalse(recorded, "the Error settles the frame, it does not escape onFrame");
+        assertEquals(1, factoryCalls[0]);
+        assertEquals(PackActivationMachine.State.BACKOFF, machine.state());
+        assertEquals(1, machine.frameFailures());
+        assertEquals(1, machine.cumulativeFailures());
+        assertEquals("frame_failed", machine.lastTransitionReason());
+        assertFalse(machine.attemptOutstanding(), "the failed attempt is settled, not outstanding");
+        assertNull(runtime.executor(), "no executor survives a frame that never built one");
+
+        // One seat frame short of the budget the retry is still not due, and
+        // polling onFrame neither invokes the factory nor moves the counters.
+        for (int frame = 2; frame < 2 + PackActivationMachine.FIRST_BACKOFF_FRAMES - 1; frame++) {
+            assertFalse(runtime.onFrame(null, null, null, null, context -> {
+                factoryCalls[0]++;
+                throw new AssertionError("must not run before the retry is due");
+            }, frame, 0));
+        }
+        assertEquals(1, factoryCalls[0], "no attempt is granted inside the backoff wait");
+        assertEquals(1, machine.frameFailures());
+
+        // The budget-completing seat frame is the single retry; it fails the
+        // same way and the second consecutive failure waits the longer budget.
+        assertFalse(runtime.onFrame(null, null, null, null, context -> {
+            factoryCalls[0]++;
+            throw new AssertionError("retry died with an Error too");
+        }, 61L, 0));
+        assertEquals(2, factoryCalls[0], "exactly one retry attempt was granted");
+        assertEquals(1, machine.retries());
+        assertEquals(2, machine.frameFailures());
+        assertEquals(PackActivationMachine.State.BACKOFF, machine.state());
+        runtime.deactivate();
+    }
+
+    /** The RuntimeException twin of T1-5b: same settle, same BACKOFF entry. */
+    @Test
+    void runtimeExceptionInTheFrameSeatSettlesTheSameWay() {
+        ShaderPackRuntime runtime = new ShaderPackRuntime(shaderpacksRoot);
+        PackActivationMachine machine = runtime.activationMachine();
+        machine.activated("pack", 0L);
+
+        assertFalse(runtime.onFrame(null, null, null, null, context -> {
+            throw new IllegalStateException("driver factory died");
+        }, 1L, 0));
+
+        assertEquals(PackActivationMachine.State.BACKOFF, machine.state());
+        assertEquals(1, machine.frameFailures());
+        assertFalse(machine.attemptOutstanding());
+        runtime.deactivate();
+    }
+
+    /**
+     * T1-5e executed: both frame-exit paths - the pack window close and the
+     * native-frame close - settle an outstanding attempt as abandoned exactly
+     * once; a second close of either kind never double-counts.
+     */
+    @Test
+    void bothFrameExitPathsSettleAnOutstandingAttemptExactlyOnce() {
+        ShaderPackRuntime runtime = new ShaderPackRuntime(shaderpacksRoot);
+        PackActivationMachine machine = runtime.activationMachine();
+        machine.activated("pack", 0L);
+        assertTrue(machine.frameAttemptDue(1L), "the attempt is granted");
+        assertTrue(machine.attemptOutstanding());
+
+        ShaderPackRuntime.endPackWindow();
+        assertFalse(machine.attemptOutstanding(), "the window close settled the attempt");
+        assertEquals(1, machine.frameFailures(), "an abandoned attempt counts as a failure");
+        assertEquals(PackActivationMachine.State.BACKOFF, machine.state());
+
+        ShaderPackRuntime.endPackWindow();
+        assertEquals(1, machine.frameFailures(), "a second window close settles nothing twice");
+
+        // Grant the backoff retry, then let the native-frame close be the
+        // backstop that settles it.
+        int polls = 0;
+        while (!machine.frameAttemptDue(2L + polls) && polls < 10_000) {
+            polls++;
+        }
+        assertEquals(PackActivationMachine.FIRST_BACKOFF_FRAMES - 1, polls,
+                "the retry is granted on the budget-completing poll");
+        assertTrue(machine.attemptOutstanding());
+        ShaderPackRuntime.endNativeFrame(ShaderPackRuntime.SeatCloseReason.BOUNDARY);
+        assertFalse(machine.attemptOutstanding(), "the native-frame close settled the retry");
+        assertEquals(2, machine.frameFailures());
+        assertEquals(PackActivationMachine.State.BACKOFF, machine.state());
+
+        ShaderPackRuntime.endNativeFrame(ShaderPackRuntime.SeatCloseReason.BOUNDARY);
+        assertEquals(2, machine.frameFailures(), "a second frame close settles nothing twice");
+        runtime.deactivate();
+    }
+
+    /**
+     * The compile-failed lifecycle executed end to end on the runtime: a pack
+     * that cannot activate retains its selection in COMPILE_FAILED, the frame
+     * seat never attempts it, only the explicit option-apply seat retries it,
+     * and deactivation clears the selection so nothing retries afterwards.
+     */
+    @Test
+    void compileFailedActivationRetainsSelectionAndRetriesOnlyExplicitly() {
+        ShaderPackRuntime runtime = new ShaderPackRuntime(shaderpacksRoot);
+        PackActivationMachine machine = runtime.activationMachine();
+
+        assertFalse(runtime.activate("missing-pack"), "a missing pack cannot activate");
+        assertEquals(PackActivationMachine.State.COMPILE_FAILED, machine.state());
+        assertEquals("missing-pack", machine.selectedName(),
+                "the failed selection is retained so the state stays visible (T1-5g)");
+        assertEquals("compile_failed", machine.lastTransitionReason());
+        assertEquals(1, machine.compileFailures());
+        assertFalse(runtime.packActive());
+        assertNull(runtime.compiledPack());
+        assertNull(runtime.activePackName());
+
+        int[] factoryCalls = {0};
+        for (int frame = 0; frame < 100; frame++) {
+            assertFalse(runtime.onFrame(null, null, null, null, context -> {
+                factoryCalls[0]++;
+                throw new AssertionError("a compile-failed pack must never attempt a frame");
+            }, frame, 0));
+        }
+        assertEquals(0, factoryCalls[0], "polling never releases COMPILE_FAILED");
+        assertEquals(1, machine.compileFailures(), "and never recompiles on its own");
+
+        assertFalse(runtime.applyPendingOptions(),
+                "the explicit option-apply seat retries the retained selection - still missing");
+        assertEquals(2, machine.compileFailures(), "exactly one explicit retry happened");
+        assertEquals(PackActivationMachine.State.COMPILE_FAILED, machine.state());
+
+        runtime.deactivate();
+        assertEquals(PackActivationMachine.State.OFF, machine.state());
+        assertNull(machine.selectedName());
+        assertFalse(runtime.applyPendingOptions(), "with no selection there is nothing to retry");
+        assertEquals(2, machine.compileFailures());
+    }
+
+    /**
+     * The pack-form boundaries of activation: a folder without {@code shaders/}
+     * and a regular file that is not a zip both settle as compile failures
+     * (never as a half-active pack), each replacing the retained selection.
+     */
+    @Test
+    void unusablePackFormsSettleAsCompileFailures() throws IOException {
+        ShaderPackRuntime runtime = new ShaderPackRuntime(shaderpacksRoot);
+        PackActivationMachine machine = runtime.activationMachine();
+
+        Files.createDirectories(shaderpacksRoot.resolve("folder-without-shaders"));
+        assertFalse(runtime.activate("folder-without-shaders"));
+        assertEquals(PackActivationMachine.State.COMPILE_FAILED, machine.state());
+        assertEquals("folder-without-shaders", machine.selectedName());
+        assertFalse(runtime.packActive());
+
+        Files.writeString(shaderpacksRoot.resolve("not-a-pack.txt"), "plain text");
+        assertFalse(runtime.activate("not-a-pack.txt"));
+        assertEquals(PackActivationMachine.State.COMPILE_FAILED, machine.state());
+        assertEquals("not-a-pack.txt", machine.selectedName(),
+                "the newest failed selection replaces the previous one");
+        assertEquals(2, machine.compileFailures());
+        assertFalse(runtime.packActive());
+        assertNull(runtime.compiledPack());
+        runtime.deactivate();
+    }
+
+    /**
+     * Deactivating while an attempt is outstanding clears the machine fully:
+     * the frame-exit backstops afterwards settle nothing and count no failure
+     * against the ended activation.
+     */
+    @Test
+    void deactivateMidAttemptLeavesNothingForTheExitPathsToSettle() {
+        ShaderPackRuntime runtime = new ShaderPackRuntime(shaderpacksRoot);
+        PackActivationMachine machine = runtime.activationMachine();
+        machine.activated("pack", 0L);
+        assertTrue(machine.frameAttemptDue(1L));
+        assertTrue(machine.attemptOutstanding());
+
+        runtime.deactivate();
+        assertEquals(PackActivationMachine.State.OFF, machine.state());
+        assertNull(machine.selectedName());
+        assertFalse(machine.attemptOutstanding());
+
+        ShaderPackRuntime.endPackWindow();
+        ShaderPackRuntime.endNativeFrame(ShaderPackRuntime.SeatCloseReason.ABANDON);
+        assertEquals(0, machine.frameFailures(),
+                "the ended activation is not charged for its abandoned attempt");
+        assertEquals(PackActivationMachine.State.OFF, machine.state());
     }
 
     private static Path findRepoFile(String repoRelative) {
