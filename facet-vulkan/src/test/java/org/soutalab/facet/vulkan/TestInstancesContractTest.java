@@ -22,6 +22,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * grab of the JDK's internal allocation handle: the replacement must keep the
  * exact semantics those tests rely on (no constructor, no field initialiser,
  * not even a superclass constructor), and the old idiom must not come back.
+ * <p>
+ * Structural seat (per AGENTS.md): the old-idiom scan is a banned-identifier
+ * pin - the code shape itself is the contract. The allocation semantics are
+ * executed directly below.
  */
 final class TestInstancesContractTest {
 
@@ -57,6 +61,34 @@ final class TestInstancesContractTest {
         assertEquals(0, probe.initialised, "field initialisers must not run");
         assertNull(probe.named);
         assertEquals(0, probe.superField, "the superclass constructor must not run either");
+    }
+
+    @Test
+    void eachAllocationIsADistinctZeroedInstance() throws Exception {
+        Probe first = TestInstances.allocate(Probe.class);
+        Probe second = TestInstances.allocate(Probe.class);
+        assertTrue(first != second, "each call allocates a fresh instance");
+        first.initialised = 7;
+        first.named = "mutated";
+        assertEquals(0, second.initialised,
+                "mutating one unconstructed instance must not leak into another");
+        assertNull(second.named);
+        Probe third = TestInstances.allocate(Probe.class);
+        assertEquals(0, third.initialised, "later allocations start zeroed again");
+        assertNull(third.named);
+        assertEquals(0, third.superField);
+    }
+
+    @Test
+    void allocatedInstanceAcceptsFieldWritesLikeAConstructedOne() throws Exception {
+        Probe probe = TestInstances.allocate(Probe.class);
+        probe.initialised = Integer.MIN_VALUE;
+        probe.named = "";
+        assertEquals(Integer.MIN_VALUE, probe.initialised);
+        assertEquals("", probe.named);
+        assertEquals(Probe.class, probe.getClass(),
+                "the allocated object's class is exactly the requested type");
+        assertTrue(probe instanceof NoDefaultConstructorSuper);
     }
 
     @Test
