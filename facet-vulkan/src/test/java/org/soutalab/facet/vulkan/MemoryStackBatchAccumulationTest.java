@@ -98,7 +98,7 @@ class MemoryStackBatchAccumulationTest {
     void lane1DescriptorWritesUpdatePerSet() throws IOException {
         String frontend = read(BASE + "terrain/lane1/Lane1TerrainFrontend.java");
         String body = methodBody(frontend, "private void writeBufferDescriptors",
-                "private VkWriteDescriptorSet bufferWrite");
+                "VkWriteDescriptorSet bufferWrite(");
         int streamLoop = body.indexOf("for (int stream = 0; stream < 2; stream++)");
         int push = body.indexOf("try (MemoryStack stack = MemoryStack.stackPush())");
         int update = body.indexOf("VK10.vkUpdateDescriptorSets");
