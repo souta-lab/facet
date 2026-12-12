@@ -2043,8 +2043,10 @@ public final class FacetGllessHint {
                 // hook stops the appenders, so a line printed that way appears only when this hook wins the race.
                 // Measured on the stub's census: one run in three. FileDescriptor.out is the file the process was
                 // started with and stays writable through teardown.
-                try (java.io.PrintStream out = new java.io.PrintStream(
-                        new java.io.FileOutputStream(java.io.FileDescriptor.out), false)) {
+                try {
+                    // Closing this wrapper would close stdout for the entire game and other shutdown hooks.
+                    java.io.PrintStream out = new java.io.PrintStream(
+                            new java.io.FileOutputStream(java.io.FileDescriptor.out), true);
                     out.println("FACET_HINT_DISPLAY_LISTS " + displayListCensus());
                     if (!REWRITTEN_CALLS.isEmpty()) {
                         out.println("FACET_TRANSFORM_CENSUS " + rewriteCensus());

@@ -155,16 +155,18 @@ public final class FacetCompetitors {
         }
     }
 
-    /**
-     * Builds a startup refusal after first writing its full message to {@code System.err} (issue #734).
-     * The exception's FATAL line is routed by log4j to {@code logs/latest.log} only, so in launcher
-     * consoles (Prism/MultiMC/etc.) the game otherwise exits with code 1 and no explanation at all.
-     * {@code System.err} reaches the launcher console directly. The exception itself is unchanged:
-     * same type, same message text.
-     */
     private static IllegalStateException refuse(String message) {
         System.err.println(message);
         System.err.flush();
+        // Cleanroom redirects System.err into Log4j. Prism can lose the last log events
+        // when the child exits (#1119). Write synchronously to the process pipe too.
+        // Never close the shared descriptor, which belongs to the JVM.
+        try {
+            new java.io.FileOutputStream(java.io.FileDescriptor.err).write(
+                    ("[Facet] " + message + System.lineSeparator()).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        } catch (IOException | SecurityException ignored) {
+            // A detached launcher must not mask the refusal.
+        }
         return new IllegalStateException(message);
     }
 

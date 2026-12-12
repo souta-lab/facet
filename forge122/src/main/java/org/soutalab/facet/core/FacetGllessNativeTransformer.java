@@ -906,8 +906,10 @@ public class FacetGllessNativeTransformer implements IClassTransformer {
                     + (drawingNames == 0 ? "none" : drawing.toString());
             System.out.println(drawingReport);
             if ("shutdown".equals(trigger)) {
-                try (java.io.PrintStream out = new java.io.PrintStream(
-                        new java.io.FileOutputStream(java.io.FileDescriptor.out), false)) {
+                try {
+                    // Closing this wrapper would close stdout for the entire game and other shutdown hooks.
+                    java.io.PrintStream out = new java.io.PrintStream(
+                            new java.io.FileOutputStream(java.io.FileDescriptor.out), true);
                     out.println(drawingReport);
                 } catch (Throwable ignored) {
                     // Not fatal: the log line above is the primary record.
@@ -956,8 +958,10 @@ public class FacetGllessNativeTransformer implements IClassTransformer {
         // The log is the harness's file; a shutdown print can lose the race with Log4j's own hook, so the same line
         // also goes to the process stdout descriptor when this is the shutdown pass.
         if ("shutdown".equals(trigger)) {
-            try (java.io.PrintStream out = new java.io.PrintStream(
-                    new java.io.FileOutputStream(java.io.FileDescriptor.out), false)) {
+            try {
+                // Closing this wrapper would close stdout for the entire game and other shutdown hooks.
+                java.io.PrintStream out = new java.io.PrintStream(
+                        new java.io.FileOutputStream(java.io.FileDescriptor.out), true);
                 out.println(report);
             } catch (Throwable ignored) {
                 // Not fatal: the log line above is the primary record.

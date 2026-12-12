@@ -467,8 +467,10 @@ public final class DirectGlCaptureEntry implements FunctionProvider {
 
     /** Writes one line to the process's own stdout (FileDescriptor.out survives Forge's Log4j shutdown race). */
     static void facet$printAtExit(String line) {
-        try (java.io.PrintStream out = new java.io.PrintStream(
-                new java.io.FileOutputStream(java.io.FileDescriptor.out), true)) {
+        try {
+            // Closing this wrapper would close stdout for the entire game and other shutdown hooks.
+            java.io.PrintStream out = new java.io.PrintStream(
+                    new java.io.FileOutputStream(java.io.FileDescriptor.out), true);
             out.println(line);
         } catch (Throwable ignored) {
             // Not fatal: the exit census is a diagnostic, never a gate.
