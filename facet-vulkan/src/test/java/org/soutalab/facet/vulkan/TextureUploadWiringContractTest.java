@@ -7,6 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -19,6 +20,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * its verbatim full-level uploads through the service while transform-armed textures keep the
  * legacy path. The mechanism lives inside device-bound methods, so - like
  * {@link PresentTransitionFoldContractTest} - these pins are by source shape.
+ * <p>
+ * Structural seats (per AGENTS.md): the context/texture wiring above is
+ * device-bound with no device-free execution seat. The two device-free seats
+ * the wiring drives - the budget ledger's gate/settle account and the
+ * service counters the summary line splices in - are executed directly below.
  */
 class TextureUploadWiringContractTest {
 
@@ -134,6 +140,56 @@ class TextureUploadWiringContractTest {
         assertTrue(diagnostics.contains("textureUploadBytes="), "bytes counter is spliced in");
         assertTrue(diagnostics.contains("textureUploadDeferredBytes="), "deferred counter is spliced in");
         assertTrue(diagnostics.contains("textureUploadCancelled="), "cancelled counter is spliced in");
+    }
+
+    @Test
+    void theGateAndSubmitterAccountsSettleAsTheWiringClaims() {
+        // The exact call sequence the wiring pins describe: the gate asks
+        // wouldExceed, notes an over-budget request deferred, and the
+        // submitter settles with noteFlushed + noteDeferredIssued.
+        UploadBudgetLedger ledger = new UploadBudgetLedger(100L, 1000L);
+        assertFalse(ledger.wouldExceed(1L, 100L), "exactly at budget still issues");
+        assertEquals(0L, ledger.noteFlushed(1L, 100L), "a full-but-not-over window overruns by 0");
+        assertTrue(ledger.wouldExceed(1L, 1L), "one more byte in this window is over budget");
+        assertFalse(ledger.wouldExceed(2L, 100L), "a fresh window reads empty to the pure query");
+        assertTrue(ledger.noteDeferred(50L), "the over-budget request is noted deferred");
+        assertEquals(50L, ledger.deferredOutstandingBytes());
+        // Next frame the deferred bytes issue and settle their note.
+        assertEquals(0L, ledger.noteFlushed(2L, 50L));
+        ledger.noteDeferredIssued(50L);
+        assertEquals(0L, ledger.deferredOutstandingBytes(), "the deferred note is settled");
+        assertEquals(50L, ledger.deferredTotalBytes(), "the cumulative deferred total stays");
+        assertEquals(150L, ledger.totalFlushedBytes());
+        assertEquals(0L, ledger.totalOverrunBytes());
+        // An ungated flush over budget is accounted as overrun, never refused.
+        assertEquals(30L, ledger.noteFlushed(2L, 80L),
+                "50 already in the window + 80 = 30 beyond the 100 budget");
+        assertEquals(30L, ledger.windowOverrunBytes());
+        assertEquals(30L, ledger.totalOverrunBytes());
+    }
+
+    @Test
+    void theSummaryCountersMoveWithTheService() {
+        TextureUploadService service = new TextureUploadService(4096L, 16L);
+        assertEquals(0L, service.submits());
+        assertEquals(0L, service.uploadedBytes());
+        assertEquals(0L, service.cancelledRequests());
+        service.enqueue(new TextureUploadService.UploadRequest(11L, 0, 7, false,
+                TextureUploadService.Urgency.DEFERRABLE,
+                new TextureUploadService.Region(0, 0, 1, 0, 0, 0, 1, 1, 1), 0x1000L, 64L));
+        service.enqueue(new TextureUploadService.UploadRequest(12L, 0, 7, false,
+                TextureUploadService.Urgency.DEFERRABLE,
+                new TextureUploadService.Region(0, 0, 1, 0, 0, 0, 1, 1, 1), 0x2000L, 32L));
+        assertEquals(1, service.cancelRequestsFor(12L),
+                "the destroy seat's cancel drops only its own image's request");
+        assertEquals(1L, service.cancelledRequests(),
+                "textureUploadCancelled counts the dropped request");
+        TextureUploadService.FlushResult result = service.flush(0L, batch -> 100L);
+        assertEquals(1, result.requestsSubmitted());
+        assertEquals(1L, service.submits(), "textureUploadSubmits counts the batch");
+        assertEquals(64L, service.uploadedBytes(),
+                "textureUploadBytes counts only submitted bytes, not cancelled ones");
+        assertEquals(0, service.pendingRequests());
     }
 
     /** Test working directories differ between the module gate and a repo-root run; both shapes are tried. */
