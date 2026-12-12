@@ -88,6 +88,31 @@ public final class CustomFont {
     }
 
     /**
+     * {@return the setting value that names {@code file} for a font picked in a
+     * file dialog}: {@code fonts/<name>} when the file sits directly in the
+     * fonts folder (the same value the settings cycle stores), a
+     * game-directory-relative path when it sits anywhere else inside the game
+     * directory, and the absolute path otherwise. {@link #resolve} reads every
+     * one of these forms back, so a picked file survives a restart unchanged.
+     */
+    public static String toSettingValue(Path file, Path gameDir) {
+        if (file == null) {
+            return "";
+        }
+        Path absolute = file.toAbsolutePath().normalize();
+        if (gameDir != null) {
+            Path gameAbsolute = gameDir.toAbsolutePath().normalize();
+            if (gameAbsolute.resolve(DIRECTORY_NAME).equals(absolute.getParent())) {
+                return DIRECTORY_NAME + "/" + absolute.getFileName();
+            }
+            if (absolute.startsWith(gameAbsolute)) {
+                return gameAbsolute.relativize(absolute).toString();
+            }
+        }
+        return absolute.toString();
+    }
+
+    /**
      * {@return the font files directly inside {@code gameDir}/{@value #DIRECTORY_NAME},
      * sorted by file name} - the settings screen's choices. A missing or unreadable
      * folder discovers nothing rather than failing.
