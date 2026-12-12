@@ -76,7 +76,8 @@ class VideoSettingsConsumerWiringTest {
             "diagnostics", "passSplit", "tickPercentiles", "logLinesPerTag", "validationLayers",
             "enabled", "zoomFactor", "smoothZoom", "cinematicCamera",
             "lodEnabled", "lodDistanceChunks", "lodCacheLimitMiB",
-            "shaderPack", "shaderPackOptionOverrides");
+            "shaderPack", "shaderPackOptionOverrides",
+            "fontSupersample", "fontFilter");
 
     /** Fields edited through the shader pack section rather than an option entry. */
     private static final List<String> PACK_INTERNAL_FIELDS = List.of("shaderPack", "shaderPackOptionOverrides");
@@ -524,6 +525,41 @@ class VideoSettingsConsumerWiringTest {
                     "applyDebug failed to load a seat despite the bindings: " + unloadable);
             assertTrue(String.valueOf(unloadable.getMessage()).contains("org/lwjgl/"),
                     "only an LWJGL seat may be unloadable here: " + unloadable);
+        }
+    }
+
+    @Test
+    void bridgePushesFontSeat() throws Exception {
+        StaticSnapshot atlas = new StaticSnapshot(
+                org.soutalab.facet.impl.font.FacetFontAtlas.class,
+                "supersampleOverride", "filterOverride");
+        try {
+            FacetConfig config = new FacetConfig();
+
+            config.font.fontSupersample = FacetConfig.FontSupersample.X2;
+            config.font.fontFilter = FacetConfig.FontFilter.SHARP;
+            EngineSettingsBridge.applyFont(config);
+            assertEquals(Integer.valueOf(2),
+                    staticValue(org.soutalab.facet.impl.font.FacetFontAtlas.class,
+                            "supersampleOverride"),
+                    "the supersample request reaches the atlas seat as its factor");
+            assertEquals(org.soutalab.facet.impl.font.FacetFontAtlas.FontFilterRequest.SHARP,
+                    staticValue(org.soutalab.facet.impl.font.FacetFontAtlas.class,
+                            "filterOverride"),
+                    "the filter request reaches the atlas seat translated");
+
+            config.font.fontSupersample = FacetConfig.FontSupersample.AUTO;
+            config.font.fontFilter = FacetConfig.FontFilter.AUTO;
+            EngineSettingsBridge.applyFont(config);
+            assertEquals(Integer.valueOf(0),
+                    staticValue(org.soutalab.facet.impl.font.FacetFontAtlas.class,
+                            "supersampleOverride"),
+                    "AUTO pushes 0, the seat's no-request spelling");
+            assertEquals(org.soutalab.facet.impl.font.FacetFontAtlas.FontFilterRequest.AUTO,
+                    staticValue(org.soutalab.facet.impl.font.FacetFontAtlas.class,
+                            "filterOverride"));
+        } finally {
+            atlas.restore();
         }
     }
 

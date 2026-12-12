@@ -480,7 +480,36 @@ public final class FacetVideoSettingsPages {
                 )
         ));
 
-        return new OptionPage("quality", "facet.options.pages.quality", List.of(details, mipmaps, zoom));
+        OptionGroup font = new OptionGroup("facet.options.groups.font", List.of(
+                new CycleOption<>(
+                        "facet.options.font_supersample.name",
+                        "facet.options.font_supersample.tooltip",
+                        ConfigTarget.FACET,
+                        ASSET_RELOAD,
+                        Arrays.asList(FacetConfig.FontSupersample.values()),
+                        m -> I18n.format(m.translationKey()),
+                        () -> facetOpts.font.fontSupersample,
+                        v -> {
+                            facetOpts.font.fontSupersample = v;
+                            EngineSettingsBridge.applyFont(facetOpts);
+                        }
+                ),
+                new CycleOption<>(
+                        "facet.options.font_filter.name",
+                        "facet.options.font_filter.tooltip",
+                        ConfigTarget.FACET,
+                        ASSET_RELOAD,
+                        Arrays.asList(FacetConfig.FontFilter.values()),
+                        m -> I18n.format(m.translationKey()),
+                        () -> facetOpts.font.fontFilter,
+                        v -> {
+                            facetOpts.font.fontFilter = v;
+                            EngineSettingsBridge.applyFont(facetOpts);
+                        }
+                )
+        ));
+
+        return new OptionPage("quality", "facet.options.pages.quality", List.of(details, mipmaps, zoom, font));
     }
 
     // ---- Shader packs ----------------------------------------------------------------------------

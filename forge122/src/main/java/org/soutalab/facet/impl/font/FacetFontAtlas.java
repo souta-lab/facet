@@ -109,15 +109,89 @@ public final class FacetFontAtlas {
      * vanilla page set, less as the packed atlas grows, never past {@link #MAX_ATLAS_DIM} on an edge or
      * {@link #MAX_ATLAS_TEXELS} in area. Pure, so the budget is unit-testable without a resource manager.
      */
+    private static boolean supersampleFits(int atlasW, int atlasH, int factor) {
+        long w = (long) atlasW * factor;
+        long h = (long) atlasH * factor;
+        return w <= MAX_ATLAS_DIM && h <= MAX_ATLAS_DIM && w * h <= MAX_ATLAS_TEXELS;
+    }
+
     static int chooseSupersample(int atlasW, int atlasH) {
         for (int factor : new int[] {4, 2}) {
-            long w = (long) atlasW * factor;
-            long h = (long) atlasH * factor;
-            if (w <= MAX_ATLAS_DIM && h <= MAX_ATLAS_DIM && w * h <= MAX_ATLAS_TEXELS) {
+            if (supersampleFits(atlasW, atlasH, factor)) {
                 return factor;
             }
         }
         return 1;
+    }
+
+    /**
+     * {@return the supersample factor when the player requested one}: the largest factor
+     * not past the request that still fits the same edge and texel budget the automatic
+     * choice prices by, so a request can lower the factor freely and raise it only as far
+     * as the atlas can hold - an HD pack stays at 1 however it is asked, because its
+     * texels are already there. A request of 0 (or less) is AUTO and defers to
+     * {@link #chooseSupersample(int, int)}. Pure, like the automatic choice.
+     */
+    static int chooseSupersample(int atlasW, int atlasH, int requestedFactor) {
+        if (requestedFactor <= 0) {
+            return chooseSupersample(atlasW, atlasH);
+        }
+        for (int factor : new int[] {4, 2}) {
+            if (factor <= requestedFactor && supersampleFits(atlasW, atlasH, factor)) {
+                return factor;
+            }
+        }
+        return 1;
+    }
+
+    /** The player's magnification-filter request, pushed by the settings bridge. */
+    public enum FontFilterRequest {
+        /** The raster-following behaviour of {@link #atlasLinearFilter(int, boolean)}. */
+        AUTO,
+        /** Nearest at any factor, over a pack's own linear request. */
+        SHARP,
+        /** Linear at any factor, pack request or not. */
+        SMOOTH
+    }
+
+    /** Player supersample request (0 = automatic), pushed through EngineSettingsBridge. */
+    private static volatile int supersampleOverride;
+
+    /** Player filter request, pushed through EngineSettingsBridge. */
+    private static volatile FontFilterRequest filterOverride = FontFilterRequest.AUTO;
+
+    /** The override values the most recent raster was built with; the reload gate compares them. */
+    private static int builtSupersampleOverride;
+    private static FontFilterRequest builtFilterOverride = FontFilterRequest.AUTO;
+
+    /** Pushes the player's supersample request: 0 = automatic, otherwise 1, 2 or 4. */
+    public static void setSupersampleOverride(int requestedFactor) {
+        supersampleOverride = requestedFactor;
+    }
+
+    /** Pushes the player's filter request; null is AUTO. */
+    public static void setFilterOverride(FontFilterRequest request) {
+        filterOverride = request == null ? FontFilterRequest.AUTO : request;
+    }
+
+    static int supersampleOverride() {
+        return supersampleOverride;
+    }
+
+    static FontFilterRequest filterOverride() {
+        return filterOverride;
+    }
+
+    /**
+     * {@return whether a resource reload must re-rasterise because the font settings the
+     * current raster was built with no longer match the pushed ones}. The reload gate in
+     * {@code AtlasTexture.loadTexture} skips the rasterise entirely when the packs are
+     * unchanged; without this comparison a settings change would be silently ignored by
+     * that skip. Pure, so the gate's contract is unit-testable.
+     */
+    static boolean fontSettingsReloadNeeded(int builtSupersample, FontFilterRequest builtFilter,
+                                            int currentSupersample, FontFilterRequest currentFilter) {
+        return builtSupersample != currentSupersample || builtFilter != currentFilter;
     }
 
     /**
@@ -131,6 +205,21 @@ public final class FacetFontAtlas {
      */
     static boolean atlasLinearFilter(int supersampleFactor, boolean packLinear) {
         return supersampleFactor > 1 || packLinear;
+    }
+
+    /**
+     * {@return whether the atlas upload asks GL for linear filtering, under the player's
+     * filter request}. AUTO is exactly {@link #atlasLinearFilter(int, boolean)} - the
+     * behaviour PR #1278 landed. SHARP and SMOOTH are the player's explicit choice and
+     * win over both the factor and the pack's own request. Pure, like the AUTO choice.
+     */
+    static boolean atlasLinearFilter(int supersampleFactor, boolean packLinear,
+                                     FontFilterRequest request) {
+        return switch (request) {
+            case SHARP -> false;
+            case SMOOTH -> true;
+            case AUTO -> atlasLinearFilter(supersampleFactor, packLinear);
+        };
     }
     private static ResourceLocation asciiSource = ASCII_LOCATION;
     private static boolean asciiLinear;
@@ -456,7 +545,8 @@ public final class FacetFontAtlas {
         // size. Every geometry helper reads unicodeDim/asciiDim, so the scaled dims are the one place the
         // factor enters the UV math (unicodeUV/asciiUV divide by the vanilla sheet size).
         FacetFontAtlasPacking sourcePlan = FacetFontAtlasPacking.plan(measuredPage, measuredAscii, present);
-        supersample = chooseSupersample(sourcePlan.atlasWidth(), sourcePlan.atlasHeight());
+        supersample = chooseSupersample(sourcePlan.atlasWidth(), sourcePlan.atlasHeight(),
+                supersampleOverride);
         unicodeDim = measuredPage * supersample;
         asciiDim = measuredAscii * supersample;
         // Compacted placement (issue #429 section 11): the grid is as small as the shipped pages allow, and the
@@ -470,6 +560,8 @@ public final class FacetFontAtlas {
             image = rasteriseArgb(mc, asciiSheet, vectorAscii);
         }
         builtVectorFont = VECTOR_FONT;
+        builtSupersampleOverride = supersampleOverride;
+        builtFilterOverride = filterOverride;
         atlasImageBytes = (long) image.getColorModel().getPixelSize() / 8 * atlasW * atlasH;
         // Diagnostics: write the rasterised sheet where a probe asks for it, so "the atlas cell a glyph samples
         // holds what the resource manager served" is a picture and not an assumption.
@@ -941,6 +1033,8 @@ public final class FacetFontAtlas {
                 if (this.uploaded && packSignature(mc).isEmpty() && "".equals(builtPackSignature)
                         && !builtCustomAscii && !builtCustomUnicode
                         && !VectorGlyphRaster.reloadNeeded(VECTOR_FONT, builtVectorFont)
+                        && !fontSettingsReloadNeeded(builtSupersampleOverride, builtFilterOverride,
+                                supersampleOverride, filterOverride)
                         && (page == null || page.metrics() == null)) {
                     return;
                 }
@@ -950,9 +1044,10 @@ public final class FacetFontAtlas {
             deleteGlTexture();
             this.getGlTextureId();
             // The filter follows the raster (see atlasLinearFilter): linear while the atlas is
-            // supersampled or a pack asked for it, nearest at factor 1 like vanilla.
+            // supersampled or a pack asked for it, nearest at factor 1 like vanilla - unless
+            // the player's filter setting rules otherwise.
             TextureUtil.uploadTextureImageAllocate(this.getGlTextureId(), this.content,
-                    atlasLinearFilter(supersample, asciiLinear), false);
+                    atlasLinearFilter(supersample, asciiLinear, filterOverride), false);
             this.uploaded = true;
             atlasName = this.getGlTextureId();
             // The re-upload published a new GL name for the same atlas; the run keying's registrations must

@@ -49,6 +49,7 @@ public class FacetConfig {
     public ZoomSettings zoom = new ZoomSettings();
     public LodSettings lod = new LodSettings();
     public ElementsSettings elements = new ElementsSettings();
+    public FontSettings font = new FontSettings();
 
     private transient boolean readOnly;
     private transient Path configPath;
@@ -174,6 +175,30 @@ public class FacetConfig {
         public boolean asyncParticleTick = false;
         /** Per-tick spatial light cache for particles (issue #429 section 12). */
         public boolean particleLightCache = true;
+    }
+
+    /**
+     * Glyph atlas rendering settings (issue #1179). Both values are requests the atlas
+     * build honours within its own hard limits, pushed into {@code FacetFontAtlas}
+     * through {@link EngineSettingsBridge}; they take effect on the next resource
+     * reload, which is when the atlas is rebuilt.
+     */
+    public static class FontSettings {
+        /**
+         * Supersample factor for the glyph atlas: AUTO keeps the engine's size-budgeted
+         * choice; X1/X2/X4 request that factor, still capped by the atlas edge and texel
+         * budget, so a pack whose sheets are already large per glyph cannot overflow
+         * the atlas by asking.
+         */
+        public FontSupersample fontSupersample = FontSupersample.AUTO;
+
+        /**
+         * Magnification filter for the glyph atlas upload: AUTO keeps the behaviour
+         * PR #1278 landed (linear while the atlas is supersampled or a font pack asks
+         * for it, nearest at factor 1); SHARP forces nearest and SMOOTH forces linear,
+         * in both cases over the pack's own request - the player's explicit choice wins.
+         */
+        public FontFilter fontFilter = FontFilter.AUTO;
     }
 
     public static class AdvancedSettings {
@@ -318,6 +343,48 @@ public class FacetConfig {
         }
     }
 
+    /** Glyph atlas supersample request; see {@link FontSettings}. */
+    public enum FontSupersample {
+        AUTO("facet.options.font_supersample.auto", 0),
+        X1("facet.options.font_supersample.x1", 1),
+        X2("facet.options.font_supersample.x2", 2),
+        X4("facet.options.font_supersample.x4", 4);
+
+        private final String translationKey;
+        private final int requestedFactor;
+
+        FontSupersample(String translationKey, int requestedFactor) {
+            this.translationKey = translationKey;
+            this.requestedFactor = requestedFactor;
+        }
+
+        public String translationKey() {
+            return this.translationKey;
+        }
+
+        /** The requested factor: 0 for AUTO, the engine's spelling of "no request". */
+        public int requestedFactor() {
+            return this.requestedFactor;
+        }
+    }
+
+    /** Glyph atlas magnification filter request; see {@link FontSettings}. */
+    public enum FontFilter {
+        AUTO("facet.options.font_filter.auto"),
+        SHARP("facet.options.font_filter.sharp"),
+        SMOOTH("facet.options.font_filter.smooth");
+
+        private final String translationKey;
+
+        FontFilter(String translationKey) {
+            this.translationKey = translationKey;
+        }
+
+        public String translationKey() {
+            return this.translationKey;
+        }
+    }
+
     /** How finished frames are handed to the display; see {@link PresentationSettings}. */
     public enum PresentMode {
         VSYNC("facet.options.present_mode.vsync"),
@@ -392,7 +459,8 @@ public class FacetConfig {
                 && config.presentation != null
                 && config.terrain != null
                 && config.debug != null
-                && config.elements != null;
+                && config.elements != null
+                && config.font != null;
     }
 
     /**
@@ -440,6 +508,15 @@ public class FacetConfig {
         }
         config.lod.lodDistanceChunks = clamp(config.lod.lodDistanceChunks, 32, 128);
         config.lod.lodCacheLimitMiB = clamp(config.lod.lodCacheLimitMiB, 48, 256);
+        if (config.font == null) {
+            config.font = new FontSettings();
+        }
+        if (config.font.fontSupersample == null) {
+            config.font.fontSupersample = FontSupersample.AUTO;
+        }
+        if (config.font.fontFilter == null) {
+            config.font.fontFilter = FontFilter.AUTO;
+        }
         if (config.elements == null) {
             config.elements = new ElementsSettings();
         }
