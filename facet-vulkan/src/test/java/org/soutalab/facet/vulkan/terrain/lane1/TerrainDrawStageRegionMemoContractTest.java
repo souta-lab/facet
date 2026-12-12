@@ -119,7 +119,7 @@ class TerrainDrawStageRegionMemoContractTest {
                 "verdicts sit in the table's bit mask");
         assertTrue(source.contains("regionVerdictEpoch"),
                 "table entries carry the build epoch stamp");
-        assertTrue(source.contains("TerrainCullStage.regionVisible(frustum, pose,"),
+        assertTrue(source.contains("TerrainCullStage.classifyRegion(frustum, pose,"),
                 "a table miss still computes the TP-3 verdict itself");
     }
 

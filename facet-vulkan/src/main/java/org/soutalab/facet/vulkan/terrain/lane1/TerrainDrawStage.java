@@ -140,7 +140,7 @@ public final class TerrainDrawStage implements PackTerrainDriver {
     private int regionVerdictCount;
     private int regionBuildEpoch;
     private long regionHeadKey;
-    private boolean regionHeadVerdict;
+    private byte regionHeadVerdict;
     private boolean regionHeadValid;
     // Per-layer emission lists (prodscan6, q-facet-v040-0694 candidates 2+3): for the
     // SOLID and CUTOUT layers, the cache indices - in emission visit order (the opaque
@@ -834,22 +834,22 @@ public final class TerrainDrawStage implements PackTerrainDriver {
      * verdict once through {@link TerrainCullStage#regionVisible} (TP-3) and records
      * it - key, epoch stamp and verdict bit - for the rest of the build.
      */
-    private boolean regionVerdict(long regionKey, FrustumPlanes frustum, CameraPose pose,
-                                  int sectionX, int sectionY, int sectionZ) {
+    private byte regionVerdict(long regionKey, FrustumPlanes frustum, CameraPose pose,
+                               int sectionX, int sectionY, int sectionZ) {
         if (regionHeadValid && regionHeadKey == regionKey) {
             return regionHeadVerdict;
         }
         for (int i = 0; i < regionVerdictCount; i++) {
             if (regionVerdictEpoch[i] == regionBuildEpoch
                     && regionVerdictKeys[i] == regionKey) {
-                boolean verdict = (regionVerdictBits[i >>> 6] & (1L << (i & 63))) != 0L;
+                byte verdict = (byte) ((regionVerdictBits[i >>> 5] >>> ((i & 31) << 1)) & 3L);
                 regionHeadKey = regionKey;
                 regionHeadVerdict = verdict;
                 regionHeadValid = true;
                 return verdict;
             }
         }
-        boolean verdict = TerrainCullStage.regionVisible(frustum, pose,
+        byte verdict = (byte) TerrainCullStage.classifyRegion(frustum, pose,
                 RegionSlotAllocator.regionOriginX(sectionX),
                 RegionSlotAllocator.regionOriginY(sectionY),
                 RegionSlotAllocator.regionOriginZ(sectionZ));
@@ -857,16 +857,14 @@ public final class TerrainDrawStage implements PackTerrainDriver {
             int capacity = Math.max(64, regionVerdictKeys.length * 2);
             regionVerdictKeys = Arrays.copyOf(regionVerdictKeys, capacity);
             regionVerdictEpoch = Arrays.copyOf(regionVerdictEpoch, capacity);
-            regionVerdictBits = Arrays.copyOf(regionVerdictBits, (capacity + 63) >>> 6);
+            regionVerdictBits = Arrays.copyOf(regionVerdictBits, (capacity + 31) >>> 5);
         }
         int at = regionVerdictCount++;
         regionVerdictKeys[at] = regionKey;
         regionVerdictEpoch[at] = regionBuildEpoch;
-        if (verdict) {
-            regionVerdictBits[at >>> 6] |= 1L << (at & 63);
-        } else {
-            regionVerdictBits[at >>> 6] &= ~(1L << (at & 63));
-        }
+        int word = at >>> 5;
+        int shift = (at & 31) << 1;
+        regionVerdictBits[word] = (regionVerdictBits[word] & ~(3L << shift)) | ((verdict & 3L) << shift);
         regionHeadKey = regionKey;
         regionHeadVerdict = verdict;
         regionHeadValid = true;
@@ -1065,28 +1063,33 @@ public final class TerrainDrawStage implements PackTerrainDriver {
                 }
                 int cBase = slot * 3;
                 if (!shadowPass && gate < 0.0f) {
+                    boolean regionInside = false;
                     if (regionMemoActive) {
                         long regionKey = RegionSlotAllocator.regionKey(
                                 coords[cBase], coords[cBase + 1], coords[cBase + 2]);
-                        if (!regionVerdict(regionKey, frustum, pose,
-                                coords[cBase], coords[cBase + 1], coords[cBase + 2])) {
+                        byte verdict = regionVerdict(regionKey, frustum, pose,
+                                coords[cBase], coords[cBase + 1], coords[cBase + 2]);
+                        if (verdict == FrustumPlanes.OUTSIDE) {
                             continue;
                         }
+                        regionInside = verdict == FrustumPlanes.INSIDE;
                     }
                     SectionDesc desc = descriptors[slot];
-                    double ox = coords[cBase] * 16.0 - poseX;
-                    double oy = coords[cBase + 1] * 16.0 - poseY;
-                    double oz = coords[cBase + 2] * 16.0 - poseZ;
-                    int dFlags = desc.flags();
-                    double tyMin = SectionDesc.tightMinY(dFlags);
-                    double tyMax = SectionDesc.tightMaxY(dFlags);
-                    boolean inFrustum = translucentOnly
-                            ? frustum.intersectsAabb(ox - 1.0, oy + tyMin - 1.0, oz - 1.0,
-                                    ox + 17.0, oy + tyMax + 1.0, oz + 17.0)
-                            : frustum.intersectsAabb(ox, oy + tyMin, oz,
-                                    ox + 16.0, oy + tyMax, oz + 16.0);
-                    if (!inFrustum) {
-                        continue;
+                    if (!regionInside) {
+                        double ox = coords[cBase] * 16.0 - poseX;
+                        double oy = coords[cBase + 1] * 16.0 - poseY;
+                        double oz = coords[cBase + 2] * 16.0 - poseZ;
+                        int dFlags = desc.flags();
+                        double tyMin = SectionDesc.tightMinY(dFlags);
+                        double tyMax = SectionDesc.tightMaxY(dFlags);
+                        boolean inFrustum = translucentOnly
+                                ? frustum.intersectsAabb(ox - 1.0, oy + tyMin - 1.0, oz - 1.0,
+                                        ox + 17.0, oy + tyMax + 1.0, oz + 17.0)
+                                : frustum.intersectsAabb(ox, oy + tyMin, oz,
+                                        ox + 16.0, oy + tyMax, oz + 16.0);
+                        if (!inFrustum) {
+                            continue;
+                        }
                     }
                     cacheDescs[count] = desc;
                     cacheRanges[count] = snapLayers[slot];
@@ -2082,42 +2085,73 @@ public final class TerrainDrawStage implements PackTerrainDriver {
      * distance in {@code state.quadDistances}; equal distances keep slab order (the merge
      * takes the left run on ties), so coplanar neighbours never swap between rebuilds.
      */
-    private void mergeSortQuadsBackToFront(TranslucentOrder state, int lo, int hi) {
-        if (hi - lo < 2) {
+    private static final int MERGE_SORT_INSERTION_CUTOFF = 16;
+
+    /**
+     * Stable descending sort of parallel {@code (order, distances)} arrays over {@code [lo, hi)}.
+     * Uses stable insertion sort for subarrays shorter than {@link #MERGE_SORT_INSERTION_CUTOFF}
+     * and skips the scratch copy + merge pass when the two halves are already ordered
+     * ({@code distances[mid - 1] >= distances[mid]}), preserving exact tie stability.
+     */
+    static void mergeSortDescendingStable(int[] order, double[] distances,
+                                          int[] orderScratch, double[] distanceScratch,
+                                          int lo, int hi) {
+        int len = hi - lo;
+        if (len < MERGE_SORT_INSERTION_CUTOFF) {
+            for (int i = lo + 1; i < hi; i++) {
+                int ord = order[i];
+                double dist = distances[i];
+                int j = i - 1;
+                while (j >= lo && distances[j] < dist) {
+                    order[j + 1] = order[j];
+                    distances[j + 1] = distances[j];
+                    j--;
+                }
+                order[j + 1] = ord;
+                distances[j + 1] = dist;
+            }
             return;
         }
         int mid = (lo + hi) >>> 1;
-        mergeSortQuadsBackToFront(state, lo, mid);
-        mergeSortQuadsBackToFront(state, mid, hi);
-        System.arraycopy(state.quadOrder, lo, state.quadOrderScratch, lo, hi - lo);
-        System.arraycopy(state.quadDistances, lo, state.quadDistanceScratch, lo, hi - lo);
+        mergeSortDescendingStable(order, distances, orderScratch, distanceScratch, lo, mid);
+        mergeSortDescendingStable(order, distances, orderScratch, distanceScratch, mid, hi);
+        if (distances[mid - 1] >= distances[mid]) {
+            return;
+        }
+        System.arraycopy(order, lo, orderScratch, lo, len);
+        System.arraycopy(distances, lo, distanceScratch, lo, len);
         int i = lo;
         int j = mid;
         int k = lo;
         while (i < mid && j < hi) {
-            if (state.quadDistanceScratch[i] >= state.quadDistanceScratch[j]) {
-                state.quadOrder[k] = state.quadOrderScratch[i];
-                state.quadDistances[k] = state.quadDistanceScratch[i];
+            if (distanceScratch[i] >= distanceScratch[j]) {
+                order[k] = orderScratch[i];
+                distances[k] = distanceScratch[i];
                 i++;
             } else {
-                state.quadOrder[k] = state.quadOrderScratch[j];
-                state.quadDistances[k] = state.quadDistanceScratch[j];
+                order[k] = orderScratch[j];
+                distances[k] = distanceScratch[j];
                 j++;
             }
             k++;
         }
         while (i < mid) {
-            state.quadOrder[k] = state.quadOrderScratch[i];
-            state.quadDistances[k] = state.quadDistanceScratch[i];
+            order[k] = orderScratch[i];
+            distances[k] = distanceScratch[i];
             i++;
             k++;
         }
         while (j < hi) {
-            state.quadOrder[k] = state.quadOrderScratch[j];
-            state.quadDistances[k] = state.quadDistanceScratch[j];
+            order[k] = orderScratch[j];
+            distances[k] = distanceScratch[j];
             j++;
             k++;
         }
+    }
+
+    private void mergeSortQuadsBackToFront(TranslucentOrder state, int lo, int hi) {
+        mergeSortDescendingStable(state.quadOrder, state.quadDistances,
+                state.quadOrderScratch, state.quadDistanceScratch, lo, hi);
     }
 
     /**
@@ -2126,41 +2160,8 @@ public final class TerrainDrawStage implements PackTerrainDriver {
      * so equal-distance sections keep descriptor (key) order.
      */
     private void mergeSortBackToFront(TranslucentOrder state, int lo, int hi) {
-        if (hi - lo < 2) {
-            return;
-        }
-        int mid = (lo + hi) >>> 1;
-        mergeSortBackToFront(state, lo, mid);
-        mergeSortBackToFront(state, mid, hi);
-        System.arraycopy(state.order, lo, state.orderScratch, lo, hi - lo);
-        System.arraycopy(state.distances, lo, state.distanceScratch, lo, hi - lo);
-        int i = lo;
-        int j = mid;
-        int k = lo;
-        while (i < mid && j < hi) {
-            if (state.distanceScratch[i] >= state.distanceScratch[j]) {
-                state.order[k] = state.orderScratch[i];
-                state.distances[k] = state.distanceScratch[i];
-                i++;
-            } else {
-                state.order[k] = state.orderScratch[j];
-                state.distances[k] = state.distanceScratch[j];
-                j++;
-            }
-            k++;
-        }
-        while (i < mid) {
-            state.order[k] = state.orderScratch[i];
-            state.distances[k] = state.distanceScratch[i];
-            i++;
-            k++;
-        }
-        while (j < hi) {
-            state.order[k] = state.orderScratch[j];
-            state.distances[k] = state.distanceScratch[j];
-            j++;
-            k++;
-        }
+        mergeSortDescendingStable(state.order, state.distances,
+                state.orderScratch, state.distanceScratch, lo, hi);
     }
 
     private static final int OPAQUE_SORT_BUCKETS = 128;

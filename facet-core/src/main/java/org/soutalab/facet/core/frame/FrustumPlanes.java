@@ -21,6 +21,11 @@ public final class FrustumPlanes {
     public static final int NEAR = 4;
     public static final int FAR = 5;
 
+    /** Three-state AABB classification returned by {@link #classifyAabb}. */
+    public static final int OUTSIDE = 0;
+    public static final int INTERSECT = 1;
+    public static final int INSIDE = 2;
+
     private static final FrustumPlanes PERMISSIVE = new FrustumPlanes(new float[FLOAT_COUNT]);
 
     private final float[] coefficients;
@@ -121,6 +126,47 @@ public final class FrustumPlanes {
             }
         }
         return true;
+    }
+
+    /**
+     * Three-state AABB/frustum classification for an arbitrary camera-relative box:
+     * <ul>
+     *   <li>{@link #OUTSIDE}: the box's p-vertex lies strictly outside at least one plane,
+     *       proving every point of the box is outside the frustum.</li>
+     *   <li>{@link #INSIDE}: the box's n-vertex lies on or inside every plane, proving every
+     *       point of the box (and every sub-box contained within it) is inside the frustum.</li>
+     *   <li>{@link #INTERSECT}: neither holds; the box straddles at least one frustum plane.</li>
+     * </ul>
+     * Uses the exact same {@code (float)} cast arithmetic as {@link #intersectsAabb}, so
+     * {@code classifyAabb(...) != OUTSIDE} is bit-for-bit identical to {@link #intersectsAabb},
+     * and {@code classifyAabb(...) == INSIDE} guarantees {@code intersectsAabb(...)} is
+     * {@code true} for every contained sub-box.
+     */
+    public int classifyAabb(double minX, double minY, double minZ,
+                            double maxX, double maxY, double maxZ) {
+        float[] c = this.coefficients;
+        boolean allInside = true;
+        for (int base = 0; base < FLOAT_COUNT; base += 4) {
+            float a = c[base];
+            float b = c[base + 1];
+            float z = c[base + 2];
+            float d = c[base + 3];
+            double px = a >= 0.0f ? maxX : minX;
+            double py = b >= 0.0f ? maxY : minY;
+            double pz = z >= 0.0f ? maxZ : minZ;
+            if ((float) (a * px + b * py + z * pz + d) < 0.0f) {
+                return OUTSIDE;
+            }
+            if (allInside) {
+                double nx = a >= 0.0f ? minX : maxX;
+                double ny = b >= 0.0f ? minY : maxY;
+                double nz = z >= 0.0f ? minZ : maxZ;
+                if ((float) (a * nx + b * ny + z * nz + d) < 0.0f) {
+                    allInside = false;
+                }
+            }
+        }
+        return allInside ? INSIDE : INTERSECT;
     }
 
     /** The flat coefficient array (a copy; the frustum stays immutable). */

@@ -75,14 +75,19 @@ public final class VulkanTextureRegistry {
          */
         long bindlessKey;
         boolean bindlessKeyValid;
+        int contentVersion;
 
-        Entry(int glId, int width, int height, VulkanGlTexture texture) {
+        Entry(int glId, int width, int height, VulkanGlTexture texture, int contentVersion) {
             this.glId = glId;
             this.width = width;
             this.height = height;
             this.texture = texture;
+            this.contentVersion = contentVersion;
         }
     }
+
+    /** Monotonic per-registry counter stamped into {@link Entry#contentVersion} on creation and every pixel write. */
+    private int nextEntryContentVersion = 1;
 
     private final VulkanContext context;
     /** Copies that took the native GPU blit route, and those the blit refused, with the last reason. */
@@ -523,7 +528,7 @@ public final class VulkanTextureRegistry {
      * the slot of the mirror that replaced it.
      */
     private Entry facet$installEntry(int glTextureId, int width, int height, VulkanGlTexture texture) {
-        Entry entry = new Entry(glTextureId, width, height, texture);
+        Entry entry = new Entry(glTextureId, width, height, texture, this.nextEntryContentVersion++);
         this.entries.put((int) glTextureId, entry);
         texture.facet$setHandlesChangedHook(() -> {
             Entry current = this.entries.get((int) glTextureId);
@@ -1517,11 +1522,14 @@ public final class VulkanTextureRegistry {
     private void recordApplication(int glTextureId, boolean wholeTexture) {
         this.announceCounter = this.announceCounter + 1;
         setAnnouncedGeneration(glTextureId, this.announceCounter);
+        Entry entry = this.entries.get(glTextureId);
+        if (entry != null) {
+            entry.contentVersion = this.nextEntryContentVersion++;
+        }
         if (wholeTexture) {
             this.fullyInitialized.add(glTextureId);
             return;
         }
-        Entry entry = this.entries.get(glTextureId);
         if (entry != null && entry.texture.hasFullContent()) {
             // The image is sample-ready after either full coverage or a defined blank baseline followed by a patch.
             // Keep the registry's initialization gate aligned with the image; this does not mean the producer wrote
@@ -3082,6 +3090,27 @@ public final class VulkanTextureRegistry {
         }
         Entry entry = this.entries.get((int) (glTextureId));
         return entry != null && entry.width == width && entry.height == height;
+    }
+
+    /**
+     * Returns the current positive {@link Entry#contentVersion} when {@code glTextureId} has a
+     * non-stale, non-external mirror of exactly {@code width x height}, or {@code -1} otherwise.
+     * Any pixel write, invalidation, or forget/recreation changes the returned version or yields
+     * {@code -1}, so callers (such as small {@code DynamicTexture} deduplication) can prove the
+     * GPU mirror already holds identical pixels without risking stale hits.
+     */
+    public int freshMirrorContentVersion(int glTextureId, int width, int height) {
+        if (this.externalImages.containsKey((int) glTextureId)) {
+            return -1;
+        }
+        if (!this.staleIds.isEmpty() && this.staleIds.contains(glTextureId)) {
+            return -1;
+        }
+        Entry entry = this.entries.get((int) glTextureId);
+        if (entry == null || entry.width != width || entry.height != height) {
+            return -1;
+        }
+        return entry.contentVersion;
     }
 
     /** {@return how many GL textures were forgotten after deletion}. */

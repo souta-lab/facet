@@ -81,10 +81,24 @@ public final class TerrainCullStage {
      */
     public static boolean regionVisible(FrustumPlanes frustum, CameraPose pose,
                                         int originSectionX, int originSectionY, int originSectionZ) {
+        return classifyRegion(frustum, pose, originSectionX, originSectionY, originSectionZ)
+                != FrustumPlanes.OUTSIDE;
+    }
+
+    /**
+     * Three-state classification ({@link FrustumPlanes#OUTSIDE}, {@link FrustumPlanes#INTERSECT},
+     * {@link FrustumPlanes#INSIDE}) of the padded 8x4x8 region AABB. Because the region box
+     * expands the union of all 256 member section boxes by 1.0 on every side,
+     * {@link FrustumPlanes#INSIDE} proves every member section (both opaque tight-Y and
+     * translucent &plusmn;1-padded boxes) is strictly inside all six frustum planes, allowing
+     * callers to skip the per-section frustum test with bit-exact results.
+     */
+    public static int classifyRegion(FrustumPlanes frustum, CameraPose pose,
+                                     int originSectionX, int originSectionY, int originSectionZ) {
         double minX = originSectionX * 16.0 - pose.x() - 1.0;
         double minY = originSectionY * 16.0 - pose.y() - 1.0;
         double minZ = originSectionZ * 16.0 - pose.z() - 1.0;
-        return frustum.intersectsAabb(minX, minY, minZ,
+        return frustum.classifyAabb(minX, minY, minZ,
                 minX + 130.0, minY + 66.0, minZ + 130.0);
     }
 

@@ -3550,6 +3550,68 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
     final it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap unit1SinglePixelTextures =
             new it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap();
 
+    /** Maximum pixel count eligible for bit-exact {@code DynamicTexture} content deduplication (64x64). */
+    static final int DYNAMIC_TEXTURE_DEDUP_MAX_PIXELS = 64 * 64;
+
+    /** Last uploaded pixel contents for a small dynamic texture, bound to its registry entry content version. */
+    static final class CachedDynamicPixels {
+        int width;
+        int height;
+        int entryVersion;
+        int[] pixels;
+
+        CachedDynamicPixels(int width, int height, int entryVersion, int[] pixels) {
+            this.width = width;
+            this.height = height;
+            this.entryVersion = entryVersion;
+            this.pixels = pixels;
+        }
+    }
+
+    final it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<CachedDynamicPixels> dynamicTexturePixelCache =
+            new it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<>();
+
+    /** Number of small {@code DynamicTexture} announcements skipped because pixels matched the live mirror bit-for-bit. */
+    long dynamicTextureDedupHits;
+
+    static boolean isDynamicTextureDedupHit(
+            it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<CachedDynamicPixels> cache,
+            int glTextureId, int[] pixels, int width, int height, boolean fromSplash, int liveEntryVersion) {
+        int pixelCount = width * height;
+        if (fromSplash || pixelCount <= 0 || pixelCount > DYNAMIC_TEXTURE_DEDUP_MAX_PIXELS) {
+            cache.remove(glTextureId);
+            return false;
+        }
+        CachedDynamicPixels cached = cache.get(glTextureId);
+        return cached != null
+                && cached.width == width
+                && cached.height == height
+                && cached.entryVersion > 0
+                && cached.entryVersion == liveEntryVersion
+                && java.util.Arrays.equals(cached.pixels, 0, pixelCount, pixels, 0, pixelCount);
+    }
+
+    static void recordDynamicTexturePixels(
+            it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<CachedDynamicPixels> cache,
+            int glTextureId, int[] pixels, int width, int height, int liveEntryVersion) {
+        int pixelCount = width * height;
+        if (liveEntryVersion <= 0 || pixelCount <= 0 || pixelCount > DYNAMIC_TEXTURE_DEDUP_MAX_PIXELS) {
+            cache.remove(glTextureId);
+            return;
+        }
+        CachedDynamicPixels cached = cache.get(glTextureId);
+        if (cached != null && cached.pixels.length == pixelCount) {
+            cached.width = width;
+            cached.height = height;
+            cached.entryVersion = liveEntryVersion;
+            System.arraycopy(pixels, 0, cached.pixels, 0, pixelCount);
+        } else {
+            cache.put(glTextureId,
+                    new CachedDynamicPixels(width, height, liveEntryVersion,
+                            java.util.Arrays.copyOf(pixels, pixelCount)));
+        }
+    }
+
     /** Unit-1 1x1 tint captured when the open group was created, or null when unit 1 is inactive / not 1x1. */
     float[] currentGroupUnit1Tint;
 
@@ -5405,6 +5467,16 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
         if (this.textureRegistry == null) {
             this.textureRegistry = this.owner.facet$registry();
         }
+        int pixelCount = width * height;
+        boolean dedupEligible = !fromSplash && pixelCount <= DYNAMIC_TEXTURE_DEDUP_MAX_PIXELS;
+        int liveVersion = (dedupEligible && this.textureRegistry != null)
+                ? this.textureRegistry.freshMirrorContentVersion(glTextureId, width, height)
+                : -1;
+        if (isDynamicTextureDedupHit(this.dynamicTexturePixelCache, glTextureId, pixels, width, height,
+                fromSplash, liveVersion)) {
+            this.dynamicTextureDedupHits++;
+            return;
+        }
         // Timed as passes: the light map's upload is the largest single tick-frame item (l1split-amd: 74-308 us inside
         // "lightmap"); dynFlush and dynMirror say whether it is the ordering flush or the mirror update.
         FramePassTimings.begin("dynAnnounce");
@@ -5427,6 +5499,12 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
             if (this.textureRegistry.announceFullPixels(glTextureId, new int[][] { pixels }, width, height, 0, 0)) {
                 this.textureStats.noteAnimatedImageFill();
                 this.textureStats.noteDynamicTextureFill();
+                if (dedupEligible) {
+                    int version = this.textureRegistry.freshMirrorContentVersion(glTextureId, width, height);
+                    recordDynamicTexturePixels(this.dynamicTexturePixelCache, glTextureId, pixels, width, height, version);
+                }
+            } else {
+                this.dynamicTexturePixelCache.remove(glTextureId);
             }
         } finally {
             FramePassTimings.end("dynMirror");
@@ -5500,6 +5578,7 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
         if (this.textureRegistry == null) {
             this.textureRegistry = this.owner.facet$registry();
         }
+        this.dynamicTexturePixelCache.remove(glTextureId);
         this.textureRegistry.announceImage(glTextureId, image);
         this.textureStats.noteAnnouncedUpload();
     }
@@ -5661,6 +5740,7 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
         boolean announced = false;
         FramePassTimings.begin("animMirror");
         try {
+            this.dynamicTexturePixelCache.remove(target);
             announced = this.textureRegistry.announceFullPixels(target, data, width, height, x, y);
             if (announced) {
                 if (this.animationBatchPending && this.animationBatchTexture == null
@@ -5855,6 +5935,7 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
             this.lazySupplySerialRecorded[glTextureId] = false;
             this.lazySupplySerialByTexture[glTextureId] = 0L;
         }
+        this.dynamicTexturePixelCache.remove(glTextureId);
         boolean sameSize = width > 0 && height > 0 && this.textureRegistry != null
                 && this.textureRegistry.hasEntry(glTextureId, width, height);
         if (sameSize) {
@@ -22666,6 +22747,7 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
                     }
                     this.textureRegistry.forgetTexture(id);
                 }
+                this.dynamicTexturePixelCache.remove(id);
                 this.targetStatistics.noteSplashCanvasInvalidations();
             }
             if (this.targetStatistics.splashCanvasInvalidations() <= 8) {

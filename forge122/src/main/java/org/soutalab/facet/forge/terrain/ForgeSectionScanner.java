@@ -797,7 +797,12 @@ public final class ForgeSectionScanner {
                     int tint = WorldSectionSnapshot.NO_TINT;
                     if (table.isLiquid(id)) {
                         pos.setPos(wx, wy, wz);
-                        tint = resolveTint(access, pos, state, 0);
+                        if (table.stateUsesColumnTintCache(id)) {
+                            long column = ((long) (wx & 0xFFFF) << 16) | (wz & 0xFFFFL);
+                            tint = scratch.resolveColumnCached(column, id, 0, access, state);
+                        } else {
+                            tint = resolveTint(access, pos, state, 0);
+                        }
                     } else {
                         int[] tintIndices = table.stateTintIndices(id);
                         if (tintIndices != null && state != null) {
@@ -1016,9 +1021,13 @@ public final class ForgeSectionScanner {
                     }
                     int tint = WorldSectionSnapshot.NO_TINT;
                     if (table.isLiquid(id)) {
-                        // R-106: liquids resolve index zero per cell outside the column cache.
+                        // Liquids resolve tint index 0; reuse the column cache whenever the
+                        // block's colour handler is Y-independent (e.g. vanilla water).
                         pos.setPos(wx, wy, wz);
-                        tint = resolveTint(world, pos, state, 0);
+                        boolean columnCacheable = table.stateUsesColumnTintCache(id);
+                        long column = ((long) (wx & 0xFFFF) << 16) | (wz & 0xFFFFL);
+                        tint = resolveTintedCell(columnCacheable, column, id, 0,
+                                world, pos, state, ForgeSectionScanner::resolveTint, tintStats);
                     } else {
                         int[] tintIndices = table.stateTintIndices(id);
                         if (tintIndices != null) {
