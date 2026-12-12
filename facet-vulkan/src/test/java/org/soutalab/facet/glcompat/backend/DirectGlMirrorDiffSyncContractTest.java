@@ -1,6 +1,8 @@
 package org.soutalab.facet.glcompat.backend;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -38,6 +40,11 @@ import org.soutalab.facet.vulkan.GlsmBufferState;
  * store's own partial-update convention (bufferSubDataImpl writes sub-ranges
  * into a live sink buffer the same way), recorded in
  * SHADOW-DIFF-SYNC-FIX-2026-12-01.md.
+ * <p>
+ * Issue #451 conversion: the dirty-envelope/generation bookkeeping, shrink
+ * respec and cumulative repair are executed below; the one remaining pin is
+ * structural - the raw dispatch route to the record flush is code shape,
+ * per AGENTS.md.
  */
 final class DirectGlMirrorDiffSyncContractTest {
 
@@ -259,6 +266,89 @@ final class DirectGlMirrorDiffSyncContractTest {
         String unmap = source.substring(unmapStart, unmapEnd);
         assertTrue(unmap.contains("BufferStorageRecord.unmap(name)"),
                 "a mirror name's unmap goes through the record that records the flush");
+    }
+
+
+    // ------------------------------------------------------------ execution
+
+    @Test
+    void dirtyEnvelopeGrowsToCoverRangedWritesAndFullWritesWin() {
+        int name = 1_700_305;
+        GlsmBufferState state = GlsmBufferState.current();
+        state.removeStorage(name);
+        assertEquals(0, state.generation(name), "no writes recorded yet");
+        assertNull(state.consumeDirtyRange(name), "no envelope before any write");
+
+        state.noteStorageWrite(name, 60L, 12L);
+        state.noteStorageWrite(name, 12L, 12L);
+        state.noteStorageWrite(name, 48L, 12L);
+        assertEquals(3, state.generation(name), "every ranged write advances the generation");
+        assertArrayEquals(new long[] {12L, 72L}, state.consumeDirtyRange(name),
+                "the envelope is the union span of the ranged writes");
+        assertNull(state.consumeDirtyRange(name), "consumption clears the envelope");
+
+        state.noteStorageWrite(name, 24L, 12L);
+        state.noteStorageWrite(name);
+        assertArrayEquals(new long[] {0L, -1L}, state.consumeDirtyRange(name),
+                "an unnamed-extent write makes the whole buffer dirty");
+        state.noteStorageWrite(name, 24L, 0L);
+        assertArrayEquals(new long[] {0L, -1L}, state.consumeDirtyRange(name),
+                "a zero-length ranged write is treated as unnamed, never as empty");
+        state.removeStorage(name);
+        assertEquals(0, state.generation(name), "removal forgets the generation");
+    }
+
+    @Test
+    void shrinkRespecReallocatesAndCarriesTheSmallerContent() {
+        FakeSink sink = new FakeSink();
+        DirectGlExecutor executor = executorWith(sink);
+        executor.useProgram(linkProgram(executor));
+        int vbo = 1_700_306;
+        bindCanonicalGeometry(executor, vbo);
+        mirrorUpload(vbo, positionBytes(12));
+        executor.drawArrays(GL_TRIANGLES, 0, 3);
+        long adoptedId = sink.draws.get(0).vertices().bufferHandle();
+        assertEquals(144, sink.bufferBytes.get(adoptedId).capacity());
+
+        mirrorUpload(vbo, positionBytes(4));
+        executor.drawArrays(GL_TRIANGLES, 0, 3);
+        assertEquals(0, executor.droppedDraws());
+        long shrunkId = sink.draws.get(1).vertices().bufferHandle();
+        assertNotEquals(adoptedId, shrunkId, "a shrink is still a respec: fresh sink copy");
+        assertTrue(!sink.bufferBytes.containsKey(adoptedId), "the old copy is retired");
+        ByteBuffer bytes = sink.bufferBytes.get(shrunkId);
+        assertTrue(bytes.capacity() >= 48 && bytes.capacity() <= 96,
+                "capacity covers the new size, padded at most to twice it: " + bytes.capacity());
+        assertEquals(31f, bytes.getFloat(36), "the smaller content is exact");
+        assertEquals(33f, bytes.getFloat(44));
+    }
+
+    @Test
+    void successiveRepairsAccumulateInTheSameSinkCopy() {
+        FakeSink sink = new FakeSink();
+        DirectGlExecutor executor = executorWith(sink);
+        executor.useProgram(linkProgram(executor));
+        int vbo = 1_700_307;
+        bindCanonicalGeometry(executor, vbo);
+        mirrorUpload(vbo, positionBytes(8));
+        executor.drawArrays(GL_TRIANGLES, 0, 3);
+        long sinkId = sink.draws.get(0).vertices().bufferHandle();
+
+        ByteBuffer storage = GlsmBufferState.current().storage(vbo);
+        storage.putFloat(0, 101f);
+        GlsmBufferState.current().noteStorageWrite(vbo, 0L, 4L);
+        executor.drawArrays(GL_TRIANGLES, 0, 3);
+        storage.putFloat(84, 202f);
+        GlsmBufferState.current().noteStorageWrite(vbo, 84L, 4L);
+        executor.drawArrays(GL_TRIANGLES, 0, 3);
+
+        assertEquals(3, sink.draws.size());
+        assertEquals(sinkId, sink.draws.get(2).vertices().bufferHandle(),
+                "both repairs stay in place");
+        ByteBuffer after = sink.bufferBytes.get(sinkId);
+        assertEquals(101f, after.getFloat(0), "the first repair survives the second");
+        assertEquals(202f, after.getFloat(84), "the second repair lands");
+        assertEquals(41f, after.getFloat(48), "untouched middle bytes keep adopted values");
     }
 
     /** Test working directories differ between the module gate and a repo-root run; both shapes are tried. */
