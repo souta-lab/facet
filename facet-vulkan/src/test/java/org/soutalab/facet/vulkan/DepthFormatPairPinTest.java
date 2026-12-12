@@ -193,6 +193,51 @@ class DepthFormatPairPinTest {
                 GllessFrameTarget.facet$gameClearAspect(true, true, plainFormat));
     }
 
+    @Test
+    void sameDeviceNameMatchesOnlyTheSameNonNullName() {
+        assertTrue(VulkanDepthFormat.sameDeviceName("RTX 4080", "RTX 4080"));
+        assertFalse(VulkanDepthFormat.sameDeviceName("RTX 4080", "RTX 4070"));
+        assertFalse(VulkanDepthFormat.sameDeviceName("RTX 4080", "rtx 4080"),
+                "device names compare exactly, not case-insensitively");
+        assertFalse(VulkanDepthFormat.sameDeviceName(null, "RTX 4080"));
+        assertFalse(VulkanDepthFormat.sameDeviceName("RTX 4080", null));
+        assertFalse(VulkanDepthFormat.sameDeviceName(null, null),
+                "two unreadable names do not prove the same device");
+        assertTrue(VulkanDepthFormat.sameDeviceName("", ""));
+    }
+
+    @Test
+    void overrideNamesRejectWhitespaceAndNearMisses() {
+        for (int i = 0; i < VulkanDepthFormat.candidateCount(); i++) {
+            String name = VulkanDepthFormat.candidateNameAt(i);
+            assertEquals(VK_FORMAT_UNDEFINED, VulkanDepthFormat.formatNamed(" " + name),
+                    "leading whitespace is not trimmed for " + name);
+            assertEquals(VK_FORMAT_UNDEFINED, VulkanDepthFormat.formatNamed(name + " "),
+                    "trailing whitespace is not trimmed for " + name);
+            assertEquals(VulkanDepthFormat.candidateAt(i),
+                    VulkanDepthFormat.formatNamed(name.toUpperCase(java.util.Locale.ROOT)));
+        }
+        assertEquals(VK_FORMAT_UNDEFINED, VulkanDepthFormat.formatNamed(null));
+        assertEquals(VK_FORMAT_UNDEFINED, VulkanDepthFormat.formatNamed("D32_SFLOAT_S8"));
+        assertEquals(VK_FORMAT_UNDEFINED, VulkanDepthFormat.formatNamed("VK_FORMAT_D32_SFLOAT"));
+    }
+
+    @Test
+    void aspectMasksForEveryCandidateFollowTheStencilSplit() {
+        for (int i = 0; i < VulkanDepthFormat.candidateCount(); i++) {
+            int format = VulkanDepthFormat.candidateAt(i);
+            int expected = VulkanDepthFormat.hasStencil(format)
+                    ? VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT
+                    : VK_IMAGE_ASPECT_DEPTH_BIT;
+            assertEquals(expected, GllessFrameTarget.facet$depthAspectMask(format),
+                    VulkanDepthFormat.candidateNameAt(i));
+            assertEquals(expected, GllessFrameTarget.facet$gameClearAspect(true, true, format),
+                    "a clear naming both buffers reaches exactly the format's aspects: "
+                            + VulkanDepthFormat.candidateNameAt(i));
+            assertEquals(0, GllessFrameTarget.facet$gameClearAspect(false, false, format));
+        }
+    }
+
     // The view split, read from the sources: the allocator creates the attachment view (both aspects)
     // beside the sampling view (depth alone) for a stencil-bearing depth image, the coordinator
     // publishes the attachment view at the chosen format, and the depth readback's copy keeps the
