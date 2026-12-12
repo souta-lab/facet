@@ -217,7 +217,7 @@ public final class TerrainDrawStage implements PackTerrainDriver {
     private double opaqueSortOriginZ;
     /** Reusable scratch for {@link TerrainCullStage#shadowPlaneSweep} (prodscan18, zero per-build alloc). */
     private final double[] shadowPlaneSweepScratch =
-            new double[FrustumPlanes.PLANE_COUNT * TerrainCullStage.PLANE_SWEEP_STRIDE];
+            new double[TerrainCullStage.SHADOW_SWEEP_TABLE_LENGTH];
 
     // Translucent emission order (issue #429 section 3, BH-02): the cache indices of the
     // visible sections that carry translucent quads, sorted back-to-front - descending

@@ -167,11 +167,103 @@ public final class TerrainCullStage {
     static final int PLANE_SWEEP_STRIDE = 5;
 
     /**
+     * Maximum number of silhouette extrusion planes for any 6-plane frustum (the max cut of
+     * the cube-dual octahedron is 8 edges; typical perspective frustums produce 4 or 6).
+     */
+    static final int MAX_SILHOUETTE_PLANES = 8;
+
+    /** Total length of a {@link #shadowPlaneSweep} table (6 swept + up to 8 silhouette + limit slot). */
+    static final int SHADOW_SWEEP_TABLE_LENGTH =
+            (FrustumPlanes.PLANE_COUNT + MAX_SILHOUETTE_PLANES) * PLANE_SWEEP_STRIDE + 1;
+
+    /** The 12 edges of a 6-plane frustum as pairs of adjacent plane indices. */
+    private static final int[] FRUSTUM_EDGES = {
+            FrustumPlanes.NEAR, FrustumPlanes.LEFT,
+            FrustumPlanes.NEAR, FrustumPlanes.RIGHT,
+            FrustumPlanes.NEAR, FrustumPlanes.BOTTOM,
+            FrustumPlanes.NEAR, FrustumPlanes.TOP,
+            FrustumPlanes.FAR, FrustumPlanes.LEFT,
+            FrustumPlanes.FAR, FrustumPlanes.RIGHT,
+            FrustumPlanes.FAR, FrustumPlanes.BOTTOM,
+            FrustumPlanes.FAR, FrustumPlanes.TOP,
+            FrustumPlanes.LEFT, FrustumPlanes.BOTTOM,
+            FrustumPlanes.LEFT, FrustumPlanes.TOP,
+            FrustumPlanes.RIGHT, FrustumPlanes.BOTTOM,
+            FrustumPlanes.RIGHT, FrustumPlanes.TOP
+    };
+
+    /**
+     * Computes the exact silhouette extrusion planes of {@code mainFrustum} along the light
+     * direction {@code (dirX, dirY, dirZ)}. Every edge shared by one face with
+     * {@code dot(n_i, L) > 0} and one face with {@code dot(n_j, L) < 0} produces the unique
+     * inward-facing plane {@code (-r_j) * P_i + r_i * P_j} containing that edge and parallel
+     * to {@code L} ({@code dot(n_ij, L) == 0}). Together with the 6 swept main-frustum planes,
+     * these half-spaces form the exact convex hull {@code conv(F U (F - D * L))}, slicing off
+     * lateral wedges that cannot cast shadows into {@code mainFrustum} without ever culling
+     * a valid caster.
+     *
+     * @param out float array of length at least {@code MAX_SILHOUETTE_PLANES * 4}
+     * @return number of active silhouette planes written (0..{@link #MAX_SILHOUETTE_PLANES})
+     */
+    static int computeSilhouettePlanes(FrustumPlanes mainFrustum,
+                                       double dirX, double dirY, double dirZ,
+                                       float shadowDistance, float[] out) {
+        if (mainFrustum == null || shadowDistance <= 0.0f) {
+            return 0;
+        }
+        double r0 = mainFrustum.coefficient(0, 0) * dirX + mainFrustum.coefficient(0, 1) * dirY + mainFrustum.coefficient(0, 2) * dirZ;
+        double r1 = mainFrustum.coefficient(1, 0) * dirX + mainFrustum.coefficient(1, 1) * dirY + mainFrustum.coefficient(1, 2) * dirZ;
+        double r2 = mainFrustum.coefficient(2, 0) * dirX + mainFrustum.coefficient(2, 1) * dirY + mainFrustum.coefficient(2, 2) * dirZ;
+        double r3 = mainFrustum.coefficient(3, 0) * dirX + mainFrustum.coefficient(3, 1) * dirY + mainFrustum.coefficient(3, 2) * dirZ;
+        double r4 = mainFrustum.coefficient(4, 0) * dirX + mainFrustum.coefficient(4, 1) * dirY + mainFrustum.coefficient(4, 2) * dirZ;
+        double r5 = mainFrustum.coefficient(5, 0) * dirX + mainFrustum.coefficient(5, 1) * dirY + mainFrustum.coefficient(5, 2) * dirZ;
+        int count = 0;
+        for (int e = 0; e < FRUSTUM_EDGES.length; e += 2) {
+            int i = FRUSTUM_EDGES[e];
+            int j = FRUSTUM_EDGES[e + 1];
+            double ri = switch (i) {
+                case 0 -> r0; case 1 -> r1; case 2 -> r2; case 3 -> r3; case 4 -> r4; default -> r5;
+            };
+            double rj = switch (j) {
+                case 0 -> r0; case 1 -> r1; case 2 -> r2; case 3 -> r3; case 4 -> r4; default -> r5;
+            };
+            double wi;
+            double wj;
+            if (ri > 0.0 && rj < 0.0) {
+                wi = -rj;
+                wj = ri;
+            } else if (ri < 0.0 && rj > 0.0) {
+                wi = rj;
+                wj = -ri;
+            } else {
+                continue;
+            }
+            double nx = wi * mainFrustum.coefficient(i, 0) + wj * mainFrustum.coefficient(j, 0);
+            double ny = wi * mainFrustum.coefficient(i, 1) + wj * mainFrustum.coefficient(j, 1);
+            double nz = wi * mainFrustum.coefficient(i, 2) + wj * mainFrustum.coefficient(j, 2);
+            double nd = wi * mainFrustum.coefficient(i, 3) + wj * mainFrustum.coefficient(j, 3);
+            double len = Math.sqrt(nx * nx + ny * ny + nz * nz);
+            if (len <= 1e-9 || !Double.isFinite(len) || !Double.isFinite(nd)) {
+                continue;
+            }
+            double invLen = 1.0 / len;
+            int base = count * 4;
+            out[base] = (float) (nx * invLen);
+            out[base + 1] = (float) (ny * invLen);
+            out[base + 2] = (float) (nz * invLen);
+            out[base + 3] = (float) (nd * invLen);
+            count++;
+        }
+        return count;
+    }
+
+    /**
      * Hoists the per-section-invariant part of {@link #canCastIntoView} out of a section loop:
      * each main-frustum plane's (a, b, c, d) coefficients and its light-sweep reach
-     * ({@code shadowDistance * max(0, a*dirX + b*dirY + c*dirZ)}), computed once per
-     * frustum/light pair instead of once per section. Returns null without a main frustum
-     * (every section is then kept by the view test, as in {@link #canCastIntoView}).
+     * ({@code shadowDistance * max(0, a*dirX + b*dirY + c*dirZ)}), followed by the exact
+     * silhouette extrusion planes of {@code mainFrustum} along {@code (dirX, dirY, dirZ)}.
+     * Returns null without a main frustum (every section is then kept by the view test, as in
+     * {@link #canCastIntoView}).
      */
     static double[] shadowPlaneSweep(FrustumPlanes mainFrustum,
                                      double dirX, double dirY, double dirZ,
@@ -179,8 +271,8 @@ public final class TerrainCullStage {
         if (mainFrustum == null) {
             return null;
         }
-        double[] out = reuse != null && reuse.length >= FrustumPlanes.PLANE_COUNT * PLANE_SWEEP_STRIDE
-                ? reuse : new double[FrustumPlanes.PLANE_COUNT * PLANE_SWEEP_STRIDE];
+        double[] out = reuse != null && reuse.length >= SHADOW_SWEEP_TABLE_LENGTH
+                ? reuse : new double[SHADOW_SWEEP_TABLE_LENGTH];
         double sweep = Math.max(0.0f, shadowDistance);
         for (int plane = 0; plane < FrustumPlanes.PLANE_COUNT; plane++) {
             float a = mainFrustum.coefficient(plane, 0);
@@ -195,6 +287,18 @@ public final class TerrainCullStage {
             out[base + 3] = d;
             out[base + 4] = reach > 0.0 ? sweep * reach : 0.0;
         }
+        float[] sil = new float[MAX_SILHOUETTE_PLANES * 4];
+        int silCount = computeSilhouettePlanes(mainFrustum, dirX, dirY, dirZ, shadowDistance, sil);
+        for (int s = 0; s < silCount; s++) {
+            int srcBase = s * 4;
+            int dstBase = (FrustumPlanes.PLANE_COUNT + s) * PLANE_SWEEP_STRIDE;
+            out[dstBase] = sil[srcBase];
+            out[dstBase + 1] = sil[srcBase + 1];
+            out[dstBase + 2] = sil[srcBase + 2];
+            out[dstBase + 3] = sil[srcBase + 3];
+            out[dstBase + 4] = 0.0;
+        }
+        out[SHADOW_SWEEP_TABLE_LENGTH - 1] = (FrustumPlanes.PLANE_COUNT + silCount) * PLANE_SWEEP_STRIDE;
         return out;
     }
 
@@ -202,7 +306,7 @@ public final class TerrainCullStage {
      * Loop-hoisted overload of {@link #shadowSectionVisible} taking the main frustum's
      * {@link #shadowPlaneSweep} table in place of the frustum, light direction and distance.
      * Bit-identical to the unhoisted predicate: the same float plane evaluation and the
-     * same double sweep addition, only computed once per plane instead of per section.
+     * same double sweep addition, plus the exact silhouette extrusion planes.
      */
     static boolean shadowSectionVisible(
             org.soutalab.facet.core.shader.ShadowCulling culling,
@@ -226,8 +330,10 @@ public final class TerrainCullStage {
         double maxX = minX + 16.0;
         double maxY = minY + 16.0;
         double maxZ = minZ + 16.0;
-        for (int base = 0; base < FrustumPlanes.PLANE_COUNT * PLANE_SWEEP_STRIDE;
-                base += PLANE_SWEEP_STRIDE) {
+        int limit = mainPlaneSweep.length >= SHADOW_SWEEP_TABLE_LENGTH
+                ? (int) mainPlaneSweep[SHADOW_SWEEP_TABLE_LENGTH - 1]
+                : FrustumPlanes.PLANE_COUNT * PLANE_SWEEP_STRIDE;
+        for (int base = 0; base < limit; base += PLANE_SWEEP_STRIDE) {
             double a = mainPlaneSweep[base];
             double b = mainPlaneSweep[base + 1];
             double c = mainPlaneSweep[base + 2];
@@ -293,6 +399,23 @@ public final class TerrainCullStage {
             }
             if (largest < 0.0) {
                 return false;
+            }
+        }
+        if (shadowDistance > 0.0f) {
+            float[] sil = new float[MAX_SILHOUETTE_PLANES * 4];
+            int silCount = computeSilhouettePlanes(mainFrustum, dirX, dirY, dirZ, shadowDistance, sil);
+            for (int s = 0; s < silCount; s++) {
+                int base = s * 4;
+                float a = sil[base];
+                float b = sil[base + 1];
+                float c = sil[base + 2];
+                float d = sil[base + 3];
+                double px = a >= 0.0f ? maxX : minX;
+                double py = b >= 0.0f ? maxY : minY;
+                double pz = c >= 0.0f ? maxZ : minZ;
+                if ((float) (a * px + b * py + c * pz + d) < 0.0f) {
+                    return false;
+                }
             }
         }
         return true;

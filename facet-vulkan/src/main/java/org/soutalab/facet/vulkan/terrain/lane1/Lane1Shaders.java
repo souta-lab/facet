@@ -490,7 +490,8 @@ public final class Lane1Shaders {
                             }
                             if (!regionKeep) {
                                 regionOut = !planesVisible(sMn - 1.0, sMx + 1.0, u.shadowPlanes)
-                                        || !planesVisible(mMn - 1.0, mMx + 1.0, u.sweptMainPlanes);
+                                        || !planesVisible(mMn - 1.0, mMx + 1.0, u.sweptMainPlanes)
+                                        || !silhouetteVisible(mMn - 1.0, mMx + 1.0);
                             }
                         }
                         if (regionOut) return;
@@ -513,6 +514,7 @@ public final class Lane1Shaders {
                 vec4 shadowCamFrac;
                 ivec4 mainCamSection;
                 vec4 mainCamFrac;
+                vec4 silhouettePlanes[8];
             } u;
             layout(std430, set = 0, binding = 4) readonly buffer Ranges { uint ranges[]; };
             layout(std430, set = 0, binding = 5) readonly buffer FaceCounts { uint faceCounts[]; };
@@ -530,6 +532,17 @@ public final class Lane1Shaders {
                                   planes[i].y >= 0.0 ? mx.y : mn.y,
                                   planes[i].z >= 0.0 ? mx.z : mn.z);
                     if (dot(planes[i].xyz, p) + planes[i].w < 0.0) return false;
+                }
+                return true;
+            }
+            bool silhouetteVisible(vec3 mn, vec3 mx) {
+                int count = u.mainCamSection.w;
+                for (int i = 0; i < count; i++) {
+                    vec4 pl = u.silhouettePlanes[i];
+                    vec3 p = vec3(pl.x >= 0.0 ? mx.x : mn.x,
+                                  pl.y >= 0.0 ? mx.y : mn.y,
+                                  pl.z >= 0.0 ? mx.z : mn.z);
+                    if (dot(pl.xyz, p) + pl.w < 0.0) return false;
                 }
                 return true;
             }
@@ -592,6 +605,7 @@ public final class Lane1Shaders {
                 if (!keep) {
                     if (!planesVisible(mn, mx, u.shadowPlanes)) return;
                     if (!planesVisible(mMin, mMin + 16.0, u.sweptMainPlanes)) return;
+                    if (!silhouetteVisible(mMin, mMin + 16.0)) return;
                 }
                 atomicAdd(counts[6], 1u);
                 // Translucent draws use the CPU back-to-front order.

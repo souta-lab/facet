@@ -35,7 +35,7 @@ import java.util.List;
  */
 final class ShadowCullGpuParams {
 
-    static final int UBO_BYTES = 256;
+    static final int UBO_BYTES = 384;
     static final int PUSH_BYTES = 16;
 
     record Packed(int faceKeepMask) {
@@ -52,6 +52,7 @@ final class ShadowCullGpuParams {
     private static final long OFFSET_SHADOW_CAM_FRAC = 208L;
     private static final long OFFSET_MAIN_CAM_SECTION = 224L;
     private static final long OFFSET_MAIN_CAM_FRAC = 240L;
+    private static final long OFFSET_SILHOUETTE_PLANES = 256L;
 
     private ShadowCullGpuParams() {
     }
@@ -79,8 +80,9 @@ final class ShadowCullGpuParams {
             ubo.set(ValueLayout.JAVA_FLOAT, base + 12L, shadowFrustum.coefficient(p, 3));
         }
 
-        // Bytes 96..191: sweptMainPlanes[6]; permissive planes when the frame
-        // carries no main view, so the sweep test passes for every section.
+        // Bytes 96..191: sweptMainPlanes[6] and bytes 256..383: silhouettePlanes[8];
+        // permissive planes when the frame carries no main view, so the sweep test passes.
+        int silhouetteCount = 0;
         if (mainFrustum != null && mainPose != null) {
             double yaw = Math.toRadians(shadowPose.yawDegrees());
             double pitch = Math.toRadians(shadowPose.pitchDegrees());
@@ -103,6 +105,17 @@ final class ShadowCullGpuParams {
                 ubo.set(ValueLayout.JAVA_FLOAT, base + 8L, c);
                 ubo.set(ValueLayout.JAVA_FLOAT, base + 12L, (float) w);
             }
+            float[] sil = new float[TerrainCullStage.MAX_SILHOUETTE_PLANES * 4];
+            silhouetteCount = TerrainCullStage.computeSilhouettePlanes(
+                    mainFrustum, dirX, dirY, dirZ, shadowDistance, sil);
+            for (int s = 0; s < silhouetteCount; s++) {
+                long base = OFFSET_SILHOUETTE_PLANES + s * 16L;
+                int idx = s * 4;
+                ubo.set(ValueLayout.JAVA_FLOAT, base, sil[idx]);
+                ubo.set(ValueLayout.JAVA_FLOAT, base + 4L, sil[idx + 1]);
+                ubo.set(ValueLayout.JAVA_FLOAT, base + 8L, sil[idx + 2]);
+                ubo.set(ValueLayout.JAVA_FLOAT, base + 12L, sil[idx + 3]);
+            }
         } else {
             for (int p = 0; p < FrustumPlanes.PLANE_COUNT; p++) {
                 long base = OFFSET_SWEPT_MAIN_PLANES + p * 16L;
@@ -111,6 +124,13 @@ final class ShadowCullGpuParams {
                 ubo.set(ValueLayout.JAVA_FLOAT, base + 8L, 0.0f);
                 ubo.set(ValueLayout.JAVA_FLOAT, base + 12L, 1.0f);
             }
+        }
+        for (int s = silhouetteCount; s < TerrainCullStage.MAX_SILHOUETTE_PLANES; s++) {
+            long base = OFFSET_SILHOUETTE_PLANES + s * 16L;
+            ubo.set(ValueLayout.JAVA_FLOAT, base, 0.0f);
+            ubo.set(ValueLayout.JAVA_FLOAT, base + 4L, 0.0f);
+            ubo.set(ValueLayout.JAVA_FLOAT, base + 8L, 0.0f);
+            ubo.set(ValueLayout.JAVA_FLOAT, base + 12L, 1.0f);
         }
 
         // Bytes 192..223: shadowCamSection + shadowCamFrac (w = gateDistanceSq, -1 = gate off)
@@ -131,7 +151,7 @@ final class ShadowCullGpuParams {
         ubo.set(ValueLayout.JAVA_INT, OFFSET_MAIN_CAM_SECTION, mainOrigin.x());
         ubo.set(ValueLayout.JAVA_INT, OFFSET_MAIN_CAM_SECTION + 4L, mainOrigin.y());
         ubo.set(ValueLayout.JAVA_INT, OFFSET_MAIN_CAM_SECTION + 8L, mainOrigin.z());
-        ubo.set(ValueLayout.JAVA_INT, OFFSET_MAIN_CAM_SECTION + 12L, 0);
+        ubo.set(ValueLayout.JAVA_INT, OFFSET_MAIN_CAM_SECTION + 12L, silhouetteCount);
 
         float safeZoneSq = mainPose != null && effective.hasSafeZone()
                 ? effective.safeZoneRadius() * effective.safeZoneRadius() : 0.0f;
@@ -234,17 +254,22 @@ final class ShadowCullGpuParams {
                 return true;
             }
         }
-        if (!planesVisible(ubo, OFFSET_SHADOW_PLANES, mnX, mnY, mnZ, mxX, mxY, mxZ)) {
+        if (!planesVisible(ubo, OFFSET_SHADOW_PLANES, FrustumPlanes.PLANE_COUNT, mnX, mnY, mnZ, mxX, mxY, mxZ)) {
             return false;
         }
-        return planesVisible(ubo, OFFSET_SWEPT_MAIN_PLANES,
+        if (!planesVisible(ubo, OFFSET_SWEPT_MAIN_PLANES, FrustumPlanes.PLANE_COUNT,
+                mMinX, mMinY, mMinZ, mMinX + 16.0f, mMinY + 16.0f, mMinZ + 16.0f)) {
+            return false;
+        }
+        int silhouetteCount = ubo.get(ValueLayout.JAVA_INT, OFFSET_MAIN_CAM_SECTION + 12L);
+        return planesVisible(ubo, OFFSET_SILHOUETTE_PLANES, silhouetteCount,
                 mMinX, mMinY, mMinZ, mMinX + 16.0f, mMinY + 16.0f, mMinZ + 16.0f);
     }
 
-    private static boolean planesVisible(MemorySegment ubo, long planesOffset,
+    private static boolean planesVisible(MemorySegment ubo, long planesOffset, int planeCount,
                                          float mnX, float mnY, float mnZ,
                                          float mxX, float mxY, float mxZ) {
-        for (int p = 0; p < FrustumPlanes.PLANE_COUNT; p++) {
+        for (int p = 0; p < planeCount; p++) {
             long base = planesOffset + p * 16L;
             float a = ubo.get(ValueLayout.JAVA_FLOAT, base);
             float b = ubo.get(ValueLayout.JAVA_FLOAT, base + 4L);

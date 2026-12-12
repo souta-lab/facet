@@ -319,7 +319,10 @@ class PackDualCullContractTest {
         // direction by the shadow distance, and only a light with an -x
         // component lets it reach the main view at x 0..16 - a straight-down
         // light would (correctly) sweep-cull it from the shadow pass.
-        stage.prepareShadowView(new CameraPose(168, 230, 8, 90, 20),
+        // Use pitch 5 so the diagonal shadow ray from (10,4,0) actually enters the main
+        // frustum [56..88] in Y (at pitch 20 it drops ~50 blocks and misses below y=56,
+        // which exact silhouette-extruded shadow frustum culling rightly rejects).
+        stage.prepareShadowView(new CameraPose(168, 230, 8, 90, 5),
                 boxFrustum(-16, -174, -16, 16, -142, 16), 160.0f, 1L);
         stage.recordTerrainPass(new FakeStream(), TerrainPassKind.SHADOW_SOLID,
                 program(TerrainPassKind.SHADOW_SOLID), targets());
