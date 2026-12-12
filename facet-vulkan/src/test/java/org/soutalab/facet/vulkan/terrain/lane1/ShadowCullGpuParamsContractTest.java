@@ -330,4 +330,117 @@ class ShadowCullGpuParamsContractTest {
             }
         }
     }
+
+    @Test
+    void silhouettePlanesCullLateralWedgeOutsideExtrudedMainFrustum() {
+        // Main frustum is the [-16, 16]^3 box; light travels diagonally along (+1, -1, 0) / sqrt(2)
+        // (yaw = -90, pitch = 45 -> dir = (+0.707, -0.707, 0)).
+        // The 6 naive swept planes shift -x by +141 and +y by +141, expanding the swept box to
+        // [-157, 16] x [-16, 157] x [-16, 16] — which includes the corner (-140, 0, 0).
+        // However, a ray from (-140, 0, 0) along (+0.707, -0.707, 0) goes to (-140 + s, -s, 0):
+        // by the time x reaches -16 (s = 124), y is -124 (far below -16!), so it can NEVER cast
+        // a shadow into [-16, 16]^3. The silhouette plane x + y + 32 >= 0 slices off this wedge.
+        CameraPose mainPose = new CameraPose(0, 0, 0, 0.0f, 0.0f);
+        CameraPose shadowPose = new CameraPose(0, 0, 0, -90.0f, 45.0f);
+        FrustumPlanes mainFrustum = box(16.0f);
+        FrustumPlanes shadowFrustum = box(512.0f);
+        float shadowDist = 200.0f;
+
+        SectionDesc lateralWedge = section(-9, 0, 0); // [-144, -128] x [0, 16] x [0, 16]
+        SectionDesc validCaster = section(-6, 5, 0);  // [-96, -80] x [80, 96] x [0, 16] -> hits origin
+
+        MemorySegment ubo = newUbo();
+        ShadowCullGpuParams.pack(ubo, ShadowCulling.DEFAULTS, shadowFrustum, shadowPose,
+                mainFrustum, mainPose, shadowDist, -1.0f);
+
+        assertFalse(TerrainCullStage.shadowSectionVisible(ShadowCulling.DEFAULTS,
+                        shadowFrustum, shadowPose, mainFrustum, mainPose, shadowDist, lateralWedge),
+                "CPU must cull lateral-wedge section outside the exact extruded shadow hull");
+        assertFalse(ShadowCullGpuParams.evaluatePacked(ubo, lateralWedge),
+                "GPU must cull lateral-wedge section outside the exact extruded shadow hull");
+
+        double yaw = Math.toRadians(shadowPose.yawDegrees());
+        double pitch = Math.toRadians(shadowPose.pitchDegrees());
+        double[] sweepTable = TerrainCullStage.shadowPlaneSweep(mainFrustum,
+                -Math.sin(yaw) * Math.cos(pitch), -Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch),
+                shadowDist, null);
+        assertFalse(TerrainCullStage.shadowSectionVisible(ShadowCulling.DEFAULTS,
+                        shadowFrustum, shadowPose, sweepTable, mainPose, lateralWedge),
+                "Hoisted CPU sweep table must cull lateral-wedge section identically");
+
+        assertTrue(TerrainCullStage.shadowSectionVisible(ShadowCulling.DEFAULTS,
+                        shadowFrustum, shadowPose, mainFrustum, mainPose, shadowDist, validCaster),
+                "CPU must keep valid diagonal shadow caster");
+        assertTrue(ShadowCullGpuParams.evaluatePacked(ubo, validCaster),
+                "GPU must keep valid diagonal shadow caster");
+        assertTrue(TerrainCullStage.shadowSectionVisible(ShadowCulling.DEFAULTS,
+                        shadowFrustum, shadowPose, sweepTable, mainPose, validCaster),
+                "Hoisted CPU sweep table must keep valid diagonal shadow caster");
+    }
+
+    @Test
+    void silhouettePlanesNeverCullAnyValidShadowCaster() {
+        Random rng = new Random(1337L);
+        MemorySegment ubo = newUbo();
+        Matrix4f proj = new Matrix4f().perspective((float) Math.toRadians(70.0), 16.0f / 9.0f, 0.05f, 256.0f);
+        Matrix4f view = new Matrix4f().rotateX((float) Math.toRadians(12.0)).rotateY((float) Math.toRadians(35.0));
+        Matrix4f invVp = new Matrix4f(proj).mul(view).invert();
+        CameraPose mainPose = new CameraPose(512.4, 70.2, -256.8, 35.0f, 12.0f);
+        FrustumPlanes mainFrustum = FrustumExtractor.extract(
+                mainPose, proj.get(new float[16]), view.get(new float[16]),
+                FrustumExtractor.DepthConvention.OPENGL_NEG_ONE_TO_ONE).planes();
+        FrustumPlanes shadowFrustum = box(512.0f);
+        float shadowDist = 192.0f;
+
+        float[][] sunAngles = {
+                {-65.0f, 38.0f},
+                {115.0f, 22.0f},
+                {-15.0f, 65.0f},
+                {180.0f, 10.0f}
+        };
+        org.joml.Vector4f ndc = new org.joml.Vector4f();
+        for (float[] sun : sunAngles) {
+            CameraPose shadowPose = new CameraPose(mainPose.x(), mainPose.y(), mainPose.z(), sun[0], sun[1]);
+            double yaw = Math.toRadians(sun[0]);
+            double pitch = Math.toRadians(sun[1]);
+            double dirX = -Math.sin(yaw) * Math.cos(pitch);
+            double dirY = -Math.sin(pitch);
+            double dirZ = Math.cos(yaw) * Math.cos(pitch);
+            ShadowCullGpuParams.pack(ubo, ShadowCulling.DEFAULTS, shadowFrustum, shadowPose,
+                    mainFrustum, mainPose, shadowDist, -1.0f);
+            double[] sweepTable = TerrainCullStage.shadowPlaneSweep(
+                    mainFrustum, dirX, dirY, dirZ, shadowDist, null);
+
+            for (int i = 0; i < 500; i++) {
+                // Sample a random point strictly inside the main camera frustum in NDC [-0.99, 0.99]^3
+                float nx = (rng.nextFloat() * 2.0f - 1.0f) * 0.99f;
+                float ny = (rng.nextFloat() * 2.0f - 1.0f) * 0.99f;
+                float nz = (rng.nextFloat() * 2.0f - 1.0f) * 0.99f;
+                ndc.set(nx, ny, nz, 1.0f).mul(invVp);
+                double px = ndc.x / ndc.w;
+                double py = ndc.y / ndc.w;
+                double pz = ndc.z / ndc.w;
+                // Step backward along -lightDir by a random distance t in [0, shadowDist]
+                double t = rng.nextDouble() * shadowDist;
+                double qx = px - t * dirX;
+                double qy = py - t * dirY;
+                double qz = pz - t * dirZ;
+                if (Math.abs(qx) > 480.0 || Math.abs(qy) > 480.0 || Math.abs(qz) > 480.0) {
+                    continue;
+                }
+                int sx = (int) Math.floor((mainPose.x() + qx) / 16.0);
+                int sy = (int) Math.floor((mainPose.y() + qy) / 16.0);
+                int sz = (int) Math.floor((mainPose.z() + qz) / 16.0);
+                SectionDesc desc = section(sx, sy, sz);
+                assertTrue(TerrainCullStage.shadowSectionVisible(ShadowCulling.DEFAULTS,
+                                shadowFrustum, shadowPose, mainFrustum, mainPose, shadowDist, desc),
+                        "CPU must never cull a valid shadow caster");
+                assertTrue(TerrainCullStage.shadowSectionVisible(ShadowCulling.DEFAULTS,
+                                shadowFrustum, shadowPose, sweepTable, mainPose, desc),
+                        "Hoisted CPU must never cull a valid shadow caster");
+                assertTrue(ShadowCullGpuParams.evaluatePacked(ubo, desc),
+                        "GPU must never cull a valid shadow caster");
+            }
+        }
+    }
 }
