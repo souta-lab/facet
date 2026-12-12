@@ -22,7 +22,9 @@ import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL41;
 
 import java.nio.ByteBuffer;
-import java.nio.IntBuffer;
+import org.lwjgl.system.MemoryStack;
+import java.util.function.IntConsumer;
+import java.util.function.IntPredicate;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -131,32 +133,46 @@ public final class ProgramBinaryCache {
     }
 
     public static int load(Key key) {
-        final ShaderDiskCache.Key diskKey = key.diskKey;
-        final ShaderDiskCache.Blob blob = ShaderDiskCache.getBlob(diskKey);
+        var entry = key.diskKey;
+        var blob = ShaderDiskCache.getBlob(entry);
         if (blob == null) return 0;
-        final int format;
+        int format;
         try {
             format = Integer.parseInt(blob.tag());
-        } catch (NumberFormatException e) {
-            ShaderDiskCache.remove(diskKey);
+        } catch (NumberFormatException invalidTag) {
+            ShaderDiskCache.remove(entry);
             return 0;
         }
-        final int program = GLSMPrograms.glCreateProgram();
-        final ByteBuffer data = MemoryUtilities.memAlloc(blob.data().length);
+        int handle = GLSMPrograms.glCreateProgram();
+        if (handle == 0) return 0;
+        return finishLoad(handle, program -> {
+            ByteBuffer bytes = ShaderCacheIO.toNative(blob.data());
+            try {
+                GLSMPrograms.glProgramBinary(program, format, bytes);
+            } finally {
+                MemoryUtilities.memFree(bytes);
+            }
+            if (GLSMPrograms.glGetProgrami(program, GL20.GL_LINK_STATUS) == GL11.GL_TRUE) {
+                keep(entry);
+                return true;
+            }
+            ShaderDiskCache.remove(entry);
+            if (rejectWarned.compareAndSet(false, true)) {
+                LOGGER.warn("Cached program rejected by the driver. Recompiling from source.");
+            }
+            return false;
+        }, GLSMPrograms::glDeleteProgram);
+    }
+
+    /** Ownership passes to the caller only after loading and cache bookkeeping succeed. */
+    static int finishLoad(int handle, IntPredicate load, IntConsumer delete) {
+        boolean accepted = false;
         try {
-            data.put(blob.data()).flip();
-            GLSMPrograms.glProgramBinary(program, format, data);
+            accepted = load.test(handle);
+            return accepted ? handle : 0;
         } finally {
-            MemoryUtilities.memFree(data);
+            if (!accepted) delete.accept(handle);
         }
-        if (GLSMPrograms.glGetProgrami(program, GL20.GL_LINK_STATUS) != GL11.GL_TRUE) {
-            GLSMPrograms.glDeleteProgram(program);
-            ShaderDiskCache.remove(diskKey);
-            if (rejectWarned.compareAndSet(false, true)) LOGGER.error("Driver rejected a saved shader program!! Recompiling rejected programs from source");
-            return 0;
-        }
-        keep(diskKey);
-        return program;
     }
 
     public static void save(Key key, int program) {
@@ -171,36 +187,38 @@ public final class ProgramBinaryCache {
     }
 
     private static boolean saveBinary(Key key, int program) {
-        final int length = GLSMPrograms.glGetProgrami(program, GL41.GL_PROGRAM_BINARY_LENGTH);
-        if (length <= 0) return false;
-        final ByteBuffer data = MemoryUtilities.memAlloc(length);
-        final IntBuffer written = MemoryUtilities.memAllocInt(1);
-        final IntBuffer format = MemoryUtilities.memAllocInt(1);
-        try {
-            GLSMPrograms.glGetProgramBinary(program, written, format, data);
-            if (written.get(0) <= 0) return false;
-            data.limit(written.get(0));
-            final byte[] binary = ShaderCacheIO.toHeap(data);
-            final String formatTag = Integer.toString(format.get(0));
-            final ShaderDiskCache.Key diskKey = key.diskKey;
-            keep(diskKey);
-            final int deletesBefore;
-            synchronized (WRITE_LOCK) {
-                deletesBefore = deleteCount;
+        int capacity = GLSMPrograms.glGetProgrami(program, GL41.GL_PROGRAM_BINARY_LENGTH);
+        if (capacity <= 0) return false;
+        byte[] binary;
+        String formatTag;
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            var count = stack.callocInt(1);
+            var format = stack.callocInt(1);
+            ByteBuffer buffer = MemoryUtilities.memAlloc(capacity);
+            try {
+                GLSMPrograms.glGetProgramBinary(program, count, format, buffer);
+                int size = count.get(0);
+                if (size < 1 || size > capacity) return false;
+                binary = ShaderCacheIO.toHeap(buffer.clear().limit(size));
+                formatTag = Integer.toString(format.get(0));
+            } finally {
+                MemoryUtilities.memFree(buffer);
             }
-            final CompletableFuture<Boolean> write = AngelicaWorkers.submit(() -> {
-                synchronized (WRITE_LOCK) {
-                    return deletesBefore == deleteCount && ShaderDiskCache.putBlob(diskKey, formatTag, binary);
-                }
-            });
-            trackFullWrite(write);
-            creditFolder(diskKey, write);
-            return true;
-        } finally {
-            MemoryUtilities.memFree(data);
-            MemoryUtilities.memFree(written);
-            MemoryUtilities.memFree(format);
         }
+        final ShaderDiskCache.Key diskKey = key.diskKey;
+        keep(diskKey);
+        final int deletesBefore;
+        synchronized (WRITE_LOCK) {
+            deletesBefore = deleteCount;
+        }
+        final CompletableFuture<Boolean> write = AngelicaWorkers.submit(() -> {
+            synchronized (WRITE_LOCK) {
+                return deletesBefore == deleteCount && ShaderDiskCache.putBlob(diskKey, formatTag, binary);
+            }
+        });
+        trackFullWrite(write);
+        creditFolder(diskKey, write);
+        return true;
     }
 
     public static boolean isFullCompileRunning() {

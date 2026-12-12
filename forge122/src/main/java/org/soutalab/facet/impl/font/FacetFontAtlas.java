@@ -597,14 +597,18 @@ public final class FacetFontAtlas {
      * half-texel inset then only has to guard the linear filter, not the rasteriser.
      */
     private static void supersampleAxis(int srcDim, int factor, int[] lo, int[] hi, float[] weight) {
-        int cell = Math.max(1, srcDim / 16);
+        int cells = Math.min(16, srcDim);
         for (int d = 0; d < srcDim * factor; d++) {
             float src = (d + 0.5F) / factor - 0.5F;
-            int cellStart = (d / (cell * factor)) * cell;
-            float clamped = Math.max(cellStart, Math.min(cellStart + cell - 1.0F, src));
+            // Invert floor(cell * srcDim / cells) so an uneven pack sheet
+            // keeps its final partial row and column within the source bounds.
+            int cell = ((d / factor + 1) * cells - 1) / srcDim;
+            int cellStart = cell * srcDim / cells;
+            int last = (cell + 1) * srcDim / cells - 1;
+            float clamped = Math.max(cellStart, Math.min(last, src));
             int a = (int) Math.floor(clamped);
             lo[d] = a;
-            hi[d] = Math.min(cellStart + cell - 1, a + 1);
+            hi[d] = Math.min(last, a + 1);
             weight[d] = clamped - a;
         }
     }
@@ -614,7 +618,7 @@ public final class FacetFontAtlas {
      * interpolating premultiplied (gray*alpha, alpha) so transparent texels do not halo. Returns false - the
      * caller then builds the ARGB atlas - when a visible texel is not neutral, exactly as the 1:1 blit did.
      */
-    private static boolean blitSupersampledGray(BufferedImage dst, BufferedImage src, int x, int y) {
+    static boolean blitSupersampledGray(BufferedImage dst, BufferedImage src, int x, int y) {
         int factor = supersample;
         int sw = src.getWidth();
         int sh = src.getHeight();
@@ -637,6 +641,8 @@ public final class FacetFontAtlas {
         float[] yW = new float[sh * factor];
         supersampleAxis(sw, factor, xLo, xHi, xW);
         supersampleAxis(sh, factor, yLo, yHi, yW);
+        int[] corners = new int[4];
+        float[] weights = new float[4];
         byte[] out = org.soutalab.facet.vulkan.GrayAlphaImage.data(dst);
         int stride = dst.getWidth();
         for (int dy = 0; dy < sh * factor; dy++) {
@@ -648,9 +654,14 @@ public final class FacetFontAtlas {
                 float wx = xW[dx];
                 float alpha = 0.0F;
                 float grayAlpha = 0.0F;
-                int[] corners = {pixels[rowA + xLo[dx]], pixels[rowA + xHi[dx]],
-                        pixels[rowB + xLo[dx]], pixels[rowB + xHi[dx]]};
-                float[] weights = {(1 - wx) * (1 - wy), wx * (1 - wy), (1 - wx) * wy, wx * wy};
+                corners[0] = pixels[rowA + xLo[dx]];
+                corners[1] = pixels[rowA + xHi[dx]];
+                corners[2] = pixels[rowB + xLo[dx]];
+                corners[3] = pixels[rowB + xHi[dx]];
+                weights[0] = (1 - wx) * (1 - wy);
+                weights[1] = wx * (1 - wy);
+                weights[2] = (1 - wx) * wy;
+                weights[3] = wx * wy;
                 for (int c = 0; c < 4; c++) {
                     float a = (corners[c] >>> 24) * weights[c];
                     alpha += a;
@@ -665,7 +676,7 @@ public final class FacetFontAtlas {
     }
 
     /** The ARGB twin of {@link #blitSupersampledGray} for coloured or odd-sized pack sheets. */
-    private static void blitSupersampledArgb(BufferedImage dst, BufferedImage src, int x, int y) {
+    static void blitSupersampledArgb(BufferedImage dst, BufferedImage src, int x, int y) {
         int factor = supersample;
         int sw = src.getWidth();
         int sh = src.getHeight();
@@ -678,6 +689,8 @@ public final class FacetFontAtlas {
         float[] yW = new float[sh * factor];
         supersampleAxis(sw, factor, xLo, xHi, xW);
         supersampleAxis(sh, factor, yLo, yHi, yW);
+        int[] corners = new int[4];
+        float[] weights = new float[4];
         int[] row = new int[sw * factor];
         for (int dy = 0; dy < sh * factor; dy++) {
             int rowA = yLo[dy] * sw;
@@ -685,23 +698,28 @@ public final class FacetFontAtlas {
             float wy = yW[dy];
             for (int dx = 0; dx < sw * factor; dx++) {
                 float wx = xW[dx];
-                int[] corners = {pixels[rowA + xLo[dx]], pixels[rowA + xHi[dx]],
-                        pixels[rowB + xLo[dx]], pixels[rowB + xHi[dx]]};
-                float[] weights = {(1 - wx) * (1 - wy), wx * (1 - wy), (1 - wx) * wy, wx * wy};
+                corners[0] = pixels[rowA + xLo[dx]];
+                corners[1] = pixels[rowA + xHi[dx]];
+                corners[2] = pixels[rowB + xLo[dx]];
+                corners[3] = pixels[rowB + xHi[dx]];
+                weights[0] = (1 - wx) * (1 - wy);
+                weights[1] = wx * (1 - wy);
+                weights[2] = (1 - wx) * wy;
+                weights[3] = wx * wy;
                 float alpha = 0.0F;
-                float[] premultiplied = new float[3];
+                float red = 0, green = 0, blue = 0;
                 for (int c = 0; c < 4; c++) {
                     float a = (corners[c] >>> 24) * weights[c];
                     alpha += a;
-                    premultiplied[0] += a * ((corners[c] >> 16) & 0xFF);
-                    premultiplied[1] += a * ((corners[c] >> 8) & 0xFF);
-                    premultiplied[2] += a * (corners[c] & 0xFF);
+                    red += a * ((corners[c] >> 16) & 0xFF);
+                    green += a * ((corners[c] >> 8) & 0xFF);
+                    blue += a * (corners[c] & 0xFF);
                 }
                 int alphaByte = Math.round(alpha);
                 row[dx] = alphaByte == 0 ? 0 : (alphaByte << 24)
-                        | (Math.round(premultiplied[0] / alpha) << 16)
-                        | (Math.round(premultiplied[1] / alpha) << 8)
-                        | Math.round(premultiplied[2] / alpha);
+                        | (Math.round(red / alpha) << 16)
+                        | (Math.round(green / alpha) << 8)
+                        | Math.round(blue / alpha);
             }
             dst.setRGB(x, y + dy, sw * factor, 1, row, 0, sw * factor);
         }
