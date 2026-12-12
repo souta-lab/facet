@@ -73,7 +73,7 @@ void main() {
     vec4 base = vec4(record.u_AlphaColour.y, record.u_AlphaColour.z, record.u_AlphaColour.w,
             record.u_TexPad.x);
     v_Color = vec4(clamp(base.rgb * lit, 0.0, 1.0) * lightmap, base.a);
-    v_Matte = vec4(record.u_TexPad.x, record.u_TexPad.y, record.u_TexPad.z, record.u_TexPad.w);
+    v_Matte = record.u_AlphaColour;
     vec4 clip = record.u_ProjectionMatrix * vec4(a_Position, 1.0);
     v_FogDistance = (int(record.u_FogParams.w + 0.5) & 7) == 0 ? 0.0 : facetFogDistance(clip, record);
     v_FogColour = record.u_FogColor;
