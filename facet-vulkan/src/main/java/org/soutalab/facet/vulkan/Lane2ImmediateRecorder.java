@@ -14124,6 +14124,20 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
      * alpha mean 115.66 measured, against 248.96 with the immediate alpha writes suppressed).
      */
     static int facet$windowTargetForBind(boolean isMain, long identity) {
+        return facet$windowTargetForBind(isMain, identity, false);
+    }
+
+    /**
+     * Classifies whether the current bind targets the presented window image (whose alpha write must be
+     * masked off to preserve the acquire's alpha-1 clear). When the HUD cache redirect is active, draws
+     * land in {@code HudCacheTarget}'s off-screen back face and MUST keep alpha writes intact so the
+     * premultiplied-over composite ({@code ONE, ONE_MINUS_SRC_ALPHA}) does not degenerate into additive
+     * blending over the world.
+     */
+    static int facet$windowTargetForBind(boolean isMain, long identity, boolean hudCacheRedirectActive) {
+        if (hudCacheRedirectActive) {
+            return 0;
+        }
         return isMain || identity == 0L ? 1 : 0;
     }
 
@@ -14134,7 +14148,7 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
         NativeTextureEnvironment currentEnvironment = NativeTextureEnvironment.current();
         long environmentVersion = currentEnvironment.version();
         int windowTarget = facet$windowTargetForBind(this.targetRegistry.currentIsMain(),
-                this.targetRegistry.currentIdentity());
+                this.targetRegistry.currentIdentity(), this.hudCacheRedirectActive);
         facet$stateSignature(out, stateVersion, currentEnvironment, environmentVersion, windowTarget);
     }
 
@@ -14372,7 +14386,7 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
         NativeTextureEnvironment currentEnvironment = NativeTextureEnvironment.current();
         long environmentVersion = currentEnvironment.version();
         int windowTarget = facet$windowTargetForBind(this.targetRegistry.currentIsMain(),
-                this.targetRegistry.currentIdentity());
+                this.targetRegistry.currentIdentity(), this.hudCacheRedirectActive);
         // One slot per layout id. The cache used to be a single entry, and the layout id is part of the key (see the
         // javadoc above), so a format switch could never hit: the entry that would have answered was the one the
         // previous offer overwrote. The merge census says format alternation is 63% of the group opens on the shipped
