@@ -236,6 +236,71 @@ class MatrixEntryWiringTest {
         }
     }
 
+    @Test
+    void pushPopIsolatesTransformsAndModesDoNotBleed() throws Exception {
+        GLStateManager.setDrawableGLHolder(Thread.currentThread());
+        resetTrackedStacks();
+        call("glMatrixMode", GL_PROJECTION);
+        call("glLoadIdentity");
+        call("glOrtho", dbits(0.0), dbits(100.0), dbits(100.0), dbits(0.0), dbits(0.1), dbits(10.0));
+        Matrix4f projection = new Matrix4f(GLStateManager.getProjectionMatrix());
+
+        call("glMatrixMode", GL_MODELVIEW);
+        call("glLoadIdentity");
+        call("glTranslatef", fbits(1.0f), fbits(0.0f), fbits(0.0f));
+        call("glPushMatrix");
+        call("glTranslatef", fbits(0.0f), fbits(5.0f), fbits(0.0f));
+        assertMatrixEquals(new Matrix4f().translate(1.0f, 5.0f, 0.0f),
+                GLStateManager.getModelViewMatrix(), "the pushed copy takes the extra transform");
+        call("glPopMatrix");
+        assertMatrixEquals(new Matrix4f().translate(1.0f, 0.0f, 0.0f),
+                GLStateManager.getModelViewMatrix(), "pop restores the pre-push model-view");
+        assertMatrixEquals(projection, GLStateManager.getProjectionMatrix(),
+                "model-view traffic never bleeds into the projection stack");
+    }
+
+    @Test
+    void doubleTransformsAndFrustumLandOnTheActiveStack() throws Exception {
+        GLStateManager.setDrawableGLHolder(Thread.currentThread());
+        resetTrackedStacks();
+        call("glMatrixMode", GL_MODELVIEW);
+        call("glLoadIdentity");
+        call("glRotated", dbits(90.0), dbits(0.0), dbits(0.0), dbits(1.0));
+        call("glScaled", dbits(2.0), dbits(3.0), dbits(4.0));
+        assertMatrixEquals(new Matrix4f().rotate((float) Math.toRadians(90.0), 0.0f, 0.0f, 1.0f)
+                        .scale(2.0f, 3.0f, 4.0f),
+                GLStateManager.getModelViewMatrix(), "glRotated/glScaled compose in issue order");
+
+        call("glMatrixMode", GL_PROJECTION);
+        call("glLoadIdentity");
+        call("glFrustum", dbits(-1.0), dbits(1.0), dbits(-0.75), dbits(0.75), dbits(0.1), dbits(100.0));
+        assertMatrixEquals(new Matrix4f().frustum(-1.0f, 1.0f, -0.75f, 0.75f, 0.1f, 100.0f),
+                GLStateManager.getProjectionMatrix(), "glFrustum lands on the tracked projection");
+    }
+
+    @Test
+    void multiplyComposesOnTopRatherThanReplacing() throws Exception {
+        GLStateManager.setDrawableGLHolder(Thread.currentThread());
+        resetTrackedStacks();
+        Matrix4f scale = new Matrix4f().scale(2.0f, 2.0f, 2.0f);
+        FloatBuffer buf = MemoryUtil.memAllocFloat(16);
+        try {
+            scale.get(buf);
+            call("glMatrixMode", GL_MODELVIEW);
+            call("glLoadIdentity");
+            call("glTranslatef", fbits(3.0f), fbits(0.0f), fbits(0.0f));
+            call("glMultMatrixf", MemoryUtil.memAddress(buf));
+            assertMatrixEquals(new Matrix4f().translate(3.0f, 0.0f, 0.0f).scale(2.0f, 2.0f, 2.0f),
+                    GLStateManager.getModelViewMatrix(),
+                    "glMultMatrixf composes onto the current stack top");
+            call("glMultMatrixf", MemoryUtil.memAddress(buf));
+            assertMatrixEquals(new Matrix4f().translate(3.0f, 0.0f, 0.0f).scale(4.0f, 4.0f, 4.0f),
+                    GLStateManager.getModelViewMatrix(), "a second multiply composes again");
+        } finally {
+            MemoryUtil.memFree(buf);
+        }
+    }
+
     // ------------------------------------------------------------ frame clock wiring
 
     @Test
