@@ -572,9 +572,19 @@ public final class TextureCopyService {
                     sourceImageHeight, x, y, width, height, xoffset, yoffset);
             boolean windowSource = windowAlphaSource(readFbo, image);
             boolean sampleDestination = false;
-            long sourceGeneration = windowSource ? this.host.targetGeneration() : 0L;
-            long sourceView = windowSource ? this.host.frameTarget().colorView() : 0L;
-            if (blitRefusal == null && windowSource && !this.host.frameTarget().colorImageSampled()) {
+            // #1178 seat A2: the opaque copy must bind the view of the image the copy actually resolved
+            // to - the frame image's view only describes the frame image. A default-pair or chain-pair
+            // source (both reachable as window sources since seat A1) has its own view and generation,
+            // selected by windowCopySource; an image with no known view refuses here instead of silently
+            // opaquing the frame image's contents.
+            long[] windowCopySource = windowSource ? windowCopySource(image) : null;
+            long sourceGeneration = windowCopySource == null ? 0L : windowCopySource[1];
+            long sourceView = windowCopySource == null ? 0L : windowCopySource[0];
+            if (blitRefusal == null && windowSource && windowCopySource == null) {
+                blitRefusal = "the window copy source image has no view this renderer owns";
+            }
+            if (blitRefusal == null && windowSource && windowCopySource[2] == WINDOW_COPY_SOURCE_FRAME
+                    && !this.host.frameTarget().colorImageSampled()) {
                 blitRefusal = "the borrowed swapchain image lacks VK_IMAGE_USAGE_SAMPLED_BIT";
             }
             if (blitRefusal == null && windowSource) {
@@ -731,14 +741,19 @@ public final class TextureCopyService {
                     copySourceQueued = true;
                 }
             }
-            if (windowSource && (this.host.targetGeneration() != sourceGeneration
-                    || this.host.frameTarget() == null || this.host.frameTarget().colorImage() != image
-                    || this.host.frameTarget().colorView() != sourceView)) {
-                if (copySourceQueued) {
-                    this.host.context().facet$flushBatchedSubmits(
-                            VulkanContext.FlushSubmitCaller.TEXTURE_STANDALONE);
+            if (windowSource) {
+                // Re-resolve the source's view and generation the same way they were chosen above
+                // (#1178 seat A2): the copy is refused when the resolved image's own view or
+                // generation moved while preparing, whatever image stands in for the window.
+                long[] currentWindowCopySource = windowCopySource(image);
+                if (currentWindowCopySource == null || currentWindowCopySource[0] != sourceView
+                        || currentWindowCopySource[1] != sourceGeneration) {
+                    if (copySourceQueued) {
+                        this.host.context().facet$flushBatchedSubmits(
+                                VulkanContext.FlushSubmitCaller.TEXTURE_STANDALONE);
+                    }
+                    return refuseTextureCopy("the copy source image changed while preparing the copy");
                 }
-                return refuseTextureCopy("the source frame image changed while preparing the copy");
             }
             if (blitRefusal == null) {
                 VkCommandBuffer commands = this.host.context().beginCommands();
@@ -1236,7 +1251,20 @@ public final class TextureCopyService {
                 || (target.facet$lastPresentedWasBorrowed() && image == target.facet$lastPresentedColorImage());
     }
 
+    /**
+     * Whether the most recent {@link #ownedReadImage} resolution was a read of GL name 0 - the
+     * window - whatever image the routing resolved it to (#1178 seat A1). Set by the wrapper on
+     * every resolution, so it always describes the image the caller is holding.
+     */
+    private boolean lastReadResolvedFromNameZero;
+
     private long ownedReadImage(int readFbo) {
+        long image = resolveOwnedReadImage(readFbo);
+        this.lastReadResolvedFromNameZero = readFbo == 0 && image != 0L;
+        return image;
+    }
+
+    private long resolveOwnedReadImage(int readFbo) {
         GllessFrameTarget glless = this.host.offTargetTarget();
         if (readFbo != 0) {
             // The name-to-identity map covers every framebuffer the mixin saw at bind time, including the main one -
@@ -2104,7 +2132,8 @@ public final class TextureCopyService {
         GllessFrameTarget glless = this.host.offTargetTarget();
         long defaultPairImage = glless == null ? 0L : glless.offTargetColorImage();
         long currentRenderTarget = this.host.currentRenderTarget();
-        boolean window = windowAlphaSource(readFbo, currentRenderTarget, frameImage, defaultPairImage, image);
+        boolean window = windowAlphaSource(readFbo, currentRenderTarget, frameImage, defaultPairImage, image,
+                this.lastReadResolvedFromNameZero);
         // #1178 seat A: the pure predicate above is only half the fact - the other half is what the live
         // resolution actually handed it. Measured on the title screen (q-1385/q-1386): the jar carried the
         // default-pair extension of this predicate and the copies still served alpha 109.9 with no opaque
@@ -2139,13 +2168,83 @@ public final class TextureCopyService {
      */
     static boolean windowAlphaSource(int readFbo, long currentRenderTarget, long frameImage,
             long defaultPairImage, long image) {
+        return windowAlphaSource(readFbo, currentRenderTarget, frameImage, defaultPairImage, image, false);
+    }
+
+    /**
+     * As the five-argument form, with the resolution's origin made explicit (#1178 seat A1). A read
+     * of GL name 0 whose routing resolved to the chain pair is still a read of the default
+     * framebuffer in GL terms: the reader bound name 0, which has no alpha bits, so the copy owes
+     * alpha 1 whatever image the routing sent it to. The chain pair's own alpha is only owed to a
+     * copy that reads the pair's framebuffer by its own name ({@code readFbo != 0}, or a resolution
+     * that did not come from name 0) - that is the game-framebuffer case the older pin protected.
+     */
+    static boolean windowAlphaSource(int readFbo, long currentRenderTarget, long frameImage,
+            long defaultPairImage, long image, boolean resolvedFromNameZero) {
         if (readFbo != 0 || image == 0L) {
             return false;
+        }
+        if (resolvedFromNameZero) {
+            return true;
         }
         if (defaultPairImage != 0L && image == defaultPairImage) {
             return true;
         }
         return currentRenderTarget == 0L && frameImage != 0L && image == frameImage;
+    }
+
+    /** Which owned image stands in for the window as an opaque copy's source (#1178 seat A2). */
+    static final int WINDOW_COPY_SOURCE_NONE = 0;
+    static final int WINDOW_COPY_SOURCE_FRAME = 1;
+    static final int WINDOW_COPY_SOURCE_DEFAULT_PAIR = 2;
+    static final int WINDOW_COPY_SOURCE_CHAIN_PAIR = 3;
+
+    /**
+     * The pure form of the native route's source selection (#1178 seat A2): the opaque copy binds a
+     * view, and a view only describes its own image, so the selection is decided by which image the
+     * copy resolved to - never by defaulting to the frame image. An image that is none of the three
+     * window stand-ins is {@link #WINDOW_COPY_SOURCE_NONE} and the native route refuses it.
+     */
+    static int windowCopySourceKind(long image, long frameImage, long defaultPairImage,
+            boolean chainPairImage) {
+        if (image == 0L) {
+            return WINDOW_COPY_SOURCE_NONE;
+        }
+        if (defaultPairImage != 0L && image == defaultPairImage) {
+            return WINDOW_COPY_SOURCE_DEFAULT_PAIR;
+        }
+        if (chainPairImage) {
+            return WINDOW_COPY_SOURCE_CHAIN_PAIR;
+        }
+        if (frameImage != 0L && image == frameImage) {
+            return WINDOW_COPY_SOURCE_FRAME;
+        }
+        return WINDOW_COPY_SOURCE_NONE;
+    }
+
+    /**
+     * {@return the resolved window source's own view, generation and kind as
+     * {@code {view, generation, kind}}}, or {@code null} when the image is none of the window
+     * stand-ins this renderer owns a view for (#1178 seat A2).
+     */
+    private long[] windowCopySource(long image) {
+        GllessFrameTarget glless = this.host.offTargetTarget();
+        long frameImage = this.host.frameTarget() == null ? 0L : this.host.frameTarget().colorImage();
+        long defaultPairImage = glless == null ? 0L : glless.offTargetColorImage();
+        long chainIdentity = glless == null ? Long.MIN_VALUE : glless.chainPairIdentityForImage(image);
+        int kind = windowCopySourceKind(image, frameImage, defaultPairImage,
+                chainIdentity != Long.MIN_VALUE);
+        switch (kind) {
+            case WINDOW_COPY_SOURCE_DEFAULT_PAIR:
+                return new long[] {glless.offTargetColorView(), glless.offTargetGeneration(), kind};
+            case WINDOW_COPY_SOURCE_CHAIN_PAIR:
+                return new long[] {glless.chainPairColorView(chainIdentity),
+                        glless.chainPairGeneration(chainIdentity), kind};
+            case WINDOW_COPY_SOURCE_FRAME:
+                return new long[] {this.host.frameTarget().colorView(), this.host.targetGeneration(), kind};
+            default:
+                return null;
+        }
     }
 
     /** Three decimals of a depth, so 0.750 and 1.000 are readable in the one line this instrument prints. */
