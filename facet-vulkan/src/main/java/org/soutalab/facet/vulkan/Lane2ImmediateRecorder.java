@@ -14028,12 +14028,26 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
     }
 
 
+    /**
+     * {@return whether a bind renders into the delivered frame image}: the window itself (GL name 0, the
+     * default framebuffer) and the game's main framebuffer both do - the main framebuffer's identity is a
+     * non-zero {@code System.identityHashCode} (see {@code GllessFrameTarget.routeLabelForBinding}, which
+     * separates the same two questions for routing), so keying this on identity 0 alone left every main
+     * framebuffer draw unmasked: its alpha writes landed in the presented image (#1178, presented menu
+     * alpha mean 115.66 measured, against 248.96 with the immediate alpha writes suppressed).
+     */
+    static int facet$windowTargetForBind(boolean isMain, long identity) {
+        return isMain || identity == 0L ? 1 : 0;
+    }
+
+
     /** Fills {@code out} with the raw inputs of the state capture: see {@link #facet$stateFromSignature}. */
     void facet$stateSignature(int[] out) {
         long stateVersion = this.immediateState.keyStateVersion();
         NativeTextureEnvironment currentEnvironment = NativeTextureEnvironment.current();
         long environmentVersion = currentEnvironment.version();
-        int windowTarget = this.targetRegistry.currentIdentity() == 0L ? 1 : 0;
+        int windowTarget = facet$windowTargetForBind(this.targetRegistry.currentIsMain(),
+                this.targetRegistry.currentIdentity());
         facet$stateSignature(out, stateVersion, currentEnvironment, environmentVersion, windowTarget);
     }
 
@@ -14270,7 +14284,8 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
         long stateVersion = this.immediateState.keyStateVersion();
         NativeTextureEnvironment currentEnvironment = NativeTextureEnvironment.current();
         long environmentVersion = currentEnvironment.version();
-        int windowTarget = this.targetRegistry.currentIdentity() == 0L ? 1 : 0;
+        int windowTarget = facet$windowTargetForBind(this.targetRegistry.currentIsMain(),
+                this.targetRegistry.currentIdentity());
         // One slot per layout id. The cache used to be a single entry, and the layout id is part of the key (see the
         // javadoc above), so a format switch could never hit: the entry that would have answered was the one the
         // previous offer overwrote. The merge census says format alternation is 63% of the group opens on the shipped
