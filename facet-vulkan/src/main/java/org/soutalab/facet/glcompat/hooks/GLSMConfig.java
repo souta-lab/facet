@@ -34,13 +34,15 @@ public final class GLSMConfig {
 
     /** Packs lightmap coordinates into the 32-bit attribute value the FFP vertex path consumes. */
     public static int packBrightness(float x, float y) {
-        return ((int) y << 16) | ((int) x & 0xFFFF);
+        final int lowHalf = (int) x & 0xFFFF;
+        final int highHalf = (int) y;
+        return lowHalf | (highHalf << 16);
     }
 
     /** Lightmap coordinates of the last {@code setLightmapTextureCoords} call, packed as an attribute value. */
     public static int packedLastBrightness() {
-        final GLContextState glCtx = GLStateManager.ctx();
-        return packBrightness(glCtx.lastBrightnessX, glCtx.lastBrightnessY);
+        final GLContextState state = GLStateManager.ctx();
+        return packBrightness(state.lastBrightnessX, state.lastBrightnessY);
     }
 
     // Mutable host switches and tuning values. Volatility is per-field on
