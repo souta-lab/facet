@@ -24,6 +24,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * Contract tests pinning the rendering and performance bug fixes across Lane 1 Hi-Z SPD,
  * PackAttachments mipmap barriers, Lane 4 LOD AO/frustum/NaN guards, DrawKeyRadixSort,
  * and immediate/model lit vertex shaders.
+ * <p>
+ * Structural seats (per AGENTS.md): the PackAttachments barrier ordering and
+ * the lit-shader zero-normal guard live behind a live device / in shader
+ * source with no device-free execution seat, so those pins stay by source
+ * shape. Everything with a pure seat - the radix sort, the far-frustum cull,
+ * shader compilation to SPIR-V - is executed directly below.
  */
 final class RenderPerfAuditFix1205ContractTest {
 
@@ -132,6 +138,55 @@ final class RenderPerfAuditFix1205ContractTest {
                     shader + " must guard a_Normal against zero-length NaN");
             assertTrue(src.contains("dot(a_Normal, a_Normal)"),
                     shader + " must check squared normal length before normalizing");
+        }
+    }
+
+    @Test
+    void drawKeyRadixSortMatchesUnsignedLexicographicReference() {
+        java.util.Random random = new java.util.Random(1205L);
+        for (int n : new int[]{2, 3, 17, 64, 255, 256, 257, 1000}) {
+            int[] order = new int[n];
+            long[] primary = new long[n];
+            long[] secondary = new long[n];
+            for (int i = 0; i < n; i++) {
+                order[i] = i;
+                // Small key spaces force ties, exercising the secondary key and stability.
+                primary[i] = random.nextInt(8) - 4L;
+                secondary[i] = random.nextInt(8) - 4L;
+            }
+            Integer[] expected = new Integer[n];
+            for (int i = 0; i < n; i++) {
+                expected[i] = i;
+            }
+            java.util.Arrays.sort(expected, (a, b) -> {
+                int byPrimary = Long.compareUnsigned(primary[a], primary[b]);
+                if (byPrimary != 0) {
+                    return byPrimary;
+                }
+                int bySecondary = Long.compareUnsigned(secondary[a], secondary[b]);
+                return bySecondary != 0 ? bySecondary : Integer.compare(a, b);
+            });
+            DrawKeyRadixSort.sort(order, primary, secondary, n, new int[n], new int[256]);
+            for (int i = 0; i < n; i++) {
+                assertEquals(expected[i].intValue(), order[i],
+                        "n=" + n + " rank " + i + " must match the unsigned lexicographic order");
+            }
+        }
+    }
+
+    @Test
+    void compiledShadersCarrySpirvMagic() {
+        byte[][] modules = {
+                ModShaderCompiler.compileCompute(Lane1Shaders.HIZ_SPD_CONTINUE),
+                ModShaderCompiler.compile(Lane4Shaders.LOD_VERTEX, true),
+                ModShaderCompiler.compile(Lane4Shaders.LOD_FRAGMENT_PACK, false),
+        };
+        for (byte[] module : modules) {
+            assertTrue(module.length >= 20 && module.length % 4 == 0,
+                    "a SPIR-V module is a whole number of words with a header");
+            int magic = (module[0] & 0xFF) | ((module[1] & 0xFF) << 8)
+                    | ((module[2] & 0xFF) << 16) | ((module[3] & 0xFF) << 24);
+            assertEquals(0x07230203, magic, "the module starts with the SPIR-V magic number");
         }
     }
 }
