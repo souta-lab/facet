@@ -2535,6 +2535,14 @@ public final class ValidationClient {
     private boolean facet$entitiesSpawned;
     /** Ticks the tick-60 entity spawn waited for its chunks, mirroring the post-transfer gate's deferral count. */
     private int facet$entitySpawnDeferrals;
+    /**
+     * The entity the {@code entityType} knob asked for, kept so its actual position can be reported again at the
+     * capture. Leg1519 (issues #1542/#1544) could not tell "spawned but never drawn" from "moved or fell out of
+     * frame": the report carried only Y-side spawn readings ({@code entitySpawnSurfaceY} and friends) and no X/Z
+     * for any entity, so the requested entity's position at the spawn tick and at the capture is now reported
+     * under {@code requestedEntitySpawn*} / {@code requestedEntityCapture*}.
+     */
+    private net.minecraft.entity.Entity facet$requestedEntity;
     private boolean facet$dynamicLightSpawned;
     /**
      * Item 386's LOS wall (harness key {@code losWall=true}): one stone wall between the
@@ -3993,7 +4001,21 @@ public final class ValidationClient {
                         if (entity instanceof net.minecraft.entity.EntityLiving)
                             ((net.minecraft.entity.EntityLiving) entity).setNoAI(true);
                         facet$spawnEntity(mc, entity, 0.0D, -6.0D);
+                        facet$requestedEntity = entity;
                         report.addProperty("requestedEntityClass", entity.getClass().getName());
+                        // The requested entity's actual position at its spawn tick, and the player's at the
+                        // same tick: until now the report carried only Y-side readings for this scene, so a leg
+                        // could not place the entity relative to the player or the camera at all (leg1519).
+                        report.addProperty("requestedEntitySpawnTick", Integer.valueOf(worldTicks));
+                        report.addProperty("requestedEntitySpawnX", Double.valueOf(entity.posX));
+                        report.addProperty("requestedEntitySpawnY", Double.valueOf(entity.posY));
+                        report.addProperty("requestedEntitySpawnZ", Double.valueOf(entity.posZ));
+                        report.addProperty("playerSpawnTick", Integer.valueOf(worldTicks));
+                        report.addProperty("playerSpawnX", Double.valueOf(mc.player.posX));
+                        report.addProperty("playerSpawnZ", Double.valueOf(mc.player.posZ));
+                        System.out.println("[Facet] FACET_REQUESTED_ENTITY_SPAWNED tick=" + worldTicks
+                                + " pos=" + entity.posX + "," + entity.posY + "," + entity.posZ
+                                + " player=" + mc.player.posX + "," + mc.player.posZ);
                     }
                 }
                 // An entity scene, for the coverage that the terrain-only comparison deliberately leaves out. The mobs are
@@ -5808,6 +5830,33 @@ public final class ValidationClient {
         return mc.world.getHeight(new net.minecraft.util.math.BlockPos(x, 0, z)).getY();
     }
 
+    /**
+     * Reports the requested entity's actual position at one named moment, under
+     * {@code <prefix>Tick/X/Y/Z}, plus whether it is dead by then and the player's position at the same moment
+     * under {@code <prefix>PlayerX/Y/Z}. A no-op when no {@code entityType} entity was spawned. Called at the
+     * main capture ({@code requestedEntityCapture}) and at the tick screenshot ({@code requestedEntityScreenshot}),
+     * the two moments a leg compares a picture against: leg1519 showed the entity in neither, and without its
+     * position at those moments "never drawn" and "moved or fell out of frame" cannot be separated.
+     */
+    private void facet$reportRequestedEntityPosition(String prefix, int tick, Minecraft mc) {
+        net.minecraft.entity.Entity entity = facet$requestedEntity;
+        if (entity == null) {
+            return;
+        }
+        report.addProperty(prefix + "Tick", Integer.valueOf(tick));
+        report.addProperty(prefix + "X", Double.valueOf(entity.posX));
+        report.addProperty(prefix + "Y", Double.valueOf(entity.posY));
+        report.addProperty(prefix + "Z", Double.valueOf(entity.posZ));
+        report.addProperty(prefix + "Dead", Boolean.valueOf(entity.isDead));
+        if (mc != null && mc.player != null) {
+            report.addProperty(prefix + "PlayerX", Double.valueOf(mc.player.posX));
+            report.addProperty(prefix + "PlayerY", Double.valueOf(mc.player.posY));
+            report.addProperty(prefix + "PlayerZ", Double.valueOf(mc.player.posZ));
+        }
+        System.out.println("[Facet] FACET_REQUESTED_ENTITY_POS " + prefix + " tick=" + tick
+                + " pos=" + entity.posX + "," + entity.posY + "," + entity.posZ + " dead=" + entity.isDead);
+    }
+
     private static void facet$spawnEntity(Minecraft mc, net.minecraft.entity.Entity entity, double dx, double dz) {
         double x = mc.player.posX + dx;
         double z = mc.player.posZ + dz;
@@ -7568,6 +7617,9 @@ public final class ValidationClient {
             report.addProperty("screenshotAtTick", Integer.valueOf(screenshotAtTick));
             report.addProperty("screenshotAtTickScreen",
                     mc.currentScreen == null ? "none" : mc.currentScreen.getClass().getName());
+            // Legs that judge a tick screenshot (e.g. leg1519's tick-700 presented frame) need the requested
+            // entity's position at that tick too, not only at the main capture.
+            facet$reportRequestedEntityPosition("requestedEntityScreenshot", worldTicks, mc);
         }
         if (worldTicks >= 190 && facet$jeiScreen && !facet$jeiClosed && mc.currentScreen != null
                 && !HarnessConfig.bool("keepInventoryScreen", false)) {
@@ -8129,6 +8181,10 @@ public final class ValidationClient {
             facet$captureStarted = true;
             facet$captureStartTick = worldTicks;
             report.addProperty("captureStartTick", Integer.valueOf(worldTicks));
+            // The requested entity's actual position at the capture, beside its spawn-tick position: the pair
+            // separates "spawned where expected and still there, yet not in the picture" (a drawing seat) from
+            // "moved or fell away between the spawn tick and the capture" (a scene seat). See leg1519 / #1542.
+            facet$reportRequestedEntityPosition("requestedEntityCapture", worldTicks, mc);
             // The build state this capture landed in, under both conditions: a tick-captured run says what it caught,
             // and two legs can only be compared if both say it.
             java.util.List<String> captureLines = facet$rendererDebugLines();
