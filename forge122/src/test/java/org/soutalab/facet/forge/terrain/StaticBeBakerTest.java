@@ -211,6 +211,17 @@ class StaticBeBakerTest {
     }
 
     @Test
+    void rectangularEntitySkinsPreserveBothHalvesAndAlpha() throws Exception {
+        int[] skin = {0x00ff00ff, 2, 3, 4, 5, 6, 7, 0xff123456};
+        int[] square = EntityBakeSprite.squareSkin(skin, 4);
+        assertEquals(16, square.length);
+        for (int i = 0; i < square.length; i++) {
+            assertEquals(skin[(i / 8) * 4 + i % 4], square[i]);
+        }
+        assertThrows(java.io.IOException.class, () -> EntityBakeSprite.squareSkin(skin, 8));
+    }
+
+    @Test
     void spriteTableCoversEveryBakedTexture() {
         // 7 chest (normal/trapped/ender + christmas, normal/trapped double +
         // christmas double), 16 bed colours, 16 shulker colours, 6 skull faces.

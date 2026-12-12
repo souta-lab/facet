@@ -22,7 +22,6 @@ import net.minecraft.tileentity.TileEntityEnderChest;
 import net.minecraft.tileentity.TileEntityShulkerBox;
 import net.minecraft.tileentity.TileEntitySkull;
 import net.minecraft.util.EnumFacing;
-import net.minecraft.util.ResourceLocation;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.IBlockAccess;
 import net.minecraft.world.World;
@@ -135,7 +134,7 @@ public final class StaticBeBaker {
         @SubscribeEvent
         public void onStitch(TextureStitchEvent.Pre event) {
             for (String name : spriteNames()) {
-                event.getMap().registerSprite(new ResourceLocation("minecraft", name));
+                event.getMap().setTextureEntry(new EntityBakeSprite("minecraft:" + name));
             }
         }
     }
