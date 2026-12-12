@@ -160,6 +160,9 @@ public final class VulkanSwapchain {
      * what the presentation engine guarantees.
      */
     private long[] acquireSemaphores;
+    // A successful WSI acquire can return its image index before the previous GPU
+    // wait completes. Track each synchronous blit submission through its own fence.
+    private long[] acquireWaitFences = new long[0];
     private int acquireSemaphoreCursor;
     /**
      * Which image each acquire semaphore was last handed to, and the acquire count at which it happened (audit B12).
@@ -3298,10 +3301,16 @@ public final class VulkanSwapchain {
             this.acquireSemaphoreOwnerImage = owners;
         }
         int length = this.acquireSemaphores.length;
-        int free = freeAcquireSlot(this.acquireSemaphoreOwnerImage, this.acquireSemaphoreCursor);
-        if (free >= 0) {
-            this.acquireSemaphoreCursor = (free + 1) % length;
-            return this.acquireSemaphores[free];
+        for (int step = 0; step < length; step++) {
+            int slot = (this.acquireSemaphoreCursor + step) % length;
+            if (this.acquireSemaphoreOwnerImage[slot] >= 0L) continue;
+            if (slot < this.acquireWaitFences.length && this.acquireWaitFences[slot] != VK_NULL_HANDLE) {
+                int status = vkGetFenceStatus(this.context.device(), this.acquireWaitFences[slot]);
+                if (status == VK_NOT_READY) continue;
+                if (status != VK_SUCCESS) return VK_NULL_HANDLE;
+            }
+            this.acquireSemaphoreCursor = (slot + 1) % length;
+            return this.acquireSemaphores[slot];
         }
         LongBuffer grown = stack.mallocLong(1);
         if (vkCreateSemaphore(this.context.device(), org.lwjgl.vulkan.VkSemaphoreCreateInfo.calloc(stack)
@@ -3620,8 +3629,7 @@ public final class VulkanSwapchain {
     }
 
     /**
-     * Submits a pre-recorded command buffer with the present's semaphore contract and no fence: the buffer
-     * persists for the pool's life, so there is nothing to retire and nothing to wait on. Null handles are
+     * Submits a pre-recorded command buffer. The fence covers reuse of the acquire semaphore. Null handles are
      * compacted out of both lists, the same rule the deferred path applies.
      */
     private String submitPreRecorded(MemoryStack stack, long commandBuffer, long[] waitSemaphores,
@@ -3673,8 +3681,29 @@ public final class VulkanSwapchain {
             submit.pSignalSemaphores(signals);
         }
         this.context.facet$flushBatchedSubmits(VulkanContext.FlushSubmitCaller.PRESENT);
+        long fence = VK_NULL_HANDLE;
+        if (!FRESH_SEMAPHORES && waitCount > 0) {
+            if (this.acquireWaitFences.length < this.acquireSemaphores.length) {
+                this.acquireWaitFences = java.util.Arrays.copyOf(this.acquireWaitFences, this.acquireSemaphores.length);
+            }
+            for (int slot = 0; slot < this.acquireSemaphores.length; slot++) {
+                if (this.acquireSemaphores[slot] != waitSemaphores[0]) continue;
+                fence = this.acquireWaitFences[slot];
+                if (fence == VK_NULL_HANDLE) {
+                    LongBuffer handle = stack.mallocLong(1);
+                    if (vkCreateFence(this.context.device(),
+                            org.lwjgl.vulkan.VkFenceCreateInfo.calloc(stack).sType$Default(), null, handle) != VK_SUCCESS) {
+                        return "present image: could not create the acquire wait fence";
+                    }
+                    this.acquireWaitFences[slot] = fence = handle.get(0);
+                } else if (vkResetFences(this.context.device(), fence) != VK_SUCCESS) {
+                    return "present image: could not reset the acquire wait fence";
+                }
+                break;
+            }
+        }
         VulkanContext.rawPresentSubmits++;
-        int result = vkQueueSubmit(this.context.queue(), submit, VK_NULL_HANDLE);
+        int result = vkQueueSubmit(this.context.queue(), submit, fence);
         return result == VK_SUCCESS ? null : "present image: vkQueueSubmit failed with " + result;
     }
 
@@ -3924,6 +3953,10 @@ public final class VulkanSwapchain {
             return;
         }
         if (drained) {
+            for (long fence : this.acquireWaitFences) {
+                if (fence != VK_NULL_HANDLE) vkDestroyFence(this.context.device(), fence, null);
+            }
+            this.acquireWaitFences = new long[0];
             if (!this.freshSemaphorePool.isEmpty()) {
                 for (Long semaphore : this.freshSemaphorePool) {
                     vkDestroySemaphore(this.context.device(), semaphore.longValue(), null);
