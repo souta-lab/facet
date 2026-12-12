@@ -1,6 +1,7 @@
 package org.soutalab.facet.glcompat.backend;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -25,6 +26,11 @@ import org.soutalab.facet.vulkan.BackendCallCounters;
  * sink cumulative the terminal verify line now carries beside the drop summary.
  * The census is process-wide, so counts are read as deltas and each test isolates
  * itself with a vertex-array id no other test uses.
+ * <p>
+ * Structural pin note (AGENTS.md): the two source pins below cover device-bound
+ * assembler/diagnostics seats; the census behaviour they feed - reason keys,
+ * context-free counting, the repack extent, the indirect-skip extension and
+ * slot-reuse clearing - is executed directly here.
  */
 final class DirectGlDropContextTest {
 
@@ -124,6 +130,98 @@ final class DirectGlDropContextTest {
                 "the store named no program - the id the mechanism split turns on is in the context");
         assertEquals(-1, last.attribIndex());
         assertEquals(-1, last.attribBuffer());
+    }
+
+    @Test
+    void everyReasonKeyIsUniqueLowercaseAndCountsIndependently() {
+        java.util.Set<String> keys = new java.util.HashSet<>();
+        for (Reason reason : Reason.values()) {
+            assertTrue(keys.add(reason.key()), "duplicate reason key " + reason.key());
+            assertEquals(reason.name().toLowerCase(java.util.Locale.ROOT), reason.key());
+        }
+        long totalBefore = DirectGlDropCensus.total();
+        long contextsBefore = DirectGlDropCensus.contextsRecorded();
+        long[] before = new long[Reason.values().length];
+        for (Reason reason : Reason.values()) {
+            before[reason.ordinal()] = DirectGlDropCensus.count(reason);
+        }
+        for (Reason reason : Reason.values()) {
+            DirectGlDropCensus.note(reason);
+        }
+        for (Reason reason : Reason.values()) {
+            assertEquals(before[reason.ordinal()] + 1, DirectGlDropCensus.count(reason),
+                    reason + " counted exactly its own note");
+        }
+        assertEquals(totalBefore + Reason.values().length, DirectGlDropCensus.total());
+        assertEquals(contextsBefore, DirectGlDropCensus.contextsRecorded(),
+                "a context-free note counts the drop without recording a context");
+    }
+
+    @Test
+    void repackExtentRoundTripsIntoRingAndSummaryTail() {
+        DirectGlDropCensus.note(Reason.REPACK_FAILED, 717171, 88, 3, 12,
+                0x1_0000_0000L, 64, 4096, 10, 250);
+        List<DropContext> ring = DirectGlDropCensus.contextRing();
+        DropContext last = ring.get(ring.size() - 1);
+        assertEquals(0x1_0000_0000L, last.repackOffset(), "a raw-address offset survives as a long");
+        assertEquals(64, last.repackStride());
+        assertEquals(4096, last.repackShadowCapacity());
+        assertEquals(10, last.repackRangeStart());
+        assertEquals(250, last.repackRangeCount());
+        assertEquals(-1, last.instanceCount(), "a repack drop is not an indirect skip");
+        assertEquals(0, last.attribCaps().length);
+        String summary = DirectGlDropCensus.dropSummary();
+        assertTrue(summary.contains("repack_failed vao=717171 prog=88 attrib=3 buf=12"
+                        + " off=4294967296 stride=64 cap=4096 range=10+250"),
+                "the tail carries the full repack extent: " + summary);
+    }
+
+    @Test
+    void indirectSkipCapsAreCopiedTruncatedAndSummarised() {
+        int[] caps = new int[DirectGlDropCensus.MAX_RECORDED_ATTRIB_CAPS + 3];
+        for (int i = 0; i < caps.length; i++) {
+            caps[i] = 100 + i;
+        }
+        long skipsBefore = DirectGlDropCensus.indirectExtentSkips();
+        DirectGlDropCensus.noteIndirectExtentSkip(818181, 44, 1, 9,
+                32L, 16, 128, 0, 40, 0, caps, caps.length);
+        caps[0] = -999;
+        assertEquals(skipsBefore + 1, DirectGlDropCensus.indirectExtentSkips());
+        List<DropContext> ring = DirectGlDropCensus.contextRing();
+        DropContext last = ring.get(ring.size() - 1);
+        assertEquals(Reason.INDIRECT_EXTENT_PENDING, last.reason());
+        assertEquals(0, last.instanceCount(), "a guest reservation records instanceCount 0");
+        assertEquals(caps.length, last.attribCount(), "the true attribute count rides beside the caps");
+        assertEquals(DirectGlDropCensus.MAX_RECORDED_ATTRIB_CAPS, last.attribCaps().length,
+                "recorded caps stop at the preallocated width");
+        assertEquals(100, last.attribCaps()[0], "caps are copied out of the caller's scratch array");
+        int[] expected = new int[DirectGlDropCensus.MAX_RECORDED_ATTRIB_CAPS];
+        for (int i = 0; i < expected.length; i++) {
+            expected[i] = 100 + i;
+        }
+        assertArrayEquals(expected, last.attribCaps());
+        String summary = DirectGlDropCensus.dropSummary();
+        assertTrue(summary.contains("inst=0"), "the tail names the reservation: " + summary);
+        assertTrue(summary.contains("]+3"), "truncation past the recorded width is marked: " + summary);
+        assertTrue(summary.contains("indirectExtentSkipsWindow="),
+                "the summary carries the skip window beside the cumulative: " + summary);
+    }
+
+    @Test
+    void reusedRingSlotNeverLeaksThePreviousExtensionFields() {
+        int[] caps = {111, 222};
+        DirectGlDropCensus.noteIndirectExtentSkip(919191, 1, 0, 2,
+                8L, 8, 64, 0, 4, 5, caps, caps.length);
+        for (int i = 0; i < DirectGlDropCensus.CONTEXT_RING_CAPACITY; i++) {
+            DirectGlDropCensus.note(Reason.NO_PROGRAM, 929292, i, -1, -1);
+        }
+        for (DropContext entry : DirectGlDropCensus.contextRing()) {
+            assertEquals(-1, entry.instanceCount(),
+                    "every slot was rewritten by a plain note; no skip extension survives");
+            assertEquals(0, entry.attribCount());
+            assertEquals(0, entry.attribCaps().length);
+            assertEquals(-1L, entry.repackOffset());
+        }
     }
 
     @Test
