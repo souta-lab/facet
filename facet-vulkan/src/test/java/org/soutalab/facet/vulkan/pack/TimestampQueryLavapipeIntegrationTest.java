@@ -34,7 +34,6 @@ import static org.lwjgl.vulkan.VK10.VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_
 import static org.lwjgl.vulkan.VK10.VK_NOT_READY;
 import static org.lwjgl.vulkan.VK10.VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
 import static org.lwjgl.vulkan.VK10.VK_QUERY_RESULT_64_BIT;
-import static org.lwjgl.vulkan.VK10.VK_QUERY_RESULT_PARTIAL_BIT;
 import static org.lwjgl.vulkan.VK10.VK_QUERY_RESULT_WITH_AVAILABILITY_BIT;
 import static org.lwjgl.vulkan.VK10.VK_QUERY_TYPE_TIMESTAMP;
 import static org.lwjgl.vulkan.VK10.VK_QUEUE_GRAPHICS_BIT;
@@ -70,9 +69,7 @@ import static org.lwjgl.vulkan.VK13.VK_API_VERSION_1_3;
  * <ul>
  *   <li>25-pass pack frame (50 queries) fits inside {@code PackFrameExecutor.MAX_STAGE_QUERIES}
  *       with zero capacity drops across 2 in-flight slots;</li>
- *   <li>{@code VK_QUERY_RESULT_PARTIAL_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT} returns
- *       {@code VK_SUCCESS} even when reading across an unwritten reset tail (whereas omitting
- *       {@code PARTIAL_BIT} returns {@code VK_NOT_READY});</li>
+ *   <li>an unwritten tail returns {@code VK_NOT_READY} with valid availability words;</li>
  *   <li>every written span produces available endpoints and non-negative wrap-safe deltas under
  *       {@link FrameCoordinator#timestampDeltaTicks(long, long, long)}.</li>
  * </ul>
@@ -212,20 +209,19 @@ class TimestampQueryLavapipeIntegrationTest {
             // Wait for both slots (simulating multi-slot completion before drain).
             assertEquals(VK_SUCCESS, vkWaitForFences(device, stack.longs(fences[0], fences[1]), true, 5_000_000_000L));
 
-            // 1. Without PARTIAL_BIT, reading the full range with unwritten tail returns VK_NOT_READY.
+            // A complete prefix succeeds. Including reset but unwritten slots returns
+            // VK_NOT_READY while each written pair still has valid availability words.
             LongBuffer fullBuf = stack.mallocLong(queriesPerSlot * 2);
-            int noPartial = vkGetQueryPoolResults(device, queryPool, 0, queriesPerSlot, fullBuf, 16L,
+            int prefix = vkGetQueryPoolResults(device, queryPool, 0, passCount * 2, fullBuf, 16L,
                     VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
-            assertEquals(VK_NOT_READY, noPartial,
-                    "omitting PARTIAL_BIT on a range with unwritten tail must return VK_NOT_READY");
+            assertEquals(VK_SUCCESS, prefix, "all written timestamps must be ready after the fence");
 
-            // 2. With PARTIAL_BIT | WITH_AVAILABILITY_BIT, both slots drain cleanly with 0 unavailable spans.
             int totalAvailableSpans = 0;
             for (int slot = 0; slot < slots; slot++) {
                 int slotBase = slot * queriesPerSlot;
                 int rc = vkGetQueryPoolResults(device, queryPool, slotBase, queriesPerSlot, fullBuf, 16L,
-                        VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_PARTIAL_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
-                assertEquals(VK_SUCCESS, rc, "PARTIAL_BIT read must return VK_SUCCESS on slot " + slot);
+                        VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
+                assertEquals(VK_NOT_READY, rc, "unwritten tail on slot " + slot);
 
                 for (int p = 0; p < passCount; p++) {
                     int sIdx = p * 2;

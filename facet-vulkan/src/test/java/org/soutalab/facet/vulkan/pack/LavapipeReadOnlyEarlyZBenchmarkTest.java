@@ -465,7 +465,7 @@ class LavapipeReadOnlyEarlyZBenchmarkTest {
         submitAndWait(device, queue, cb, fence, stack);
         LongBuffer res = stack.mallocLong(4);
         assertEquals(VK_SUCCESS, vkGetQueryPoolResults(device, queryPool, 0, 2, res, 16L,
-                VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_PARTIAL_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT));
+                VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT));
         long ticks = FrameCoordinator.timestampDeltaTicks(res.get(0), res.get(2), tsMask);
         return (ticks * tsPeriod) / 1_000_000.0;
     }

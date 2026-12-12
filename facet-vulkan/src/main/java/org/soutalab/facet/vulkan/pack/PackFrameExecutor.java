@@ -6519,7 +6519,7 @@ public final class PackFrameExecutor implements AutoCloseable {
         // Read only the written prefix of this slot's query range. The frame
         // writes queries sequentially from index 0 and writeTimestamp stops
         // one short of MAX_STAGE_QUERIES, so the tail of the range is reset
-        // but never written; a whole-range read without PARTIAL_BIT returns
+        // but never written; a whole-range read returns
         // VK_NOT_READY forever on that unwritten tail and the harvest stays
         // empty (S7 wave 1 diagnosis, S7-WAVE1-2026-12-03 §2.3). The prefix
         // length is the largest span end the frame actually recorded, plus
@@ -6540,16 +6540,14 @@ public final class PackFrameExecutor implements AutoCloseable {
         }
         try (MemoryStack stack = MemoryStack.stackPush()) {
             // With WITH_AVAILABILITY_BIT each result is (value, availability)
-            // at a 16-byte stride; PARTIAL_BIT keeps the call at VK_SUCCESS
-            // even if a prefix query is somehow not ready yet, and the
-            // availability word then decides which spans may be read.
+            // at a 16-byte stride. Timestamp queries forbid partial results.
+            // VK_NOT_READY still supplies availability words for every endpoint.
             java.nio.LongBuffer results = stack.mallocLong(queryCount * 2);
             int result = vkGetQueryPoolResults(context.device(), timestampPool,
                     slotBase, queryCount,
                     results, 16L, VK_QUERY_RESULT_64_BIT
-                            | VK_QUERY_RESULT_PARTIAL_BIT
                             | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
-            if (result != VK_SUCCESS) {
+            if (result != VK_SUCCESS && result != org.lwjgl.vulkan.VK10.VK_NOT_READY) {
                 return;
             }
             Map<String, Long> sums = timingSumsScratch;

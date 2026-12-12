@@ -11,7 +11,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-import org.lwjgl.vulkan.VK10;
 import org.soutalab.facet.vulkan.TestInstances;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -23,13 +22,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <ul>
  *   <li>36-bit {@code timestampValidBits} masking and wrap-safe tick deltas;</li>
  *   <li>draining every confirmed snapshot per {@code beginFrame} (eliminating {@code tsDrop}
- *       across {@code FRAME_SLOTS=2} wraps) and passing {@code VK_QUERY_RESULT_PARTIAL_BIT};</li>
+ *       across {@code FRAME_SLOTS=2} wraps) and passing {@code VK_QUERY_RESULT_WITH_AVAILABILITY_BIT};</li>
  *   <li>expanded {@code PackFrameExecutor.MAX_STAGE_QUERIES} so 20-35+ pass packs (BSL /
  *       Complementary) do not silently drop tail composite/final/hiz spans;</li>
  *   <li>zero-overhead-when-unset {@code facet.debug.packSkipStages} A/B stage isolation.</li>
  * </ul>
  * The drain loop is executed against the real readback queue; the device seats
- * themselves (the {@code vkGetQueryPoolResults} PARTIAL_BIT flag and the
+ * themselves (the {@code vkGetQueryPoolResults} WITH_AVAILABILITY_BIT flag and the
  * {@code timestampValidBits} query at pool creation) need a live device and are
  * structural, documented here per AGENTS.md - their inputs/outputs (mask
  * derivation, delta math, queue draining) are executed below.
@@ -105,8 +104,7 @@ class IntelTimestampReliabilityContractTest {
         assertEquals(List.of(1L, 2L, 3L), drained,
                 "all confirmed snapshots drain in submit order before slot reset");
         assertEquals(1, pendingCount.invoke(readback), "the unconfirmed snapshot stays queued");
-        assertEquals(0x00000008, VK10.VK_QUERY_RESULT_PARTIAL_BIT,
-                "PARTIAL_BIT is the flag the pool read must set so unwritten slots do not poison readback");
+
     }
 
     @Test

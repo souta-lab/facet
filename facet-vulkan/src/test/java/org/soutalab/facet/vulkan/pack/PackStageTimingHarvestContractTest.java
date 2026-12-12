@@ -43,8 +43,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <ul>
  *   <li>the read covers only the written prefix of the slot's range (the
  *       largest recorded span end, plus one), never the whole range;</li>
- *   <li>the read carries PARTIAL_BIT (an unready prefix query cannot veto
- *       the whole harvest) and WITH_AVAILABILITY_BIT (each span reads
+ *   <li>the read handles VK_NOT_READY with WITH_AVAILABILITY_BIT (each span reads
  *       only when both endpoint availability words are set, at the
  *       two-long stride the availability layout imposes).</li>
  * </ul>
@@ -52,7 +51,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <p>Structural-pin justification (AGENTS.md): {@code readBackTimings},
  * {@code writeTimestamp}, and {@code reportTimings} are bound to a live
  * Vulkan device and timestamp query pool, so the harvest shape above
- * (written-prefix read, PARTIAL/availability bits and stride, endpoint
+ * (written-prefix read, availability bits and stride, endpoint
  * availability gating, shadow-window ordering and reset) can only be
  * pinned by source shape in a device-free test. The accessible
  * production seats the harvest is built from - {@code timingLabel},
@@ -89,10 +88,10 @@ class PackStageTimingHarvestContractTest {
     }
 
     @Test
-    void harvestCarriesPartialAndAvailabilityBits() throws IOException {
+    void harvestChecksAvailabilityWithoutInvalidPartialResults() throws IOException {
         String body = readBackTimingsBody();
-        assertTrue(body.contains("VK_QUERY_RESULT_PARTIAL_BIT"),
-                "PARTIAL_BIT keeps one unready query from vetoing the harvest");
+        assertTrue(!body.contains("VK_QUERY_RESULT_PARTIAL_BIT") && body.contains("VK_NOT_READY"),
+                "timestamp pools forbid partial results even when some queries are unavailable");
         assertTrue(body.contains("VK_QUERY_RESULT_WITH_AVAILABILITY_BIT"),
                 "availability words decide which spans may be read");
         assertTrue(body.contains("16L"),

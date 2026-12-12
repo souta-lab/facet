@@ -2448,7 +2448,7 @@ public void setLastFrameReachedQueue(boolean reached) {
                 LongBuffer data = stack.mallocLong(queries * 2);
                 int result = vkGetQueryPoolResults(this.context.device(), this.timestampPool, snapshot.poolBase,
                         queries, data, Long.BYTES * 2,
-                        VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_PARTIAL_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
+                        VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
                 if (result != VK_SUCCESS && result != VK_NOT_READY) {
                     // The snapshot stays queued, as the live state used to stay uncleared: the next
                     // begin retries the read, unless a newer confirmation drops it as overwritten.
@@ -2589,7 +2589,7 @@ public void setLastFrameReachedQueue(boolean reached) {
                     LongBuffer marks = stack.mallocLong(snapshot.markCount * 2);
                     int result = vkGetQueryPoolResults(this.context.device(), this.timestampPool,
                             snapshot.poolBase + MARK_BASE, snapshot.markCount, marks, Long.BYTES * 2,
-                            VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_PARTIAL_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
+                            VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
                     if (result == VK_SUCCESS || result == VK_NOT_READY) {
                         // Summed per label: the delta before each mark is charged to that mark's label (the commands
                         // recorded since the previous mark), so "g2=310us/48" reads as 48 format-2 groups costing 310 us.
