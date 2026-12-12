@@ -93,25 +93,31 @@ final class LegacyQueries {
         return (desc >> COUNT_SHIFT) + 1;
     }
 
+    /** Scale of the driver's fixed-point integer reporting for color components. */
+    private static final double COLOR_SCALE = Integer.MAX_VALUE;
+
     /** Integer conversion of a color component, matching the fixed-point scale the driver reports. */
     static int floatToInt(float value) {
-        return (int) (2147483647.0 * value);
+        return (int) (value * COLOR_SCALE);
     }
 
     /** Integer conversion of a non-color value: rounds to nearest, away from zero on ties. */
     static int lround(float value) {
-        return value < 0 ? -Math.round(-value) : Math.round(value);
+        final int magnitude = (int) Math.floor(Math.abs(value) + 0.5f);
+        return value < 0.0f ? -magnitude : magnitude;
     }
 
     static int toInt(int type, float value) {
-        return type == FLOATN ? floatToInt(value) : lround(value);
+        if (type == FLOATN) {
+            return floatToInt(value);
+        }
+        return lround(value);
     }
 
     private static FloatBuffer fillScratch(GLContextState glCtx, int pname) {
-        final FloatBuffer scratch = glCtx.queryScratch;
-        scratch.clear();
-        GLSMQueries.glGetFloat(pname, scratch);
-        return scratch;
+        glCtx.queryScratch.clear();
+        GLSMQueries.glGetFloat(pname, glCtx.queryScratch);
+        return glCtx.queryScratch;
     }
 
     private static IllegalStateException untracked(int pname) {
@@ -128,34 +134,44 @@ final class LegacyQueries {
         if (count(desc) > 1) {
             return toInt(type, firstVectorElement(glCtx, pname));
         }
-        return switch (type) {
-            case BOOL -> GLSMQueries.glGetBoolean(pname) ? GL11.GL_TRUE : GL11.GL_FALSE;
-            case FLOAT -> lround(GLSMQueries.glGetFloat(pname));
-            case FLOATN -> floatToInt(GLSMQueries.glGetFloat(pname));
-            default -> throw untracked(pname);
-        };
+        if (type == BOOL) {
+            return GLSMQueries.glGetBoolean(pname) ? GL11.GL_TRUE : GL11.GL_FALSE;
+        }
+        if (type == FLOAT) {
+            return lround(GLSMQueries.glGetFloat(pname));
+        }
+        if (type == FLOATN) {
+            return floatToInt(GLSMQueries.glGetFloat(pname));
+        }
+        throw untracked(pname);
     }
 
     static float getFloat(GLContextState glCtx, int pname, int desc) {
         if (count(desc) > 1) {
             return firstVectorElement(glCtx, pname);
         }
-        return switch (type(desc)) {
-            case BOOL -> GLSMQueries.glGetBoolean(pname) ? 1.0f : 0.0f;
-            case INT -> (float) GLSMQueries.glGetInteger(pname);
-            default -> throw untracked(pname);
-        };
+        final int type = type(desc);
+        if (type == BOOL) {
+            return GLSMQueries.glGetBoolean(pname) ? 1.0f : 0.0f;
+        }
+        if (type == INT) {
+            return GLSMQueries.glGetInteger(pname);
+        }
+        throw untracked(pname);
     }
 
     static boolean getBoolean(GLContextState glCtx, int pname, int desc) {
         if (count(desc) > 1) {
             return firstVectorElement(glCtx, pname) != 0.0f;
         }
-        return switch (type(desc)) {
-            case INT -> GLSMQueries.glGetInteger(pname) != 0;
-            case FLOAT, FLOATN -> GLSMQueries.glGetFloat(pname) != 0.0f;
-            default -> throw untracked(pname);
-        };
+        final int type = type(desc);
+        if (type == INT) {
+            return GLSMQueries.glGetInteger(pname) != 0;
+        }
+        if (type == FLOAT || type == FLOATN) {
+            return GLSMQueries.glGetFloat(pname) != 0.0f;
+        }
+        throw untracked(pname);
     }
 
     /** Writes the whole vector at the buffer's current position; returns false when the pname is not handled here. */
