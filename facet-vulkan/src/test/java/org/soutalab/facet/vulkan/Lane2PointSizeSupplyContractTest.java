@@ -27,6 +27,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * The narrowed tally's meaning moved with the supply: a batch counts as narrowed only
  * when the clamp still moves its ask, so an in-range ask is no longer reported as drawn
  * at 1.0. These cases pin the seats that changed.
+ * <p>
+ * Structural pin note (AGENTS.md): the source/shader pins below cover the
+ * device-bound recorder and shader seats; the clamp, split predicate, and
+ * group-carried size are executed directly, exhaustively where finite.
  */
 class Lane2PointSizeSupplyContractTest {
 
@@ -126,6 +130,45 @@ class Lane2PointSizeSupplyContractTest {
         assertTrue(backend.contains("Float.floatToRawIntBits(group.pointSize)"),
                 "the memoised push block is keyed by the size, so groups that differ only in size "
                         + "do not share a cached block");
+    }
+
+    @Test
+    void clampMatchesTheRangeOracleAcrossAsksAndRanges() {
+        float[][] ranges = {{1.0f, 1.0f}, {1.0f, 255.875f}, {2.0f, 8.0f}, {0.5f, 4.0f}};
+        float[] asks = {Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY,
+                -3.0f, 0.0f, 0.25f, 0.5f, 1.0f, 2.0f, 4.0f, 8.0f, 300.0f};
+        for (float[] range : ranges) {
+            for (float ask : asks) {
+                float sanitized = (!(ask > 0.0f) || Float.isInfinite(ask)) ? 1.0f : ask;
+                float expected = Math.min(Math.max(sanitized, range[0]), range[1]);
+                assertEquals(expected, VulkanDirectGlSink.clampPointSize(ask, range[0], range[1]),
+                        "ask " + ask + " in range [" + range[0] + ", " + range[1] + "]");
+            }
+        }
+    }
+
+    @Test
+    void differPredicateIsTheTallyThresholdExactly() {
+        for (float base : new float[] {0.5f, 1.0f, 2.0f, 17.25f}) {
+            assertFalse(Lane2ImmediateRecorder.facet$pointSizesDiffer(base, base + 0.009f));
+            assertTrue(Lane2ImmediateRecorder.facet$pointSizesDiffer(base, base + 0.011f));
+            assertTrue(Lane2ImmediateRecorder.facet$pointSizesDiffer(base + 0.011f, base),
+                    "the split predicate is symmetric");
+        }
+        assertTrue(Lane2ImmediateRecorder.facet$pointSizesDiffer(Float.NaN, 1.0f) == false,
+                "a NaN ask never splits a group on size alone");
+    }
+
+    @Test
+    void groupsCarryIndependentSizes() {
+        ImmediateGroup first = new ImmediateGroup(null, null, null,
+                VulkanImmediateFormats.POSITION_COLOR, 0, 0L, null, 0L);
+        ImmediateGroup second = new ImmediateGroup(null, null, null,
+                VulkanImmediateFormats.POSITION_COLOR, 0, 0L, null, 0L);
+        first.pointSize = 5.0f;
+        assertEquals(5.0f, first.pointSize);
+        assertEquals(1.0f, second.pointSize,
+                "stamping one group never leaks its size into another");
     }
 
     private static final String BACKEND =
