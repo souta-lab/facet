@@ -23,6 +23,13 @@ public abstract class GuiScreenDrawMixin {
     @Inject(method = "func_73863_a", at = @At("HEAD"), require = 0)
     private void facet$screenTimedBegin(int mouseX, int mouseY, float partialTicks,
             org.spongepowered.asm.mixin.injection.callback.CallbackInfo info) {
+        // C-03: a screen's draw phase can run before any window flush or terrain
+        // entry opened the frame's recording, and raw GL11 immediate geometry
+        // (glBegin/glEnd, glCallList replay) reaches the Lane 3 sink synchronously,
+        // so it was refused NO_FRAME and vanished while queued Lane 2 GUI geometry
+        // presented. Open the recording at the bracket head; the ensure is the
+        // terrain entry's own pair and is idempotent against an already-open frame.
+        org.soutalab.facet.vulkan.FrameCoordinator.ensureFrameRecordingAny();
         org.soutalab.facet.vulkan.FramePassTimings.begin("screen");
     }
 
