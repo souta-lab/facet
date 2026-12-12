@@ -267,6 +267,7 @@ public final class ValidationClient {
     private String facet$openedSaveSlot;
     private int facet$worldSwitchMenuTicks;
     private boolean facet$worldSwitchMenuDumpRequested;
+    private boolean facet$menuScreenshotPending;
     /**
      * Capture staging.
      * <p>
@@ -5213,8 +5214,7 @@ public final class ValidationClient {
                         facet$worldSwitchMenuDumpRequested = true;
                         report.addProperty("worldSwitchMenuDumpClientTick", facet$clientTicks);
                         facet$requestPresentedDump(mc, "world-switch-menu");
-                        facet$captureGlScreenshot(mc, "facet-validation-world-switch-menu.png",
-                                "world-switch-menu");
+                        facet$menuScreenshotPending = true;
                     }
                     return;
                 }
@@ -7601,6 +7601,13 @@ public final class ValidationClient {
 
     @SubscribeEvent
     public void frame(TickEvent.RenderTickEvent event) {
+        if (facet$menuScreenshotPending && event.phase == TickEvent.Phase.END) {
+            facet$menuScreenshotPending = false;
+            Minecraft mc = Minecraft.getMinecraft();
+            if (mc.world == null && facet$isTitleScreen(mc.currentScreen)) {
+                facet$captureGlScreenshot(mc, "facet-validation-world-switch-menu.png", "world-switch-menu");
+            }
+        }
         // Resident sessions: a queued job's warm-window frame sampling rides on this head, because
         // the gate below (finished stays true after the boot job) stops frame() proper for the rest
         // of the session while the job's frames keep rendering.

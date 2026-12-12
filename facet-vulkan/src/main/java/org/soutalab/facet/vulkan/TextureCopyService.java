@@ -1197,14 +1197,10 @@ public final class TextureCopyService {
         if (!(this.host.frameTarget() instanceof GllessFrameTarget target)) {
             return false;
         }
-        if (target.hasLivePresentBorrow() && image == target.colorImage()) {
-            return true;
-        }
-        // The last presented frame's borrowed image keeps its display row order after the
-        // borrow is released: it was presented directly, with no flip at present, so a
-        // between-frames read of it (play-report item 1) converts rows exactly like a live
-        // borrow read does.
-        return target.facet$lastPresentedWasBorrowed() && image == target.facet$lastPresentedColorImage();
+        // Row order describes image content only. It does not grant read access
+        // after present. The getTexImage selector rejects released borrows.
+        return (target.hasLivePresentBorrow() && image == target.colorImage())
+                || (target.facet$lastPresentedWasBorrowed() && image == target.facet$lastPresentedColorImage());
     }
 
     private long ownedReadImage(int readFbo) {
@@ -1567,20 +1563,16 @@ public final class TextureCopyService {
         boolean serveViaLastPresented = false;
         if (identity == 0L || identity == this.host.mainTargetIdentity()) {
             image = this.host.frameTarget() == null ? 0L : this.host.frameTarget().colorImage();
-            // Play-report item 1: a main-frame serve that arrives while the accessor and the
-            // pass-attached image disagree is a between-frames read - the game's F2 screenshot is
-            // processed in the tick, after the present released the borrow. The accessor has
-            // moved on to the owned image by then, whose content is not the frame the player
-            // saw; on the direct-present path that frame lives in the released borrowed
-            // swapchain image, and serving the owned image returned its empty content as a
-            // successful read (the player's all-black PNGs, while the same serve issued
-            // mid-frame - accessor == pass-attached - returned the real picture). Serve the
-            // last presented frame's image instead: it is the frame on screen, which is what a
-            // screenshot of the window means. A mid-frame serve (accessor == pass-attached, the
-            // panorama copy's shape) keeps the accessor: the current frame is its subject.
+            // A present releases the borrow to WSI. Even device idle cannot grant
+            // access again. F2 and the validation client now capture before present.
             if (this.host.frameTarget() != null) {
                 long lastPresented = this.host.frameTarget().facet$lastPresentedColorImage();
-                if (lastPresented != 0L && image != this.host.passAttachedColorImage()) {
+                if (lastPresented != 0L && image != this.host.passAttachedColorImage()
+                        && this.host.frameTarget().borrowedPresentImage() == null) {
+                    if (this.host.frameTarget().facet$lastPresentedWasBorrowed()) {
+                        noteGetTexImageRefusal("released-present-image", textureName, level, format, type);
+                        return false;
+                    }
                     image = lastPresented;
                     serveViaLastPresented = true;
                 }

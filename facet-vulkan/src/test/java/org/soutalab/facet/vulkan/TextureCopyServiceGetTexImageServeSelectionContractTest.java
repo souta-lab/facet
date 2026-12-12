@@ -100,6 +100,21 @@ final class TextureCopyServiceGetTexImageServeSelectionContractTest {
     }
 
     @Test
+    void releasedBorrowIsRefusedBeforeAnyGpuWork() throws ReflectiveOperationException {
+        GllessFrameTarget target = targetWithOwnedImage(0xA11CE);
+        target.facet$notePresentedFrame(0xBEEF, 0x3, true);
+        Class<TextureCopyService.Host> host = TextureCopyService.Host.class;
+        TextureCopyService service = new TextureCopyService(host.cast(java.lang.reflect.Proxy.newProxyInstance(
+                host.getClassLoader(), new Class<?>[] {host}, (proxy, method, args) -> switch (method.getName()) {
+                    case "identityForColorTexture" -> 0L;
+                    case "frameTarget" -> target;
+                    case "passAttachedColorImage" -> 0xBEEFL;
+                    default -> throw new AssertionError(method.getName());
+                })));
+        assertFalse(service.facet$getTexImage(13, 0, 0x80E1, 0x8367, 1L, 4L));
+    }
+
+    @Test
     @DisplayName("facet$notePresentedFrame records the image, layout and borrowed flag the readback serves")
     void notePresentedFrameRecordsThePresentedFrame() throws ReflectiveOperationException {
         GllessFrameTarget target = targetWithOwnedImage(0xA11CE);

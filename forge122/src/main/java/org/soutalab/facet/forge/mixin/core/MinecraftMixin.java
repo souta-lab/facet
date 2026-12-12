@@ -16,6 +16,25 @@ import org.soutalab.facet.FacetMod;
 
 @Mixin(Minecraft.class)
 public class MinecraftMixin {
+    @Unique private int facet$pendingScreenshots;
+
+    // F2 arrives between frames, when WSI owns the previous image. Wait for a live
+    // frame, retaining vanilla key handling, Forge screenshot events and chat feedback.
+    @Inject(method = {"dispatchKeypresses", "func_152348_aa"},
+            slice = @org.spongepowered.asm.mixin.injection.Slice(
+                    from = @At(value = "FIELD", target = "Lnet/minecraft/client/settings/GameSettings;field_151447_Z:Lnet/minecraft/client/settings/KeyBinding;"),
+                    to = @At(value = "INVOKE", target = "Lnet/minecraft/util/ScreenShotHelper;func_148260_a(Ljava/io/File;IILnet/minecraft/client/shader/Framebuffer;)Lnet/minecraft/util/text/ITextComponent;")),
+            at = @At(value = "FIELD", opcode = Opcodes.GETFIELD,
+                    target = "Lnet/minecraft/client/Minecraft;field_71456_v:Lnet/minecraft/client/gui/GuiIngame;"),
+            cancellable = true, require = 0)
+    private void facet$queueScreenshot(CallbackInfo ci) {
+        if (org.soutalab.facet.vulkan.FacetBackends.current()
+                instanceof org.soutalab.facet.vulkan.VulkanBackendAdapter) {
+            facet$pendingScreenshots++;
+            ci.cancel();
+        }
+    }
+
     /** {@code -Dfacet.vulkan.displaySync=true} restores the game's fps-sync sleep under the GL-less renderer. */
     private static final boolean GL_LESS_SYNC_SKIPPED =
             !org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.vulkan.displaySync");
@@ -84,6 +103,12 @@ public class MinecraftMixin {
                     target = "Lnet/minecraft/client/shader/Framebuffer;func_147615_c(II)V"), require = 0)
     private void facet$timedFramebufferRender(net.minecraft.client.shader.Framebuffer fb,
             int width, int height) {
+        while (facet$pendingScreenshots > 0) {
+            facet$pendingScreenshots--;
+            Minecraft mc = (Minecraft) (Object) this;
+            mc.ingameGUI.getChatGUI().printChatMessage(net.minecraft.util.ScreenShotHelper.saveScreenshot(
+                    mc.gameDir, width, height, fb));
+        }
         GameLoopTiming.blitStarted();
         try {
             if (SKIP_SELF_COMPOSITE_BLIT && facet$mainPresentBorrowLive()) {

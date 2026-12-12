@@ -1012,11 +1012,8 @@ final class PresentSwapchain {
                         + " skyDraws=" + funnel.skyDrawsThisFrame
                         + " " + PixelSignatures.facet$skyBandSignature(presentFramePixels, funnel.targetWidth, funnel.targetHeight));
             }
-            // The image this present puts on screen, captured before the present releases the
-            // borrow: a between-frames readback (the game's F2 screenshot) must serve this image,
-            // because after the present the frame target's accessor answers the owned image
-            // again while the frame the player saw lives in the released borrow (play-report
-            // item 1). Noted on the target only when the present succeeds, below.
+            // Record the image identity before releasing the borrow. A borrowed
+            // handle is diagnostic only after present. F2 captures before this point.
             long presentedCandidateImage = funnel.frameTarget.borrowedPresentImage() != null
                     ? funnel.frameTarget.borrowedPresentImage().image()
                     : funnel.frameTarget.colorImage();
