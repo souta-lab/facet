@@ -53,54 +53,60 @@ import org.soutalab.facet.glcompat.GLSMBuffers;
 import org.soutalab.facet.glcompat.GLSMVertexInput;
 
 /**
- * Replaces the vanilla Tessellator's FFP client-array draw path with a streaming VBO+VAO approach for GL 3.3 core profile compatibility.
+ * Streaming draw path for tessellator output.
  * <p>
- * Uses a persistent-mapped ring buffer on GL4.4+ hardware (zero-copy uploads with fence sync),
- * falling back to the classic orphan pattern on older hardware or on overflow.
- * Maintains two VAO sets (persistent + orphan) per vertex format (up to 16 combinations).
+ * Instead of submitting the fixed-function client arrays the way vanilla does, each batch is
+ * copied into a vertex buffer and drawn through a VAO, which is what a GL 3.3 core-profile
+ * context accepts. Where the hardware supports it (GL 4.4 and up) the copy lands in a
+ * persistent-mapped ring whose reuse is fenced; on older hardware, and whenever the ring
+ * cannot take a batch, an orphaned buffer per vertex format takes over. Both buffer kinds
+ * own a VAO set indexed by the format flags, sixteen combinations in total.
  */
 public class TessellatorStreamingDrawer {
 
-    private static final Logger LOGGER = LogManager.getLogger("TessellatorStreamingDrawer");
+    private static final Logger LOG = LogManager.getLogger("TessellatorStreamingDrawer");
     private static final int FORMAT_COUNT = VertexFlags.BITSET_SIZE; // 16
     private static final int INITIAL_REPACK_CAPACITY = 0x10000;
     private static final int RAW_VERTEX_STRIDE_INTS = 8;
 
-    private static PersistentStreamingBuffer persistentBuffer;
-    private static final OrphanStreamingBuffer[] orphanBuffers = new OrphanStreamingBuffer[FORMAT_COUNT];
+    // Ring used when persistent mapping is available; the per-format orphan
+    // buffers below are both the fallback for older GL and the overflow path.
+    private static PersistentStreamingBuffer ringBuffer;
+    private static final OrphanStreamingBuffer[] fallbackBuffers = new OrphanStreamingBuffer[FORMAT_COUNT];
 
-    private static ByteBuffer extScratch;
-    private static long extScratchAddress;
-    private static int extScratchCapacity;
+    // Staging for the extended-attribute interleave (see tryExtended).
+    private static ByteBuffer extStaging;
+    private static long extStagingAddress;
+    private static int extStagingCapacity;
 
+    // Staging that raw tessellator vertices are packed into before upload.
+    private static ByteBuffer packBuffer;
+    private static IntBuffer packIntView;
+    private static long packAddress;
+    private static int packCapacity;
 
-    private static ByteBuffer repackBuffer;
-    private static IntBuffer repackIntBuffer;
-    private static long repackAddress;
-    private static int repackCapacity;
-
+    // Expanded geometry for line draws submitted as quads.
     private static ByteBuffer lineQuadBuffer;
     private static long lineQuadAddress;
     private static int lineQuadCapacity;
 
-    private static boolean initialized = false;
+    private static boolean booted;
 
     static {
-        // Initial repack buffer: 64KB
-        repackCapacity = INITIAL_REPACK_CAPACITY;
-        repackBuffer = memAlloc(repackCapacity);
-        repackAddress = memAddress0(repackBuffer);
-        repackIntBuffer = repackBuffer.order(ByteOrder.nativeOrder()).asIntBuffer();
+        packBuffer = memAlloc(INITIAL_REPACK_CAPACITY);
+        packCapacity = INITIAL_REPACK_CAPACITY;
+        packAddress = memAddress0(packBuffer);
+        packIntView = packBuffer.order(ByteOrder.nativeOrder()).asIntBuffer();
     }
 
     private static void init() {
-        if (initialized) return;
-        initialized = true;
+        if (booted) return;
+        booted = true;
 
-        persistentBuffer = PersistentStreamingBuffer.createOrNull(PersistentStreamingBuffer.DEFAULT_CAPACITY,
+        ringBuffer = PersistentStreamingBuffer.createOrNull(PersistentStreamingBuffer.DEFAULT_CAPACITY,
             PerfSampler.FenceSource.TESSELLATOR);
-        if (persistentBuffer != null) {
-            LOGGER.info("Persistent streaming buffer created ({}MB)", PersistentStreamingBuffer.DEFAULT_CAPACITY / (1024 * 1024));
+        if (ringBuffer != null) {
+            LOG.info("Persistent streaming buffer created ({}MB)", PersistentStreamingBuffer.DEFAULT_CAPACITY / (1024 * 1024));
         }
     }
 
@@ -146,26 +152,24 @@ public class TessellatorStreamingDrawer {
         final int[] rawBuffer = tess.getRawBuffer();
         final int rawBufferIndex = tess.getRawBufferIndex();
         if (faceNormals) normalHandler.writeFaceNormals(rawBuffer, vertexCount);
-        final int packedBytes = packRawVertices(repackIntBuffer, rawBuffer, rawBufferIndex, flags);
+        final int packedBytes = packRawVertices(packIntView, rawBuffer, rawBufferIndex, flags);
         final long writePtr;
-        if (packedBytes >= 0) {
-            writePtr = repackAddress + packedBytes;
-        } else {
-            writePtr = format.writeToBuffer0(repackAddress, rawBuffer, rawBufferIndex);
-        }
-        repackBuffer.position(0);
-        repackBuffer.limit((int)(writePtr - repackAddress));
+        writePtr = packedBytes >= 0
+            ? packAddress + packedBytes
+            : format.writeToBuffer0(packAddress, rawBuffer, rawBufferIndex);
+        packBuffer.position(0);
+        packBuffer.limit((int) (writePtr - packAddress));
 
         final boolean singleQuadFastPath = isSingleQuadFastPath(
             tess.getDrawMode(), vertexCount, flags, rawBuffer, rawBufferIndex);
         final int idRuns = TessellatorEntityIds.runsFor(tess, vertexCount);
         final GLContextState swappedCtx = idRuns >= 1 ? GLStateManager.ctx() : null;
-        final long restoreIds = swappedCtx != null ? swapEntityIds(swappedCtx, TessellatorEntityIds.firstRunIds()) : 0L;
+        final long restoreIds = swappedCtx == null ? 0L : exchangeEntityIds(swappedCtx, TessellatorEntityIds.firstRunIds());
         try {
-            if (!tryExtended(repackBuffer, flags, format, vertexSize, tess.getDrawMode(), vertexCount,
+            if (!tryExtended(packBuffer, flags, format, vertexSize, tess.getDrawMode(), vertexCount,
                     singleQuadFastPath, idRuns)) {
                 uploadAndDraw(
-                    repackBuffer,
+                    packBuffer,
                     flags,
                     format,
                     vertexSize,
@@ -174,7 +178,7 @@ public class TessellatorStreamingDrawer {
                     singleQuadFastPath);
             }
         } finally {
-            if (swappedCtx != null) swapEntityIds(swappedCtx, restoreIds);
+            if (swappedCtx != null) exchangeEntityIds(swappedCtx, restoreIds);
         }
         if (perfDebugEnabled) {
             PerfSampler.count(PerfSampler.Source.STREAM_TESSELLATOR);
@@ -212,14 +216,7 @@ public class TessellatorStreamingDrawer {
                 + " vertices in the shared " + ModelQuadUtil.VERTEX_SIZE + "-int layout");
         }
 
-        final int defaultColor;
-        if (!tess.hasColor()) {
-            final Color4 c = GLSMCurrentAttribs.getColor();
-            defaultColor = ((int) (Color4.clamp01(c.getAlpha()) * 255) << 24) | ((int) (Color4.clamp01(c.getBlue()) * 255) << 16)
-                | ((int) (Color4.clamp01(c.getGreen()) * 255) << 8) | (int) (Color4.clamp01(c.getRed()) * 255);
-        } else {
-            defaultColor = 0;
-        }
+        final int defaultColor = tess.hasColor() ? 0 : packDefaultColor(GLSMCurrentAttribs.getColor());
 
         final int defaultBrightness = tess.hasBrightness() ? 0 : GLSMConfig.packedLastBrightness();
 
@@ -229,22 +226,22 @@ public class TessellatorStreamingDrawer {
         final boolean fillNormal = !tess.hasNormals() && !faceNormals;
         GLStateManager.requireExitVertexDefaults(fillNormal, !tess.hasTexture(), !tess.hasColor(), !tess.hasBrightness());
 
-        final int defaultNormal;
+        int defaultNormal = 0;
         if (fillNormal) {
             final Vector3f n = ShaderManager.getCurrentNormal();
-            defaultNormal = (packNormalComponent(n.z) << 16) | ((packNormalComponent(n.y) & 0xFF) << 8) | (packNormalComponent(n.x) & 0xFF);
-        } else {
-            defaultNormal = 0;
+            final int nx = packNormalComponent(n.x) & 0xFF;
+            final int ny = packNormalComponent(n.y) & 0xFF;
+            defaultNormal = nx | (ny << 8) | (packNormalComponent(n.z) << 16);
         }
 
         final int defaultTexU, defaultTexV;
-        if (!tess.hasTexture()) {
+        if (tess.hasTexture()) {
+            defaultTexU = 0;
+            defaultTexV = 0;
+        } else {
             final Vector4f tc = ShaderManager.getCurrentTexCoord();
             defaultTexU = Float.floatToRawIntBits(tc.x);
             defaultTexV = Float.floatToRawIntBits(tc.y);
-        } else {
-            defaultTexU = 0;
-            defaultTexV = 0;
         }
 
         // {slot index, default} for each attribute the caller did not supply.
@@ -268,43 +265,39 @@ public class TessellatorStreamingDrawer {
         }
     }
 
+    // ABGR word for the current colour attribute, one clamped byte per channel.
+    private static int packDefaultColor(Color4 c) {
+        return (channelByte(c.getAlpha()) << 24) | (channelByte(c.getBlue()) << 16)
+            | (channelByte(c.getGreen()) << 8) | channelByte(c.getRed());
+    }
+
+    private static int channelByte(float channel) {
+        return (int) (Color4.clamp01(channel) * 255);
+    }
+
     private static int packNormalComponent(float value) {
         final float clamped = Math.max(-1.0f, Math.min(1.0f, value));
         return (int) (clamped * 127);
     }
 
-    /**
-     * Draw DirectTessellator data via streaming VBO+VAO. Used for live immediate mode emulation.
-     */
+    /** Streams a {@link DirectTessellator} batch; the entry point live immediate-mode emulation draws through. */
     public static void drawDirect(DirectTessellator dt) {
         final boolean perfDebugEnabled = PerfSampler.isEnabled();
         final long perfStart = perfDebugEnabled ? PerfSampler.begin(PerfSampler.Stage.STREAM_DRAW_DIRECT) : 0L;
         final VertexFormat format = dt.getVertexFormat();
-        if (format == null) {
-            if (perfDebugEnabled) {
-                PerfSampler.end(PerfSampler.Stage.STREAM_DRAW_DIRECT, perfStart);
+        final int vertexCount = format == null ? 0 : dt.getVertexCount();
+        if (vertexCount > 0) {
+            final int drawMode = dt.getDrawMode();
+            final int vertexSize = format.getVertexSize();
+            final ByteBuffer buffer = dt.getWriteBuffer();
+            final int flags = format.getVertexFlags();
+
+            if (!tryExtended(buffer, flags, format, vertexSize, drawMode, vertexCount, false, 0)) {
+                uploadAndDraw(buffer, flags, format, vertexSize, drawMode, vertexCount, false);
             }
-            return;
-        }
-
-        final int vertexCount = dt.getVertexCount();
-        if (vertexCount == 0) {
             if (perfDebugEnabled) {
-                PerfSampler.end(PerfSampler.Stage.STREAM_DRAW_DIRECT, perfStart);
+                PerfSampler.count(PerfSampler.Source.DIRECT_EXTERNAL);
             }
-            return;
-        }
-
-        final int drawMode = dt.getDrawMode();
-        final int flags = format.getVertexFlags();
-        final ByteBuffer buffer = dt.getWriteBuffer();
-        final int vertexSize = format.getVertexSize();
-
-        if (!tryExtended(buffer, flags, format, vertexSize, drawMode, vertexCount, false, 0)) {
-            uploadAndDraw(buffer, flags, format, vertexSize, drawMode, vertexCount, false);
-        }
-        if (perfDebugEnabled) {
-            PerfSampler.count(PerfSampler.Source.DIRECT_EXTERNAL);
         }
         if (perfDebugEnabled) {
             PerfSampler.end(PerfSampler.Stage.STREAM_DRAW_DIRECT, perfStart);
@@ -312,68 +305,75 @@ public class TessellatorStreamingDrawer {
     }
 
     /**
-     * Upload pre-packed vertex data and draw. Public API for external batch systems.
-     * @param packedData  buffer positioned at 0 with limit set to total bytes
+     * Draws vertex data that an external batch system has already packed.
+     *
+     * @param packedData  positioned at 0, with its limit set to the total byte count
      * @param drawMode    GL draw mode (GL_QUADS, GL_TRIANGLES, etc.)
      * @param flags       vertex format flags (from VertexFlags)
-     * @param vertexCount number of vertices
+     * @param vertexCount how many vertices the buffer holds
      */
     public static void drawPacked(ByteBuffer packedData, int drawMode, int flags, int vertexCount) {
         final VertexFormat format = DefaultVertexFormat.ALL_FORMATS[flags];
-        final int vertexSize = format.getVertexSize();
-        if (!tryExtended(packedData, flags, format, vertexSize, drawMode, vertexCount, false, 0)) {
-            uploadAndDraw(packedData, flags, format, vertexSize, drawMode, vertexCount, false);
-        }
+        if (tryExtended(packedData, flags, format, format.getVertexSize(), drawMode, vertexCount, false, 0)) return;
+        uploadAndDraw(packedData, flags, format, format.getVertexSize(), drawMode, vertexCount, false);
     }
 
-    private static String cachedDebugInfo = "Stream: not initialized";
-    private static long lastDebugUpdateNanos;
+    private static String debugSnapshot = "Stream: not initialized";
+    private static long debugSnapshotNanos;
     private static final long DEBUG_UPDATE_INTERVAL_NS = 500_000_000L; // 500ms
 
     public static String getDebugInfo() {
-        if (!initialized) return "Stream: not initialized";
+        if (!booted) return "Stream: not initialized";
 
         final long now = System.nanoTime();
-        if (now - lastDebugUpdateNanos < DEBUG_UPDATE_INTERVAL_NS) {
-            return cachedDebugInfo;
-        }
-        lastDebugUpdateNanos = now;
+        if (now - debugSnapshotNanos < DEBUG_UPDATE_INTERVAL_NS) return debugSnapshot;
+        debugSnapshotNanos = now;
 
-        int orphanCount = 0;
-        int orphanBytes = 0;
-        for (int i = 0; i < FORMAT_COUNT; i++) {
-            if (orphanBuffers[i] != null) {
-                orphanCount++;
-                orphanBytes += orphanBuffers[i].getCapacity();
-            }
-        }
-
-        if (persistentBuffer != null) {
-            cachedDebugInfo = String.format("Stream: Persistent %s (%s free) + %d orphan (%s)",
-                formatBytes(persistentBuffer.getCapacity()), formatBytes(persistentBuffer.getRemaining()),
-                orphanCount, formatBytes(orphanBytes));
-        } else {
-            cachedDebugInfo = String.format("Stream: Orphan (%d bufs, %s)", orphanCount, formatBytes(orphanBytes));
-        }
-        return cachedDebugInfo;
+        final int liveFallbacks = countFallbackBuffers();
+        final int fallbackBytes = fallbackCapacityBytes();
+        debugSnapshot = ringBuffer != null
+            ? String.format("Stream: Persistent %s (%s free) + %d orphan (%s)",
+                humanBytes(ringBuffer.getCapacity()), humanBytes(ringBuffer.getRemaining()),
+                liveFallbacks, humanBytes(fallbackBytes))
+            : String.format("Stream: Orphan (%d bufs, %s)", liveFallbacks, humanBytes(fallbackBytes));
+        return debugSnapshot;
     }
 
-    private static String formatBytes(int bytes) {
-        if (bytes >= 1024 * 1024) return String.format("%5.1fMB", bytes / (1024.0 * 1024.0));
-        if (bytes >= 1024) return String.format("%5.1fKB", bytes / 1024.0);
-        return String.format("%5dB", bytes);
+    private static int countFallbackBuffers() {
+        int live = 0;
+        for (OrphanStreamingBuffer fallback : fallbackBuffers) {
+            if (fallback != null) live++;
+        }
+        return live;
+    }
+
+    private static int fallbackCapacityBytes() {
+        int total = 0;
+        for (OrphanStreamingBuffer fallback : fallbackBuffers) {
+            if (fallback != null) total += fallback.getCapacity();
+        }
+        return total;
+    }
+
+    private static String humanBytes(int bytes) {
+        final String formatted;
+        if (bytes >= 1024 * 1024) {
+            formatted = String.format("%5.1fMB", bytes / (1024.0 * 1024.0));
+        } else if (bytes >= 1024) {
+            formatted = String.format("%5.1fKB", bytes / 1024.0);
+        } else {
+            formatted = String.format("%5dB", bytes);
+        }
+        return formatted;
     }
 
     public static void endFrame() {
-        if (persistentBuffer != null) {
-            persistentBuffer.endFrame();
-        }
+        if (ringBuffer != null) ringBuffer.endFrame();
     }
 
-    /**
-     * Upload packed vertex data to a streaming buffer and issue the draw call.
-     * Tries the persistent ring buffer first, falls back to orphan buffer on overflow.
-     */
+    // Uploads one packed batch and draws it: the ring first, the format's
+    // orphan buffer when the ring is absent or cannot take the batch.
+
     private static void uploadAndDraw(
         ByteBuffer packed,
         int flags,
@@ -392,36 +392,31 @@ public class TessellatorStreamingDrawer {
             return;
         }
         final boolean perfSampled = perfStart != 0L;
-        final StreamingVaos vaos = GLStateManager.getStreamingVaos();
+        final StreamingVaos streamVaos = GLStateManager.getStreamingVaos();
         final boolean lineQuads = LineQuads.isQuadFormat(format);
-        final int[] persistentVAOs = lineQuads ? vaos.lineQuadPersistentVAOs : vaos.persistentVAOs;
-        final int[] orphanVAOs = lineQuads ? vaos.lineQuadOrphanVAOs : vaos.orphanVAOs;
+        final int[] persistentVAOs = lineQuads ? streamVaos.lineQuadPersistentVAOs : streamVaos.persistentVAOs;
+        final int[] orphanVAOs = lineQuads ? streamVaos.lineQuadOrphanVAOs : streamVaos.orphanVAOs;
         ensureVAO(persistentVAOs, orphanVAOs, flags, format);
 
         int firstVertex = -1;
-
-        if (persistentBuffer != null) {
+        if (ringBuffer != null) {
             final long uploadStart = perfSampled ? PerfSampler.now() : 0L;
             final int alignment = drawMode == GL11.GL_QUADS ? 4 : lineQuads ? LineQuads.VERTICES_PER_SEGMENT : 1;
-            firstVertex = persistentBuffer.upload(packed, vertexSize, alignment);
+            firstVertex = ringBuffer.upload(packed, vertexSize, alignment);
             if (perfSampled) {
                 PerfSampler.record(PerfSampler.Stage.STREAM_PERSISTENT_UPLOAD, uploadStart, PerfSampler.now());
             }
         }
 
+        // A non-negative first vertex means the ring took the batch; anything
+        // else goes through this format's orphan buffer from offset zero.
         final boolean persistentPath = firstVertex >= 0;
-        final int vao;
-        final int bufferId;
-        if (persistentPath) {
-            vao = persistentVAOs[flags];
-            bufferId = persistentBuffer.getBufferId();
-            GLSMVertexInput.glBindVertexArray(vao);
-        } else {
-            vao = orphanVAOs[flags];
-            bufferId = orphanBuffers[flags].getBufferId();
-            GLSMVertexInput.glBindVertexArray(vao);
+        final int vao = persistentPath ? persistentVAOs[flags] : orphanVAOs[flags];
+        final int bufferId = persistentPath ? ringBuffer.getBufferId() : fallbackBuffers[flags].getBufferId();
+        GLSMVertexInput.glBindVertexArray(vao);
+        if (!persistentPath) {
             final long uploadStart = perfSampled ? PerfSampler.now() : 0L;
-            orphanBuffers[flags].upload(packed);
+            fallbackBuffers[flags].upload(packed);
             if (perfSampled) {
                 PerfSampler.record(PerfSampler.Stage.STREAM_ORPHAN_UPLOAD, uploadStart, PerfSampler.now());
             }
@@ -491,10 +486,11 @@ public class TessellatorStreamingDrawer {
 
     private static void drawLineQuads(ByteBuffer packed, VertexFormat format, int drawMode, int vertexCount, int segments, boolean otherEnd) {
         final VertexFormat quadFormat = LineQuads.quadFormat(format);
+        final int quadVertexSize = quadFormat.getVertexSize();
         final int quadVertices = Math.multiplyExact(segments, LineQuads.VERTICES_PER_SEGMENT);
-        final int quadBytes = Math.multiplyExact(quadVertices, quadFormat.getVertexSize());
-        ensureLineQuadCapacity(quadBytes);
+        final int quadBytes = Math.multiplyExact(quadVertices, quadVertexSize);
         final long src = memAddress0(packed) + packed.position();
+        ensureLineQuadCapacity(quadBytes);
         if (otherEnd) {
             LineQuads.expandWithOtherEnd(src, format, drawMode, vertexCount, lineQuadAddress);
         } else {
@@ -504,13 +500,12 @@ public class TessellatorStreamingDrawer {
         lineQuadBuffer.limit(quadBytes);
         final boolean culled = LineQuads.disableCulling();
         try {
-            uploadAndDraw(lineQuadBuffer, quadFormat.getVertexFlags(), quadFormat, quadFormat.getVertexSize(), GL11.GL_TRIANGLES, quadVertices, false);
+            uploadAndDraw(lineQuadBuffer, quadFormat.getVertexFlags(), quadFormat, quadVertexSize, GL11.GL_TRIANGLES, quadVertices, false);
         } finally {
             LineQuads.restoreCulling(culled);
         }
-        if (lineQuadCapacity > 0x20000 && quadBytes < (lineQuadCapacity >> 3)) {
-            releaseLineQuads();
-        }
+        // Give back a staging buffer that has grown far past this draw's needs.
+        if (lineQuadCapacity > 0x20000 && quadBytes < (lineQuadCapacity >> 3)) releaseLineQuads();
     }
 
     private static int growPow2(int floor, int current, int required) {
@@ -563,20 +558,20 @@ public class TessellatorStreamingDrawer {
         final int idBase = vertexSize + ImmediateExtendedAttribHandler.EXT_STRIDE;
         final int combinedStride = idBase + ImmediateExtendedAttribHandler.ENTITY_IDS_STRIDE;
         final int combinedBytes = Math.multiplyExact(vertexCount, combinedStride);
-        ensureExtScratch(combinedBytes);
-        interleaveBase(srcBase, extScratchAddress, vertexCount, vertexSize, combinedStride, doExt, doIds);
+        ensureExtStaging(combinedBytes);
+        interleaveBase(srcBase, extStagingAddress, vertexCount, vertexSize, combinedStride, doExt, doIds);
         if (doExt) {
             final int normalOffset = ImmediateExtendedAttribHandler.normalOffset(format);
             extHandler.buildPacked(srcBase, vertexSize, 0, texOffset, normalOffset, vertexCount, extPrim,
-                extScratchAddress + extBase, combinedStride);
+                extStagingAddress + extBase, combinedStride);
         }
         if (doIds) {
-            TessellatorEntityIds.write(extScratchAddress + idBase, combinedStride, vertexCount, idRuns);
+            TessellatorEntityIds.write(extStagingAddress + idBase, combinedStride, vertexCount, idRuns);
         }
-        extScratch.position(0);
-        extScratch.limit(combinedBytes);
-        uploadAndDrawExtended(extScratch, flags, format, combinedStride, drawMode, vertexCount, singleQuadFastPath);
-        shrinkExtScratchIfOversized(combinedBytes);
+        extStaging.position(0);
+        extStaging.limit(combinedBytes);
+        uploadAndDrawExtended(extStaging, flags, format, combinedStride, drawMode, vertexCount, singleQuadFastPath);
+        releaseExtStagingSlack(combinedBytes);
         return true;
     }
 
@@ -605,17 +600,14 @@ public class TessellatorStreamingDrawer {
         }
     }
 
-    /**
-     * Swaps the recorded ids of a draw whose vertices carry several runs, and returns the previous value so the
-     * caller can restore it after the draw.
-     */
-    private static long swapEntityIds(GLContextState glCtx, long ids) {
-        final long previous = glCtx.entityIds;
-        if (previous != ids) {
-            glCtx.entityIds = ids;
-            glCtx.dirtyEntityIdsAttrib = true;
-        }
-        return previous;
+    // Installs {@code ids} as the context's recorded entity ids for one draw
+    // and hands back what was there before, so the caller can put it back.
+    // Installing a different value is what marks the attribute dirty.
+    private static long exchangeEntityIds(GLContextState glCtx, long ids) {
+        final long replaced = glCtx.entityIds;
+        glCtx.entityIds = ids;
+        if (replaced != ids) glCtx.dirtyEntityIdsAttrib = true;
+        return replaced;
     }
 
     private static void uploadAndDrawExtended(ByteBuffer combined, int flags, VertexFormat format, int combinedStride,
@@ -625,16 +617,15 @@ public class TessellatorStreamingDrawer {
         ensureExtendedVAOs(vaos, flags, format);
 
         int firstVertex = -1;
-        if (persistentBuffer != null) {
+        if (ringBuffer != null) {
             final int alignment = drawMode == GL11.GL_QUADS ? 4 : 1;
-            firstVertex = persistentBuffer.upload(combined, combinedStride, alignment);
+            firstVertex = ringBuffer.upload(combined, combinedStride, alignment);
         }
 
-        if (firstVertex >= 0) {
-            GLSMVertexInput.glBindVertexArray(vaos.extendedPersistentVAOs[flags]);
-        } else {
-            GLSMVertexInput.glBindVertexArray(vaos.extendedOrphanVAOs[flags]);
-            orphanBuffers[flags].upload(combined);
+        final boolean ringTookBatch = firstVertex >= 0;
+        GLSMVertexInput.glBindVertexArray(ringTookBatch ? vaos.extendedPersistentVAOs[flags] : vaos.extendedOrphanVAOs[flags]);
+        if (!ringTookBatch) {
+            fallbackBuffers[flags].upload(combined);
             firstVertex = 0;
         }
 
@@ -664,9 +655,9 @@ public class TessellatorStreamingDrawer {
     }
 
     private static void ensureExtendedVAOs(StreamingVaos vaos, int flags, VertexFormat format) {
-        ensureOneVAO(vaos.extendedOrphanVAOs, flags, orphanBuffers[flags].getBufferId(), format, true);
-        if (persistentBuffer != null) {
-            ensureOneVAO(vaos.extendedPersistentVAOs, flags, persistentBuffer.getBufferId(), format, true);
+        ensureOneVAO(vaos.extendedOrphanVAOs, flags, fallbackBuffers[flags].getBufferId(), format, true);
+        if (ringBuffer != null) {
+            ensureOneVAO(vaos.extendedPersistentVAOs, flags, ringBuffer.getBufferId(), format, true);
         }
     }
 
@@ -682,25 +673,24 @@ public class TessellatorStreamingDrawer {
         ImmediateExtendedAttribHandler.setupEntityIdsPointer(offset + ImmediateExtendedAttribHandler.EXT_STRIDE, combinedStride);
     }
 
-    private static void ensureExtScratch(int requiredBytes) {
-        if (extScratch != null && requiredBytes <= extScratchCapacity) return;
+    private static void ensureExtStaging(int requiredBytes) {
+        if (extStaging != null && requiredBytes <= extStagingCapacity) return;
 
-        final int newCapacity = growPow2(0x4000, extScratchCapacity, requiredBytes);
+        final int newCapacity = growPow2(0x4000, extStagingCapacity, requiredBytes);
         ByteBuffer replacement = memAlloc(newCapacity);
-        if (extScratch != null) memFree(extScratch);
-        extScratch = replacement;
-        extScratchAddress = memAddress0(extScratch);
-        extScratchCapacity = newCapacity;
+        if (extStaging != null) memFree(extStaging);
+        extStaging = replacement;
+        extStagingAddress = memAddress0(extStaging);
+        extStagingCapacity = newCapacity;
     }
 
-    private static void shrinkExtScratchIfOversized(int lastRequiredBytes) {
-        if (extScratchCapacity > 0x20000 && lastRequiredBytes < (extScratchCapacity >> 3)) {
-            ByteBuffer replacement = memAlloc(0x4000);
-            memFree(extScratch);
-            extScratchCapacity = replacement.capacity();
-            extScratch = replacement;
-            extScratchAddress = memAddress0(extScratch);
-        }
+    private static void releaseExtStagingSlack(int lastRequiredBytes) {
+        if (extStagingCapacity <= 0x20000 || lastRequiredBytes >= (extStagingCapacity >> 3)) return;
+        ByteBuffer replacement = memAlloc(0x4000);
+        memFree(extStaging);
+        extStaging = replacement;
+        extStagingCapacity = replacement.capacity();
+        extStagingAddress = memAddress0(extStaging);
     }
 
     private static void drawWithQuadConversion(int drawMode, int firstVertex, int vertexCount, boolean singleQuadFastPath) {
@@ -725,20 +715,17 @@ public class TessellatorStreamingDrawer {
         }
     }
 
-    /**
-     * Ensure the repack buffer is large enough for the given byte count.
-     * Public for use by external batch systems that need to pack data before calling {@link #drawPacked}.
-     */
+    /** Grows the pack staging buffer to at least {@code requiredBytes}; external batch systems call this before {@link #drawPacked}. */
     public static void ensureRepackCapacity(int requiredBytes) {
-        int newCapacity = nextRepackCapacity(repackCapacity, requiredBytes);
-        if (repackBuffer != null && newCapacity == repackCapacity) return;
+        final int newCapacity = nextRepackCapacity(packCapacity, requiredBytes);
+        if (packBuffer != null && newCapacity == packCapacity) return;
 
         ByteBuffer replacement = memAlloc(newCapacity);
-        if (repackBuffer != null) memFree(repackBuffer);
-        repackBuffer = replacement;
-        repackAddress = memAddress0(repackBuffer);
-        repackIntBuffer = repackBuffer.order(ByteOrder.nativeOrder()).asIntBuffer();
-        repackCapacity = newCapacity;
+        if (packBuffer != null) memFree(packBuffer);
+        packBuffer = replacement;
+        packAddress = memAddress0(packBuffer);
+        packIntView = packBuffer.order(ByteOrder.nativeOrder()).asIntBuffer();
+        packCapacity = newCapacity;
     }
 
     /**
@@ -831,23 +818,23 @@ public class TessellatorStreamingDrawer {
                 : growPow2(INITIAL_REPACK_CAPACITY, currentCapacity, requiredBytes);
     }
 
-    /** Get the repack buffer's native address. Valid until next {@link #ensureRepackCapacity} call. */
+    /** Native address of the pack staging buffer; the next {@link #ensureRepackCapacity} call may move it. */
     public static long getRepackAddress() {
-        return repackAddress;
+        return packAddress;
     }
 
-    /** Get the repack ByteBuffer. Caller must set position/limit before passing to {@link #drawPacked}. */
+    /** The pack staging buffer itself. Set its position/limit before handing it to {@link #drawPacked}. */
     public static ByteBuffer getRepackBuffer() {
-        return repackBuffer;
+        return packBuffer;
     }
 
     private static void ensureVAO(int[] persistentVAOs, int[] orphanVAOs, int flags, VertexFormat format) {
         init();
-        if (orphanBuffers[flags] == null) orphanBuffers[flags] = new OrphanStreamingBuffer();
+        if (fallbackBuffers[flags] == null) fallbackBuffers[flags] = new OrphanStreamingBuffer();
 
-        ensureOneVAO(orphanVAOs, flags, orphanBuffers[flags].getBufferId(), format, false);
-        if (persistentBuffer != null) {
-            ensureOneVAO(persistentVAOs, flags, persistentBuffer.getBufferId(), format, false);
+        ensureOneVAO(orphanVAOs, flags, fallbackBuffers[flags].getBufferId(), format, false);
+        if (ringBuffer != null) {
+            ensureOneVAO(persistentVAOs, flags, ringBuffer.getBufferId(), format, false);
         }
     }
 
@@ -869,25 +856,29 @@ public class TessellatorStreamingDrawer {
                     vaoSet[i] = 0;
                 }
             }
-            if (orphanBuffers[i] != null) { orphanBuffers[i].destroy(); orphanBuffers[i] = null; }
+            final OrphanStreamingBuffer fallback = fallbackBuffers[i];
+            if (fallback != null) {
+                fallback.destroy();
+                fallbackBuffers[i] = null;
+            }
         }
-        if (extScratch != null) {
-            memFree(extScratch);
-            extScratch = null;
-            extScratchAddress = 0;
-            extScratchCapacity = 0;
+        if (extStaging != null) {
+            memFree(extStaging);
+            extStaging = null;
+            extStagingAddress = 0;
+            extStagingCapacity = 0;
         }
-        if (persistentBuffer != null) {
-            persistentBuffer.destroy();
-            persistentBuffer = null;
+        if (ringBuffer != null) {
+            ringBuffer.destroy();
+            ringBuffer = null;
         }
-        if (repackBuffer != null) {
-            memFree(repackBuffer);
-            repackBuffer = null;
-            repackIntBuffer = null;
-            repackAddress = 0;
-            repackCapacity = 0;
+        if (packBuffer != null) {
+            memFree(packBuffer);
+            packBuffer = null;
+            packIntView = null;
+            packAddress = 0;
+            packCapacity = 0;
         }
-        initialized = false;
+        booted = false;
     }
 }
