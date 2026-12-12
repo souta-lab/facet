@@ -215,7 +215,7 @@ public final class FacetFramePacing {
                 divisorChangedOnLastUpdate = true;
             }
         } else if (divisor > 1
-                && divisorCostEmaNanos * 5L < (long) (divisor - 1) * refreshIntervalNanos * 4L) {
+                && frameCostNanos * 5L < (long) (divisor - 1) * refreshIntervalNanos * 4L) {
             divisorDownStreak = 0;
             if (++divisorUpStreak >= DIVISOR_UP_STREAK_FRAMES) {
                 divisor--;
