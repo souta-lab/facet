@@ -32,6 +32,20 @@ import static org.junit.jupiter.api.Assumptions.assumeFalse;
 class FacetTerrainDriverTest {
 
     @Test
+    void coldAttemptsAndPicksSkippedAtTheDeadlineAreDistinct() {
+        FacetTerrainDriver.SetupStats stats = new FacetTerrainDriver.SetupStats();
+        stats.noteSnapshotAttempt(true);
+        stats.noteSnapshotAttempt(false);
+        stats.noteSnapshotBudgetStop(3);
+        stats.noteFrame(false, 1, 0, 0, 4, 1);
+        String first = stats.drainLine(0, 0);
+        assertTrue(first.contains("snapshotAttempts=2 warmDeferrals=1 snapshotBudgetStops=1 snapshotBudgetSkipped=3"), first);
+        stats.noteFrame(false, 0, 0, 0, 0, 0);
+        String next = stats.drainLine(0, 0);
+        assertTrue(next.contains("snapshotAttempts=0 warmDeferrals=0 snapshotBudgetStops=0 snapshotBudgetSkipped=0"), next);
+    }
+
+    @Test
     void setupStatsDrainLineReportsTheWindowAndResets() {
         FacetTerrainDriver.SetupStats stats = new FacetTerrainDriver.SetupStats();
         assertNull(stats.drainLine(0L, 0L), "no frames counted: no line");

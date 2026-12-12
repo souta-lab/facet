@@ -718,6 +718,10 @@ public final class FacetTerrainDriver {
         private long tickFrames;
         private long snapshots;
         private long snapshotsMax;
+        private long snapshotAttempts;
+        private long warmDeferrals;
+        private long snapshotBudgetStops;
+        private long snapshotBudgetSkipped;
         private long dirtySum;
         private long dirtyMax;
         private long pendingSum;
@@ -808,6 +812,16 @@ public final class FacetTerrainDriver {
             }
         }
 
+        void noteSnapshotBudgetStop(int remaining) {
+            snapshotBudgetStops++;
+            snapshotBudgetSkipped += remaining;
+        }
+
+        void noteSnapshotAttempt(boolean deferred) {
+            snapshotAttempts++;
+            if (deferred) warmDeferrals++;
+        }
+
         void noteTerrainUpdateAll() {
             terrainUpdateAllCalls++;
         }
@@ -821,6 +835,10 @@ public final class FacetTerrainDriver {
                     + " tickFrames=" + tickFrames
                     + " snapshots=" + snapshots
                     + " snapshotsMax=" + snapshotsMax
+                    + " snapshotAttempts=" + snapshotAttempts
+                    + " warmDeferrals=" + warmDeferrals
+                    + " snapshotBudgetStops=" + snapshotBudgetStops
+                    + " snapshotBudgetSkipped=" + snapshotBudgetSkipped
                     + " dirtyAvg=" + (dirtySum / frames)
                     + " dirtyMax=" + dirtyMax
                     + " pendingAvg=" + (pendingSum / frames)
@@ -847,6 +865,7 @@ public final class FacetTerrainDriver {
             tickFrames = 0L;
             snapshots = 0L;
             snapshotsMax = 0L;
+            snapshotAttempts = warmDeferrals = snapshotBudgetStops = snapshotBudgetSkipped = 0L;
             dirtySum = 0L;
             dirtyMax = 0L;
             pendingSum = 0L;
@@ -2611,6 +2630,7 @@ public final class FacetTerrainDriver {
             // Charge warm-up even when a cold palette defers the build or capture fails.
             // Gate the next attempt so every continue path observes the same deadline.
             if (!snapshotAttemptAllowed(i, System.nanoTime() - budgetStart, resident.size())) {
+                if (statsActive) setupStats.noteSnapshotBudgetStop(picks - i);
                 break;
             }
             long k = buildPickKeys[i];
@@ -2719,9 +2739,7 @@ public final class FacetTerrainDriver {
             } finally {
                 org.soutalab.facet.vulkan.FramePassTimings.end("stAsync");
             }
-            if (deferred) {
-                continue;
-            }
+            if (statsActive) setupStats.noteSnapshotAttempt(deferred);
             if (!filled) {
                 continue;
             }
