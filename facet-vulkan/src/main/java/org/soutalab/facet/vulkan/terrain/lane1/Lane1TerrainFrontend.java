@@ -3845,6 +3845,18 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
         return hiZValid;
     }
 
+    /**
+     * #1121 R1: invalidate the pyramid without recording a build, so the next
+     * frame's cull falls back to frustum-only. Same safe shape as the adaptive
+     * gate's backoff in {@code recordHiZBuild}.
+     */
+    public synchronized void invalidateHiZPyramid() {
+        hiZValid = false;
+        if (pyramid != null) {
+            pyramid.built = false;
+        }
+    }
+
     public synchronized int hiZGuardCount() {
         return hiZGuardCount;
     }
