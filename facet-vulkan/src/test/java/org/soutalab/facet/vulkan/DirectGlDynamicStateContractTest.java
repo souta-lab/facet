@@ -13,6 +13,13 @@ import org.soutalab.facet.core.state.RenderStateKey;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+/**
+ * The direct-GL dynamic-state seats, executed directly where they are pure
+ * (scissor conversion, blit flip, clamps, the recording ledger).
+ * Structural seat (per AGENTS.md): the writer/layout wiring pins stay
+ * source-shape assertions because those seats record into a device command
+ * buffer and cannot execute headless.
+ */
 class DirectGlDynamicStateContractTest {
 
     @Test
@@ -328,5 +335,93 @@ class DirectGlDynamicStateContractTest {
     private static String mainSource(String fileName) throws IOException {
         Path path = Path.of("facet-vulkan/src/main/java/org/soutalab/facet/vulkan/" + fileName);
         return Files.readString(Files.exists(path) ? path : Path.of("..").resolve(path));
+    }
+
+    // ---- Execution strengthening (#451): flip composition and ledger group independence.
+
+    @Test
+    void blitRegionFlipsBothSidesWhenBothAreBorrowed() {
+        var region = new org.soutalab.facet.core.glcompat.DirectGlVulkanSink.BlitRegion(
+                10, 100, 50, 300, 20, 200, 60, 400, 1, true);
+        var both = VulkanDirectGlSink.facet$flipBlitRegionY(region, true, true, 1080, 720);
+        assertEquals(780, both.srcY0());
+        assertEquals(980, both.srcY1());
+        assertEquals(320, both.dstY0());
+        assertEquals(520, both.dstY1());
+        assertEquals(10, both.srcX0(), "X endpoints never mirror");
+        assertEquals(50, both.srcX1());
+        assertEquals(20, both.dstX0());
+        assertEquals(60, both.dstX1());
+        assertTrue(both.linearFilter(), "the filter choice passes through untouched");
+        // Flipping twice restores the original region exactly.
+        assertEquals(region, VulkanDirectGlSink.facet$flipBlitRegionY(both, true, true, 1080, 720));
+    }
+
+    @Test
+    void flippedScissorClampsBeforeMirroring() {
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            VkRect2D rect = VkRect2D.calloc(stack);
+            // GL box overhanging the top: clamped to rows 50..60, mirrored to 0..10.
+            VulkanDirectGlSink.writeDrawScissor(rect, state(true, false, 0, 50, 80, 40), 80, 60, true);
+            assertEquals(0, rect.offset().y());
+            assertEquals(10, rect.extent().height());
+            // An explicit empty box stays empty under the flip, at its mirrored row.
+            VulkanDirectGlSink.writeDrawScissor(rect, state(true, false, 2, 7, 40, 0), 80, 60, true);
+            assertEquals(53, rect.offset().y());
+            assertEquals(0, rect.extent().height());
+            assertEquals(40, rect.extent().width());
+        }
+    }
+
+    @Test
+    void ledgerGroupsInvalidateAndDedupIndependently() {
+        var ledger = new VulkanDirectGlSink.DynamicStateLedger();
+        ledger.bindCommandBuffer(0x1000L);
+        assertTrue(ledger.markViewport(0f, 0f, 80f, 60f, 0f, 1f));
+        assertTrue(ledger.markScissor(0, 0, 80, 60));
+        assertTrue(ledger.markBlendConstants(0f, 0f, 0f, 0f));
+        assertTrue(ledger.markLineWidth(1f));
+        assertTrue(ledger.markFrontFace(1));
+        assertTrue(ledger.markFragCoordPush(7L, 1f, 0f));
+        // Changing one group never forces another group to re-record.
+        assertTrue(ledger.markLineWidth(2f));
+        assertFalse(ledger.markViewport(0f, 0f, 80f, 60f, 0f, 1f));
+        assertFalse(ledger.markScissor(0, 0, 80, 60));
+        assertFalse(ledger.markBlendConstants(0f, 0f, 0f, 0f));
+        assertFalse(ledger.markFrontFace(1));
+        assertFalse(ledger.markFragCoordPush(7L, 1f, 0f));
+        // Invalidation re-arms every group, not just the last one recorded.
+        ledger.invalidate();
+        assertTrue(ledger.markViewport(0f, 0f, 80f, 60f, 0f, 1f));
+        assertTrue(ledger.markScissor(0, 0, 80, 60));
+        assertTrue(ledger.markBlendConstants(0f, 0f, 0f, 0f));
+        assertTrue(ledger.markLineWidth(2f));
+        assertTrue(ledger.markFrontFace(1));
+        assertTrue(ledger.markFragCoordPush(7L, 1f, 0f));
+    }
+
+    @Test
+    void ledgerFragCoordPushDistinguishesScaleAndBias() {
+        var ledger = new VulkanDirectGlSink.DynamicStateLedger();
+        assertTrue(ledger.markFragCoordPush(7L, 1f, 0f));
+        assertTrue(ledger.markFragCoordPush(7L, -1f, 0f), "a scale change re-records");
+        assertTrue(ledger.markFragCoordPush(7L, -1f, 60f), "a bias change re-records");
+        assertFalse(ledger.markFragCoordPush(7L, -1f, 60f));
+    }
+
+    @Test
+    void fillDepthBiasCoversEveryTriangleTopologyOnly() {
+        var enabled = state(false, true, 0, 0, -1, -1);
+        var fill = RenderStateKey.builder().polygonMode(RenderStateKey.POLYGON_FILL).build();
+        for (PrimitiveTopology topology : PrimitiveTopology.values()) {
+            boolean triangleFamily = switch (topology) {
+                case TRIANGLES, TRIANGLE_STRIP, TRIANGLE_FAN,
+                        TRIANGLES_ADJACENCY, TRIANGLE_STRIP_ADJACENCY -> true;
+                default -> false;
+            };
+            assertEquals(triangleFamily,
+                    VulkanDirectGlSink.useFillDepthBias(enabled, fill, topology),
+                    "topology=" + topology);
+        }
     }
 }
