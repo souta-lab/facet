@@ -140,7 +140,7 @@ public class TessellatorStreamingDrawer {
         final VertexFormat format = DefaultVertexFormat.ALL_FORMATS[flags];
         final int vertexSize = format.getVertexSize();
 
-        final int requiredBytes = vertexCount * vertexSize;
+        final int requiredBytes = Math.multiplyExact(vertexCount, vertexSize);
         ensureRepackCapacity(requiredBytes);
 
         final int[] rawBuffer = tess.getRawBuffer();
@@ -433,7 +433,7 @@ public class TessellatorStreamingDrawer {
             flags,
             vertexSize,
             vertexCount,
-            vertexCount * vertexSize,
+            Math.multiplyExact(vertexCount, vertexSize),
             firstVertex,
             persistentPath,
             vao,
@@ -468,36 +468,31 @@ public class TessellatorStreamingDrawer {
      * runs with {@code lineQuadsActive} set; a host line program takes the direction-only layout instead.
      */
     private static boolean drawLinesAsQuads(ByteBuffer packed, VertexFormat format, int drawMode, int vertexCount) {
-        final int segments = LineQuads.segmentCount(drawMode, vertexCount);
-        if (segments == 0) {
-            return false;
+        int segments = LineQuads.segmentCount(drawMode, vertexCount);
+        if (segments <= 0) return false;
+        LineDrawHandler handler = GLSMHooks.lineDrawHandler;
+        boolean custom = handler != null && handler.bindLineProgram();
+        GLContextState state = null;
+        boolean previous = false;
+        if (!custom) {
+            if (!GLSMDraws.ffpWidensLineQuads()) return false;
+            state = GLStateManager.ctx();
+            previous = state.lineQuadsActive;
+            state.lineQuadsActive = true;
         }
-        final LineDrawHandler handler = GLSMHooks.lineDrawHandler;
-        if (handler != null && handler.bindLineProgram()) {
-            try {
-                drawLineQuads(packed, format, drawMode, vertexCount, segments, false);
-            } finally {
-                handler.restoreProgram();
-            }
+        try {
+            drawLineQuads(packed, format, drawMode, vertexCount, segments, !custom);
             return true;
+        } finally {
+            if (custom) handler.restoreProgram();
+            else state.lineQuadsActive = previous;
         }
-        if (GLSMDraws.ffpWidensLineQuads()) {
-            final GLContextState glCtx = GLStateManager.ctx();
-            glCtx.lineQuadsActive = true;
-            try {
-                drawLineQuads(packed, format, drawMode, vertexCount, segments, true);
-            } finally {
-                glCtx.lineQuadsActive = false;
-            }
-            return true;
-        }
-        return false;
     }
 
     private static void drawLineQuads(ByteBuffer packed, VertexFormat format, int drawMode, int vertexCount, int segments, boolean otherEnd) {
         final VertexFormat quadFormat = LineQuads.quadFormat(format);
-        final int quadVertices = segments * LineQuads.VERTICES_PER_SEGMENT;
-        final int quadBytes = quadVertices * quadFormat.getVertexSize();
+        final int quadVertices = Math.multiplyExact(segments, LineQuads.VERTICES_PER_SEGMENT);
+        final int quadBytes = Math.multiplyExact(quadVertices, quadFormat.getVertexSize());
         ensureLineQuadCapacity(quadBytes);
         final long src = memAddress0(packed) + packed.position();
         if (otherEnd) {
@@ -514,26 +509,32 @@ public class TessellatorStreamingDrawer {
             LineQuads.restoreCulling(culled);
         }
         if (lineQuadCapacity > 0x20000 && quadBytes < (lineQuadCapacity >> 3)) {
-            memFree(lineQuadBuffer);
-            lineQuadBuffer = null;
-            lineQuadCapacity = 0;
+            releaseLineQuads();
         }
     }
 
     private static int growPow2(int floor, int current, int required) {
-        int capacity = Math.max(floor, current);
-        while (capacity < required) {
-            capacity *= 2;
-        }
-        return capacity;
+        int minimum = Math.max(floor, current);
+        if (required <= minimum) return minimum;
+        // A signed int cannot represent the next power of two above 1 GiB.
+        return required > (1 << 30) ? required : Integer.highestOneBit(required - 1) << 1;
     }
 
-    private static void ensureLineQuadCapacity(int requiredBytes) {
+    static void releaseLineQuads() {
+        if (lineQuadBuffer == null) return;
+        memFree(lineQuadBuffer);
+        lineQuadBuffer = null;
+        lineQuadCapacity = 0;
+        lineQuadAddress = 0L;
+    }
+
+    static void ensureLineQuadCapacity(int requiredBytes) {
         if (lineQuadBuffer != null && requiredBytes <= lineQuadCapacity) return;
 
         final int newCapacity = growPow2(0x4000, lineQuadCapacity, requiredBytes);
+        ByteBuffer replacement = memAlloc(newCapacity);
         if (lineQuadBuffer != null) memFree(lineQuadBuffer);
-        lineQuadBuffer = memAlloc(newCapacity);
+        lineQuadBuffer = replacement;
         lineQuadAddress = memAddress0(lineQuadBuffer);
         lineQuadCapacity = newCapacity;
     }
@@ -561,7 +562,7 @@ public class TessellatorStreamingDrawer {
         final int extBase = vertexSize;
         final int idBase = vertexSize + ImmediateExtendedAttribHandler.EXT_STRIDE;
         final int combinedStride = idBase + ImmediateExtendedAttribHandler.ENTITY_IDS_STRIDE;
-        final int combinedBytes = vertexCount * combinedStride;
+        final int combinedBytes = Math.multiplyExact(vertexCount, combinedStride);
         ensureExtScratch(combinedBytes);
         interleaveBase(srcBase, extScratchAddress, vertexCount, vertexSize, combinedStride, doExt, doIds);
         if (doExt) {
@@ -685,17 +686,19 @@ public class TessellatorStreamingDrawer {
         if (extScratch != null && requiredBytes <= extScratchCapacity) return;
 
         final int newCapacity = growPow2(0x4000, extScratchCapacity, requiredBytes);
+        ByteBuffer replacement = memAlloc(newCapacity);
         if (extScratch != null) memFree(extScratch);
-        extScratch = memAlloc(newCapacity);
+        extScratch = replacement;
         extScratchAddress = memAddress0(extScratch);
         extScratchCapacity = newCapacity;
     }
 
     private static void shrinkExtScratchIfOversized(int lastRequiredBytes) {
         if (extScratchCapacity > 0x20000 && lastRequiredBytes < (extScratchCapacity >> 3)) {
+            ByteBuffer replacement = memAlloc(0x4000);
             memFree(extScratch);
-            extScratchCapacity = 0x4000;
-            extScratch = memAlloc(extScratchCapacity);
+            extScratchCapacity = replacement.capacity();
+            extScratch = replacement;
             extScratchAddress = memAddress0(extScratch);
         }
     }
@@ -727,14 +730,12 @@ public class TessellatorStreamingDrawer {
      * Public for use by external batch systems that need to pack data before calling {@link #drawPacked}.
      */
     public static void ensureRepackCapacity(int requiredBytes) {
-        if (repackBuffer != null && requiredBytes <= repackCapacity) return;
-
         int newCapacity = nextRepackCapacity(repackCapacity, requiredBytes);
+        if (repackBuffer != null && newCapacity == repackCapacity) return;
 
-        if (repackBuffer != null) {
-            memFree(repackBuffer);
-        }
-        repackBuffer = memAlloc(newCapacity);
+        ByteBuffer replacement = memAlloc(newCapacity);
+        if (repackBuffer != null) memFree(repackBuffer);
+        repackBuffer = replacement;
         repackAddress = memAddress0(repackBuffer);
         repackIntBuffer = repackBuffer.order(ByteOrder.nativeOrder()).asIntBuffer();
         repackCapacity = newCapacity;
@@ -823,6 +824,8 @@ public class TessellatorStreamingDrawer {
 
     /** Calculates the next power-of-two repack capacity, including after a full drawer destroy. */
     static int nextRepackCapacity(int currentCapacity, int requiredBytes) {
+        if (requiredBytes < 0) throw new IllegalArgumentException("Negative repack size");
+        if (currentCapacity == 0 && requiredBytes == 0) return INITIAL_REPACK_CAPACITY;
         return requiredBytes <= currentCapacity
                 ? currentCapacity
                 : growPow2(INITIAL_REPACK_CAPACITY, currentCapacity, requiredBytes);
@@ -850,6 +853,7 @@ public class TessellatorStreamingDrawer {
 
     /** Delete live resources, or discard references after the old display context has died. */
     public static void destroy() {
+        releaseLineQuads();
         final StreamingVaos vaos = GLStateManager.getStreamingVaos();
         if (GLStateManager.displayContextMigrated()) {
             vaos.reset();
