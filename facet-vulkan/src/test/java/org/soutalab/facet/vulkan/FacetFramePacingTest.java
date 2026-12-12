@@ -318,6 +318,156 @@ class FacetFramePacingTest {
         assertEquals(0, checks.get(), "the probe is sampled only between slices");
     }
 
+    // Divisor pacing (issue #1563 item 1): smallest fitting divisor, hysteresis both ways.
+
+    @Test
+    void smallestFittingDivisorBoundaries() {
+        long interval240 = 1_000_000_000L / 240L;
+        assertEquals(1, FacetFramePacing.facet$smallestFittingDivisor(4_000_000L, interval240));
+        assertEquals(1, FacetFramePacing.facet$smallestFittingDivisor(interval240, interval240),
+                "a cost exactly at the interval still fits divisor 1");
+        assertEquals(2, FacetFramePacing.facet$smallestFittingDivisor(6_800_000L, interval240),
+                "the measured 6.8 ms menu frame at 240 Hz fits the x2 divisor (8.33 ms)");
+        assertEquals(5, FacetFramePacing.facet$smallestFittingDivisor(18_900_000L, interval240));
+        assertEquals(1, FacetFramePacing.facet$smallestFittingDivisor(10_000_000L, 0L),
+                "no refresh answer, no divisor");
+    }
+
+    @Test
+    void divisorStepsDownOnlyAfterASustainedMissStreak() {
+        FacetFramePacing.facet$resetForTest();
+        long interval240 = 1_000_000_000L / 240L;
+        for (int i = 0; i < FacetFramePacing.DIVISOR_DOWN_STREAK_FRAMES - 1; i++) {
+            assertEquals(1, FacetFramePacing.facet$updateDivisor(6_800_000L, interval240),
+                    "frame " + i + ": a forming streak must not move the divisor yet");
+        }
+        assertEquals(2, FacetFramePacing.facet$updateDivisor(6_800_000L, interval240),
+                "the streak completing steps down to the fitting divisor");
+        assertEquals(2, FacetFramePacing.currentDivisor());
+        FacetFramePacing.facet$resetForTest();
+    }
+
+    @Test
+    void singleSlowFrameNeverMovesTheDivisor() {
+        FacetFramePacing.facet$resetForTest();
+        long interval240 = 1_000_000_000L / 240L;
+        assertEquals(1, FacetFramePacing.facet$updateDivisor(50_000_000L, interval240));
+        for (int i = 0; i < 60; i++) {
+            assertEquals(1, FacetFramePacing.facet$updateDivisor(3_000_000L, interval240),
+                    "the EMA must decay back under the interval after one spike");
+        }
+        FacetFramePacing.facet$resetForTest();
+    }
+
+    @Test
+    void divisorStepsBackUpOnlyAfterLongHeadroom() {
+        FacetFramePacing.facet$resetForTest();
+        long interval240 = 1_000_000_000L / 240L;
+        for (int i = 0; i < 40; i++) {
+            FacetFramePacing.facet$updateDivisor(6_800_000L, interval240);
+        }
+        assertEquals(2, FacetFramePacing.currentDivisor());
+        for (int i = 0; i < FacetFramePacing.DIVISOR_UP_STREAK_FRAMES - 1; i++) {
+            assertEquals(2, FacetFramePacing.facet$updateDivisor(2_000_000L, interval240),
+                    "headroom frame " + i + ": recovery is slower than the step down");
+        }
+        assertEquals(1, FacetFramePacing.facet$updateDivisor(2_000_000L, interval240));
+        FacetFramePacing.facet$resetForTest();
+    }
+
+    @Test
+    void divisorStatusNamesTheEngagement() {
+        FacetFramePacing.facet$resetForTest();
+        assertTrue(FacetFramePacing.divisorPacingEnabled(),
+                "divisor pacing rides paceToRefresh and is on unless -Dfacet.vulkan.paceDivisor=false");
+        assertTrue(FacetFramePacing.paceDivisorStatus().contains("divisor=1"),
+                "the validation-facing status names the engaged divisor");
+        FacetFramePacing.facet$resetForTest();
+    }
+
+    // FIFO divisor sleep (issue #1563 item 2): behind -Dfacet.vulkan.paceDivisorFifo=true,
+    // default OFF; under FIFO the refresh seat sleeps toward the divisor interval only once
+    // sustained misses have engaged a divisor above 1.
+
+    @Test
+    void fifoDivisorSleepEngagesOnlyWhenArmedAndDivisorAboveOne() {
+        assertFalse(FacetFramePacing.facet$fifoDivisorSleepEngaged(false, 2),
+                "seat off: FIFO stands down whatever the divisor");
+        assertFalse(FacetFramePacing.facet$fifoDivisorSleepEngaged(false, 1));
+        assertFalse(FacetFramePacing.facet$fifoDivisorSleepEngaged(true, 1),
+                "divisor 1 is the plain FIFO stand-down: the frame fits the refresh interval");
+        assertFalse(FacetFramePacing.facet$fifoDivisorSleepEngaged(true, 0));
+        assertTrue(FacetFramePacing.facet$fifoDivisorSleepEngaged(true, 2));
+        assertTrue(FacetFramePacing.facet$fifoDivisorSleepEngaged(true, 5));
+    }
+
+    @Test
+    void fifoDivisorSeatDefaultsOff() {
+        FacetFramePacing.facet$resetForTest();
+        assertFalse(FacetFramePacing.divisorFifoEnabled(),
+                "the FIFO divisor seat is a debug property, off unless =true is passed");
+        assertTrue(FacetFramePacing.paceDivisorStatus().contains("fifoDivisor=off"),
+                "the validation-facing status names the seat's state");
+        FacetFramePacing.facet$resetForTest();
+    }
+
+    /** Drives the shared divisor tracker to divisor 2 with sustained 20 ms frames at 60 Hz. */
+    private static void engageDivisorTwo() {
+        for (int i = 0; i < 40; i++) {
+            FacetFramePacing.facet$updateDivisor(20_000_000L, REFRESH_60HZ_NANOS);
+        }
+        assertEquals(2, FacetFramePacing.currentDivisor());
+    }
+
+    @Test
+    void paceUnderFifoStandsDownWithDivisorEngagedWhileSeatIsOff() {
+        FacetFramePacing.facet$resetForTest();
+        engageDivisorTwo();
+        FacetFramePacing.setFifoPacing(true);
+        long start = System.nanoTime();
+        FacetFramePacing.facet$paceWithCap(0, 0);
+        FacetFramePacing.facet$paceWithCap(0, 0);
+        long elapsed = System.nanoTime() - start;
+        assertTrue(elapsed < 15_000_000L,
+                "default OFF: FIFO stands down even with a divisor engaged, took "
+                        + (elapsed / 1_000_000L) + " ms");
+        FacetFramePacing.facet$resetForTest();
+    }
+
+    @Test
+    void paceUnderFifoArmedSeatStandsDownWhileDivisorIsOne() {
+        FacetFramePacing.facet$resetForTest();
+        FacetFramePacing.facet$setDivisorFifoEnabledForTest(true);
+        FacetFramePacing.setFifoPacing(true);
+        long start = System.nanoTime();
+        for (int i = 0; i < 50; i++) {
+            FacetFramePacing.facet$paceWithCap(0, 0);
+        }
+        long elapsed = System.nanoTime() - start;
+        assertEquals(1, FacetFramePacing.currentDivisor(),
+                "fast frames never engage a divisor");
+        assertTrue(elapsed < 15_000_000L,
+                "armed but divisor 1: no sleep is added under FIFO, took "
+                        + (elapsed / 1_000_000L) + " ms");
+        FacetFramePacing.facet$resetForTest();
+    }
+
+    @Test
+    void paceUnderFifoArmedSeatSleepsTowardTheDivisorInterval() {
+        FacetFramePacing.facet$resetForTest();
+        engageDivisorTwo();
+        FacetFramePacing.facet$setDivisorFifoEnabledForTest(true);
+        FacetFramePacing.setFifoPacing(true);
+        FacetFramePacing.facet$paceWithCap(0, 0);
+        long start = System.nanoTime();
+        FacetFramePacing.facet$paceWithCap(0, 0);
+        long elapsed = System.nanoTime() - start;
+        assertTrue(elapsed >= 25_000_000L,
+                "armed with divisor 2 engaged, the FIFO seat sleeps toward the 33 ms divisor "
+                        + "interval, slept " + (elapsed / 1_000_000L) + " ms");
+        FacetFramePacing.facet$resetForTest();
+    }
+
     @Test
     void disabledIdleCapReportsDisabledRegardlessOfPushedValues() {
         FacetFramePacing.facet$resetForTest();

@@ -2,6 +2,7 @@ package org.soutalab.facet.vulkan;
 
 import org.lwjgl.sdl.SDL_DisplayMode;
 import org.lwjgl.sdl.SDLVideo;
+import org.soutalab.facet.core.DebugProps;
 
 /**
  * The GL-less frame cap, applied at the point the game's own limiter used to sleep.
@@ -105,6 +106,128 @@ public final class FacetFramePacing {
     }
     private static long intervalNanos = 1_000_000_000L / 60L;
     private static long nextFrameNanos;
+
+    // Divisor pacing (issue #1563, design call 2026-12-12): when the effective target is the
+    // refresh interval itself and a frame persistently costs more than that interval, the sleep
+    // target becomes the smallest divisor interval the frame actually fits (interval x2, x3, ...),
+    // so the delivered cadence is even instead of missing vsyncs at random. Hysteresis: the
+    // divisor steps down only after DIVISOR_DOWN_STREAK_FRAMES consecutive frames whose cost EMA
+    // exceeds the current target, and steps back up one divisor at a time only after
+    // DIVISOR_UP_STREAK_FRAMES consecutive frames with headroom below 80% of the next-lower
+    // divisor interval. A divisor change re-anchors the schedule. The FIFO divisor sleep is a
+    // separate seat (debug property, default OFF, item 2 below): with it off, under FIFO this
+    // class stands down exactly as before. -Dfacet.vulkan.paceDivisor=false opts out.
+    private static final boolean DIVISOR_ENABLED = !"false".equalsIgnoreCase(
+            System.getProperty("facet.vulkan.paceDivisor", "true"));
+    // FIFO divisor sleep (issue #1563 item 2, ruling point 3): under FIFO the divisor seat
+    // above still stands down by default - the WSI quantizes delivery to the refresh rate and
+    // sleeping on top was not to be shipped on assumption. Behind
+    // -Dfacet.vulkan.paceDivisorFifo=true (default OFF) the refresh seat under FIFO feeds the
+    // same divisor tracker and, only once sustained misses have engaged a divisor above 1,
+    // sleeps toward the divisor interval so submission aligns to every Nth vsync instead of
+    // missing at random. While the divisor is 1 the FIFO stand-down is unchanged, so the seat
+    // adds no latency to frames that fit the refresh interval. The A/B on a high-refresh panel
+    // decides whether this ever becomes a default; until then it is a measurement seat only.
+    private static final boolean DIVISOR_FIFO_PROPERTY = DebugProps.bool("facet.vulkan.paceDivisorFifo");
+    /** Test seam override for the FIFO divisor property; null means the property rules. */
+    private static volatile Boolean divisorFifoOverride;
+
+    /** {@return whether the FIFO divisor sleep seat is armed} (the {@code facet.vulkan.paceDivisorFifo} property, default OFF). */
+    public static boolean divisorFifoEnabled() {
+        Boolean override = divisorFifoOverride;
+        return override != null ? override.booleanValue() : DIVISOR_FIFO_PROPERTY;
+    }
+
+    /** Test seam: arms or disarms the FIFO divisor seat without a launch property. Production code never calls this. */
+    static void facet$setDivisorFifoEnabledForTest(boolean enabled) {
+        divisorFifoOverride = enabled;
+    }
+
+    /**
+     * {@return whether the FIFO divisor seat sleeps on this frame}: only while the seat is
+     * armed and sustained misses have engaged a divisor above 1. Divisor 1 is the plain FIFO
+     * stand-down - the frame fits the refresh interval and the WSI already delivers it evenly.
+     * Pure, so the boundary is the one the contract tests pin.
+     */
+    static boolean facet$fifoDivisorSleepEngaged(boolean seatArmed, int engagedDivisor) {
+        return seatArmed && engagedDivisor > 1;
+    }
+    static final int DIVISOR_DOWN_STREAK_FRAMES = 30;
+    static final int DIVISOR_UP_STREAK_FRAMES = 240;
+    private static int divisor = 1;
+    private static long divisorCostEmaNanos;
+    private static int divisorDownStreak;
+    private static int divisorUpStreak;
+    private static long lastDivisorCallNanos;
+    private static boolean divisorChangedOnLastUpdate;
+
+    /** {@return whether divisor pacing is enabled} (the {@code facet.vulkan.paceDivisor} property). */
+    public static boolean divisorPacingEnabled() {
+        return DIVISOR_ENABLED;
+    }
+
+    /** {@return the currently engaged divisor} (1 = plain refresh pacing). */
+    public static int currentDivisor() {
+        return divisor;
+    }
+
+    /** {@return the divisor pacing state in one line}, for the validation report's {@code paceDivisor} property. */
+    public static String paceDivisorStatus() {
+        if (!DIVISOR_ENABLED) {
+            return "disabled";
+        }
+        return "enabled divisor=" + divisor + " costEmaMs=" + (divisorCostEmaNanos / 1_000_000L)
+                + " fifoDivisor=" + (divisorFifoEnabled() ? "armed" : "off");
+    }
+
+    /**
+     * {@return the smallest divisor whose interval fits {@code frameCostNanos}}: 1 while the cost
+     * fits the refresh interval itself. Pure, so the boundary is the one the contract tests pin.
+     */
+    static int facet$smallestFittingDivisor(long frameCostNanos, long refreshIntervalNanos) {
+        if (refreshIntervalNanos <= 0L || frameCostNanos <= refreshIntervalNanos) {
+            return 1;
+        }
+        long d = (frameCostNanos + refreshIntervalNanos - 1L) / refreshIntervalNanos;
+        return d > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) d;
+    }
+
+    /**
+     * Feeds one frame's cost into the divisor tracker and {@return the divisor in force after the
+     * update}. The EMA (1/8 weight) smooths single spikes; the streaks are the hysteresis, so one
+     * slow frame never moves the target and recovery is deliberately slower than the step down.
+     * Sets {@link #divisorChangedOnLastUpdate} when the divisor moved, so the caller re-anchors.
+     */
+    static int facet$updateDivisor(long frameCostNanos, long refreshIntervalNanos) {
+        divisorChangedOnLastUpdate = false;
+        if (!DIVISOR_ENABLED || refreshIntervalNanos <= 0L || frameCostNanos <= 0L) {
+            return divisor;
+        }
+        divisorCostEmaNanos = divisorCostEmaNanos == 0L
+                ? frameCostNanos
+                : divisorCostEmaNanos + (frameCostNanos - divisorCostEmaNanos) / 8L;
+        long currentTarget = refreshIntervalNanos * (long) divisor;
+        if (divisorCostEmaNanos > currentTarget) {
+            divisorUpStreak = 0;
+            if (++divisorDownStreak >= DIVISOR_DOWN_STREAK_FRAMES) {
+                divisor = facet$smallestFittingDivisor(divisorCostEmaNanos, refreshIntervalNanos);
+                divisorDownStreak = 0;
+                divisorChangedOnLastUpdate = true;
+            }
+        } else if (divisor > 1
+                && frameCostNanos * 5L < (long) (divisor - 1) * refreshIntervalNanos * 4L) {
+            divisorDownStreak = 0;
+            if (++divisorUpStreak >= DIVISOR_UP_STREAK_FRAMES) {
+                divisor--;
+                divisorUpStreak = 0;
+                divisorChangedOnLastUpdate = true;
+            }
+        } else {
+            divisorDownStreak = 0;
+            divisorUpStreak = 0;
+        }
+        return divisor;
+    }
     /** The last per-frame target and its interval, so a constant cap does not pay a division every frame. */
     private static int cachedTargetFps = Integer.MIN_VALUE;
     private static long cachedTargetIntervalNanos;
@@ -286,8 +409,13 @@ public final class FacetFramePacing {
             targetFps = targetFps > 0 ? Math.min(targetFps, capFps) : capFps;
             capDrives = targetFps == capFps;
         }
+        // The FIFO divisor seat (item 2) applies only to the refresh target itself: no cap
+        // driving (a cap target is already an even cadence, and the FP-2 branch below owns it)
+        // and no player target (a limit below refresh is already even, item 5).
+        boolean fifoDivisorSeat = fifoPacing && divisorFifoEnabled() && !capDrives && targetFps == 0;
         if (fifoPacing) {
-            if (!capDrives || !facet$capBindsUnderFifo(capFps, refreshIntervalNanos())) {
+            if (!fifoDivisorSeat
+                    && (!capDrives || !facet$capBindsUnderFifo(capFps, refreshIntervalNanos()))) {
                 return;
             }
         } else if (targetFps < 0) {
@@ -303,7 +431,29 @@ public final class FacetFramePacing {
             }
             interval = cachedTargetIntervalNanos;
         } else {
-            interval = refreshIntervalNanos();
+            // Refresh target (out of world, no cap driving): the divisor seat. The frame cost is
+            // the span since the previous pacing call on this seat; the first call only starts
+            // the measurement. A player target or an engaged cap is already an even-cadence
+            // target and never enters here (issue #1563 item 5 of the proposal).
+            long refresh = refreshIntervalNanos();
+            long nowForCost = System.nanoTime();
+            long frameCost = lastDivisorCallNanos == 0L ? 0L : nowForCost - lastDivisorCallNanos;
+            lastDivisorCallNanos = nowForCost;
+            int engaged = facet$updateDivisor(frameCost, refresh);
+            interval = refresh * (long) engaged;
+            if (fifoDivisorSeat && !facet$fifoDivisorSleepEngaged(true, engaged)) {
+                // FIFO stand-down while the frame fits the refresh interval: the tracker
+                // above keeps learning from the delivered cadence, but no sleep is added
+                // until sustained misses engage a divisor. The schedule is left untouched;
+                // a later engagement re-anchors through the change path below.
+                return;
+            }
+            if (divisorChangedOnLastUpdate) {
+                // Re-anchor on every divisor change: the old schedule was built on the old
+                // interval and would burst or stall against the new one.
+                nextFrameNanos = nowForCost + interval;
+                return;
+            }
         }
         long now = System.nanoTime();
         if (nextFrameNanos == 0L || now - nextFrameNanos > interval * 4L) {
@@ -454,5 +604,12 @@ public final class FacetFramePacing {
         lastInputNanos = 0L;
         lastSwitchResolveNanos = 0L;
         pacingSwitchDirty = true;
+        divisor = 1;
+        divisorCostEmaNanos = 0L;
+        divisorDownStreak = 0;
+        divisorUpStreak = 0;
+        lastDivisorCallNanos = 0L;
+        divisorChangedOnLastUpdate = false;
+        divisorFifoOverride = null;
     }
 }

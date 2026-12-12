@@ -75,6 +75,8 @@ public final class FacetDebugFlags {
             "facet.vulkan.swapchainImages",
             "facet.vulkan.vsync",
             "facet.vulkan.paceToRefresh",
+            "facet.vulkan.paceDivisor",
+            "facet.vulkan.paceDivisorFifo",
             "facet.vulkan.presentTransferOnly",
             "facet.vulkan.packShadowRebuildBudget",
             "facet.vulkan.packShadowRebuildCap",
