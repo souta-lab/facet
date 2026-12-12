@@ -56,13 +56,13 @@ public final class ProgramBinaryCache {
     /** Marker payload: the marker's presence is the signal, so the file carries no data. */
     private static final byte[] EMPTY = new byte[0];
 
-    private static volatile boolean enabled;
-    private static volatile String packLayer;
-    private static String driverId;
-    private static String fullCompileLayer;
-    private static Set<String> keysInUse;
-    private static List<CompletableFuture<Boolean>> fullCompileWrites;
-    private static Object fullCompileGeneration;
+    private static volatile boolean cacheEnabled;
+    private static volatile String activePackLayer;
+    private static String cachedDriverId;
+    private static String sessionLayer;
+    private static Set<String> sessionKeys;
+    private static List<CompletableFuture<Boolean>> sessionWrites;
+    private static Object sessionGeneration;
     private static volatile FolderSession folderSession;
     /**
      * Hex digests of the folder markers that were completed but may not be on disk yet, so a query right
@@ -82,33 +82,28 @@ public final class ProgramBinaryCache {
     private static final Set<String> completedSettingsMarkers = ConcurrentHashMap.newKeySet();
     private static final AtomicBoolean rejectWarned = new AtomicBoolean();
     private static final Object WRITE_LOCK = new Object();
-    private static final Map<String, Object> compileGenerations = new HashMap<>();
-    private static int deleteCount;
+    private static final Map<String, Object> generationsByLayer = new HashMap<>();
+    private static int deleteEpoch;
 
     private ProgramBinaryCache() {}
 
     public static void setEnabled(boolean value) {
-        enabled = value;
+        cacheEnabled = value;
     }
 
     public static boolean isEnabled() {
-        return enabled && packLayer != null && RenderSystem.supportsProgramBinary() && ShaderDiskCache.isEnabled();
+        return cacheEnabled && activePackLayer != null && RenderSystem.supportsProgramBinary() && ShaderDiskCache.isEnabled();
     }
 
     /** Whether the cache can hold entries at all, independent of which pack is active. */
     private static boolean isStorageEnabled() {
-        return enabled && RenderSystem.supportsProgramBinary() && ShaderDiskCache.isEnabled();
+        return cacheEnabled && RenderSystem.supportsProgramBinary() && ShaderDiskCache.isEnabled();
     }
 
     public static void usePack(String packName) {
-        if (packName == null) {
-            packLayer = null;
-            return;
-        }
-        final String layer = packLayerFor(packName);
-        packLayer = layer;
-        if (!enabled) return;
-        ShaderDiskCache.touchLayer(layer);
+        activePackLayer = packName == null ? null : packLayerFor(packName);
+        if (activePackLayer == null || !cacheEnabled) return;
+        ShaderDiskCache.touchLayer(activePackLayer);
         AngelicaWorkers.run(() -> ShaderDiskCache.keepNewestSubLayers(LAYER, PACKS_KEPT));
     }
 
@@ -117,7 +112,7 @@ public final class ProgramBinaryCache {
      * does not reorder eviction or trim other packs.
      */
     public static void usePackForPrecompile(String packName) {
-        packLayer = packName == null ? null : packLayerFor(packName);
+        activePackLayer = packName == null ? null : packLayerFor(packName);
     }
 
     private static String packLayerFor(String packName) {
@@ -125,7 +120,7 @@ public final class ProgramBinaryCache {
     }
 
     public static Key key() {
-        return new Key(ShaderDiskCache.key(packLayer).str(driverId()).b(ShaderManager.isEnabled()));
+        return new Key(ShaderDiskCache.key(activePackLayer).str(driverId()).b(ShaderManager.isEnabled()));
     }
 
     public static void markRetrievable(int program) {
@@ -136,10 +131,8 @@ public final class ProgramBinaryCache {
         var entry = key.diskKey;
         var blob = ShaderDiskCache.getBlob(entry);
         if (blob == null) return 0;
-        int format;
-        try {
-            format = Integer.parseInt(blob.tag());
-        } catch (NumberFormatException invalidTag) {
+        final Integer format = parseFormat(blob.tag());
+        if (format == null) {
             ShaderDiskCache.remove(entry);
             return 0;
         }
@@ -164,6 +157,15 @@ public final class ProgramBinaryCache {
         }, GLSMPrograms::glDeleteProgram);
     }
 
+    /** Parses the stored binary format tag, or returns null when the tag is not a number. */
+    private static @Nullable Integer parseFormat(String tag) {
+        try {
+            return Integer.valueOf(tag);
+        } catch (NumberFormatException invalidTag) {
+            return null;
+        }
+    }
+
     /** Ownership passes to the caller only after loading and cache bookkeeping succeed. */
     static int finishLoad(int handle, IntPredicate load, IntConsumer delete) {
         boolean accepted = false;
@@ -182,7 +184,7 @@ public final class ProgramBinaryCache {
     /** Records a write with the running whole-pack session, if one is open. */
     private static void trackFullWrite(CompletableFuture<Boolean> write) {
         synchronized (WRITE_LOCK) {
-            if (fullCompileWrites != null) fullCompileWrites.add(write);
+            if (sessionWrites != null) sessionWrites.add(write);
         }
     }
 
@@ -207,33 +209,42 @@ public final class ProgramBinaryCache {
         }
         final ShaderDiskCache.Key diskKey = key.diskKey;
         keep(diskKey);
-        final int deletesBefore;
-        synchronized (WRITE_LOCK) {
-            deletesBefore = deleteCount;
-        }
-        final CompletableFuture<Boolean> write = AngelicaWorkers.submit(() -> {
-            synchronized (WRITE_LOCK) {
-                return deletesBefore == deleteCount && ShaderDiskCache.putBlob(diskKey, formatTag, binary);
-            }
-        });
+        final int epochAtSave = currentDeleteEpoch();
+        final CompletableFuture<Boolean> write =
+            AngelicaWorkers.submit(() -> writeIfCacheSurvived(epochAtSave, diskKey, formatTag, binary));
         trackFullWrite(write);
         creditFolder(diskKey, write);
         return true;
     }
 
+    /** The cache-clear counter, read under the write lock so a save can pin the epoch it started in. */
+    private static int currentDeleteEpoch() {
+        synchronized (WRITE_LOCK) {
+            return deleteEpoch;
+        }
+    }
+
+    /**
+     * The deferred write behind {@link #saveBinary}: it lands only when no {@link #deleteAll()} has
+     * bumped the epoch since the save started, so a cleared cache is never repopulated by a stale save.
+     */
+    private static boolean writeIfCacheSurvived(int epochAtSave, ShaderDiskCache.Key diskKey, String formatTag, byte[] binary) {
+        synchronized (WRITE_LOCK) {
+            return epochAtSave == deleteEpoch && ShaderDiskCache.putBlob(diskKey, formatTag, binary);
+        }
+    }
+
     public static boolean isFullCompileRunning() {
         synchronized (WRITE_LOCK) {
-            return keysInUse != null;
+            return sessionKeys != null;
         }
     }
 
     public static boolean saveRetained(Key key, int program) {
-        if (ShaderDiskCache.getBlob(key.diskKey) != null) {
-            keep(key.diskKey);
-            creditFolder(key.diskKey, CompletableFuture.completedFuture(true));
-            return true;
-        }
-        return saveBinary(key, program);
+        if (ShaderDiskCache.getBlob(key.diskKey) == null) return saveBinary(key, program);
+        keep(key.diskKey);
+        creditFolder(key.diskKey, CompletableFuture.completedFuture(true));
+        return true;
     }
 
     /**
@@ -243,14 +254,14 @@ public final class ProgramBinaryCache {
      */
     public static void beginFullCompile() {
         synchronized (WRITE_LOCK) {
-            if (keysInUse != null) {
-                LOGGER.info("A new whole-pack compile replaced the unfinished one after {} programs", keysInUse.size());
+            if (sessionKeys != null) {
+                LOGGER.info("A new whole-pack compile replaced the unfinished one after {} programs", sessionKeys.size());
             }
-            fullCompileLayer = packLayer;
-            keysInUse = new HashSet<>();
-            fullCompileWrites = new ArrayList<>();
-            fullCompileGeneration = new Object();
-            if (fullCompileLayer != null) compileGenerations.put(fullCompileLayer, fullCompileGeneration);
+            sessionLayer = activePackLayer;
+            sessionKeys = new HashSet<>();
+            sessionWrites = new ArrayList<>();
+            sessionGeneration = new Object();
+            if (sessionLayer != null) generationsByLayer.put(sessionLayer, sessionGeneration);
         }
     }
 
@@ -268,22 +279,19 @@ public final class ProgramBinaryCache {
         final Object generation;
         final ShaderDiskCache.Key marker;
         synchronized (WRITE_LOCK) {
-            layer = fullCompileLayer;
-            used = keysInUse;
-            writes = fullCompileWrites;
-            generation = fullCompileGeneration;
-            fullCompileLayer = null;
-            keysInUse = null;
-            fullCompileWrites = null;
-            fullCompileGeneration = null;
-            if (layer == null || used == null || writes == null) return;
+            layer = sessionLayer;
+            used = sessionKeys;
+            writes = sessionWrites;
+            generation = sessionGeneration;
+            clearSessionLocked();
+            if (used == null || writes == null || layer == null) return;
             if (completedSettings == null) {
                 LOGGER.info("Whole-pack compile did not finish; {} programs were written without a completion marker", used.size());
                 return;
             }
             // A cache clear drops the generation, so this run's writes were discarded and its marker must not
             // reappear in memory after deleteAll() removed the layer it describes.
-            if (compileGenerations.get(layer) != generation) {
+            if (generationsByLayer.get(layer) != generation) {
                 LOGGER.info("Shader cache was cleared during the whole-pack compile; no completion marker written");
                 return;
             }
@@ -294,7 +302,7 @@ public final class ProgramBinaryCache {
         final String markerHex = marker.hex();
         CompletableFuture.allOf(writes.toArray(new CompletableFuture<?>[0])).whenComplete((ignored, failure) -> {
             synchronized (WRITE_LOCK) {
-                if (compileGenerations.get(layer) != generation) return;
+                if (generationsByLayer.get(layer) != generation) return;
                 if (failure != null) {
                     completedSettingsMarkers.remove(markerHex);
                     return;
@@ -314,7 +322,7 @@ public final class ProgramBinaryCache {
 
     public static void deleteAll() {
         synchronized (WRITE_LOCK) {
-            deleteCount++;
+            deleteEpoch++;
             clearMarkerStateLocked();
             ShaderDiskCache.deleteLayer(LAYER);
         }
@@ -326,13 +334,10 @@ public final class ProgramBinaryCache {
      */
     public static void resetForTesting() {
         synchronized (WRITE_LOCK) {
-            enabled = false;
-            packLayer = null;
-            driverId = null;
-            fullCompileLayer = null;
-            keysInUse = null;
-            fullCompileWrites = null;
-            fullCompileGeneration = null;
+            cacheEnabled = false;
+            activePackLayer = null;
+            cachedDriverId = null;
+            clearSessionLocked();
             folderSession = null;
             clearMarkerStateLocked();
             rejectWarned.set(false);
@@ -341,22 +346,28 @@ public final class ProgramBinaryCache {
 
     /** Caller holds WRITE_LOCK. Session fields stay live so stale sessions self-detect. */
     private static void clearMarkerStateLocked() {
-        compileGenerations.clear();
+        generationsByLayer.clear();
         completedFolderMarkers.clear();
         completedSettingsMarkers.clear();
     }
 
+    /** Caller holds WRITE_LOCK. Drops the whole-pack session fields without touching marker state. */
+    private static void clearSessionLocked() {
+        sessionLayer = null;
+        sessionKeys = null;
+        sessionWrites = null;
+        sessionGeneration = null;
+    }
+
     /** Sets the driver identity the cache keys are salted with, so tests do not need GL. */
     public static void useDriverIdForTesting(String id) {
-        driverId = id;
+        cachedDriverId = id;
     }
 
     /** True when the pack, its options and this driver were fully compiled before. */
     public static boolean wasCompiledFor(String settings) {
-        final String layer = packLayer;
-        if (layer == null) return false;
-        final ShaderDiskCache.Key marker = compiledSettingsKey(layer, settings);
-        return markerExists(completedSettingsMarkers, marker);
+        final String layer = activePackLayer;
+        return layer != null && markerExists(completedSettingsMarkers, compiledSettingsKey(layer, settings));
     }
 
     /** Whether a direct precompile session is active, so nested world tracking must not replace it. */
@@ -369,7 +380,7 @@ public final class ProgramBinaryCache {
      * this folder. Runs alongside {@link #beginFullCompile()} without sharing its state.
      */
     public static void beginFolderCompile(String settings, String folder) {
-        final String layer = packLayer;
+        final String layer = activePackLayer;
         if (layer == null) {
             LOGGER.warn("Folder compile for {} ignored: no shader pack layer is active", folder);
             return;
@@ -398,7 +409,7 @@ public final class ProgramBinaryCache {
             folderSession = null;
             if (session == null) return;
             writes = new LinkedHashMap<>(session.writes);
-            deletesBefore = deleteCount;
+            deletesBefore = deleteEpoch;
         }
         final ShaderDiskCache.Key marker = folderMarkerKey(session.layer, session.settings, session.folder);
         final String markerHex = marker.hex();
@@ -420,7 +431,7 @@ public final class ProgramBinaryCache {
                     completedFolderMarkers.remove(markerHex);
                     return;
                 }
-                if (deletesBefore != deleteCount) {
+                if (deletesBefore != deleteEpoch) {
                     completedFolderMarkers.remove(markerHex);
                     LOGGER.warn("Cache was cleared during the {} folder compile; no marker written", session.folder);
                     return;
@@ -450,7 +461,7 @@ public final class ProgramBinaryCache {
 
     /** True when a folder marker exists for this settings hash and folder, in memory or on disk. */
     public static boolean isFolderCompiled(String settings, String folder) {
-        final String layer = packLayer;
+        final String layer = activePackLayer;
         return layer != null && isFolderCompiledIn(layer, settings, folder);
     }
 
@@ -467,7 +478,7 @@ public final class ProgramBinaryCache {
 
     /** Deletes every cache entry the folder marker lists, then the marker itself. */
     public static void forgetFolder(String settings, String folder) {
-        final String layer = packLayer;
+        final String layer = activePackLayer;
         if (layer != null) forgetFolderIn(layer, settings, folder);
     }
 
@@ -544,29 +555,39 @@ public final class ProgramBinaryCache {
     }
 
     private static String folderName(String packName) {
-        final StringBuilder name = new StringBuilder(Math.min(packName.length(), 64));
-        for (int i = 0; i < packName.length() && name.length() < 64; i++) {
-            final char c = packName.charAt(i);
-            name.append(c < 128 && (Character.isLetterOrDigit(c) || c == '.' || c == '-' || c == '_') ? c : '_');
-        }
-        return name.toString();
+        final int limit = Math.min(packName.length(), 64);
+        final char[] sanitized = new char[limit];
+        for (int i = 0; i < limit; i++) sanitized[i] = sanitizedChar(packName.charAt(i));
+        return new String(sanitized);
+    }
+
+    /** Keeps ASCII letters, digits and {@code . - _}; every other character becomes an underscore. */
+    private static char sanitizedChar(char c) {
+        if (c >= 128) return '_';
+        final boolean letter = c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z';
+        final boolean digit = c >= '0' && c <= '9';
+        return letter || digit || c == '.' || c == '-' || c == '_' ? c : '_';
     }
 
     private static void keep(ShaderDiskCache.Key diskKey) {
-        final String hex = diskKey.hex();
         synchronized (WRITE_LOCK) {
-            if (keysInUse != null) keysInUse.add(hex);
+            if (sessionKeys != null) sessionKeys.add(diskKey.hex());
         }
     }
 
     private static String driverId() {
-        String id = driverId;
-        if (id == null) {
-            id = EXECUTOR.getString(GL11.GL_VENDOR) + '|' + EXECUTOR.getString(GL11.GL_RENDERER) + '|'
-                + EXECUTOR.getString(GL11.GL_VERSION) + '|' + EXECUTOR.getString(GL20.GL_SHADING_LANGUAGE_VERSION) + '|'
-                + RenderSystem.isGLES() + '|' + EXECUTOR.getMinGLSLVersion();
-            driverId = id;
-        }
+        String id = cachedDriverId;
+        if (id != null) return id;
+        final String[] components = {
+            EXECUTOR.getString(GL11.GL_VENDOR),
+            EXECUTOR.getString(GL11.GL_RENDERER),
+            EXECUTOR.getString(GL11.GL_VERSION),
+            EXECUTOR.getString(GL20.GL_SHADING_LANGUAGE_VERSION),
+            Boolean.toString(RenderSystem.isGLES()),
+            Integer.toString(EXECUTOR.getMinGLSLVersion())
+        };
+        id = String.join("|", components);
+        cachedDriverId = id;
         return id;
     }
 
@@ -578,12 +599,25 @@ public final class ProgramBinaryCache {
         }
 
         public Key stage(int shaderType, String source) {
-            diskKey.str("stage").i(shaderType).str(source);
-            return this;
+            return extend("stage", shaderType, source);
         }
 
         public Key attribute(String name, int index) {
-            diskKey.str("attribute").str(name).i(index);
+            return extend("attribute", name, index);
+        }
+
+        /** Appends one tagged field pair: the tag, then its string and int parts in caller order. */
+        private Key extend(String tag, int number, String text) {
+            diskKey.str(tag);
+            diskKey.i(number);
+            diskKey.str(text);
+            return this;
+        }
+
+        private Key extend(String tag, String text, int number) {
+            diskKey.str(tag);
+            diskKey.str(text);
+            diskKey.i(number);
             return this;
         }
 
