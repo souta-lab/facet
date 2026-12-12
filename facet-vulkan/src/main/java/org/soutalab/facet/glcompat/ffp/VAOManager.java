@@ -59,10 +59,10 @@ public final class VAOManager {
     public static final int CONV_POSITION = 0;
     public static final int CONV_NORMAL = 1;
     public static final int CONV_COLOR = 2;
-    public static final int CONV_SECONDARY_COLOR = 3;
-    public static final int CONV_FOG_COORD = 4;
     public static final int CONV_INDEX = 5;
     public static final int CONV_EDGE_FLAG = 6;
+    public static final int CONV_SECONDARY_COLOR = 3;
+    public static final int CONV_FOG_COORD = 4;
     public static final int CONV_TEX0 = 7;
     public static final int TEX_COORD_UNITS = 8;
     public static final int CONV_COUNT = CONV_TEX0 + TEX_COORD_UNITS;
@@ -99,48 +99,62 @@ public final class VAOManager {
         return conv >= 0 && conv < CONV_COUNT ? CONV_LOCATION[conv] : -1;
     }
 
-    private static final int T_BYTE = 1, T_UBYTE = 1 << 1, T_SHORT = 1 << 2, T_USHORT = 1 << 3, T_INT = 1 << 4, T_UINT = 1 << 5, T_FLOAT = 1 << 6;
-    private static final int T_DOUBLE = 1 << 10, T_HALF = 1 << 11, T_FIXED = 1 << 12, T_PACKED = 1 << 13, T_PACKED_FLOAT = 1 << 14;
+    private static final int T_BYTE = 1;
+    private static final int T_UBYTE = 1 << 1;
+    private static final int T_SHORT = 1 << 2;
+    private static final int T_USHORT = 1 << 3;
+    private static final int T_INT = 1 << 4;
+    private static final int T_UINT = 1 << 5;
+    private static final int T_FLOAT = 1 << 6;
+    private static final int T_DOUBLE = 1 << 10;
+    private static final int T_HALF = 1 << 11;
+    private static final int T_FIXED = 1 << 12;
+    private static final int T_PACKED = 1 << 13;
+    private static final int T_PACKED_FLOAT = 1 << 14;
     private static final int T_INTEGER = T_BYTE | T_UBYTE | T_SHORT | T_USHORT | T_INT | T_UINT;
     private static final int T_COLOR = T_INTEGER | T_HALF | T_FLOAT | T_DOUBLE | T_PACKED;
-    private static final int T_GENERIC = T_COLOR | T_FIXED | T_PACKED_FLOAT;
+    private static final int T_GENERIC = T_INTEGER | T_HALF | T_FLOAT | T_DOUBLE | T_PACKED | T_FIXED | T_PACKED_FLOAT;
+    private static final int[] MAX_SIZE = new int[CONV_COUNT];
     private static final int[] LEGAL_TYPES = new int[CONV_COUNT];
     private static final int[] MIN_SIZE = new int[CONV_COUNT];
-    private static final int[] MAX_SIZE = new int[CONV_COUNT];
 
     static {
-        legal(CONV_POSITION, T_SHORT | T_INT | T_FLOAT | T_DOUBLE | T_HALF | T_PACKED, 2, 4);
-        legal(CONV_NORMAL, T_BYTE | T_SHORT | T_INT | T_HALF | T_FLOAT | T_DOUBLE | T_PACKED, 3, 3);
-        legal(CONV_COLOR, T_COLOR, 3, 4);
-        legal(CONV_SECONDARY_COLOR, T_COLOR, 3, 4);
-        legal(CONV_FOG_COORD, T_HALF | T_FLOAT | T_DOUBLE, 1, 1);
-        legal(CONV_INDEX, T_UBYTE | T_SHORT | T_INT | T_FLOAT | T_DOUBLE, 1, 1);
-        legal(CONV_EDGE_FLAG, T_UBYTE, 1, 1);
+        // {slot, accepted type mask, min components, max components} for the fixed slots.
+        final int[][] fixedSlots = {
+            {CONV_POSITION, T_SHORT | T_INT | T_FLOAT | T_DOUBLE | T_HALF | T_PACKED, 2, 4},
+            {CONV_NORMAL, T_BYTE | T_SHORT | T_INT | T_HALF | T_FLOAT | T_DOUBLE | T_PACKED, 3, 3},
+            {CONV_COLOR, T_COLOR, 3, 4},
+            {CONV_SECONDARY_COLOR, T_COLOR, 3, 4},
+            {CONV_FOG_COORD, T_HALF | T_FLOAT | T_DOUBLE, 1, 1},
+            {CONV_INDEX, T_UBYTE | T_SHORT | T_INT | T_FLOAT | T_DOUBLE, 1, 1},
+            {CONV_EDGE_FLAG, T_UBYTE, 1, 1},
+        };
+        for (final int[] row : fixedSlots) legal(row[0], row[1], row[2], row[3]);
         for (int unit = 0; unit < TEX_COORD_UNITS; unit++) {
             legal(CONV_TEX0 + unit, T_SHORT | T_INT | T_HALF | T_FLOAT | T_DOUBLE | T_PACKED, 1, 4);
         }
     }
 
     private static void legal(int conv, int types, int minSize, int maxSize) {
+        MAX_SIZE[conv] = maxSize;
         LEGAL_TYPES[conv] = types;
         MIN_SIZE[conv] = minSize;
-        MAX_SIZE[conv] = maxSize;
     }
 
     private static int typeBit(int type) {
         if (type >= GL11.GL_BYTE && type <= GL30.GL_HALF_FLOAT) return 1 << type - GL11.GL_BYTE;
-        return switch (type) {
-            case GL41.GL_FIXED -> T_FIXED;
-            case GL12.GL_UNSIGNED_INT_2_10_10_10_REV, GL33.GL_INT_2_10_10_10_REV -> T_PACKED;
-            case GL30.GL_UNSIGNED_INT_10F_11F_11F_REV -> T_PACKED_FLOAT;
-            default -> 0;
-        };
+        if (type == GL41.GL_FIXED) return T_FIXED;
+        if (type == GL12.GL_UNSIGNED_INT_2_10_10_10_REV || type == GL33.GL_INT_2_10_10_10_REV) return T_PACKED;
+        if (type == GL30.GL_UNSIGNED_INT_10F_11F_11F_REV) return T_PACKED_FLOAT;
+        return 0;
     }
 
     private static boolean isLegal(int types, int minSize, int maxSize, boolean bgra, int size, int type) {
         final int bit = typeBit(type);
-        if ((types & bit) == 0) return false;
-        if (size == GL12.GL_BGRA) return bgra && (bit & (T_UBYTE | T_PACKED)) != 0;
+        final boolean typeAccepted = (types & bit) != 0;
+        if (!typeAccepted) return false;
+        final boolean bgraPacked = size == GL12.GL_BGRA;
+        if (bgraPacked) return bgra && (bit & (T_UBYTE | T_PACKED)) != 0;
         return size >= minSize && size <= maxSize;
     }
 
@@ -250,19 +264,20 @@ public final class VAOManager {
     }
 
     public void onBindVertexArrayPre(int vaoId) {
-        if (current != null) {
-            current.vertexFlags = currentVertexFlags;
-            current.genericEnabled = genericEnabled;
-            current.conventionalEnabled = conventionalEnabled;
-            current.generic = currentGeneric;
-            current.conventional = currentConventional;
-            if (current.ebo != boundEBO) {
-                removeEboOwner(current.ebo, current);
-                current.ebo = boundEBO;
-                addEboOwner(current.ebo, current);
+        final VAOData outgoing = current;
+        if (outgoing != null) {
+            outgoing.vertexFlags = currentVertexFlags;
+            outgoing.genericEnabled = genericEnabled;
+            outgoing.conventionalEnabled = conventionalEnabled;
+            outgoing.generic = currentGeneric;
+            outgoing.conventional = currentConventional;
+            if (outgoing.ebo != boundEBO) {
+                removeEboOwner(outgoing.ebo, outgoing);
+                outgoing.ebo = boundEBO;
+                addEboOwner(outgoing.ebo, outgoing);
             }
-            current.clientSideEnabledCount = clientSideEnabledCount;
-            current.arrayVersion = arrayVersion;
+            outgoing.clientSideEnabledCount = clientSideEnabledCount;
+            outgoing.arrayVersion = arrayVersion;
         }
 
         VAOData data = vaoMap.get(vaoId);
@@ -271,15 +286,16 @@ public final class VAOManager {
             vaoMap.put(vaoId, data);
         }
         current = data;
-        currentAttribs = data.attribs;
-        currentVertexFlags = data.formatKnown ? data.vertexFlags : currentClientArrayVertexFlags(data.attribs);
-        genericEnabled = data.genericEnabled;
-        conventionalEnabled = data.conventionalEnabled;
-        currentGeneric = data.generic;
-        currentConventional = data.conventional;
-        boundEBO = data.ebo;
-        clientSideEnabledCount = data.clientSideEnabledCount;
-        arrayVersion = data.arrayVersion;
+        final VAOData incoming = data;
+        currentAttribs = incoming.attribs;
+        currentVertexFlags = incoming.formatKnown ? incoming.vertexFlags : currentClientArrayVertexFlags(incoming.attribs);
+        genericEnabled = incoming.genericEnabled;
+        conventionalEnabled = incoming.conventionalEnabled;
+        currentGeneric = incoming.generic;
+        currentConventional = incoming.conventional;
+        boundEBO = incoming.ebo;
+        clientSideEnabledCount = incoming.clientSideEnabledCount;
+        arrayVersion = incoming.arrayVersion;
     }
 
     public void onDeleteVertexArray(int vaoId) {
@@ -308,12 +324,12 @@ public final class VAOManager {
             if (detached) touch();
         }
         if (bufferEpoch >= pruneThreshold) pruneDeletedNames();
-        VAOData owner = eboOwners.remove(buffer);
-        while (owner != null) {
-            final VAOData next = owner.nextEboOwner;
-            owner.nextEboOwner = null;
-            owner.ebo = 0;
-            owner = next;
+        VAOData chain = eboOwners.remove(buffer);
+        while (chain != null) {
+            final VAOData next = chain.nextEboOwner;
+            chain.nextEboOwner = null;
+            chain.ebo = 0;
+            chain = next;
         }
         if (boundEBO == buffer) boundEBO = 0;
         if (current != null && current.ebo == buffer) current.ebo = 0;
@@ -321,7 +337,8 @@ public final class VAOManager {
 
     private static boolean detach(Attrib[] slots, int buffer) {
         boolean detached = false;
-        for (final Attrib a : slots) {
+        for (int i = 0; i < slots.length; i++) {
+            final Attrib a = slots[i];
             if (a != null && a.vboId == buffer) {
                 a.vboId = 0;
                 detached = true;
@@ -367,8 +384,7 @@ public final class VAOManager {
     }
 
     private void addEboOwner(int ebo, VAOData data) {
-        if (ebo == 0) return;
-        data.nextEboOwner = eboOwners.put(ebo, data);
+        if (ebo != 0) data.nextEboOwner = eboOwners.put(ebo, data);
     }
 
     private void removeEboOwner(int ebo, VAOData data) {
@@ -376,19 +392,18 @@ public final class VAOManager {
         VAOData node = eboOwners.get(ebo);
         if (node == data) {
             final VAOData next = data.nextEboOwner;
-            if (next == null) eboOwners.remove(ebo);
-            else eboOwners.put(ebo, next);
+            if (next != null) eboOwners.put(ebo, next);
+            else eboOwners.remove(ebo);
             data.nextEboOwner = null;
             return;
         }
-        while (node != null) {
+        for (; node != null; node = node.nextEboOwner) {
             final VAOData next = node.nextEboOwner;
             if (next == data) {
                 node.nextEboOwner = data.nextEboOwner;
                 data.nextEboOwner = null;
                 return;
             }
-            node = next;
         }
     }
 
@@ -474,7 +489,8 @@ public final class VAOManager {
         if (index < 0 || index >= MAX_ATTRIBS) return false;
         final Attrib g = genericSlot(index);
         store(g, size, type, normalized, integer, stride, offset, vboId, pointer);
-        if (currentAttribs[index] == g) return true;
+        final boolean alreadyEffective = currentAttribs[index] == g;
+        if (alreadyEffective) return true;
         if (!isGenericEnabled(index) && isLocationConventionalEnabled(index)) return false;
         apply(index, g);
         return true;
@@ -486,7 +502,8 @@ public final class VAOManager {
         store(c, size, type, normalized, false, stride, offset, vboId, pointer);
         final int index = CONV_LOCATION[conv];
         if (index < 0) return false;
-        if (currentAttribs[index] == c) return true;
+        final boolean alreadyEffective = currentAttribs[index] == c;
+        if (alreadyEffective) return true;
         if (isGenericEnabled(index)) return false;
         apply(index, c);
         return true;
@@ -494,15 +511,15 @@ public final class VAOManager {
 
     private void store(Attrib a, int size, int type, boolean normalized, boolean integer, int stride, long offset, int vboId, @Nullable ByteBuffer clientPointer) {
         final boolean wasClient = a.isClientSide();
-        a.size = size;
         a.type = type;
-        a.normalized = normalized;
+        a.size = size;
         a.integer = integer;
-        a.stride = stride;
+        a.normalized = normalized;
         a.offset = offset;
+        a.stride = stride;
         a.vboId = vboId;
-        a.epoch = bufferEpoch;
         a.clientPointer = clientPointer;
+        a.epoch = bufferEpoch;
         // A buffer-less pointer that did not arrive as a buffer object is a client address
         // (GL: with no ARRAY_BUFFER bound the pointer argument is the memory address). Left
         // as a bare offset it reached the draw assembler as buffer 0 at a huge offset and
@@ -516,10 +533,11 @@ public final class VAOManager {
     private void apply(int index, Attrib source) {
         final Attrib old = currentAttribs[index];
         if (old != null) {
-            if (old.isClientSide()) clientSideEnabledCount--;
+            final boolean oldClient = old.isClientSide();
             source.enabled = old.enabled;
             old.enabled = false;
-            if (source.isClientSide()) clientSideEnabledCount++;
+            final boolean newClient = source.isClientSide();
+            clientSideEnabledCount += (newClient ? 1 : 0) - (oldClient ? 1 : 0);
         }
         currentAttribs[index] = source;
     }
@@ -529,23 +547,24 @@ public final class VAOManager {
     }
 
     private boolean isLocationConventionalEnabled(int index) {
-        final int conv = LOCATION_CONV[index];
-        return conv >= 0 && isConventionalEnabled(conv);
+        final int loc = LOCATION_CONV[index];
+        return loc >= 0 && isConventionalEnabled(loc);
     }
 
     private @Nullable Attrib generic(int index) {
-        return (currentGeneric != null ? currentGeneric : currentAttribs)[index];
+        final Attrib[] slots = currentGeneric != null ? currentGeneric : currentAttribs;
+        return slots[index];
     }
 
     private Attrib genericSlot(int index) {
         final Attrib[] slots = currentGeneric != null ? currentGeneric : currentAttribs;
-        Attrib g = slots[index];
-        if (g == null) {
-            g = new Attrib();
-            g.genericPointer = true;
-            slots[index] = g;
+        Attrib slot = slots[index];
+        if (slot == null) {
+            slot = new Attrib();
+            slot.genericPointer = true;
+            slots[index] = slot;
         }
-        return g;
+        return slot;
     }
 
     private Attrib conventionalSlot(int conv) {
@@ -553,31 +572,31 @@ public final class VAOManager {
             currentConventional = new Attrib[CONV_COUNT];
             currentGeneric = currentAttribs.clone();
         }
-        Attrib c = currentConventional[conv];
-        if (c == null) {
-            c = new Attrib();
-            currentConventional[conv] = c;
+        Attrib slot = currentConventional[conv];
+        if (slot == null) {
+            slot = new Attrib();
+            currentConventional[conv] = slot;
         }
-        return c;
+        return slot;
     }
 
     private boolean refresh(int index) {
         touch();
-        boolean repoint = false;
         final boolean conventional = isLocationConventionalEnabled(index);
-        final Attrib winner = isGenericEnabled(index) ? genericSlot(index) : conventional ? currentConventional[LOCATION_CONV[index]] : null;
-        if (winner != null && winner != currentAttribs[index]) {
-            apply(index, winner);
-            repoint = true;
-        }
+        final boolean generic = isGenericEnabled(index);
+        final Attrib winner = generic ? genericSlot(index) : conventional ? currentConventional[LOCATION_CONV[index]] : null;
+        final boolean repoint = winner != null && winner != currentAttribs[index];
+        if (repoint) apply(index, winner);
         final boolean enabled = winner != null;
         Attrib e = currentAttribs[index];
         if (e == null) {
             if (!enabled) return repoint;
             e = genericSlot(index);
         }
+        // e is the effective slot from here on; only its enable bit is reconciled below.
         if (e.enabled != enabled) {
-            if (e.clientPointer != null || e.clientAddress != 0) clientSideEnabledCount += enabled ? 1 : -1;
+            final boolean countsAsClient = e.clientPointer != null || e.clientAddress != 0;
+            if (countsAsClient) clientSideEnabledCount += enabled ? 1 : -1;
             e.enabled = enabled;
         }
         return repoint;
@@ -609,11 +628,7 @@ public final class VAOManager {
     public boolean setConventionalEnabled(int conv, boolean enabled) {
         if (conv < 0 || conv >= CONV_COUNT) return false;
         conventionalSlot(conv);
-        if (enabled) {
-            conventionalEnabled |= 1 << conv;
-        } else {
-            conventionalEnabled &= ~(1 << conv);
-        }
+        conventionalEnabled = enabled ? conventionalEnabled | 1 << conv : conventionalEnabled & ~(1 << conv);
         final int index = CONV_LOCATION[conv];
         if (index >= 0) return refresh(index);
         touch();
@@ -635,10 +650,10 @@ public final class VAOManager {
     /** Tracks the instancing divisor of a generic attribute; returns whether the generic slot is effective. */
     public boolean setDivisor(int index, int divisor) {
         if (index < 0 || index >= MAX_ATTRIBS) return true;
-        final Attrib g = genericSlot(index);
-        g.divisor = divisor;
+        final Attrib slot = genericSlot(index);
+        slot.divisor = divisor;
         touch();
-        return currentAttribs[index] == g;
+        return currentAttribs[index] == slot;
     }
 
     public @Nullable Attrib conventional(int conv) {
@@ -678,26 +693,30 @@ public final class VAOManager {
      * the buffer epochs needed to reject pointers whose buffer was deleted while pushed.
      */
     public static final class ClientArrays {
-        public int mask;
         public int boundVAO;
         public int boundVBO;
         public int boundEBO;
-        int arrayVersion;
-        int vboEpoch;
-        int eboEpoch;
-        int vertexFlags;
-        int genericEnabled;
-        int conventionalEnabled;
+        public int mask;
         int genericPresent;
         int conventionalPresent;
         int effectiveGeneric;
+        int arrayVersion;
+        int eboEpoch;
+        int vboEpoch;
+        int vertexFlags;
+        int conventionalEnabled;
+        int genericEnabled;
         final Attrib[] generic = new Attrib[MAX_ATTRIBS];
         final Attrib[] conventional = new Attrib[CONV_COUNT];
     }
 
     private static void saveSlot(Attrib[] saved, int i, Attrib source) {
-        if (saved[i] == null) saved[i] = new Attrib();
-        saved[i].copyPointer(source);
+        Attrib slot = saved[i];
+        if (slot == null) {
+            slot = new Attrib();
+            saved[i] = slot;
+        }
+        slot.copyPointer(source);
     }
 
     /**
@@ -709,33 +728,33 @@ public final class VAOManager {
         if (out == null) return;
         out.mask = mask;
         if ((mask & GL11.GL_CLIENT_VERTEX_ARRAY_BIT) == 0) return;
-        out.arrayVersion = arrayVersion;
-        out.vboEpoch = bufferEpoch;
-        out.eboEpoch = bufferEpoch;
-        out.vertexFlags = currentVertexFlags;
-        out.genericEnabled = genericEnabled;
-        out.conventionalEnabled = conventionalEnabled;
         out.boundVAO = boundVAO;
         out.boundVBO = boundVBO;
         out.boundEBO = boundEBO;
+        out.arrayVersion = arrayVersion;
+        out.eboEpoch = bufferEpoch;
+        out.vboEpoch = bufferEpoch;
+        out.vertexFlags = currentVertexFlags;
+        out.conventionalEnabled = conventionalEnabled;
+        out.genericEnabled = genericEnabled;
+        out.effectiveGeneric = 0;
         out.genericPresent = 0;
         out.conventionalPresent = 0;
-        out.effectiveGeneric = 0;
         for (int i = 0; i < MAX_ATTRIBS; i++) {
             final Attrib g = generic(i);
             if (g != null) {
-                out.genericPresent |= 1 << i;
                 saveSlot(out.generic, i, g);
+                out.genericPresent |= 1 << i;
             }
             final Attrib e = currentAttribs[i];
             if (e != null && e.genericPointer) out.effectiveGeneric |= 1 << i;
         }
         if (currentConventional == null) return;
         for (int i = 0; i < CONV_COUNT; i++) {
-            final Attrib c = currentConventional[i];
-            if (c != null) {
+            final Attrib slot = currentConventional[i];
+            if (slot != null) {
+                saveSlot(out.conventional, i, slot);
                 out.conventionalPresent |= 1 << i;
-                saveSlot(out.conventional, i, c);
             }
         }
     }
@@ -803,73 +822,81 @@ public final class VAOManager {
      * @return bit {@code i} set when location {@code i} needs a new pointer, bit {@code 16 + i} set when it
      *         needs its enable re-issued
      */
+    private void clearConventionalSlot(int i) {
+        if (currentConventional != null && currentConventional[i] != null) currentConventional[i].clearPointer();
+    }
+
     private int restoreClientArrays(ClientArrays in) {
-        currentVertexFlags = in.vertexFlags;
-        if (arrayVersion == in.arrayVersion) return 0;
+        final int savedFlags = in.vertexFlags;
+        final int savedVersion = in.arrayVersion;
+        currentVertexFlags = savedFlags;
+        if (arrayVersion == savedVersion) return 0;
         for (int i = 0; i < MAX_ATTRIBS; i++) {
             if (restoreBefore[i] == null) restoreBefore[i] = new Attrib();
-            final Attrib e = currentAttribs[i];
-            if (e == null) {
+            final Attrib cur = currentAttribs[i];
+            if (cur == null) {
                 restoreBefore[i].clearPointer();
                 restoreBefore[i].enabled = false;
             } else {
-                restoreBefore[i].copyPointer(e);
-                restoreBefore[i].enabled = e.enabled;
+                restoreBefore[i].copyPointer(cur);
+                restoreBefore[i].enabled = cur.enabled;
             }
         }
         genericEnabled = in.genericEnabled;
         conventionalEnabled = in.conventionalEnabled;
+        final int genPresent = in.genericPresent;
         for (int i = 0; i < MAX_ATTRIBS; i++) {
-            if ((in.genericPresent >> i & 1) != 0) {
+            if ((genPresent >> i & 1) != 0) {
                 genericSlot(i).copyPointer(in.generic[i]);
             } else {
                 final Attrib g = generic(i);
                 if (g != null) g.clearPointer();
             }
         }
-        if (currentConventional != null || in.conventionalPresent != 0) {
+        final int convPresent = in.conventionalPresent;
+        if (currentConventional != null || convPresent != 0) {
             for (int i = 0; i < CONV_COUNT; i++) {
-                if ((in.conventionalPresent >> i & 1) != 0) {
+                if ((convPresent >> i & 1) != 0) {
                     conventionalSlot(i).copyPointer(in.conventional[i]);
-                } else if (currentConventional != null && currentConventional[i] != null) {
-                    currentConventional[i].clearPointer();
+                } else {
+                    clearConventionalSlot(i);
                 }
             }
         }
         clientSideEnabledCount = 0;
         for (int i = 0; i < MAX_ATTRIBS; i++) {
             final int conv = LOCATION_CONV[i];
-            final Attrib g = generic(i);
-            final Attrib c = conventional(conv);
+            final Attrib gen = generic(i);
+            final Attrib convSlot = conventional(conv);
             final boolean conventional = isLocationConventionalEnabled(i);
-            Attrib e;
+            Attrib pick;
             if (isGenericEnabled(i)) {
-                e = genericSlot(i);
+                pick = genericSlot(i);
             } else if (conventional) {
-                e = conventionalSlot(conv);
+                pick = conventionalSlot(conv);
             } else {
-                e = c == null || (in.effectiveGeneric >> i & 1) != 0 ? g : c;
+                pick = convSlot == null || (in.effectiveGeneric >> i & 1) != 0 ? gen : convSlot;
             }
-            if (g != null) g.enabled = false;
-            if (c != null) c.enabled = false;
-            final Attrib effective = e != null ? e : currentAttribs[i];
+            if (gen != null) gen.enabled = false;
+            if (convSlot != null) convSlot.enabled = false;
+            final Attrib effective = pick != null ? pick : currentAttribs[i];
             currentAttribs[i] = effective;
-            effective.enabled = e != null && (isGenericEnabled(i) || conventional);
+            effective.enabled = pick != null && (isGenericEnabled(i) || conventional);
             if (effective.isClientSide()) clientSideEnabledCount++;
         }
         int changed = 0;
         for (int i = 0; i < MAX_ATTRIBS; i++) {
             final Attrib e = currentAttribs[i];
-            final Attrib before = restoreBefore[i];
+            final Attrib prior = restoreBefore[i];
             if (e == null) {
-                if (before.enabled) changed |= 0x10000 << i;
+                if (prior.enabled) changed |= 0x10000 << i;
             } else {
-                if (e.enabled != before.enabled) changed |= 0x10000 << i;
-                if (!e.samePointer(before)) changed |= 1 << i;
+                if (e.enabled != prior.enabled) changed |= 0x10000 << i;
+                if (!e.samePointer(prior)) changed |= 1 << i;
             }
-            before.clientPointer = null;
+            prior.clientPointer = null;
         }
-        arrayVersion = in.arrayVersion;
+        arrayVersion = savedVersion;
         return changed;
     }
 
@@ -1107,15 +1134,15 @@ public final class VAOManager {
     }
 
     public static final class Attrib {
-        public boolean enabled;
         public int size;
         public int type;
-        public boolean normalized;
-        public boolean integer;
         public int stride;
         public long offset;
         public int vboId;
         public int divisor;
+        public boolean enabled;
+        public boolean normalized;
+        public boolean integer;
         int epoch;
         public ByteBuffer clientPointer;
         /**
@@ -1136,17 +1163,17 @@ public final class VAOManager {
         // samePointer and clearPointer all walk. epoch is copied but is not
         // part of samePointer equality and survives clearPointer, as before.
         void copyPointer(Attrib source) {
-            size = source.size;
             type = source.type;
-            normalized = source.normalized;
+            size = source.size;
             integer = source.integer;
-            stride = source.stride;
+            normalized = source.normalized;
             offset = source.offset;
-            vboId = source.vboId;
+            stride = source.stride;
             divisor = source.divisor;
+            vboId = source.vboId;
             epoch = source.epoch;
-            clientPointer = source.clientPointer;
             clientAddress = source.clientAddress;
+            clientPointer = source.clientPointer;
         }
 
         boolean samePointer(Attrib other) {
@@ -1156,16 +1183,16 @@ public final class VAOManager {
         }
 
         void clearPointer() {
-            size = 0;
             type = 0;
-            normalized = false;
+            size = 0;
             integer = false;
-            stride = 0;
+            normalized = false;
             offset = 0;
-            vboId = 0;
+            stride = 0;
             divisor = 0;
-            clientPointer = null;
+            vboId = 0;
             clientAddress = 0;
+            clientPointer = null;
         }
 
         public int effectiveStride() {
