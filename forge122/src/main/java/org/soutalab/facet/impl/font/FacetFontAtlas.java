@@ -105,9 +105,10 @@ public final class FacetFontAtlas {
     static final long MAX_ATLAS_TEXELS = 67_108_864L;
 
     /**
-     * {@return the supersample factor for a packed atlas of {@code atlasW x atlasH} source pixels}: 4 for the
-     * vanilla page set, less as the packed atlas grows, never past {@link #MAX_ATLAS_DIM} on an edge or
-     * {@link #MAX_ATLAS_TEXELS} in area. Pure, so the budget is unit-testable without a resource manager.
+     * {@return the AUTO supersample factor for a packed atlas of {@code atlasW x atlasH} source pixels}: 1,
+     * whatever the packed size (see the body for the measurement). Explicit X2/X4 requests still price
+     * against {@link #MAX_ATLAS_DIM} and {@link #MAX_ATLAS_TEXELS} in the three-argument overload.
+     * Pure, so the choice is unit-testable without a resource manager.
      */
     private static boolean supersampleFits(int atlasW, int atlasH, int factor) {
         long w = (long) atlasW * factor;
@@ -116,11 +117,12 @@ public final class FacetFontAtlas {
     }
 
     static int chooseSupersample(int atlasW, int atlasH) {
-        for (int factor : new int[] {4, 2}) {
-            if (supersampleFits(atlasW, atlasH, factor)) {
-                return factor;
-            }
-        }
+        // AUTO is factor 1 (issue #1179, measured on RTX 4080): the sheets are bitmaps, so the
+        // bilinear-upscaled raster carries no new glyph detail - it only bloats and grays the ink
+        // (button p99 luminance 183-195 vs vanilla 224; version-text bright area ~1.8x vanilla).
+        // Factor 1 with nearest sampling matched vanilla essentially exactly at GUI scale 2, 3,
+        // a fractional-remainder resolution, and the rotated splash. Supersampling stays available
+        // as the explicit X2/X4 request below for players who prefer the smooth look.
         return 1;
     }
 
