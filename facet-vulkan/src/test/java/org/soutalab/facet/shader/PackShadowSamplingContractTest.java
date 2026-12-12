@@ -26,6 +26,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * sampling silently got interpolated depth across shadow-map discontinuities.
  * The wiring follows the mipmap shape: directives -&gt; plan spec
  * ({@code RenderTargetSpec.nearestFilter}) -&gt; executor sampler choice.
+ * Structural seat (per AGENTS.md): the executor sampler-choice pin stays a
+ * source-shape assertion because the executor needs a device; the directive
+ * parsing and plan specs are executed through real pack compiles.
  */
 class PackShadowSamplingContractTest {
 
@@ -287,5 +290,72 @@ class PackShadowSamplingContractTest {
             return Files.readString(direct);
         }
         return Files.readString(Path.of("facet-vulkan").resolve(direct));
+    }
+
+    // ---- Execution strengthening (#451): alias spellings and per-target isolation.
+
+    @Test
+    void minMagNearestAliasesMarkTheirTargets(@TempDir Path tempDir) throws IOException {
+        Path shaders = writePack(tempDir, shadowFsh("""
+                const bool shadow1MinMagNearest = true;
+                const bool shadowColor0MinMagNearest = true;
+                """));
+        FacetPackCompiler compiler = new FacetPackCompiler();
+        try (CompiledShaderPack compiled = compiler.compile(
+                shaders, Map.of(), PackCompilerCapabilities.DEFAULT_VULKAN_13)) {
+            assertFalse(target(compiled, "shadowtex0").nearestFilter());
+            assertTrue(target(compiled, "shadowtex1").nearestFilter(),
+                    "shadow1MinMagNearest is shadowtex1's nearest alias");
+            assertTrue(target(compiled, "shadowcolor0").nearestFilter(),
+                    "shadowColor0MinMagNearest is shadowcolor0's nearest alias");
+            assertFalse(target(compiled, "shadowcolor1").nearestFilter());
+        }
+    }
+
+    @Test
+    void camelCaseShadowColorNearestMarksItsTarget(@TempDir Path tempDir) throws IOException {
+        Path shaders = writePack(tempDir, shadowFsh("""
+                const bool shadowColor1Nearest = true;
+                """));
+        FacetPackCompiler compiler = new FacetPackCompiler();
+        try (CompiledShaderPack compiled = compiler.compile(
+                shaders, Map.of(), PackCompilerCapabilities.DEFAULT_VULKAN_13)) {
+            assertTrue(target(compiled, "shadowcolor1").nearestFilter());
+            assertFalse(target(compiled, "shadowcolor0").nearestFilter());
+            assertFalse(target(compiled, "shadowtex0").nearestFilter());
+            assertFalse(target(compiled, "shadowtex1").nearestFilter());
+        }
+    }
+
+    @Test
+    void explicitFalseNearestKeepsLinearAndDoesNotLeak(@TempDir Path tempDir) throws IOException {
+        Path shaders = writePack(tempDir, shadowFsh("""
+                const bool shadowtex0Nearest = false;
+                const bool shadowtex1Nearest = true;
+                const bool shadowcolor0Nearest = false;
+                const bool shadowcolor1Nearest = true;
+                """));
+        FacetPackCompiler compiler = new FacetPackCompiler();
+        try (CompiledShaderPack compiled = compiler.compile(
+                shaders, Map.of(), PackCompilerCapabilities.DEFAULT_VULKAN_13)) {
+            assertFalse(target(compiled, "shadowtex0").nearestFilter());
+            assertTrue(target(compiled, "shadowtex1").nearestFilter());
+            assertFalse(target(compiled, "shadowcolor0").nearestFilter());
+            assertTrue(target(compiled, "shadowcolor1").nearestFilter());
+        }
+    }
+
+    @Test
+    void hardwareFilteringOverrideZeroHitsOnlyShadowtex0(@TempDir Path tempDir) throws IOException {
+        Path shaders = writePack(tempDir, shadowFsh("""
+                const bool shadowHardwareFiltering0 = false;
+                """));
+        FacetPackCompiler compiler = new FacetPackCompiler();
+        try (CompiledShaderPack compiled = compiler.compile(
+                shaders, Map.of(), PackCompilerCapabilities.DEFAULT_VULKAN_13)) {
+            assertFalse(target(compiled, "shadowtex0").hardwareFiltering());
+            assertTrue(target(compiled, "shadowtex1").hardwareFiltering(),
+                    "a per-sampler override without a base directive leaves the other sampler filtered");
+        }
     }
 }
