@@ -120,15 +120,25 @@ class PersistentDescriptorInvalidationTest {
                 "the persistent table is gated by its own probe token, default on since Step 1");
         assertFalse(source.contains("probeBool(\"facet.vulkan.persistentDescriptors\")"),
                 "the probe's default is the explicit on form, not the bare opt-in form");
-        assertTrue(source.contains("imageDescriptorRewriteNeeded(imageTupleWritten[slot]"),
+        assertTrue(source.contains("imageDescriptorRewriteNeeded(imageTupleWritten[descriptorIndex]"),
                 "recordPass consults the tuple predicate under the probe");
         assertTrue(source.contains(
-                        "} else if (boundViews[slot][0] != atlasView "
-                                + "|| boundViews[slot][1] != lightmapView) {"),
+                        "} else if (boundViews[descriptorIndex][0] != atlasView "
+                                + "|| boundViews[descriptorIndex][1] != lightmapView) {"),
                 "the off path keeps the legacy view-pair gate, unchanged");
         String sampler = methodBody(source, "private void ensureAtlasSampler(");
         assertTrue(sampler.contains("views[0] = 0L"),
                 "the sampler rebuild still resets boundViews for the legacy gate (TP-5)");
+    }
+
+    @Test
+    void everyLayerAndFrameSlotOwnsItsImageBindings() {
+        java.util.Set<Integer> indices = new java.util.HashSet<>();
+        for (int slot = 0; slot < 3; slot++) {
+            for (int kind = 0; kind < 3; kind++) {
+                assertTrue(indices.add(Lane1TerrainFrontend.imageDescriptorIndex(slot, kind)));
+            }
+        }
     }
 
     // ------------------------------------------------------------ source helpers

@@ -569,6 +569,10 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
      * {@link #ensureAtlasSampler(int, float)}.
      */
     private long atlasSampler;
+    // Keep the other frequently used mip reach resident across alternating layers.
+    private long spareAtlasSampler;
+    private int spareAtlasMaxLod;
+    private float spareAtlasAnisotropy;
     /**
      * The {@code maxLod} the live {@link #atlasSampler} was created with: the atlas mirror's
      * supplied chain depth (the deepest level the game itself wrote into that image) as of the
@@ -586,15 +590,15 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
     /** Bounded count of atlas-sampler rebuild reports, in the shape of the terrain pass's own. */
     private static int atlasSamplerReports;
     private final long lightmapSampler;
-    private final long[][] boundViews = new long[FRAME_SLOTS][2];
+    private final long[][] boundViews = new long[FRAME_SLOTS * KIND_COUNT][2];
     /**
      * The written image-descriptor tuple per slot (persistent-descriptor
      * probe only): {atlas view, lightmap view, atlas sampler, lightmap
      * sampler, capture family count}, with {@link #imageTupleWritten}
      * marking slots whose sets carry the tuple.
      */
-    private final long[][] writtenImageTuples = new long[FRAME_SLOTS][5];
-    private final boolean[] imageTupleWritten = new boolean[FRAME_SLOTS];
+    private final long[][] writtenImageTuples = new long[FRAME_SLOTS * KIND_COUNT][5];
+    private final boolean[] imageTupleWritten = new boolean[FRAME_SLOTS * KIND_COUNT];
 
     /**
      * Whether one slot's persistent image-descriptor table must be
@@ -1681,19 +1685,22 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
         int kindOrdinal = kind.ordinal();
         int slot = Math.floorMod(frameSlot, FRAME_SLOTS);
         uploadFrameDescriptors(slot);
+        // The atlas mip reach can change between solid, cutout and translucent.
+        // Earlier layers are already bound to this command buffer.
+        int descriptorIndex = imageDescriptorIndex(slot, kindOrdinal);
         if (PERSISTENT_DESCRIPTORS) {
             int families = captureFamilyArmed() ? 2 : 1;
-            boolean rewritten = imageDescriptorRewriteNeeded(imageTupleWritten[slot], writtenImageTuples[slot],
+            boolean rewritten = imageDescriptorRewriteNeeded(imageTupleWritten[descriptorIndex], writtenImageTuples[descriptorIndex],
                     atlasView, lightmapView, atlasSampler, lightmapSampler, families);
             if (rewritten) {
-                writeImageDescriptors(slot, atlasView, lightmapView);
-                long[] tuple = writtenImageTuples[slot];
+                writeImageDescriptors(slot, kindOrdinal, atlasView, lightmapView);
+                long[] tuple = writtenImageTuples[descriptorIndex];
                 tuple[0] = atlasView;
                 tuple[1] = lightmapView;
                 tuple[2] = atlasSampler;
                 tuple[3] = lightmapSampler;
                 tuple[4] = families;
-                imageTupleWritten[slot] = true;
+                imageTupleWritten[descriptorIndex] = true;
             }
             // q-facet-v040-0906: the rewrite check above is view-keyed only - the audit
             // shadows the written tuple with the generation-inclusive keys so a light
@@ -1701,14 +1708,14 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
             // assumed away. No-op unless facet.debug.drawSampleAudit is armed.
             org.soutalab.facet.vulkan.DrawSampleAudit.notePass(slot, atlasView, atlasKey,
                     lightmapView, lightmapKey, lightmapSampler, rewritten);
-            boundViews[slot][0] = atlasView;
-            boundViews[slot][1] = lightmapView;
-        } else if (boundViews[slot][0] != atlasView || boundViews[slot][1] != lightmapView) {
-            writeImageDescriptors(slot, atlasView, lightmapView);
+            boundViews[descriptorIndex][0] = atlasView;
+            boundViews[descriptorIndex][1] = lightmapView;
+        } else if (boundViews[descriptorIndex][0] != atlasView || boundViews[descriptorIndex][1] != lightmapView) {
+            writeImageDescriptors(slot, kindOrdinal, atlasView, lightmapView);
             org.soutalab.facet.vulkan.DrawSampleAudit.notePass(slot, atlasView, atlasKey,
                     lightmapView, lightmapKey, lightmapSampler, true);
-            boundViews[slot][0] = atlasView;
-            boundViews[slot][1] = lightmapView;
+            boundViews[descriptorIndex][0] = atlasView;
+            boundViews[descriptorIndex][1] = lightmapView;
         } else {
             org.soutalab.facet.vulkan.DrawSampleAudit.notePass(slot, atlasView, atlasKey,
                     lightmapView, lightmapKey, lightmapSampler, false);
@@ -5361,32 +5368,34 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
         return write;
     }
 
-    private void writeImageDescriptors(int slot, long atlasView, long lightmapView) {
+    static int imageDescriptorIndex(int slot, int kind) {
+        return slot * KIND_COUNT + kind;
+    }
+
+    private void writeImageDescriptors(int slot, int kind, long atlasView, long lightmapView) {
         try (MemoryStack stack = MemoryStack.stackPush()) {
             // The capture set family (R-125 sampling instrument) binds the same images;
             // it is written alongside the production family whenever the views change.
             int families = captureFamilyArmed() ? 2 : 1;
             VkWriteDescriptorSet.Buffer writes =
-                    VkWriteDescriptorSet.calloc(KIND_COUNT * 2 * 2 * families, stack);
+                    VkWriteDescriptorSet.calloc(2 * 2 * families, stack);
             int index = 0;
             for (int family = 0; family < families; family++) {
                 long[][][] familySets = family == 0 ? sets : captureSets;
-                for (int kind = 0; kind < KIND_COUNT; kind++) {
-                    for (int stream = 0; stream < 2; stream++) {
-                        for (int image = 0; image < 2; image++) {
-                            VkDescriptorImageInfo.Buffer info = VkDescriptorImageInfo.calloc(1, stack);
-                            info.get(0)
-                                    .imageLayout(VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
-                                    .imageView(image == 0 ? atlasView : lightmapView)
-                                    .sampler(image == 0 ? atlasSampler : lightmapSampler);
-                            writes.get(index++)
-                                    .sType(VK10.VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET)
-                                    .dstSet(familySets[slot][kind][stream])
-                                    .dstBinding(6 + image)
-                                    .descriptorCount(1)
-                                    .descriptorType(VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
-                                    .pImageInfo(info);
-                        }
+                for (int stream = 0; stream < 2; stream++) {
+                    for (int image = 0; image < 2; image++) {
+                        VkDescriptorImageInfo.Buffer info = VkDescriptorImageInfo.calloc(1, stack);
+                        info.get(0)
+                                .imageLayout(VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
+                                .imageView(image == 0 ? atlasView : lightmapView)
+                                .sampler(image == 0 ? atlasSampler : lightmapSampler);
+                        writes.get(index++)
+                                .sType(VK10.VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET)
+                                .dstSet(familySets[slot][kind][stream])
+                                .dstBinding(6 + image)
+                                .descriptorCount(1)
+                                .descriptorType(VK10.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
+                                .pImageInfo(info);
                     }
                 }
             }
@@ -5514,8 +5523,13 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
             return;
         }
         int wanted = atlasSamplerMaxLodFor(suppliedMaxLevel);
-        long created = createAtlasSampler(wanted, suppliedAnisotropy);
-        long retired = this.atlasSampler;
+        boolean reuse = spareAtlasSampler != 0L && spareAtlasMaxLod == wanted
+                && !atlasSamplerAnisotropyStale(spareAtlasAnisotropy, suppliedAnisotropy);
+        long created = reuse ? spareAtlasSampler : createAtlasSampler(wanted, suppliedAnisotropy);
+        long retired = reuse ? 0L : spareAtlasSampler;
+        spareAtlasSampler = atlasSampler;
+        spareAtlasMaxLod = atlasSamplerMaxLod;
+        spareAtlasAnisotropy = atlasSamplerAnisotropy;
         this.atlasSampler = created;
         this.atlasSamplerMaxLod = wanted;
         this.atlasSamplerAnisotropy = suppliedAnisotropy;
@@ -5670,6 +5684,10 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
         }
         shaderModules.clear();
         VK10.vkDestroySampler(context.device(), atlasSampler, null);
+        if (spareAtlasSampler != 0L) {
+            VK10.vkDestroySampler(context.device(), spareAtlasSampler, null);
+            spareAtlasSampler = 0L;
+        }
         VK10.vkDestroySampler(context.device(), lightmapSampler, null);
         VK10.vkDestroyDescriptorPool(context.device(), descriptorPool, null);
         VK10.vkDestroyPipelineLayout(context.device(), pipelineLayout, null);
