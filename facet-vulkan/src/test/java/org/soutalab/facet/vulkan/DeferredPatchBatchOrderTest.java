@@ -7,6 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -42,6 +43,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <p>
  * The orderings live behind a live device, which the device-free drive cannot reach, so they are pinned as
  * source contracts in the shape {@code TextureUploadFaultTest} established.
+ * <p>
+ * Structural seats (per AGENTS.md): those submit-before-reuse orderings are
+ * device-bound with no device-free execution seat. The one pure seat the
+ * recreate entry drives - the mip-level count for the replacement extent -
+ * is executed exhaustively below.
  */
 class DeferredPatchBatchOrderTest {
 
@@ -130,6 +136,33 @@ class DeferredPatchBatchOrderTest {
         int staging = body.indexOf("ensureStaging(bytes);");
         assertTrue(guard >= 0, "copyMipLevelToImage submits a pending deferred batch");
         assertTrue(staging > guard, "the mip-level entry keeps the submit-before-staging order");
+    }
+
+    @Test
+    void mipLevelsForCountsTheFullChainForTheReplacementExtent() throws Exception {
+        var method = VulkanGlTexture.class.getDeclaredMethod(
+                "mipLevelsFor", int.class, int.class);
+        method.setAccessible(true);
+        // Every power-of-two boundary: a 2^k extent has k+1 levels, one pixel
+        // below it has k, and the smaller dimension never shortens the chain.
+        for (int k = 0; k <= 15; k++) {
+            int extent = 1 << k;
+            assertEquals(k + 1, method.invoke(null, extent, 1),
+                    extent + "x1 must carry " + (k + 1) + " levels");
+            assertEquals(k + 1, method.invoke(null, 1, extent),
+                    "the chain follows the larger dimension");
+            if (k > 0) {
+                assertEquals(k, method.invoke(null, extent - 1, extent - 1),
+                        (extent - 1) + " stops one level short of " + extent);
+            }
+        }
+        assertEquals(1, method.invoke(null, 1, 1), "a single pixel has no chain");
+        assertEquals(11, method.invoke(null, 1920, 1080),
+                "a 1080p extent chains down from 1920 (2^10 <= 1920 < 2^11)");
+        // The audit-#347 bound: huge extents degrade to the cap, never to a hang.
+        assertEquals(31, method.invoke(null, Integer.MAX_VALUE, Integer.MAX_VALUE),
+                "the largest int extent is below 2^31, so the chain stops at 31");
+        assertEquals(31, method.invoke(null, 1 << 30, 1));
     }
 
     private static String textureSource() throws IOException {
