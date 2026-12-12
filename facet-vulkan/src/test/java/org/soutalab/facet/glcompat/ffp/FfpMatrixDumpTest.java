@@ -28,6 +28,11 @@ import org.junit.jupiter.api.Test;
  * source form - the hook seats: the stash is fed where {@link Uniforms} actually
  * sends each matrix, the draw note sits after the generation gate, and the frame
  * clock advances from {@code ShaderManager.endFrame}.
+ * <p>
+ * Structural pin note (AGENTS.md): the hook-seat source pin covers device-bound
+ * Uniforms/ShaderManager seats; the dump behaviour they feed - disarmed
+ * recording, stash copy isolation and LRU refresh, multi-frame windows and the
+ * remaining line shapes - is executed directly here.
  */
 final class FfpMatrixDumpTest {
 
@@ -195,6 +200,84 @@ final class FfpMatrixDumpTest {
         float[] newest = FfpMatrixDump.uploadedMvpForTest(FfpMatrixDump.MAX_PROGRAMS);
         assertEquals(4f, newest[12],
                 "a program past the cap still records its upload - never a false none");
+    }
+
+    @Test
+    void disarmedUploadNotesStashNothing() {
+        FfpMatrixDump.resetForTest();
+        FfpMatrixDump.setEnabledForTest(false);
+        assertFalse(FfpMatrixDump.enabled());
+        Matrix4f mvp = new Matrix4f().translate(1f, 2f, 3f);
+        FfpMatrixDump.noteUploadedMvp(7, mvp);
+        FfpMatrixDump.noteUploadedModelView(7, mvp);
+        FfpMatrixDump.noteUploadedProjection(7, mvp);
+        assertNull(FfpMatrixDump.uploadedMvpForTest(7),
+                "a disarmed dump records no uploads - arming later starts from a clean stash");
+        FfpMatrixDump.setEnabledForTest(true);
+        assertTrue(FfpMatrixDump.enabled());
+        assertNull(FfpMatrixDump.uploadedMvpForTest(7));
+    }
+
+    @Test
+    void stashCopiesTheMatrixAndReuploadOverwrites() {
+        FfpMatrixDump.resetForTest();
+        FfpMatrixDump.setEnabledForTest(true);
+        Matrix4f mvp = new Matrix4f().translate(1f, 2f, 3f);
+        FfpMatrixDump.noteUploadedMvp(7, mvp);
+        mvp.translate(10f, 0f, 0f);
+        assertEquals(1f, FfpMatrixDump.uploadedMvpForTest(7)[12],
+                "the stash holds the values at upload time, not the live matrix");
+        FfpMatrixDump.noteUploadedMvp(7, new Matrix4f().translate(-4f, 0f, 0f));
+        assertEquals(-4f, FfpMatrixDump.uploadedMvpForTest(7)[12],
+                "a re-upload replaces the program's stashed MVP");
+    }
+
+    @Test
+    void reuploadRefreshesEvictionOrder() {
+        FfpMatrixDump.resetForTest();
+        FfpMatrixDump.setEnabledForTest(true);
+        Matrix4f mvp = new Matrix4f();
+        for (int program = 0; program < FfpMatrixDump.MAX_PROGRAMS; program++) {
+            FfpMatrixDump.noteUploadedMvp(program, mvp);
+        }
+        FfpMatrixDump.noteUploadedMvp(0, mvp);
+        FfpMatrixDump.noteUploadedMvp(FfpMatrixDump.MAX_PROGRAMS, mvp);
+        assertNull(FfpMatrixDump.uploadedMvpForTest(1),
+                "program 1 is now the least recently uploaded and is evicted");
+        assertTrue(FfpMatrixDump.uploadedMvpForTest(0) != null,
+                "the refreshed program survives the eviction its re-upload deferred");
+    }
+
+    @Test
+    void multiFrameWindowBoundariesAreHalfOpen() {
+        FfpMatrixDump.resetForTest();
+        FfpMatrixDump.setEnabledForTest(true);
+        FfpMatrixDump.setWindowForTest(1, 3);
+        assertFalse(FfpMatrixDump.inWindowForTest(), "frame 0 is before [1,4)");
+        FfpMatrixDump.noteFrameEnd();
+        assertTrue(FfpMatrixDump.inWindowForTest(), "frame 1 opens the window");
+        FfpMatrixDump.noteFrameEnd();
+        FfpMatrixDump.noteFrameEnd();
+        assertEquals(3, FfpMatrixDump.frameForTest());
+        assertTrue(FfpMatrixDump.inWindowForTest(), "frame 3 is the last armed frame");
+        FfpMatrixDump.noteFrameEnd();
+        assertFalse(FfpMatrixDump.inWindowForTest(), "frame 4 is past the half-open window");
+    }
+
+    @Test
+    void lineShapesForBothHalvesAndForNothingUploaded() {
+        String both = FfpMatrixDump.formatLine(1, 2, true,
+                0f, 0f, 0f, 1f, IDENTITY, IDENTITY, null, IDENTITY, IDENTITY);
+        assertTrue(both.contains("uploadedMvp=none"), both);
+        assertTrue(both.contains("uploadedMv=[1.0,"), both);
+        assertTrue(both.contains("uploadedProj=[1.0,"), both);
+        String nothing = FfpMatrixDump.formatLine(1, 2, false,
+                0f, 0f, 0f, 1f, null, null, null, null, null);
+        assertTrue(nothing.contains("trackedMv=none"), nothing);
+        assertTrue(nothing.contains("trackedProj=none"), nothing);
+        assertTrue(nothing.contains("uploadedMvp=none"), nothing);
+        assertFalse(nothing.contains("uploadedMv="),
+                "no halves were sent, so no halves are printed: " + nothing);
     }
 
     @Test
