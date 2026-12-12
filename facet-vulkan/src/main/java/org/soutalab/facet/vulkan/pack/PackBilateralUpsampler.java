@@ -155,9 +155,10 @@ final class PackBilateralUpsampler implements AutoCloseable {
                         float d0 = max(nearPlusFar - dFull * farMinusNear, 1e-4);
                         bool skyFull = dFull >= 0.99999;
 
-                        vec2 halfCoord = vec2(p) * 0.5 - 0.25;
-                        ivec2 q0 = ivec2(floor(halfCoord));
-                        vec2 f = clamp(halfCoord - vec2(q0), 0.0, 1.0);
+                        // p is a nonnegative integer pixel. Even pixels have fraction 3/4,
+                        // odd pixels 1/4, including the clamped edge at p = 0.
+                        ivec2 q0 = (p - ivec2(1)) >> 1;
+                        vec2 f = vec2(0.75) - vec2(p & ivec2(1)) * 0.5;
 
                         vec4 accum = vec4(0.0);
                         float weightSum = 0.0;
@@ -181,13 +182,11 @@ final class PackBilateralUpsampler implements AutoCloseable {
                                 float d1Sq = d1 * d1;
                                 bool skyMismatch = skyFull != (dSample >= 0.99999);
                                 float depthW = skyMismatch ? 1e-5 : d1Sq / (d1Sq + 64.0 * dDiff * dDiff);
-                                float w = max(wx * wy, 0.01) * depthW;
+                                float w = wx * wy * depthW; // Minimum spatial weight is 1/16.
                                 accum += cSample * w;
                                 weightSum += w;
-                                if (depthW > bestDepthW) {
-                                    bestDepthW = depthW;
-                                    bestColor = cSample;
-                                }
+                                bestColor = mix(bestColor, cSample, bvec4(depthW > bestDepthW));
+                                bestDepthW = max(bestDepthW, depthW);
                             }
                         }
                         oColor = (weightSum > 1e-4) ? (accum / weightSum) : bestColor;
@@ -261,10 +260,8 @@ final class PackBilateralUpsampler implements AutoCloseable {
                             sumAlpha += oSample.a * w;
                             weightSum += w;
 
-                            if (depthW > bestDepthW) {
-                                bestDepthW = depthW;
-                                bestColor = oSample;
-                            }
+                            bestColor = mix(bestColor, oSample, bvec4(depthW > bestDepthW));
+                            bestDepthW = max(bestDepthW, depthW);
                         }
 
                         if (weightSum <= 1e-4) {

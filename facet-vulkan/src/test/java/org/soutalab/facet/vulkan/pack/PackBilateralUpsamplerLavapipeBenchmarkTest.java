@@ -31,8 +31,8 @@ class PackBilateralUpsamplerLavapipeBenchmarkTest {
     private static final int FULL_H = 720;
     private static final int HALF_W = FULL_W / 2;
     private static final int HALF_H = FULL_H / 2;
-    private static final int WARMUP_ROUNDS = 4;
-    private static final int MEASURE_ROUNDS = 15;
+    private static final int WARMUP_ROUNDS = 10;
+    private static final int MEASURE_ROUNDS = 61;
 
     private static final String LEGACY_DEPTH_BILATERAL_FRAG = """
             #version 450
