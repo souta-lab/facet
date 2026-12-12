@@ -38,6 +38,10 @@ import com.google.common.collect.ImmutableList;
  * textures patched to their generated names, shadow comparison chosen by GLSL
  * declaration type, the noise field generated deterministically, and the
  * environment's outside-plan resolution answering atlas and lightmap by name.
+ * <p>
+ * Issue #451 conversion: noise-field shape at other sizes and name-resolution
+ * refusals are executed below; the remaining pins are structural - supply
+ * chain wiring inside device-bound seats is code shape, per AGENTS.md.
  */
 class PackTextureResolutionContractTest {
 
@@ -368,5 +372,59 @@ class PackTextureResolutionContractTest {
                 "the feeder captures the backend's atlas mirror (T0-5a)");
         assertTrue(feeder.contains("facet$packLightmapTexture"),
                 "the feeder captures the backend's lightmap mirror (T0-5a)");
+    }
+
+    // ------------------------------------------------------------ execution
+
+    @Test
+    void proceduralNoiseScalesAndPrefixesDeterministically() {
+        for (int size : new int[] {1, 2, 16, 64}) {
+            byte[] field = PackTextures.proceduralNoiseRgba(size);
+            assertEquals(size * size * 4, field.length, "RGBA bytes for side " + size);
+            assertTrue(java.util.Arrays.equals(field, PackTextures.proceduralNoiseRgba(size)),
+                    "side " + size + " is deterministic");
+        }
+        byte[] small = PackTextures.proceduralNoiseRgba(16);
+        byte[] large = PackTextures.proceduralNoiseRgba(64);
+        assertTrue(java.util.Arrays.equals(small,
+                        java.util.Arrays.copyOf(large, small.length)),
+                "the field is one stream: a smaller field prefixes a larger one");
+        byte[] mutated = PackTextures.proceduralNoiseRgba(16);
+        mutated[0] ^= 0xFF;
+        assertFalse(java.util.Arrays.equals(mutated, PackTextures.proceduralNoiseRgba(16)),
+                "callers own their copy; mutation never poisons the next field");
+    }
+
+    @Test
+    void outsidePlanResolutionRefusesUnknownAndCaseVariantNames() {
+        var atlas = new PackFrameEnvironment.ResolvedTexture(11L, 12L);
+        var lightmap = new PackFrameEnvironment.ResolvedTexture(21L, 22L);
+        var normals = new PackFrameEnvironment.ResolvedTexture(31L, 32L);
+        var specular = new PackFrameEnvironment.ResolvedTexture(41L, 42L);
+        for (String name : List.of("", "Tex", "TEXTURE", "Lightmap", "Normals", "SPECULAR",
+                "tex ", " tex", "colortex1", "shadowtex0", "depthtex0", "gdepthtex")) {
+            assertEquals(Optional.empty(), PackFrameEnvironment.resolveOutsidePlan(
+                    name, atlas, lightmap, normals, specular),
+                    "'" + name + "' is not an outside-plan spelling");
+        }
+        assertEquals(Optional.empty(), PackFrameEnvironment.resolveOutsidePlan(
+                null, atlas, lightmap, normals, specular), "a null name resolves to nothing");
+        assertEquals(Optional.empty(), PackFrameEnvironment.resolveOutsidePlan(
+                "lightmap", atlas, null, normals, specular),
+                "a missing lightmap stays unresolved");
+        assertTrue(PackFrameEnvironment.isLightmapTextureName("lightmap"));
+        assertFalse(PackFrameEnvironment.isLightmapTextureName("lightMap"));
+        assertFalse(PackFrameEnvironment.isNormalsTextureName("normal"));
+        assertFalse(PackFrameEnvironment.isSpecularTextureName("speculars"));
+    }
+
+    @Test
+    void resolvedTextureCarriesItsHandles() {
+        var resolved = new PackFrameEnvironment.ResolvedTexture(123L, 456L);
+        assertEquals(123L, resolved.imageView());
+        assertEquals(456L, resolved.sampler());
+        assertEquals(resolved, new PackFrameEnvironment.ResolvedTexture(123L, 456L));
+        assertFalse(resolved.equals(new PackFrameEnvironment.ResolvedTexture(123L, 457L)),
+                "sampler identity is part of the answer");
     }
 }
