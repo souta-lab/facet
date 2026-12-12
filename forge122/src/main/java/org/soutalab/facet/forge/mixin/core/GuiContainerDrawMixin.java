@@ -22,6 +22,10 @@ public abstract class GuiContainerDrawMixin {
     @Inject(method = "func_73863_a", at = @At("HEAD"), require = 0)
     private void facet$containerTimedBegin(int mouseX, int mouseY, float partialTicks,
             org.spongepowered.asm.mixin.injection.callback.CallbackInfo info) {
+        // C-03: the container draws its background before it calls super (whose own
+        // bracket opens the recording), so the opening is repeated at this outer
+        // head; the ensure is idempotent, so the nested call is a no-op.
+        org.soutalab.facet.vulkan.FrameCoordinator.ensureFrameRecordingAny();
         org.soutalab.facet.vulkan.FramePassTimings.begin("screen");
     }
 

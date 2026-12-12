@@ -608,6 +608,39 @@ public final class FrameCoordinator implements org.soutalab.facet.vulkan.pack.Pa
                 && target.hasLivePresentBorrow();
     }
 
+    /** How many GUI-phase entries opened the frame's recording (C-03 census). */
+    long guiFrameRecordingOpens;
+
+    /**
+     * Opens the frame's recording for a GUI-phase entry (C-03): raw GL11 immediate
+     * geometry (glBegin/glEnd, glCallList replay) reaches the Lane 3 sink synchronously
+     * and is refused NO_FRAME when no recording is open, and a screen's draw phase can
+     * run before any window flush, terrain entry or native pass opened one - the sink's
+     * own on-demand opener only covers draws that arrive after the sink exists. The
+     * screen bracket therefore opens the recording at its head, through the funnel's
+     * {@code facet$ensureFrameRecording} - the same beginFrame pair the terrain entry
+     * opens with, idempotent against an already-recording frame, so this seat cannot
+     * conflict with the terrain/native seats: whichever opens first, the others find
+     * the frame recording and continue. The recording stays open for the rest of the
+     * frame and the present close ends it, exactly as for the other openers.
+     *
+     * @return whether the frame is recording afterwards; false when no coordinator
+     *         exists yet (the GL-less menu before backend start draws nothing through
+     *         the sink either)
+     */
+    public static boolean ensureFrameRecordingAny() {
+        FrameCoordinator authority = packWindowAuthority;
+        if (authority == null || authority.funnel == null) {
+            return false;
+        }
+        boolean wasRecording = authority.commandState != null && authority.commandState.recording();
+        boolean recording = authority.funnel.facet$ensureFrameRecording();
+        if (recording && !wasRecording) {
+            authority.guiFrameRecordingOpens++;
+        }
+        return recording;
+    }
+
     /** Whether any coordinator's main target is the borrowed present image (the far seats' read). */
     public static boolean mainTargetBorrowedAny() {
         FrameCoordinator authority = packWindowAuthority;
