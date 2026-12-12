@@ -87,3 +87,14 @@ tight per-section Y bounds (`TerrainDrawStage` / `SectionDesc` /
 (`AtlasSpriteIndex` / `SectionMesher`), and entity drop-shadow batching
 (`EntityShadowBatch`). The implementations are facet-native; provenance
 is also noted in the affected source files.
+## VulkanMod-derived optimizations (LGPL-3.0)
+
+Four lossless optimizations adopted in PR #1574 were derived from
+VulkanMod (xCollateral/VulkanMod, LGPL-3.0): small DynamicTexture
+pixel-content deduplication (`Lane2ImmediateRecorder` /
+`VulkanTextureRegistry`), the 3-state region frustum classification
+(`FrustumPlanes` / `TerrainCullStage`), the column-cached liquid biome
+tint in `ForgeSectionScanner`, and the merge-sort insertion cutoff /
+already-sorted short-circuit in `TerrainDrawStage`. The implementations
+are facet-native implementations of those designs; provenance is also
+noted in the affected source files.

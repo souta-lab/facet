@@ -8,6 +8,8 @@ import java.util.Arrays;
  * precision before evaluating a world-space point. The same origin must be used for the
  * view-projection transform and for plane evaluation. A point is inside when every plane's
  * {@code a*x + b*y + c*z + d} is non-negative. The GPU consumes the same 24 coefficients.
+ * The three-state region classification added for PR #1574 follows the design of VulkanMod
+ * (xCollateral/VulkanMod, LGPL-3.0); see {@code facet-vulkan/THIRD_PARTY_NOTICES.md}.
  */
 public final class FrustumPlanes {
 
