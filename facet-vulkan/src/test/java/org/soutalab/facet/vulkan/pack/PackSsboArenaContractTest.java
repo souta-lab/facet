@@ -84,6 +84,43 @@ class PackSsboArenaContractTest {
                 new ShaderStorageInfo(1, false, 1.0f, 1.0f), 1920, 1080));
     }
 
+
+    @Test
+    @DisplayName("relative size: asymmetric scales apply per axis and truncate, never round up")
+    void relativeSizeAsymmetricScalesTruncate() {
+        // (101 * 0.5) truncates to 50, (53 * 0.25) truncates to 13.
+        ShaderStorageInfo info = new ShaderStorageInfo(2, true, 0.5f, 0.25f);
+        assertEquals(2L * 50L * 13L, PackSsboArena.sizeBytes(info, 101, 53));
+        // A zero-sized view still floors each axis at one element.
+        assertEquals(32L, PackSsboArena.sizeBytes(
+                new ShaderStorageInfo(32, true, 1.0f, 1.0f), 0, 0));
+    }
+
+    @Test
+    @DisplayName("arena lifecycle: an empty arena records its extent, bumps its version, and close forgets")
+    void emptyArenaLifecycle() {
+        PackSsboArena arena = new PackSsboArena(null, null);
+        assertFalse(arena.allocatedFor(1920, 1080), "nothing is allocated before the first frame");
+        assertEquals(0L, arena.bufferHandle(0), "an undeclared slot has no handle");
+        assertEquals(0L, arena.bufferHandle(-1));
+        assertTrue(arena.drainPendingZeroFills().isEmpty(), "no buffers, no zero-fill debt");
+        long version = arena.arenaVersion();
+
+        arena.allocate(1920, 1080);
+        assertTrue(arena.allocatedFor(1920, 1080));
+        assertFalse(arena.allocatedFor(1280, 720), "a resize extent is not the allocated extent");
+        assertFalse(arena.allocatedFor(1920, 720), "both axes must match");
+        assertTrue(arena.arenaVersion() > version,
+                "reallocation bumps the version so stale resolution stamps cannot match");
+        assertTrue(arena.drainPendingZeroFills().isEmpty());
+
+        arena.close();
+        assertFalse(arena.allocatedFor(1920, 1080), "close forgets the extent");
+        arena.allocate(1280, 720);
+        assertTrue(arena.allocatedFor(1280, 720), "the arena reallocates after close");
+        arena.close();
+    }
+
     // ------------------------------------------------------------ resize seat
 
     @Test
