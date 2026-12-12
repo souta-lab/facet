@@ -385,6 +385,7 @@ final class BackendDiagnostics {
                         + ",nullSeat:" + frame.worldEndHiZSkipNullSeat
                 + " worldEndHiZFrameEndSuppressions=" + frame.worldEndHiZFrameEndSuppressions
                 + " worldEndHiZNullBuilds=" + frame.worldEndHiZNullBuilds
+                + " worldEndHiZInlineBuilds=" + frame.worldEndHiZInlineBuilds
                 + " timestampClosedAttempts=" + funnel.timestampClosedAttempts
                 + " tsClosedLast=" + (funnel.tsClosedLastSite == null ? "none"
                         : funnel.tsClosedLastFrame + ":" + funnel.tsClosedLastSlot + ":"

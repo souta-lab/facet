@@ -746,6 +746,7 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
     private boolean hiZGuarded;
     private boolean hiZValid;
     private int hiZGuardCount;
+    private long hiZInlineBuilds;
     private int gridOriginX;
     private int gridOriginY;
     private int gridOriginZ;
@@ -3862,6 +3863,17 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
     }
 
     /**
+     * q-facet-v040-1611: number of vanilla Hi-Z builds this frontend recorded
+     * inline on the non-split path of {@code recordHiZBuildCore} (no async
+     * compute queue, so the pyramid is built in place and the method returns
+     * null even though a build was recorded). Lets callers tell an inline
+     * build apart from a genuine no-build null return.
+     */
+    public synchronized long hiZInlineBuildCount() {
+        return hiZInlineBuilds;
+    }
+
+    /**
      * Records a depth seed and its MAX-reduced mips outside rendering, after the frame's
      * depth writes. Call once per frame on the acquired scheduler slot.
      */
@@ -4037,6 +4049,13 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
         image.yFlipped = sourceYFlipped;
         image.built = true;
         hiZValid = !hiZGuarded;
+        if (!packSource) {
+            // Non-split path: the pyramid was built inline above, so the null
+            // return means "no async reduction to submit", not "no build".
+            // Count it separately (q-facet-v040-1611) so world-end callers do
+            // not file it as a null build.
+            hiZInlineBuilds++;
+        }
         return null;
     }
 
