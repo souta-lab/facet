@@ -20,6 +20,8 @@ import org.lwjgl.opengl.GL40;
 import org.lwjgl.opengl.GL43;
 import org.lwjgl.opengl.KHRDebug;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.soutalab.facet.glcompat.backend.DirectGlExecutor.EXECUTOR;
@@ -270,92 +272,100 @@ public class Program {
                     + " vertCoord1=" + (vertSrc.contains("v_TexCoord1 =") ? 1 : 0));
         }
         final DirectGlExecutor backend = EXECUTOR;
-        final int id = PROGRAM_COUNTER.getAndIncrement();
-        final String vkHex = Long.toHexString(vk.pack());
+        final int serial = PROGRAM_COUNTER.getAndIncrement();
+        final String vertexTag = "ffp_v_" + Long.toHexString(vk.pack());
+        final String fragmentTag = "ffp_f_" + serial;
 
-        int shaderCount = 0;
-        final int[] shaders = new int[2];
-        int program = 0;
+        final List<Integer> stages = new ArrayList<>(2);
+        int linked = 0;
         try {
-            shaders[shaderCount++] = compileShader(GL20.GL_VERTEX_SHADER, vertSrc, "ffp_v_" + vkHex);
-            shaders[shaderCount++] = compileShader(GL20.GL_FRAGMENT_SHADER, fragSrc, "ffp_f_" + id);
+            stages.add(compileShader(GL20.GL_VERTEX_SHADER, vertSrc, vertexTag));
+            stages.add(compileShader(GL20.GL_FRAGMENT_SHADER, fragSrc, fragmentTag));
 
-            program = backend.createProgram();
-            for (int i = 0; i < shaderCount; i++) backend.attachShader(program, shaders[i]);
-            backend.linkProgram(program);
+            linked = backend.createProgram();
+            for (int stage : stages) backend.attachShader(linked, stage);
+            backend.linkProgram(linked);
+            requireLinked(backend, linked, vk, fk);
 
-            final String log = backend.getProgramInfoLog(program, backend.getProgrami(program, GL20.GL_INFO_LOG_LENGTH));
-            if (!log.isEmpty()) {
-                GLStateManager.LOGGER.warn("FFP program link log (vk=0x{}, fk={}): {}", vkHex, fk, log);
+            GLDebug.nameObject(KHRDebug.GL_PROGRAM, linked, programLabel(vk, serial));
+
+            // The stages live on inside the linked program, so detach and release them here.
+            for (int stage : stages) {
+                backend.detachShader(linked, stage);
+                backend.deleteShader(stage);
             }
+            stages.clear();
 
-            if (backend.getProgrami(program, GL20.GL_LINK_STATUS) != GL11.GL_TRUE) {
-                throw new RuntimeException("FFP shader link failed (vk=0x" + vkHex + ", fk=" + fk + "): " + log);
-            }
-
-            final String debugName = "FFP(v=0x" + vkHex + ",f=" + id + ")";
-            GLDebug.nameObject(KHRDebug.GL_PROGRAM, program, debugName);
-
-            // Detach and delete individual shaders — they're linked into the program
-            for (int i = 0; i < shaderCount; i++) {
-                backend.detachShader(program, shaders[i]);
-                backend.deleteShader(shaders[i]);
-            }
-            shaderCount = 0;
-
-            final Program ffpProgram = new Program(program, vk, fk);
-
-            final int previousProgram = GLStateManager.getActiveProgram();
-            backend.useProgram(program);
-            for (int i = 0; i < 4; i++) {
-                if (ffpProgram.locSampler[i] != -1) backend.uniform1i(ffpProgram.locSampler[i], i);
-            }
-            uniform1iIfPresent(backend, ffpProgram.locPeelDepth, DepthPeel.TEXTURE_UNIT);
-            uniform1iIfPresent(backend, ffpProgram.locPeelScene, DepthPeel.SCENE_TEXTURE_UNIT);
-            backend.useProgram(previousProgram);
-
-            return ffpProgram;
-        } catch (RuntimeException e) {
-            if (program != 0) backend.deleteProgram(program);
-            for (int i = 0; i < shaderCount; i++) backend.deleteShader(shaders[i]);
-            throw e;
+            final Program assembled = new Program(linked, vk, fk);
+            bindSamplerUnits(backend, assembled, linked);
+            return assembled;
+        } catch (RuntimeException failure) {
+            if (linked != 0) backend.deleteProgram(linked);
+            stages.forEach(backend::deleteShader);
+            throw failure;
         }
+    }
+
+    private static String programLabel(VertexKey vk, int serial) {
+        return "FFP(v=0x%s,f=%d)".formatted(Long.toHexString(vk.pack()), serial);
+    }
+
+    private static void requireLinked(DirectGlExecutor backend, int program, VertexKey vk, FragmentKey fk) {
+        final String log = backend.getProgramInfoLog(program, backend.getProgrami(program, GL20.GL_INFO_LOG_LENGTH));
+        if (!log.isEmpty()) {
+            GLStateManager.LOGGER.warn("FFP program link log (vk=0x{}, fk={}): {}", Long.toHexString(vk.pack()), fk, log);
+        }
+        final boolean linkedOk = backend.getProgrami(program, GL20.GL_LINK_STATUS) == GL11.GL_TRUE;
+        if (!linkedOk) {
+            throw new RuntimeException(
+                    "FFP shader link failed (vk=0x%s, fk=%s): %s".formatted(Long.toHexString(vk.pack()), fk, log));
+        }
+    }
+
+    private static void bindSamplerUnits(DirectGlExecutor backend, Program ffpProgram, int program) {
+        final int previousProgram = GLStateManager.getActiveProgram();
+        backend.useProgram(program);
+        for (int unit = 0; unit < ffpProgram.locSampler.length; unit++) {
+            uniform1iIfPresent(backend, ffpProgram.locSampler[unit], unit);
+        }
+        uniform1iIfPresent(backend, ffpProgram.locPeelDepth, DepthPeel.TEXTURE_UNIT);
+        uniform1iIfPresent(backend, ffpProgram.locPeelScene, DepthPeel.SCENE_TEXTURE_UNIT);
+        backend.useProgram(previousProgram);
     }
 
     private static void uniform1iIfPresent(DirectGlExecutor backend, int loc, int value) {
         if (loc != -1) backend.uniform1i(loc, value);
     }
 
+    private static String stageName(int type) {
+        if (type == GL20.GL_VERTEX_SHADER) return "vertex";
+        if (type == GL20.GL_FRAGMENT_SHADER) return "fragment";
+        if (type == GL32.GL_GEOMETRY_SHADER) return "geometry";
+        if (type == GL40.GL_TESS_CONTROL_SHADER) return "tess_control";
+        if (type == GL40.GL_TESS_EVALUATION_SHADER) return "tess_evaluation";
+        if (type == GL43.GL_COMPUTE_SHADER) return "compute";
+        return "unknown(0x%s)".formatted(Integer.toHexString(type));
+    }
+
     private static int compileShader(int type, String src, String name) {
         final DirectGlExecutor backend = EXECUTOR;
-        final int shader = backend.createShader(type);
-        backend.shaderSource(shader, src);
-        backend.compileShader(shader);
+        final int handle = backend.createShader(type);
+        backend.shaderSource(handle, src);
+        backend.compileShader(handle);
 
-        final String typeName = switch (type) {
-            case GL20.GL_VERTEX_SHADER -> "vertex";
-            case GL20.GL_FRAGMENT_SHADER -> "fragment";
-            case GL32.GL_GEOMETRY_SHADER -> "geometry";
-            case GL40.GL_TESS_CONTROL_SHADER -> "tess_control";
-            case GL40.GL_TESS_EVALUATION_SHADER -> "tess_evaluation";
-            case GL43.GL_COMPUTE_SHADER -> "compute";
-            default -> "unknown(0x" + Integer.toHexString(type) + ")";
-        };
-        GLDebug.nameObject(KHRDebug.GL_SHADER, shader, name + "(" + typeName + ")");
+        final String stage = stageName(type);
+        GLDebug.nameObject(KHRDebug.GL_SHADER, handle, "%s(%s)".formatted(name, stage));
 
-        final String log = backend.getShaderInfoLog(shader, backend.getShaderi(shader, GL20.GL_INFO_LOG_LENGTH));
+        final String log = backend.getShaderInfoLog(handle, backend.getShaderi(handle, GL20.GL_INFO_LOG_LENGTH));
         if (!log.isEmpty()) {
-            GLStateManager.LOGGER.warn("FFP {} shader compilation log for {}: {}", typeName, name, log);
+            GLStateManager.LOGGER.warn("FFP {} shader compilation log for {}: {}", stage, name, log);
         }
 
-        final int result = backend.getShaderi(shader, GL20.GL_COMPILE_STATUS);
-        if (result != GL11.GL_TRUE) {
-            GLStateManager.LOGGER.error("FFP {} shader source:\n{}", typeName, src);
-            backend.deleteShader(shader);
-            throw new RuntimeException("FFP " + typeName + " shader compilation failed for " + name + ": " + log);
-        }
+        if (backend.getShaderi(handle, GL20.GL_COMPILE_STATUS) == GL11.GL_TRUE) return handle;
 
-        return shader;
+        GLStateManager.LOGGER.error("FFP {} shader source:\n{}", stage, src);
+        backend.deleteShader(handle);
+        throw new RuntimeException("FFP %s shader compilation failed for %s: %s".formatted(stage, name, log));
     }
 
     // -- explicit accessors (delomboked during the S4 native conversion) --
