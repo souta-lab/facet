@@ -86,9 +86,9 @@ public class TessellatorStreamingDrawer {
     private static int packCapacity;
 
     // Expanded geometry for line draws submitted as quads.
-    private static ByteBuffer lineStripBuffer;
-    private static long lineStripAddress;
-    private static int lineStripCapacity;
+    private static ByteBuffer lineQuadBuffer;
+    private static long lineQuadAddress;
+    private static int lineQuadCapacity;
 
     private static boolean booted;
 
@@ -492,20 +492,20 @@ public class TessellatorStreamingDrawer {
         final long src = memAddress0(packed) + packed.position();
         ensureLineQuadCapacity(quadBytes);
         if (otherEnd) {
-            LineQuads.expandWithOtherEnd(src, format, drawMode, vertexCount, lineStripAddress);
+            LineQuads.expandWithOtherEnd(src, format, drawMode, vertexCount, lineQuadAddress);
         } else {
-            LineQuads.expandWithDirection(src, format, drawMode, vertexCount, lineStripAddress);
+            LineQuads.expandWithDirection(src, format, drawMode, vertexCount, lineQuadAddress);
         }
-        lineStripBuffer.position(0);
-        lineStripBuffer.limit(quadBytes);
+        lineQuadBuffer.position(0);
+        lineQuadBuffer.limit(quadBytes);
         final boolean culled = LineQuads.disableCulling();
         try {
-            uploadAndDraw(lineStripBuffer, quadFormat.getVertexFlags(), quadFormat, quadVertexSize, GL11.GL_TRIANGLES, quadVertices, false);
+            uploadAndDraw(lineQuadBuffer, quadFormat.getVertexFlags(), quadFormat, quadVertexSize, GL11.GL_TRIANGLES, quadVertices, false);
         } finally {
             LineQuads.restoreCulling(culled);
         }
         // Give back a staging buffer that has grown far past this draw's needs.
-        if (lineStripCapacity > 0x20000 && quadBytes < (lineStripCapacity >> 3)) releaseLineQuads();
+        if (lineQuadCapacity > 0x20000 && quadBytes < (lineQuadCapacity >> 3)) releaseLineQuads();
     }
 
     private static int growPow2(int floor, int current, int required) {
@@ -516,22 +516,22 @@ public class TessellatorStreamingDrawer {
     }
 
     static void releaseLineQuads() {
-        if (lineStripBuffer == null) return;
-        memFree(lineStripBuffer);
-        lineStripBuffer = null;
-        lineStripCapacity = 0;
-        lineStripAddress = 0L;
+        if (lineQuadBuffer == null) return;
+        memFree(lineQuadBuffer);
+        lineQuadBuffer = null;
+        lineQuadCapacity = 0;
+        lineQuadAddress = 0L;
     }
 
     static void ensureLineQuadCapacity(int requiredBytes) {
-        if (lineStripBuffer != null && requiredBytes <= lineStripCapacity) return;
+        if (lineQuadBuffer != null && requiredBytes <= lineQuadCapacity) return;
 
-        final int newCapacity = growPow2(0x4000, lineStripCapacity, requiredBytes);
+        final int newCapacity = growPow2(0x4000, lineQuadCapacity, requiredBytes);
         ByteBuffer replacement = memAlloc(newCapacity);
-        if (lineStripBuffer != null) memFree(lineStripBuffer);
-        lineStripBuffer = replacement;
-        lineStripAddress = memAddress0(lineStripBuffer);
-        lineStripCapacity = newCapacity;
+        if (lineQuadBuffer != null) memFree(lineQuadBuffer);
+        lineQuadBuffer = replacement;
+        lineQuadAddress = memAddress0(lineQuadBuffer);
+        lineQuadCapacity = newCapacity;
     }
 
     /**
