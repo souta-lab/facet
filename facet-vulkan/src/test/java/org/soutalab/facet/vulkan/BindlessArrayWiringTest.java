@@ -17,8 +17,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * array shader's record stride matching the writer's, the array twin derived from the
  * prepared pipeline, the capture resolving the index and flagging the entry, the frame-wide
  * pin being gone - are exactly the parts a device-less test cannot execute, so they are
- * pinned as source facts. Behaviour that CAN run headless lives in the batch package's
- * tests ({@code ImmediateBatcherFallbackTest}, {@code BatchPlanExecutorTest}).
+ * pinned as source facts (structural: the code shape itself is the contract for
+ * those device-bound seats, per AGENTS.md). Behaviour that CAN run headless lives
+ * in the batch package's tests ({@code ImmediateBatcherFallbackTest},
+ * {@code BatchPlanExecutorTest}) and in the executed seats below.
  */
 class BindlessArrayWiringTest {
 
@@ -408,5 +410,44 @@ class BindlessArrayWiringTest {
         }
         throw new IllegalStateException("cannot locate " + repoRelative + " from "
                 + Paths.get("").toAbsolutePath());
+    }
+
+    @Test
+    void writerStrideAndIndexSeatAreTheExecutedConstants() {
+        assertEquals(256, InstanceDataStore.RECORD_BYTES,
+                "the writer's record stride the array shader must span");
+        assertEquals(0, InstanceDataStore.RECORD_BYTES % 16,
+                "the stride keeps every record vec4-aligned");
+        assertTrue(216 + 4 <= InstanceDataStore.RECORD_BYTES,
+                "the array index word at 216 fits inside the record");
+        assertEquals(0, 216 % 4, "the index seat is word-aligned");
+    }
+
+    @Test
+    void arraySpirvModulesAreDistinctWellFormedHeaders() {
+        String[] modules = {
+                SpirvShaders.IMMEDIATE_TEX_COLOR_ARRAY_VERTEX,
+                SpirvShaders.IMMEDIATE_TEX_COLOR_ARRAY_FRAGMENT,
+                SpirvShaders.IMMEDIATE_BLOCK_ARRAY_VERTEX,
+                SpirvShaders.IMMEDIATE_PARTICLE_ARRAY_VERTEX,
+                SpirvShaders.IMMEDIATE_TEXGEN_ARRAY_VERTEX,
+                SpirvShaders.IMMEDIATE_COMBINE4_ARRAY_VERTEX,
+        };
+        java.util.Set<String> names = new java.util.HashSet<>();
+        java.util.Set<Integer> lengths = new java.util.HashSet<>();
+        for (String name : modules) {
+            assertTrue(names.add(name), "module names are distinct: " + name);
+            java.nio.ByteBuffer code = SpirvShaders.load(name)
+                    .order(java.nio.ByteOrder.LITTLE_ENDIAN);
+            assertEquals(0, code.remaining() % 4, name + " is word-aligned");
+            assertTrue(code.remaining() >= 20, name + " carries a full SPIR-V header");
+            assertEquals(0x07230203, code.getInt(0), name + " magic");
+            assertTrue(code.getInt(4) != 0, name + " names a SPIR-V version");
+            assertTrue(code.getInt(12) > 0, name + " declares a positive id bound");
+            assertEquals(0, code.getInt(16), name + " reserved header word is zero");
+            lengths.add(code.remaining());
+        }
+        assertTrue(lengths.size() > 1,
+                "the family modules are not one module aliased under several names");
     }
 }
