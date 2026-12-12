@@ -354,6 +354,12 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
             // pipeline exists, before the direct/held split - so a held draw counts exactly once.
             GuiDrawCensus.noteLane3Draw(state, vertices, draw);
         }
+        // The C-03 target census's seat (q-facet-v040-1613), at the same point for the
+        // same reason: which target this accepted draw records into - the frame's main
+        // target (named by its colour image) or a guest framebuffer.
+        DirectGlFrameBridge.MainImages lane3MainImages = mainTarget ? DirectGlFrameBridge.mainImages() : null;
+        Lane3FrameTargetCensus.noteDraw(mainTarget,
+                lane3MainImages == null ? 0L : lane3MainImages.colorImage());
         try (MemoryStack stack = MemoryStack.stackPush()) {
             UniformDraw uniforms;
             ProgramSetDraw programSet = null;
@@ -404,6 +410,7 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
                         }
                     }
                     BackendCallCounters.noteLane3Draw();
+                    Lane3FrameTargetCensus.noteHeldMainDraw();
                     return;
                 }
                 recycleHeldMainDrawEntry(heldEntry);

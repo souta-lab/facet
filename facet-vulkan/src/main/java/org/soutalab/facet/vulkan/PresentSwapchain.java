@@ -1021,6 +1021,11 @@ final class PresentSwapchain {
                     ? org.lwjgl.vulkan.KHRSwapchain.VK_IMAGE_LAYOUT_PRESENT_SRC_KHR
                     : GllessFrameTarget.COLOR_RENDER_LAYOUT;
             boolean presentedCandidateBorrowed = funnel.frameTarget.borrowedPresentImage() != null;
+            // The C-03 composition census's present seat (q-facet-v040-1613): the image
+            // this present serves, beside the frame target's own colour image, so a leg
+            // can separate "draws landed in the target" from "the present showed it".
+            Lane3FrameTargetCensus.notePresent(presentedCandidateImage, presentedCandidateBorrowed,
+                    funnel.frameTarget.colorImage());
             if (funnel.frameTarget.borrowedPresentImage() != null) {
                 funnel.lastPresentResult = funnel.swapchain.presentDirect(funnel.frameTarget);
             } else {
