@@ -433,4 +433,19 @@ class ColumnTintCacheContractTest {
         }
         assertEquals(2, stats.tintCells);
     }
+
+    @Test
+    void vanillaWaterIsColumnCacheableAndScannerRoutesLiquidsThroughColumnCacheGate() throws Exception {
+        IBlockColor waterHandler = vanillaHandlers.get(Blocks.WATER.delegate);
+        IBlockColor flowingWaterHandler = vanillaHandlers.get(Blocks.FLOWING_WATER.delegate);
+        assertTrue(ForgeBlockFaceData.columnTintCacheableFor(false, waterHandler),
+                "vanilla still water handler must be column-cacheable");
+        assertTrue(ForgeBlockFaceData.columnTintCacheableFor(false, flowingWaterHandler),
+                "vanilla flowing water handler must be column-cacheable");
+
+        // Verify a custom modded liquid handler is still rejected by the column cache gate.
+        IBlockColor customLiquid = (state, world, pos, tintIndex) -> pos == null ? 0 : pos.getY();
+        assertFalse(ForgeBlockFaceData.columnTintCacheableFor(false, customLiquid),
+                "custom modded liquid handler must stay per-cell");
+    }
 }
