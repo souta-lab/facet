@@ -7,6 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -159,5 +160,44 @@ class PipelineCreateCensusSitesContractTest {
         assertTrue(line.contains("compute:pack-repack{calls=1"), line);
         assertTrue(line.contains("compute:directgl-compute{calls=1"), line);
         assertTrue(line.contains("graphics:directgl{calls=1"), line);
+    }
+
+    @Test
+    void ledgerPrintsOnlyAtPowersOfTwo() {
+        PipelineCreateCensus.Ledger ledger = new PipelineCreateCensus.Ledger();
+        long slow = 10_000_000L;
+        // Totals 1, 2, 4, 8 print; every total between powers of two stays silent,
+        // so a creation storm prints O(log calls) summary lines.
+        boolean[] expected = {true, true, false, true, false, false, false, true, false};
+        for (int i = 0; i < expected.length; i++) {
+            assertEquals(expected[i], ledger.note("graphics", "lane1-terrain", 1, 1_000_000L, slow),
+                    "print decision at total " + (i + 1));
+        }
+        assertEquals(expected.length, ledger.totalCalls());
+    }
+
+    @Test
+    void ledgerAggregatesPerSiteAndCountsSlowCallsAtTheThreshold() {
+        PipelineCreateCensus.Ledger ledger = new PipelineCreateCensus.Ledger();
+        long ms = 1_000_000L;
+        long slow = 10 * ms;
+        ledger.note("compute", "pack-compute", 3, 4 * ms, slow);
+        ledger.note("compute", "pack-compute", 2, 10 * ms, slow); // exactly at the threshold: slow
+        ledger.note("graphics", "directgl", 1, 25 * ms, slow);
+        String line = ledger.summaryLine();
+        assertTrue(line.startsWith("FACET_PIPELINE_CREATE_CENSUS calls=3 pipelines=6 "
+                + "totalMs=39 worstMs=25 slowCalls=2 slowMs=35 sites=["), line);
+        assertTrue(line.contains("compute:pack-compute{calls=2 pipelines=5 ms=14 worstMs=10 slow=1/10ms}"), line);
+        assertTrue(line.contains("graphics:directgl{calls=1 pipelines=1 ms=25 worstMs=25 slow=1/25ms}"), line);
+        assertTrue(line.indexOf("compute:pack-compute") < line.indexOf("graphics:directgl"),
+                "sites print in name order: " + line);
+    }
+
+    @Test
+    void emptyLedgerSummarizesAsZeroes() {
+        PipelineCreateCensus.Ledger ledger = new PipelineCreateCensus.Ledger();
+        assertEquals(0L, ledger.totalCalls());
+        assertEquals("FACET_PIPELINE_CREATE_CENSUS calls=0 pipelines=0 totalMs=0 worstMs=0 "
+                + "slowCalls=0 slowMs=0 sites=[]", ledger.summaryLine());
     }
 }
