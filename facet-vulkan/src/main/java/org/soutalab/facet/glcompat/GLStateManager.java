@@ -144,13 +144,11 @@ import static org.soutalab.facet.glcompat.Vendor.NVIDIA;
  * OpenGL State Manager - Provides cached state tracking and management for Backend Renderer Actions
  *   IMPORTANT NOTE: Do NOT call open gl directly, route everything through {@link DirectGlExecutor#EXECUTOR}
  *
- * <p><b>IMPORTANT INITIALIZATION ORDER:</b></p>
- * <ul>
- *   <li>This class performs GL queries in static initializers (MAX_CLIP_PLANES, MAX_TEXTURE_UNITS, etc.)</li>
- *   <li>The class MUST NOT be loaded until after the GL context has been created and made current</li>
- *   <li>Violating this requirement will cause crashes with "No current context" or return invalid values</li>
- *   <li>Call {@link #initialize(GLSMInitConfig)} after GL context creation to initialize runtime state</li>
- * </ul>
+ * <p><b>Initialization order matters:</b> several static initializers in this class issue GL
+ * queries (MAX_CLIP_PLANES, MAX_TEXTURE_UNITS, ...), so the class must not be touched until a
+ * GL context exists and is current. Loading it earlier either crashes with "No current
+ * context" or silently caches invalid values. Once the context is up, call
+ * {@link #initialize(GLSMInitConfig)} to set up the runtime state.</p>
  */
 @SuppressWarnings("unused") // Used in ASM
 public class GLStateManager {
@@ -190,8 +188,9 @@ public class GLStateManager {
 
     public static void recordExitTexCoord(int unit) {
         if (!ExitStateCapture.anyOpen()) return;
-        if (unit == 0) ctx().exitCapture.write(ExitStateCapture.TEXCOORD);
-        else ctx().exitCapture.reject();
+        final ExitStateCapture capture = ctx().exitCapture;
+        if (unit == 0) capture.write(ExitStateCapture.TEXCOORD);
+        else capture.reject();
     }
 
     static void rejectExitCapture() {
@@ -203,8 +202,9 @@ public class GLStateManager {
     }
 
     static void recordExitTextureBind(GLContextState glCtx, int target, int unit) {
-        if (target == GL11.GL_TEXTURE_2D && unit == 0) glCtx.exitCapture.write(ExitStateCapture.TEXTURE_BINDING);
-        else glCtx.exitCapture.reject();
+        final ExitStateCapture capture = glCtx.exitCapture;
+        if (target == GL11.GL_TEXTURE_2D && unit == 0) capture.write(ExitStateCapture.TEXTURE_BINDING);
+        else capture.reject();
     }
 
     /**
@@ -253,7 +253,8 @@ public class GLStateManager {
     private static final Set<String> WARN_ONCE = ConcurrentHashMap.newKeySet();
 
     public static void warnOnce(String key, String fmt, Object... args) {
-        if (WARN_ONCE.add(key)) LOGGER.warn(fmt, args);
+        if (!WARN_ONCE.add(key)) return;
+        LOGGER.warn(fmt, args);
     }
 
     // Thread Checking - must be early in static init order so isMainThread() works for state initialization
@@ -543,9 +544,9 @@ public class GLStateManager {
     private static volatile boolean stateSeedPending = false;
 
     public static boolean takeStateSeedPending() {
-        if (!stateSeedPending) return false;
+        final boolean pending = stateSeedPending;
         stateSeedPending = false;
-        return true;
+        return pending;
     }
       private static Thread drawableGLHolder = MainThread;
      private static Object drawableGL = null;
@@ -561,7 +562,8 @@ public class GLStateManager {
     }
 
     /**
-     * Check if splash screen is complete. After splash, there's only one GL context and no locking is needed.
+     * Whether the splash phase is over. Past that point only one GL context
+     * exists, so state access no longer needs locking.
      */
     public static boolean isSplashComplete() {
         return splashComplete;
@@ -590,13 +592,13 @@ public class GLStateManager {
      */
     public static boolean lineStippleActive = false;
 
-    static final MethodHandle MAT4_STACK_CURR_DEPTH;
+    static final MethodHandle MAT4_STACK_CURR_DEPTH = lookupMatrixStackCurrDepth();
 
-    static {
+    private static MethodHandle lookupMatrixStackCurrDepth() {
         try {
             final Field curr = Matrix4fStack.class.getDeclaredField("curr");
             curr.setAccessible(true);
-            MAT4_STACK_CURR_DEPTH = MethodHandles.lookup().unreflectGetter(curr);
+            return MethodHandles.lookup().unreflectGetter(curr);
         } catch (NoSuchFieldException | IllegalAccessException e) {
             throw new RuntimeException(e);
         }
@@ -850,15 +852,12 @@ public class GLStateManager {
             return;
         }
         drainGlErrors();
-        EXECUTOR.lineWidth(lineWidthMax);
-        if (EXECUTOR.getError() != GL11.GL_NO_ERROR) {
-            // Binary search for the actual accepted max between 1.0 and queriedMax
+        if (!lineWidthAccepted(lineWidthMax)) {
+            // Bisect [1.0, queriedMax] for the widest width the driver takes.
             float lo = 1.0f, hi = queriedMax;
             while (hi - lo > 0.01f) {
                 final float mid = (lo + hi) * 0.5f;
-                drainGlErrors();
-                EXECUTOR.lineWidth(mid);
-                if (EXECUTOR.getError() == GL11.GL_NO_ERROR) {
+                if (lineWidthAccepted(mid)) {
                     lo = mid;
                 } else {
                     hi = mid;
@@ -868,6 +867,12 @@ public class GLStateManager {
         }
         EXECUTOR.lineWidth(1.0f);
         drainGlErrors();
+    }
+
+    private static boolean lineWidthAccepted(float width) {
+        drainGlErrors();
+        EXECUTOR.lineWidth(width);
+        return EXECUTOR.getError() == GL11.GL_NO_ERROR;
     }
 
     private static void initDebugOutputIfRequested() {
@@ -1036,7 +1041,7 @@ public class GLStateManager {
         scratch.clear();
         glGetFloat(pname, scratch);
         final int pos = params.position();
-        for (int i = 0; i < count; i++) {
+        for (int i = count - 1; i >= 0; i--) {
             params.put(pos + i, scratch.get(i));
         }
     }
@@ -1156,8 +1161,8 @@ public class GLStateManager {
         }
     }
 
-    // Records glBegin/glEnd/glVertex and compiles them to a VBO
-    // Currently only used inside of display lists
+    // Immediate-mode calls (glBegin/glEnd/glVertex) are captured here and
+    // later compiled into a VBO; at present that path exists only for display lists.
 
 
     static float ub2f(byte b) {
@@ -1229,10 +1234,10 @@ public class GLStateManager {
     }
 
     private static void storeSecondaryColor(GLContextState glCtx, float red, float green, float blue) {
-        mod(glCtx.secondaryColor);
-        glCtx.secondaryColor.setRed(red);
-        glCtx.secondaryColor.setGreen(green);
-        glCtx.secondaryColor.setBlue(blue);
+        final Color4 secondary = mod(glCtx.secondaryColor);
+        secondary.setRed(red);
+        secondary.setGreen(green);
+        secondary.setBlue(blue);
         glCtx.fragmentGeneration++;
     }
 
@@ -1259,11 +1264,8 @@ public class GLStateManager {
 
 
     static int changeFormatIfDeprecated(int internalformat) {
-        internalformat = GLESFormatRemap.promoteAlphaFormat(internalformat);
-        if (RenderSystem.isGLES()) {
-            internalformat = GLESFormatRemap.remapInternalFormat(internalformat);
-        }
-        return internalformat;
+        final int promoted = GLESFormatRemap.promoteAlphaFormat(internalformat);
+        return RenderSystem.isGLES() ? GLESFormatRemap.remapInternalFormat(promoted) : promoted;
     }
 
     public static final class GLESTexImageRemap {
@@ -1726,7 +1728,7 @@ public class GLStateManager {
 
 
     /**
-     * Check if we're currently recording a display list.
+     * Whether a display list is currently being recorded.
      */
     public static boolean isRecordingDisplayList() {
         return DisplayListManager.isRecording();
@@ -2133,15 +2135,18 @@ public class GLStateManager {
             glCtx.colorMatrixGeneration = bumpedGeneration(glCtx.colorMatrixGeneration, glCtx.savedColorMatGen[depth]);
         }
         if ((bump & StateSet.B_CURRENT) != 0) {
-            if (glCtx.colorGeneration != glCtx.savedColorGen[depth]) {
+            final boolean colorStale = glCtx.colorGeneration != glCtx.savedColorGen[depth];
+            if (colorStale) {
                 glCtx.colorGeneration++;
                 glCtx.dirtyColorAttrib = true;
             }
-            if (ShaderManager.getNormalGeneration() != glCtx.savedNormalGen[depth]) {
+            final boolean normalStale = ShaderManager.getNormalGeneration() != glCtx.savedNormalGen[depth];
+            if (normalStale) {
                 ShaderManager.bumpNormalGeneration();
                 glCtx.dirtyNormalAttrib = true;
             }
-            if (ShaderManager.getTexCoordGeneration() != glCtx.savedTexCoordGen[depth]) {
+            final boolean texCoordStale = ShaderManager.getTexCoordGeneration() != glCtx.savedTexCoordGen[depth];
+            if (texCoordStale) {
                 ShaderManager.bumpTexCoordGeneration();
                 glCtx.dirtyTexCoordAttrib = true;
             }
@@ -2238,14 +2243,12 @@ public class GLStateManager {
      * forwarding to the driver. Returns true when the pname was consumed here.
      */
     static boolean handleRemovedTexParam(int target, int pname, int value) {
-        if (pname == GL14.GL_GENERATE_MIPMAP) {
-            if (target == GL11.GL_TEXTURE_2D) {
-                final TextureInfo info = getBoundTextureInfo();
-                if (info != null) info.setGenerateMipmap(value != 0);
-            }
-            return true;
+        if (pname != GL14.GL_GENERATE_MIPMAP) return false;
+        if (target == GL11.GL_TEXTURE_2D) {
+            final TextureInfo info = getBoundTextureInfo();
+            if (info != null) info.setGenerateMipmap(value != 0);
         }
-        return false;
+        return true;
     }
 
 
@@ -2303,12 +2306,13 @@ public class GLStateManager {
 
 
     static void getTexImageViaFboReadPixels(int target, int level, int format, int type, Buffer pixels) {
-        if (target != GL11.GL_TEXTURE_2D) {
-            LOGGER.warn("glGetTexImage ES: unsupported target 0x{}", Integer.toHexString(target));
+        final int texId = target == GL11.GL_TEXTURE_2D ? getBoundTextureForServerState() : 0;
+        if (texId == 0) {
+            if (target != GL11.GL_TEXTURE_2D) {
+                LOGGER.warn("glGetTexImage ES: unsupported target 0x{}", Integer.toHexString(target));
+            }
             return;
         }
-        final int texId = getBoundTextureForServerState();
-        if (texId == 0) return;
         final int width = EXECUTOR.getTexLevelParameteri(target, level, GL11.GL_TEXTURE_WIDTH);
         final int height = EXECUTOR.getTexLevelParameteri(target, level, GL11.GL_TEXTURE_HEIGHT);
         if (width <= 0 || height <= 0) return;
@@ -2323,8 +2327,8 @@ public class GLStateManager {
                 LOGGER.warn("glGetTexImage ES: FBO incomplete (0x{})", Integer.toHexString(status));
                 return;
             }
-            final int esType = remapPixelTypeForGLES(format, type);
             final boolean bgra = format == GL12.GL_BGRA;
+            final int esType = remapPixelTypeForGLES(format, type);
             final int esFormat = bgra ? GL11.GL_RGBA : format;
             suspendPixelPackBuffer();
             try {
@@ -2343,21 +2347,23 @@ public class GLStateManager {
         }
     }
 
+    private static int swapRedBlueChannels(int word) {
+        return (word & 0xFF00FF00) | ((word & 0xFF) << 16) | ((word >> 16) & 0xFF);
+    }
+
     private static void swapRedBlueInPlace(Buffer pixels) {
         if (pixels instanceof ByteBuffer bb) {
-            final int p = bb.position();
-            final int lim = bb.limit();
-            for (int i = p; i + 3 < lim; i += 4) {
-                final byte r = bb.get(i);
-                bb.put(i, bb.get(i + 2));
-                bb.put(i + 2, r);
+            final int end = bb.limit() - 3;
+            for (int i = bb.position(); i < end; i += 4) {
+                final byte first = bb.get(i);
+                final byte third = bb.get(i + 2);
+                bb.put(i, third);
+                bb.put(i + 2, first);
             }
         } else if (pixels instanceof IntBuffer ib) {
-            final int p = ib.position();
-            final int lim = ib.limit();
-            for (int i = p; i < lim; i++) {
-                final int w = ib.get(i);
-                ib.put(i, (w & 0xFF00FF00) | ((w & 0xFF) << 16) | ((w >> 16) & 0xFF));
+            final int end = ib.limit();
+            for (int i = ib.position(); i < end; i++) {
+                ib.put(i, swapRedBlueChannels(ib.get(i)));
             }
         }
     }
@@ -2942,13 +2948,11 @@ public class GLStateManager {
 
         int fragmentShader = 0;
         boolean hasVertex = false;
-        for (int i = 0; i < shaderCount; i++) {
+        for (int i = 0; i < shaderCount && !hasVertex; i++) {
             final int shader = SHADER_BUF.get(i);
             final int type = EXECUTOR.getShaderi(shader, GL20.GL_SHADER_TYPE);
-            if (type == GL20.GL_VERTEX_SHADER) {
-                hasVertex = true;
-                break;
-            } else if (type == GL20.GL_FRAGMENT_SHADER) {
+            hasVertex = type == GL20.GL_VERTEX_SHADER;
+            if (!hasVertex && type == GL20.GL_FRAGMENT_SHADER) {
                 fragmentShader = shader;
             }
         }
@@ -2987,9 +2991,9 @@ public class GLStateManager {
     private static final ByteBuffer TEXTURE_BYTES = ByteBuffer.wrap(TEXTURE.getBytes(StandardCharsets.US_ASCII));
 
     static boolean isTextureBuffer(ByteBuffer buf) {
+        // The driver string is 7 bytes; an 8th byte counts only as a NUL terminator.
         final int len = buf.remaining();
-        if (len != 7 && len != 8) return false;
-        // I believe the driver accepts null terminated or not
+        if (len < 7 || len > 8) return false;
         if (len == 8 && buf.get(buf.position() + 7) != 0) return false;
         return buf.slice(buf.position(), 7).equals(TEXTURE_BYTES);
     }
@@ -3584,9 +3588,10 @@ public class GLStateManager {
     public static void glVertex3f(float x, float y, float z) { GLSMDraws.glVertex3f(x, y, z); }
     public static void glVertex3i(int x, int y, int z) { GLSMDraws.glVertex3i(x, y, z); }
     /**
-    * Guards against FFP features not supported in core profile.
-    * Default: throws UnsupportedOperationException.
-    * With {@code -Dangelica.ffp.warnOnUnsupported=true}: warns once per function (diagnostic mode).
+    * Entry point for fixed-function features that core profile removed.
+    * The default reaction is an UnsupportedOperationException; setting
+    * {@code -Dangelica.ffp.warnOnUnsupported=true} downgrades it to a once-per-function
+    * warning for diagnostics.
     * @return true (always — caller should skip the GL call)
     */
     static boolean guardUnsupportedFFP(String function, String explanation) { return GLSMDraws.guardUnsupportedFFP(function, explanation); }
@@ -3962,8 +3967,8 @@ public class GLStateManager {
     public static void forcePixelUnpackState(PixelStoreState target) { GLSMTextures.forcePixelUnpackState(target); }
     public static int getActiveTextureUnit() { return GLSMTextures.getActiveTextureUnit(); }
     /**
-    * Get the active texture unit for server-side state operations. If caching is enabled, returns cached value. If caching is disabled (SharedDrawable),
-    * queries actual GL state.
+    * The active texture unit as seen by server-side state operations: the cached unit while
+    * caching is on, or a live GL query when it is off (SharedDrawable).
     */
     public static int getActiveTextureUnitForServerState() { return GLSMTextures.getActiveTextureUnitForServerState(); }
     public static IntegerStateStack getActiveTextureUnitStack() { return GLSMTextures.getActiveTextureUnitStack(); }
@@ -4068,8 +4073,8 @@ public class GLStateManager {
     public static void glTexSubImage2D(int target, int level, int xoffset, int yoffset, int width, int height, int format, int type, long pixels_buffer_offset) { GLSMTextures.glTexSubImage2D(target, level, xoffset, yoffset, width, height, format, type, pixels_buffer_offset); }
     public static void glTexSubImage3D(int target, int level, int xoffset, int yoffset, int zoffset, int width, int height, int depth, int format, int type, ByteBuffer pixels) { GLSMTextures.glTexSubImage3D(target, level, xoffset, yoffset, zoffset, width, height, depth, format, type, pixels); }
     /**
-    * In core profile, GL_CLAMP (0x2900) is removed. Remap to GL_CLAMP_TO_EDGE for wrap modes. Semantically equivalent when texture border is not used (border
-    * textures are also removed in core).
+    * Core profile dropped GL_CLAMP (0x2900); wrap modes are remapped to GL_CLAMP_TO_EDGE,
+    * which behaves the same whenever border texels are unused (border textures are gone in core too).
     */
     public static int remapTexClamp(int pname, int param) { return GLSMTextures.remapTexClamp(pname, param); }
     public static float remapTexClamp(int pname, float param) { return GLSMTextures.remapTexClamp(pname, param); }
