@@ -28,7 +28,9 @@ import org.soutalab.facet.core.state.LightStateRegister;
 import org.soutalab.facet.core.state.RenderStateKey;
 import org.soutalab.facet.glcompat.GLSMMatrices;
 import org.soutalab.facet.vulkan.BufferStorageRecord;
+import org.soutalab.facet.vulkan.FramebufferAttachmentTable;
 import org.soutalab.facet.vulkan.FramebufferBindings;
+import org.soutalab.facet.vulkan.VulkanTextureRegistry;
 import static org.soutalab.facet.glcompat.backend.DirectGlRuntime.*;
 
 /**
@@ -44,6 +46,11 @@ final class DirectGlFramebufferController {
 
     private int nextFramebuffer = 1;
     final Map<Integer, DirectGlRecords.Framebuffer> framebuffers = new HashMap<>();
+    /** Realized sink ids for game/mod FBOs recorded in FramebufferAttachmentTable (#1560). */
+    private final Map<Integer, ExternalFramebufferRef> externalFramebuffers = new HashMap<>();
+
+    private record ExternalFramebufferRef(long sinkId, long tableVersion, int width, int height) {
+    }
     final Map<Integer, Integer> boundFramebuffers = new HashMap<>(); // target -> fbo id
     int boundRenderbuffer;
     int drawBufferMode = 0x8CE0;
@@ -244,6 +251,10 @@ final class DirectGlFramebufferController {
         if (rec != null && rec.sinkCreated && this.shell.sink() != null) {
             this.shell.sink().framebufferOps().destroyFramebuffer(rec.sinkId);
         }
+        ExternalFramebufferRef ext = this.externalFramebuffers.remove(framebuffer);
+        if (ext != null && ext.sinkId() != 0L && this.shell.sink() != null) {
+            this.shell.sink().framebufferOps().destroyFramebuffer(ext.sinkId());
+        }
         this.boundFramebuffers.values().removeIf(id -> id == framebuffer);
     }
 
@@ -361,6 +372,7 @@ final class DirectGlFramebufferController {
             rec.sinkCreated = false;
             rec.sinkId = 0L;
         }
+        this.externalFramebuffers.clear();
     }
 
     private void updateFramebufferExtent(DirectGlRecords.Framebuffer rec) {
@@ -763,9 +775,12 @@ final class DirectGlFramebufferController {
      * @return the sink framebuffer id, or 0 when the framebuffer is the default one / unusable
      */
     long ensureSinkFramebuffer(int fboId) {
-        DirectGlRecords.Framebuffer rec = this.framebuffers.get(fboId);
-        if (rec == null || this.shell.sink() == null) {
+        if (this.shell.sink() == null || fboId <= 0) {
             return 0L;
+        }
+        DirectGlRecords.Framebuffer rec = this.framebuffers.get(fboId);
+        if (rec == null) {
+            return ensureExternalSinkFramebuffer(fboId);
         }
         if (rec.sinkCreated) {
             return rec.sinkId;
@@ -819,6 +834,84 @@ final class DirectGlFramebufferController {
             pushDrawRouting(rec);
         }
         return rec.sinkId;
+    }
+
+    /**
+     * Realizes a game/mod framebuffer (such as GregTech's Bloom/PingPong/DownSample
+     * {@code net.minecraft.client.shader.Framebuffer}s) whose attachments were recorded
+     * in {@link FramebufferAttachmentTable} rather than allocated through
+     * {@link #genFramebuffers()} (#1560).
+     */
+    private long ensureExternalSinkFramebuffer(int fboId) {
+        FramebufferAttachmentTable table = FramebufferAttachmentTable.current();
+        int highestPoint = -1;
+        for (int slot = 0; slot < FramebufferAttachmentTable.COLOR_SLOTS; slot++) {
+            if (table.colorSlot(fboId, slot) != 0) {
+                highestPoint = slot;
+            }
+        }
+        if (highestPoint < 0) {
+            ExternalFramebufferRef stale = this.externalFramebuffers.remove(fboId);
+            if (stale != null && stale.sinkId() != 0L) {
+                this.shell.sink().framebufferOps().destroyFramebuffer(stale.sinkId());
+            }
+            return 0L;
+        }
+        int width = Integer.MAX_VALUE;
+        int height = Integer.MAX_VALUE;
+        for (int slot = 0; slot <= highestPoint; slot++) {
+            int texId = table.colorSlot(fboId, slot);
+            if (texId == 0) {
+                continue;
+            }
+            int tw = externalTextureDimension(texId, 0x1000);
+            int th = externalTextureDimension(texId, 0x1001);
+            if (tw > 0 && th > 0) {
+                width = Math.min(width, tw);
+                height = Math.min(height, th);
+            }
+        }
+        if (width == Integer.MAX_VALUE || height == Integer.MAX_VALUE || width <= 0 || height <= 0) {
+            return 0L;
+        }
+        long version = table.version();
+        ExternalFramebufferRef cached = this.externalFramebuffers.get(fboId);
+        if (cached != null && cached.tableVersion() == version
+                && cached.width() == width && cached.height() == height) {
+            return cached.sinkId();
+        }
+        if (cached != null && cached.sinkId() != 0L) {
+            this.shell.sink().framebufferOps().destroyFramebuffer(cached.sinkId());
+            this.externalFramebuffers.remove(fboId);
+        }
+        long[] colorSinkIds = new long[highestPoint + 1];
+        for (int slot = 0; slot <= highestPoint; slot++) {
+            int texId = table.colorSlot(fboId, slot);
+            if (texId == 0) {
+                continue;
+            }
+            long sinkTex = sinkTextureId(texId);
+            colorSinkIds[slot] = sinkTex != 0L ? sinkTex : texId;
+        }
+        int depthTex = table.depthTexture(fboId);
+        long depthSinkId = depthTex != 0 ? sinkTextureId(depthTex) : 0L;
+        long sinkId = this.shell.sink().framebufferOps().createFramebuffer(
+                colorSinkIds, depthSinkId, width, height);
+        if (sinkId != 0L) {
+            this.externalFramebuffers.put(fboId, new ExternalFramebufferRef(sinkId, version, width, height));
+        }
+        return sinkId;
+    }
+
+    private int externalTextureDimension(int texId, int pname) {
+        DirectGlRecords.Texture rec = this.shell.resourceStore.textures.get(texId);
+        if (rec != null) {
+            int dim = pname == 0x1000 ? rec.width : rec.height;
+            if (dim > 0) {
+                return dim;
+            }
+        }
+        return VulkanTextureRegistry.captureStore().textureLevelParameter(texId, 0, pname);
     }
 
     /**

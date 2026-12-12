@@ -1447,8 +1447,15 @@ final class PresentSwapchain {
         // name's owner already lives with.
         published.notePairImage(!frameImage && offTarget != null && (offTarget.isChainPairColorImage(image)
                 || image == offTarget.offTargetColorImage()));
+        if (frameImage && funnel.frameTarget instanceof GllessFrameTarget gft) {
+            published.noteExternalFormat(gft.colorFormat());
+        }
         if (offTarget != null) {
             long owner = offTarget.chainPairIdentityForImage(image);
+            if (!frameImage) {
+                published.noteExternalFormat(owner != Long.MIN_VALUE
+                        ? offTarget.chainPairFormatClass(owner).vkFormat() : offTarget.colorFormat());
+            }
             if (owner != Long.MIN_VALUE) {
                 this.publishedFrameImageIdentities.put(glTextureName, owner);
                 int slot = offTarget.chainPairColorSlotForImage(owner, image);
@@ -2033,6 +2040,7 @@ final class PresentSwapchain {
                     // image the pair keeps in GENERAL (09600/00344 colour form, 00900 on the next attach).
                     if (republished != null) {
                         republished.notePairImage(true);
+                        republished.noteExternalFormat(offTarget.chainPairFormatClass(owner).vkFormat());
                     }
                 }
                 if (republished != null) {
@@ -2133,6 +2141,7 @@ final class PresentSwapchain {
                             slotImage, slotView, funnel.targetWidth, funnel.targetHeight);
                 if (republished != null) {
                     republished.notePairImage(true);
+                    republished.noteExternalFormat(liveTarget.chainPairFormatClass(identity).vkFormat());
                     funnel.publishedTextures.setPublishedValueAt(idx, republished);
                     this.publishedFrameImages.put(name, slotImage);
                     funnel.publishedTextures.noteRepublished();
