@@ -125,6 +125,57 @@ class VanillaHiZWorldEndBoundaryTest {
                 "pickFrameTemplate() must reset worldEndHiZSkippedThisFrame each frame");
     }
 
+    private static FrameCoordinator coordinatorReachingWorldEndSpan(
+            org.soutalab.facet.vulkan.terrain.lane1.Lane1TerrainFrontend lane1) throws Exception {
+        FrameCoordinator coordinator = new FrameCoordinator(null, null);
+        Lane2ImmediateRecorder funnel = TestInstances.allocate(Lane2ImmediateRecorder.class);
+        funnel.frameTarget = TestInstances.allocate(GllessFrameTarget.class);
+        java.lang.reflect.Field frameField = Lane2ImmediateRecorder.class.getDeclaredField("frame");
+        frameField.setAccessible(true);
+        frameField.set(funnel, coordinator);
+        VulkanBackendAdapter owner = TestInstances.allocate(VulkanBackendAdapter.class);
+        owner.lane1 = lane1;
+        coordinator.funnel = funnel;
+        coordinator.owner = owner;
+        coordinator.commandBuffer = TestInstances.allocate(org.lwjgl.vulkan.VkCommandBuffer.class);
+        coordinator.commandState = new VulkanCommandBufferState(1L);
+        coordinator.commandState.begin();
+        return coordinator;
+    }
+
+    @Test
+    void hiZSpanClassificationSeparatesInlineBuildsFromNullBuilds() {
+        // q-facet-v040-1611: the production classification used by the
+        // world-end seat. A recorded span is neither; an unrecorded span
+        // whose Lane1 inline-build counter advanced is an inline build; an
+        // unrecorded span with no advance is a genuine null build.
+        assertFalse(FrameCoordinator.facet$hiZSpanWasInlineBuild(true, 7L, 8L),
+                "a recorded span is not an inline build");
+        assertTrue(FrameCoordinator.facet$hiZSpanWasInlineBuild(false, 7L, 8L),
+                "an unrecorded span with an advanced inline counter is an inline build");
+        assertFalse(FrameCoordinator.facet$hiZSpanWasInlineBuild(false, 7L, 7L),
+                "an unrecorded span with no inline advance is a genuine null build");
+    }
+
+    @Test
+    void worldEndGenuineNoBuildIsCountedAsNullBuild() throws Exception {
+        // Real Lane1 with Hi-Z off (allocated instance, hiZ flag clear):
+        // recordHiZBuild returns null without recording anything.
+        org.soutalab.facet.vulkan.terrain.lane1.Lane1TerrainFrontend lane1 =
+                TestInstances.allocate(
+                        org.soutalab.facet.vulkan.terrain.lane1.Lane1TerrainFrontend.class);
+        FrameCoordinator coordinator = coordinatorReachingWorldEndSpan(lane1);
+
+        coordinator.facet$recordWorldPassHiZBuild();
+
+        assertEquals(1L, coordinator.worldEndHiZNullBuilds,
+                "a span that recorded no build must be filed as a null build");
+        assertEquals(0L, coordinator.worldEndHiZInlineBuilds,
+                "a genuine no-build must not be filed as an inline build");
+        assertTrue(coordinator.vanillaHiZBuiltThisFrame,
+                "gate-backoff shape (pyramid invalid) keeps the frame-end suppression");
+    }
+
     private static String read(String repoRelative) throws IOException {
         Path direct = Paths.get(repoRelative);
         if (Files.exists(direct)) {

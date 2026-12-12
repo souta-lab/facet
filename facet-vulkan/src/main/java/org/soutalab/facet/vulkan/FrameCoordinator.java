@@ -2846,8 +2846,19 @@ public void setLastFrameReachedQueue(boolean reached) {
     long worldEndHiZSkipNullSeat;
     /** Frame-end rebuilds suppressed because the world-end build was skipped (R1). */
     long worldEndHiZFrameEndSuppressions;
-    /** World-end spans that recorded nothing (Lane1 returned no reduction, R2). */
+    /**
+     * World-end spans where Lane1 recorded no build at all (Hi-Z off / cannot
+     * cull / non-Glless target / adaptive-gate backoff, R2). Non-split inline
+     * builds are NOT counted here; see {@link #worldEndHiZInlineBuilds}
+     * (q-facet-v040-1611).
+     */
     long worldEndHiZNullBuilds;
+    /**
+     * World-end spans where Lane1 built the pyramid inline on the non-split
+     * path (no async compute queue) and therefore returned no reduction
+     * consumer, even though a build was recorded (q-facet-v040-1611).
+     */
+    long worldEndHiZInlineBuilds;
 
     /**
      * The host seat for the fixed template's S3 stage (FrameCoordinator calls this at its
@@ -2957,14 +2968,35 @@ public void setLastFrameReachedQueue(boolean reached) {
         // leaves the flag clear so the frame-end seat may retry - except when the
         // adaptive gate already invalidated the pyramid (backoff), where the
         // frustum-only fall is already in effect and suppression stays correct.
-        if (facet$recordHiZSpan()) {
+        long hiZInlineBuildsBefore = this.owner.lane1.hiZInlineBuildCount();
+        boolean spanRecorded = facet$recordHiZSpan();
+        if (spanRecorded) {
             this.vanillaHiZBuiltThisFrame = true;
         } else {
-            this.worldEndHiZNullBuilds++;
+            // q-facet-v040-1611: a null span result is ambiguous — on the
+            // non-split path Lane1 builds the pyramid inline and still
+            // returns null. File those under their own counter so
+            // worldEndHiZNullBuilds only ever means "no build recorded".
+            if (facet$hiZSpanWasInlineBuild(spanRecorded, hiZInlineBuildsBefore,
+                    this.owner.lane1.hiZInlineBuildCount())) {
+                this.worldEndHiZInlineBuilds++;
+            } else {
+                this.worldEndHiZNullBuilds++;
+            }
             if (!this.owner.lane1.hiZValid()) {
                 this.vanillaHiZBuiltThisFrame = true;
             }
         }
+    }
+
+    /**
+     * q-facet-v040-1611: a world-end span counts as an inline build when it
+     * returned no reduction consumer but Lane1's inline-build counter
+     * advanced during the span (non-split path: pyramid built in place).
+     */
+    static boolean facet$hiZSpanWasInlineBuild(boolean spanRecorded, long inlineBuildsBefore,
+                                               long inlineBuildsAfter) {
+        return !spanRecorded && inlineBuildsAfter > inlineBuildsBefore;
     }
 
     /** #1121 R1: counts one world-end Hi-Z guard skip and marks this frame skipped. */
