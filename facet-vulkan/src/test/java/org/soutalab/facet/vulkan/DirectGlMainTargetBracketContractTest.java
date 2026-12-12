@@ -61,7 +61,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * {@link DirectGlFrameGateContractTest}: a refused main draw and a dead-buffer held emit must
  * produce their refusal/drop without any native call - if the bracket ever moved ahead of
  * those exits, the begin's barrier would be the first native call and this test would fault
- * instead of passing. Counting begins and ends behaviourally is not possible on that dummy
+ * instead of passing. Issue #451 conversion: refusal censuses for the
+ * unbound, side-target and repeated entrances are executed below; the
+ * remaining pins are structural - bracket join/close ordering inside
+ * device-bound recording is code shape, per AGENTS.md. Counting begins and ends behaviourally is not possible on that dummy
  * (any native call faults), so the coalesced counts are pinned by the source half alone.
  */
 class DirectGlMainTargetBracketContractTest {
@@ -275,6 +278,55 @@ class DirectGlMainTargetBracketContractTest {
         // and the clear returns the same way.
         DirectGlFrameBridge.bindFrame(dummyCommandBuffer(), mainTargets());
         sink.framebufferOps().clearFramebuffer(999L, spec);
+    }
+
+
+    @Test
+    void anUnboundDrawRefusesAsNoFrameBeforeTheBracket() throws Exception {
+        VulkanContext context = newContext();
+        var sink = new VulkanDirectGlSink(context, null, null);
+        long before = DirectGlRefusalCensus.count(DirectGlRefusalCensus.Reason.NO_FRAME);
+        sink.submitDraw(mainTargetDraw(), new VertexBindingSpan(3, 0, 16, 3), null, DrawCommand.draw(3, 0));
+        assertEquals(before + 1, DirectGlRefusalCensus.count(DirectGlRefusalCensus.Reason.NO_FRAME),
+                "no published frame: the draw refuses as NO_FRAME, bracket untouched");
+    }
+
+    @Test
+    void aSideTargetDrawWithNoFramebufferRefusesBeforeClosingAnything() throws Exception {
+        VulkanContext context = newContext();
+        var sink = new VulkanDirectGlSink(context, null, null);
+        context.setDirectGlFrameSlot(0);
+        DirectGlFrameBridge.bindFrame(dummyCommandBuffer(), mainTargets());
+        long before = DirectGlRefusalCensus.count(
+                DirectGlRefusalCensus.Reason.TARGET_INCOMPATIBLE);
+        var sideDraw = new DirectGlDrawState(RenderStateKey.DEFAULT, 5,
+                PrimitiveTopology.TRIANGLES, 4242);
+        sink.submitDraw(sideDraw, new VertexBindingSpan(3, 0, 16, 3), null, DrawCommand.draw(3, 0));
+        assertEquals(before + 1, DirectGlRefusalCensus.count(
+                DirectGlRefusalCensus.Reason.TARGET_INCOMPATIBLE),
+                "an unknown side framebuffer refuses ahead of any bracket close");
+    }
+
+    @Test
+    void repeatedRefusedEntrancesEachCountAndNeverJoin() throws Exception {
+        VulkanContext context = newContext();
+        var sink = new VulkanDirectGlSink(context, null, null);
+        context.setDirectGlFrameSlot(0);
+        DirectGlFrameBridge.bindFrame(dummyCommandBuffer(), mainTargets());
+        long before = DirectGlRefusalCensus.count(
+                DirectGlRefusalCensus.Reason.TARGET_INCOMPATIBLE);
+        for (int i = 0; i < 3; i++) {
+            sink.submitDraw(mainTargetDraw(), new VertexBindingSpan(3, 0, 16, 3), null,
+                    DrawCommand.draw(3, 0));
+        }
+        assertEquals(before + 3, DirectGlRefusalCensus.count(
+                DirectGlRefusalCensus.Reason.TARGET_INCOMPATIBLE),
+                "every refused entrance counts once; none reaches the join");
+        long dropsBefore = DirectGlRefusalCensus.heldDeadBufferDrops();
+        emitHeldMainDraw(sink, deadBufferRec());
+        emitHeldMainDraw(sink, deadBufferRec());
+        assertEquals(dropsBefore + 2, DirectGlRefusalCensus.heldDeadBufferDrops(),
+                "repeated dead held emits drop independently");
     }
 
     // -- helpers ----------------------------------------------------------------
