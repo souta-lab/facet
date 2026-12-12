@@ -218,19 +218,22 @@ public final class TextureParameterRecord {
     }
 
     /**
-     * Drops this name's share of the record: its parameter version and every recorded value under the name.
+     * Drops this name's recorded values; its parameter version keeps counting (bumped here, never reset).
      * <p>
-     * The name's version belongs to the deleted object (item 328, V-04): a recycled name must not inherit its
-     * predecessor's parameter version - the version feeds the sampler re-confirm comparison in VulkanGlTexture,
-     * where a stale count could stand in for a confirmation the new object never had. The values go for the same
+     * The version feeds the sampler re-confirm comparison in VulkanGlTexture, where equality means "already
+     * confirmed, skip". Resetting it on forget let a recycled name climb back to the exact count a surviving
+     * mirror had confirmed for the deleted object, so the mirror early-returned and kept its old sampler
+     * (e.g. mip reach above 0 for a non-mipmap panorama texture: darker, desaturated, blurrier, #1178).
+     * A monotonic version can never collide with a predecessor's confirmed count, and the bump here forces
+     * any surviving mirror to re-confirm against the defaults/records of the new object. The values go for the same
      * reason: TextureUtil.allocateTexture deletes a name and re-uploads to the same one, and leaving the parameters
      * behind handed the new object the old wrap/filter (measured: WRAP_S stayed CLAMP_TO_EDGE where the default is
      * REPEAT, #389); the records are also capped, so a long session of reloads would eventually stop recording
      * new ones.
      */
     public void forget(int name) {
-        if (name >= 0 && name < this.texParamVersions.length) {
-            this.texParamVersions[name] = 0;
+        if (name > 0 && name < this.texParamVersions.length) {
+            this.texParamVersions[name]++;
         }
         if (!this.texParams.isEmpty()) {
             long keySpace = ((long) name) << 32;

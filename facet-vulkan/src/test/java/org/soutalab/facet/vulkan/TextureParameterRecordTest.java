@@ -66,13 +66,17 @@ class TextureParameterRecordTest {
     }
 
     @Test
-    void forgetDropsOnlyThatNamesValuesAndVersion() {
+    void forgetDropsOnlyThatNamesValuesAndKeepsVersionMonotonic() {
         TextureParameterRecord record = new TextureParameterRecord();
         record.set(7, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE, "test");
         record.set(8, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE, "test");
+        int confirmedBeforeForget = record.version(7);
         record.forget(7);
         assertFalse(record.isRecorded(7, GL_TEXTURE_WRAP_S));
-        assertEquals(0, record.version(7));
+        // Monotonic: never back to a count a surviving mirror may have confirmed (#1178 sampler collision).
+        assertEquals(confirmedBeforeForget + 1, record.version(7));
+        record.set(7, GL_TEXTURE_MIN_FILTER, 0x2600, "test");
+        assertTrue(record.version(7) > confirmedBeforeForget + 1);
         assertEquals(GL_REPEAT, record.valueOrDefault(7, GL_TEXTURE_WRAP_S));
         assertTrue(record.isRecorded(8, GL_TEXTURE_WRAP_S));
         assertEquals(1, record.version(8));
