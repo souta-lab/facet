@@ -7,7 +7,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -18,8 +21,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * not just the writes after it), the journal arms on the atlas mirror before the
  * establishment supply runs and the establishment mark lands after it, and the
  * verification summary splices the journal unconditionally. The mechanisms live inside
- * device-bound methods, so - like {@link TextureCensusWiringTest} - these pins are by
- * source shape.
+ * device-bound methods, so - like {@link TextureCensusWiringTest} - those wiring pins are
+ * structural source pins per AGENTS.md; the journal mechanism itself (arming, recording,
+ * establishment marking, summary shape, poison-cell parsing) is executed directly below
+ * through its test seams.
  */
 class AtlasWriteJournalWiringTest {
 
@@ -172,5 +177,69 @@ class AtlasWriteJournalWiringTest {
     void theVerificationSummarySplicesTheJournal() throws IOException {
         String diagnostics = read(DIAGNOSTICS);
         assertEquals(1, occurrences(diagnostics, "AtlasWriteJournal.summary()"));
+    }
+
+    // --- The journal mechanism, executed through its test seams. ---
+
+    @Test
+    void summaryTracksWritesAcrossTheEstablishmentMark() {
+        try {
+            AtlasWriteJournal.facet$armForTest(59);
+            assertTrue(AtlasWriteJournal.armedFor(59));
+            assertFalse(AtlasWriteJournal.armedFor(58));
+            assertFalse(AtlasWriteJournal.armedFor(-1));
+            assertEquals("atlasWrites=[id=59 watched=none writes=0]", AtlasWriteJournal.summary());
+
+            AtlasWriteJournal.facet$watchTokenForTest(new Object(), 59);
+            AtlasWriteJournal.facet$recordForTest("copy", 0, 0, 256, 256, 0);
+            AtlasWriteJournal.markEstablished();
+            AtlasWriteJournal.facet$recordForTest("patch", 16, 32, 16, 16, 0);
+            AtlasWriteJournal.facet$recordForTest("patch", 48, 32, 16, 16, 1);
+
+            String summary = AtlasWriteJournal.summary();
+            assertTrue(summary.startsWith("atlasWrites=[id=59 writes=3 establishedAt=1 "
+                    + "afterEstablishment=2 sites={copy:1,patch:2}"), summary);
+            assertTrue(summary.contains("#1 copy 0,0 256x256 L0"), summary);
+            assertTrue(summary.contains("#2 patch 16,32 16x16 L0 post"), summary);
+            assertTrue(summary.contains("#3 patch 48,32 16x16 L1 post"), summary);
+        } finally {
+            AtlasWriteJournal.facet$armForTest(-1);
+        }
+        assertEquals("atlasWrites=[unarmed]", AtlasWriteJournal.summary());
+    }
+
+    @Test
+    void poisonCellsParseOnlyWellFormedArmingValues() {
+        assertNull(AtlasWriteJournal.parsePoisonCells(null));
+        assertNull(AtlasWriteJournal.parsePoisonCells(""));
+        assertNull(AtlasWriteJournal.parsePoisonCells("  "));
+        assertNull(AtlasWriteJournal.parsePoisonCells("1,2:3,4:5,6"), "at most two cells");
+        assertNull(AtlasWriteJournal.parsePoisonCells("-1,2"), "negative cells are malformed");
+        assertNull(AtlasWriteJournal.parsePoisonCells("a,b"));
+        assertNull(AtlasWriteJournal.parsePoisonCells("1"));
+        int[][] defaults = AtlasWriteJournal.parsePoisonCells("true");
+        assertEquals(2, defaults.length);
+        int[][] parsed = AtlasWriteJournal.parsePoisonCells(" 3, 4 : 5,6 ");
+        assertArrayEquals(new int[] {3, 4}, parsed[0]);
+        assertArrayEquals(new int[] {5, 6}, parsed[1]);
+        assertArrayEquals(new int[] {0, 0}, AtlasWriteJournal.parsePoisonCells("0,0")[0]);
+    }
+
+    @Test
+    void poisonLevelsAreDirectRgbaBuffersHalvingPerLevel() {
+        java.nio.ByteBuffer[] levels = AtlasWriteJournal.poisonLevels(0xFF00FF00, 3);
+        assertEquals(3, levels.length);
+        // 16px cell, halving per mip level, 4 bytes per texel.
+        assertEquals(16 * 16 * 4, levels[0].remaining());
+        assertEquals(8 * 8 * 4, levels[1].remaining());
+        assertEquals(4 * 4 * 4, levels[2].remaining());
+        for (java.nio.ByteBuffer level : levels) {
+            assertTrue(level.isDirect(), "the patch seat copies from the native address");
+            // AARRGGBB 0xFF00FF00 lands as R,G,B,A bytes.
+            assertEquals(0, level.get(0) & 0xFF);
+            assertEquals(0xFF, level.get(1) & 0xFF);
+            assertEquals(0, level.get(2) & 0xFF);
+            assertEquals(0xFF, level.get(3) & 0xFF);
+        }
     }
 }
