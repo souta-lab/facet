@@ -407,4 +407,119 @@ class AsyncPresentSubmitterTest {
             submitter.close();
         }
     }
+
+    @Test
+    void composedPresentRunsBatchThenBlitSubmitThenPresentInOrder() {
+        List<String> events = new ArrayList<>();
+        AsyncPresentSubmitter<String, String> submitter = new AsyncPresentSubmitter<>(
+                (batch, entries) -> {
+                    events.add("batch:" + batch);
+                    return null;
+                },
+                (borrowed, renderFinished) -> {
+                    events.add("direct-present");
+                    return VK_SUCCESS;
+                },
+                (batch, entries) -> events.add("batch-fail"),
+                borrowed -> null,
+                new AsyncPresentSubmitter.ComposedPresentOps() {
+                    @Override
+                    public Throwable submit(long cmd, long acquire, long rf, long fence) {
+                        events.add("composed-submit:" + cmd + ":" + acquire + ":" + rf + ":" + fence);
+                        return null;
+                    }
+
+                    @Override
+                    public int present(long swapchain, int imageIndex, long rf) {
+                        events.add("composed-present:" + swapchain + ":" + imageIndex + ":" + rf);
+                        return VK_SUCCESS;
+                    }
+                });
+        try {
+            ArrayList<String> entries = submitter.borrowEntriesList();
+            entries.add("e1");
+            submitter.enqueueComposed("frame1", entries, 100L, 200L, 2, 300L, 400L, 500L,
+                    () -> events.add("post-hook"));
+            // Second composed present with no pending deferred batch skips submitFn cleanly.
+            submitter.enqueueComposed(null, null, 100L, 201L, 3, 301L, 401L, 501L, null);
+            submitter.awaitIdle();
+            assertEquals(List.of(
+                    "batch:frame1",
+                    "post-hook",
+                    "composed-submit:200:300:400:500",
+                    "composed-present:100:2:400",
+                    "composed-submit:201:301:401:501",
+                    "composed-present:100:3:401"), events);
+            assertTrue(submitter.drainVerdicts().isEmpty());
+        } finally {
+            submitter.close();
+        }
+    }
+
+    @Test
+    void composedPresentSubmitFailureRecordsVerdictAndSkipsPresent() {
+        AtomicInteger presents = new AtomicInteger();
+        RuntimeException boom = new RuntimeException("blit submit failed");
+        AsyncPresentSubmitter<String, String> submitter = new AsyncPresentSubmitter<>(
+                (batch, entries) -> null,
+                (borrowed, renderFinished) -> VK_SUCCESS,
+                (batch, entries) -> {},
+                borrowed -> null,
+                new AsyncPresentSubmitter.ComposedPresentOps() {
+                    @Override
+                    public Throwable submit(long cmd, long acquire, long rf, long fence) {
+                        return boom;
+                    }
+
+                    @Override
+                    public int present(long swapchain, int imageIndex, long rf) {
+                        presents.incrementAndGet();
+                        return VK_SUCCESS;
+                    }
+                });
+        try {
+            submitter.enqueueComposed(null, null, 77L, 88L, 1, 99L, 111L, 222L, null);
+            submitter.awaitIdle();
+            assertEquals(0, presents.get());
+            List<AsyncPresentSubmitter.Verdict> verdicts = submitter.drainVerdicts();
+            assertEquals(1, verdicts.size());
+            assertEquals(77L, verdicts.get(0).swapchainHandle);
+            assertEquals(111L, verdicts.get(0).renderFinishedSemaphore);
+            assertEquals(boom, verdicts.get(0).submitFailure);
+        } finally {
+            submitter.close();
+        }
+    }
+
+    @Test
+    void composedPresentOutOfDateRecordsVerdict() {
+        AsyncPresentSubmitter<String, String> submitter = new AsyncPresentSubmitter<>(
+                (batch, entries) -> null,
+                (borrowed, renderFinished) -> VK_SUCCESS,
+                (batch, entries) -> {},
+                borrowed -> null,
+                new AsyncPresentSubmitter.ComposedPresentOps() {
+                    @Override
+                    public Throwable submit(long cmd, long acquire, long rf, long fence) {
+                        return null;
+                    }
+
+                    @Override
+                    public int present(long swapchain, int imageIndex, long rf) {
+                        return VK_ERROR_OUT_OF_DATE_KHR;
+                    }
+                });
+        try {
+            submitter.enqueueComposed(null, null, 55L, 66L, 0, 77L, 88L, 99L, null);
+            submitter.awaitIdle();
+            List<AsyncPresentSubmitter.Verdict> verdicts = submitter.drainVerdicts();
+            assertEquals(1, verdicts.size());
+            assertEquals(55L, verdicts.get(0).swapchainHandle);
+            assertEquals(88L, verdicts.get(0).renderFinishedSemaphore);
+            assertEquals(VK_ERROR_OUT_OF_DATE_KHR, verdicts.get(0).presentResult);
+            assertEquals(null, verdicts.get(0).submitFailure);
+        } finally {
+            submitter.close();
+        }
+    }
 }
