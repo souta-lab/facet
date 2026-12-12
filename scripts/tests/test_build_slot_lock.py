@@ -48,6 +48,7 @@ class BuildSlotLockTest(unittest.TestCase):
     def tearDown(self):
         for child in self.children:
             child.kill()
+            child.communicate(timeout=10)
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def spawn_sleeper(self, seconds=60):
