@@ -294,6 +294,14 @@ final class InstanceDataStore {
     private final int slots;
     /** The current selection's slice offset per slot; -1 when the selection has no slice. */
     private final long[] offsets;
+    /**
+     * The current selection's slice base host address per slot, resolved once when the slice
+     * is carved (in {@link #select}) or moved (in {@link #grow}); 0 when the selection has no
+     * slice. {@code RingSource.mappedAddress} is a pure base-plus-offset read, so caching it
+     * removes one interface dispatch - with its slot validation and deleted check - from every
+     * {@link #record} call, which is the per-record seat PR #1594's follow-on named.
+     */
+    private final long[] sliceBases;
     /** Records that fit the current slice, per slot. */
     private final int[] capacities;
     private final int[] records;
@@ -341,6 +349,7 @@ final class InstanceDataStore {
         this.alignment = Math.max(1L, alignment);
         this.slots = ring.slots();
         this.offsets = new long[this.slots];
+        this.sliceBases = new long[this.slots];
         this.capacities = new int[this.slots];
         this.records = new int[this.slots];
         this.demand = new long[this.slots];
@@ -503,10 +512,12 @@ final class InstanceDataStore {
         long offset = this.ring.alloc(slot, bytes, this.alignment);
         if (offset < 0L) {
             this.offsets[slot] = -1L;
+            this.sliceBases[slot] = 0L;
             this.capacities[slot] = 0;
             this.selectFailures[slot]++;
         } else {
             this.offsets[slot] = offset;
+            this.sliceBases[slot] = this.ring.mappedAddress(slot, offset);
             this.capacities[slot] = (int) (bytes / RECORD_BYTES);
         }
     }
@@ -690,11 +701,12 @@ final class InstanceDataStore {
             this.refusalsGrow++;
             return -1;
         }
-        long target = this.ring.mappedAddress(slot, this.offsets[slot])
-                + (long) this.records[slot] * RECORD_BYTES;
+        long target = this.sliceBases[slot] + (long) this.records[slot] * RECORD_BYTES;
         int copy = Math.min(pushBlock.capacity(), RECORD_BYTES);
         MemoryUtil.memCopy(MemoryUtil.memAddress(pushBlock), target, copy);
-        MemoryUtil.memSet(target + copy, 0, RECORD_BYTES - copy);
+        if (copy < RECORD_BYTES) {
+            MemoryUtil.memSet(target + copy, 0, RECORD_BYTES - copy);
+        }
         if (arrayIndex >= 0) {
             MemoryUtil.memPutFloat(target + ARRAY_INDEX_OFFSET, Float.intBitsToFloat(arrayIndex));
         }
@@ -732,10 +744,11 @@ final class InstanceDataStore {
             this.growFailed[slot] = true;
             return false;
         }
-        long from = this.ring.mappedAddress(slot, this.offsets[slot]);
+        long from = this.sliceBases[slot];
         long to = this.ring.mappedAddress(slot, offset);
         MemoryUtil.memCopy(from, to, (long) this.records[slot] * RECORD_BYTES);
         this.offsets[slot] = offset;
+        this.sliceBases[slot] = to;
         this.demand[slot] = Math.max(this.demand[slot], wanted);
         this.capacities[slot] = (int) (wanted / RECORD_BYTES);
         return true;
@@ -846,8 +859,7 @@ final class InstanceDataStore {
         if (this.offsets[slot] < 0L) {
             return 0L;
         }
-        return this.ring.mappedAddress(slot,
-                this.offsets[slot] + (long) index * RECORD_BYTES);
+        return this.sliceBases[slot] + (long) index * RECORD_BYTES;
     }
 
     /**
