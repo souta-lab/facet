@@ -37,6 +37,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * The half-life's numeric value is a ruled constant carried in exactly one
  * seat ({@code PackCenterDepthSampler.HALF_LIFE_SECONDS}); these tests pin
  * the recurrence's form relative to that seat, not the number.
+ *
+ * <p>Conversion note (issue #451): the recurrence and frame-state seats are
+ * executed directly below, including their non-finite and boundary inputs.
+ * The executor/sampler/attachments wiring pins remain source-shape
+ * assertions because those seats are device-bound (they need a live
+ * {@code VulkanContext}, command buffer and depth image) and the shape of
+ * that wiring - poll before supply, record after FinalPass, centre-texel
+ * copy into a transfer-destination cell, executor-owned lifetime - is
+ * itself the contract, per AGENTS.md.
  */
 class PackCenterDepthSmoothContractTest {
 
@@ -134,6 +143,163 @@ class PackCenterDepthSmoothContractTest {
                 "the ruled half-life must keep smoothing on");
     }
 
+
+    // ------------------------------------------- recurrence boundary cases
+
+    @Test
+    void infiniteSamplesNeverEnterTheSeries() {
+        CenterDepthSmoothing smoothing = new CenterDepthSmoothing();
+        assertEquals(0.0f, smoothing.value(), EPS);
+        smoothing.update(Float.POSITIVE_INFINITY, 1.0f / 60.0f, 0.1f);
+        smoothing.update(Float.NEGATIVE_INFINITY, 1.0f / 60.0f, 0.1f);
+        assertFalse(smoothing.initialized());
+        smoothing.update(0.4f, 1.0f / 60.0f, 0.1f);
+        assertEquals(0.4f, smoothing.update(Float.POSITIVE_INFINITY, 1.0f, 0.1f), EPS);
+        assertEquals(0.4f, smoothing.update(Float.NEGATIVE_INFINITY, 1.0f, 0.1f), EPS);
+        assertEquals(0.4f, smoothing.value(), EPS);
+    }
+
+    @Test
+    void firstSampleSnapsRegardlessOfTiming() {
+        for (float dt : new float[]{0.0f, -1.0f, Float.NaN, Float.POSITIVE_INFINITY}) {
+            CenterDepthSmoothing smoothing = new CenterDepthSmoothing();
+            assertEquals(0.8f, smoothing.update(0.8f, dt, 0.1f), EPS, "dt=" + dt);
+            assertTrue(smoothing.initialized());
+        }
+        for (float halfLife : new float[]{0.0f, -0.1f, Float.NaN, Float.POSITIVE_INFINITY}) {
+            CenterDepthSmoothing smoothing = new CenterDepthSmoothing();
+            assertEquals(0.8f, smoothing.update(0.8f, 1.0f / 60.0f, halfLife), EPS,
+                    "halfLife=" + halfLife);
+        }
+    }
+
+    @Test
+    void nonPositiveOrNonFiniteHalfLifeTracksTheSample() {
+        for (float halfLife : new float[]{-0.1f, Float.NaN, Float.POSITIVE_INFINITY,
+                Float.NEGATIVE_INFINITY}) {
+            CenterDepthSmoothing smoothing = new CenterDepthSmoothing();
+            smoothing.update(0.2f, 1.0f / 60.0f, 0.1f);
+            assertEquals(0.9f, smoothing.update(0.9f, 1.0f / 60.0f, halfLife), EPS,
+                    "halfLife=" + halfLife);
+        }
+    }
+
+    @Test
+    void nonPositiveOrNonFiniteFrameTimeMovesNothing() {
+        for (float dt : new float[]{-1.0f / 60.0f, Float.NaN, Float.POSITIVE_INFINITY,
+                Float.NEGATIVE_INFINITY}) {
+            CenterDepthSmoothing smoothing = new CenterDepthSmoothing();
+            smoothing.update(0.2f, 1.0f / 60.0f, 0.1f);
+            assertEquals(0.2f, smoothing.update(0.9f, dt, 0.1f), EPS, "dt=" + dt);
+            assertEquals(0.2f, smoothing.value(), EPS);
+        }
+    }
+
+    @Test
+    void halfAHalfLifeClosesTheSquareRootGap() {
+        CenterDepthSmoothing smoothing = new CenterDepthSmoothing();
+        smoothing.update(0.0f, 1.0f / 60.0f, 0.1f);
+        // factor = 1 - 2^(-1/2)
+        assertEquals(0.2928932f, smoothing.update(1.0f, 0.05f, 0.1f), 1.0e-6f);
+    }
+
+    @Test
+    void gapHalvesEveryHalfLifeAndNeverOvershoots() {
+        CenterDepthSmoothing smoothing = new CenterDepthSmoothing();
+        smoothing.update(0.0f, 1.0f / 60.0f, 0.1f);
+        float previous = 0.0f;
+        for (int step = 1; step <= 10; step++) {
+            float value = smoothing.update(1.0f, 0.1f, 0.1f);
+            assertTrue(value > previous && value < 1.0f, "step " + step + ": " + value);
+            assertEquals(1.0f - (float) Math.pow(0.5, step), value, 1.0e-6f);
+            previous = value;
+        }
+    }
+
+    @Test
+    void tenHalfLivesInOneFrameConvergeWithoutOvershoot() {
+        CenterDepthSmoothing smoothing = new CenterDepthSmoothing();
+        smoothing.update(0.0f, 1.0f / 60.0f, 0.1f);
+        // factor = 1 - 2^-10
+        float value = smoothing.update(1.0f, 1.0f, 0.1f);
+        assertEquals(0.99902344f, value, 1.0e-6f);
+        assertTrue(value < 1.0f);
+    }
+
+    @Test
+    void constantSampleStaysExactAndInstancesAreIndependent() {
+        CenterDepthSmoothing a = new CenterDepthSmoothing();
+        CenterDepthSmoothing b = new CenterDepthSmoothing();
+        a.update(0.3f, 1.0f / 60.0f, 0.1f);
+        for (int i = 0; i < 120; i++) {
+            assertEquals(0.3f, a.update(0.3f, 1.0f / 60.0f, 0.1f), EPS);
+        }
+        assertFalse(b.initialized());
+        assertEquals(0.7f, b.update(0.7f, 1.0f / 60.0f, 0.1f), EPS);
+        assertEquals(0.3f, a.value(), EPS);
+    }
+
+    @Test
+    void unitIntervalExtremesAndNoClamping() {
+        CenterDepthSmoothing smoothing = new CenterDepthSmoothing();
+        assertEquals(0.0f, smoothing.update(0.0f, 1.0f / 60.0f, 0.1f), EPS);
+        assertEquals(1.0f, smoothing.update(2.0f, 0.1f, 0.1f), EPS,
+                "the recurrence does not clamp samples to [0, 1]");
+        assertEquals(0.0f, smoothing.update(-1.0f, 0.1f, 0.1f), EPS);
+    }
+
+    // ------------------------------------------ frame-state boundary cases
+
+    @Test
+    void applySampleHonoursACustomHalfLife() {
+        ShaderFrameState state = new ShaderFrameState();
+        CenterDepthSmoothing smoothing = new CenterDepthSmoothing();
+        state.frameTime = 0.2f;
+        PackCenterDepthSampler.applySample(smoothing, 0.0f, state, 0.2f);
+        assertEquals(0.0f, state.centerDepthSmooth, EPS);
+        PackCenterDepthSampler.applySample(smoothing, 1.0f, state, 0.2f);
+        assertEquals(0.5f, state.centerDepthSmooth, EPS,
+                "one custom half-life of frame time closes half the gap");
+        PackCenterDepthSampler.applySample(smoothing, 0.25f, state, 0.0f);
+        assertEquals(0.25f, state.centerDepthSmooth, EPS,
+                "a zero custom half-life tracks the sample");
+        PackCenterDepthSampler.applySample(smoothing, 0.75f, state, Float.NaN);
+        assertEquals(0.75f, state.centerDepthSmooth, EPS,
+                "a NaN custom half-life tracks the sample");
+    }
+
+    @Test
+    void rejectedSampleRepublishesTheSmoothedValue() {
+        ShaderFrameState state = new ShaderFrameState();
+        CenterDepthSmoothing smoothing = new CenterDepthSmoothing();
+        state.frameTime = 1.0f / 60.0f;
+        PackCenterDepthSampler.applySample(smoothing, 0.25f, state);
+        state.centerDepthSmooth = 0.99f;
+        PackCenterDepthSampler.applySample(smoothing, Float.NaN, state);
+        assertEquals(0.25f, state.centerDepthSmooth, EPS);
+        state.centerDepthSmooth = 0.99f;
+        PackCenterDepthSampler.applySample(smoothing, Float.POSITIVE_INFINITY, state);
+        assertEquals(0.25f, state.centerDepthSmooth, EPS);
+    }
+
+    @Test
+    void nonFiniteOrZeroFrameTimeLeavesThePublishedValue() {
+        ShaderFrameState state = new ShaderFrameState();
+        CenterDepthSmoothing smoothing = new CenterDepthSmoothing();
+        state.frameTime = 1.0f / 60.0f;
+        PackCenterDepthSampler.applySample(smoothing, 0.25f, state);
+        for (float dt : new float[]{0.0f, -1.0f, Float.NaN, Float.POSITIVE_INFINITY}) {
+            state.frameTime = dt;
+            PackCenterDepthSampler.applySample(smoothing, 0.9f, state);
+            assertEquals(0.25f, state.centerDepthSmooth, EPS, "frameTime=" + dt);
+        }
+    }
+
+    @Test
+    void halfLifeConstantIsFinite() {
+        assertTrue(Float.isFinite(PackCenterDepthSampler.HALF_LIFE_SECONDS));
+    }
+
     // ------------------------------------------------------------ wiring pins
 
     private static String source(String relative) throws IOException {
@@ -203,5 +369,16 @@ class PackCenterDepthSmoothContractTest {
         String buffer = source("org/soutalab/facet/vulkan/pack/PackGpuBuffer.java");
         assertTrue(buffer.contains("USAGE_TRANSFER_DST = 0x00000002"),
                 "the transfer-destination usage constant exists");
+    }
+
+    @Test
+    void packHalfLifeDirectiveReachesTheSamplerThroughItsGuard() throws IOException {
+        String executor = source("org/soutalab/facet/vulkan/pack/PackFrameExecutor.java");
+        assertTrue(executor.contains(
+                        "builtCenterDepthSampler.setHalfLifeSeconds(pack.centerDepthHalfLife());"),
+                "the executor applies the pack's centre-depth half-life directive");
+        String sampler = source("org/soutalab/facet/vulkan/pack/PackCenterDepthSampler.java");
+        assertTrue(sampler.contains("if (Float.isFinite(seconds) && seconds > 0.0f)"),
+                "the device-bound setter only accepts a finite positive half-life");
     }
 }
