@@ -709,7 +709,10 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
                         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
                 continue;
             }
-            VulkanGlTexture texture = id == 0 ? null : this.textures.existing((int) id);
+            VulkanGlTexture texture = id == 0 ? null : this.textures.existingExternal((int) id);
+            if (texture == null && id != 0) {
+                texture = this.textures.existing((int) id);
+            }
             if (id != 0 && (!VulkanDescriptorWrites.facet$isLive(texture) || !texture.isExternal())
                     && FramebufferAttachmentTable.current().framebufferOfTexture((int) id) != 0
                     && DirectGlFrameBridge.hasFramebufferColorTexturePublisher()) {
@@ -718,7 +721,7 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
                     refuseDraw(SAMPLER_UNBOUND, "framebuffer sampler " + i + " could not be published");
                     return null;
                 }
-                texture = this.textures.existing((int) id);
+                texture = this.textures.existingExternal((int) id);
             }
             if (!VulkanDescriptorWrites.facet$isLive(texture)) {
                 // The name can stand for pixels only the capture store holds: a guest
@@ -2900,7 +2903,7 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
                         rec.colorViews[point] = view;
                         colorViews.add(targetView(view, colorRec.format));
                     } else {
-                        VulkanGlTexture ext = textures.existing((int) colorTextureId);
+                        VulkanGlTexture ext = textures.existingExternal((int) colorTextureId);
                         int format = ext.format();
                         long view = attachmentView(stack, ext.image(), format,
                                 VK10.VK_IMAGE_ASPECT_COLOR_BIT);
@@ -3451,7 +3454,7 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
     }
 
     private VulkanGlTexture resolveExternalColorAttachment(int glTextureId) {
-        VulkanGlTexture ext = this.textures.existing(glTextureId);
+        VulkanGlTexture ext = this.textures.existingExternal(glTextureId);
         if ((!VulkanDescriptorWrites.facet$isLive(ext) || !ext.isExternal())
                 && DirectGlFrameBridge.hasFramebufferColorTexturePublisher()) {
             VkCommandBuffer openCmd = DirectGlFrameBridge.commandBuffer();
@@ -3459,7 +3462,7 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
                 closeOpenMainRendering(openCmd);
             }
             DirectGlFrameBridge.publishFramebufferColorTexture(glTextureId);
-            ext = this.textures.existing(glTextureId);
+            ext = this.textures.existingExternal(glTextureId);
         }
         return VulkanDescriptorWrites.facet$isLive(ext) && ext.isExternal() && !ext.isDepthExternal() ? ext : null;
     }
@@ -4290,7 +4293,7 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
         boolean hasStaleExternalAttachment(VulkanTextureRegistry textures) {
             for (FramebufferImage color : this.colorImages) {
                 if (color != null && color.externalTexture() != null
-                        && textures.existing(color.externalGlTextureId()) != color.externalTexture()) {
+                        && textures.existingExternal(color.externalGlTextureId()) != color.externalTexture()) {
                     return true;
                 }
             }
