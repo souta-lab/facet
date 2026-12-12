@@ -111,6 +111,46 @@ class ReadPixelsPackBufferContractTest {
         }
     }
 
+
+    @Test
+    void capacityShrinksByExactlyTheOffsetForEveryBufferSize() {
+        for (int size : new int[] {1, 2, 64, 1024, Integer.MAX_VALUE}) {
+            assertEquals(size, TextureCaptureStore.packReadbackCapacity(size, 0L));
+            if (size > 1) {
+                assertEquals(size - 1L, TextureCaptureStore.packReadbackCapacity(size, 1L));
+                assertEquals(1L, TextureCaptureStore.packReadbackCapacity(size, size - 1L));
+            }
+            assertEquals(-1L, TextureCaptureStore.packReadbackCapacity(size, size),
+                    "an offset at the recorded end leaves no writable byte");
+        }
+    }
+
+    @Test
+    void fitsCapacityIsExactlyFourBytesPerPixel() {
+        // The bound is floor(capacity / 4) pixels: a remainder of 1-3 bytes buys nothing.
+        assertTrue(TextureCopyService.readPixelsFitsCapacity(1, 1, 7L));
+        assertFalse(TextureCopyService.readPixelsFitsCapacity(2, 1, 7L));
+        assertTrue(TextureCopyService.readPixelsFitsCapacity(2, 1, 8L));
+        assertTrue(TextureCopyService.readPixelsFitsCapacity(1920, 1080, 1920L * 1080L * 4L));
+        assertFalse(TextureCopyService.readPixelsFitsCapacity(1920, 1080, 1920L * 1080L * 4L - 1L));
+        assertTrue(TextureCopyService.readPixelsFitsCapacity(65536, 65536, Long.MAX_VALUE),
+                "a large but representable rectangle still fits an unbounded capacity");
+    }
+
+    @Test
+    void rectangleFitsRejectsOverflowAndOutOfImageRectangles() {
+        assertTrue(TextureCopyService.rectangleFits(0, 0, 64, 64, 64, 64));
+        assertTrue(TextureCopyService.rectangleFits(63, 63, 1, 1, 64, 64));
+        assertFalse(TextureCopyService.rectangleFits(64, 0, 1, 1, 64, 64));
+        assertFalse(TextureCopyService.rectangleFits(0, 0, 65, 1, 64, 64));
+        assertFalse(TextureCopyService.rectangleFits(-1, 0, 1, 1, 64, 64));
+        assertFalse(TextureCopyService.rectangleFits(0, 0, 0, 1, 64, 64));
+        assertFalse(TextureCopyService.rectangleFits(
+                Integer.MAX_VALUE, 0, Integer.MAX_VALUE, 1, Integer.MAX_VALUE, 1),
+                "x + width must not overflow into acceptance");
+        assertFalse(TextureCopyService.rectangleFits(0, 0, 1, 1, 0, 64));
+    }
+
     // ---- the wiring, pinned in source shape (the write seat is host-bound) ------------------
 
     @Test
