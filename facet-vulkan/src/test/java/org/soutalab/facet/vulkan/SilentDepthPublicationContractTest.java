@@ -26,7 +26,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *   verification lines.</li>
  * </ul>
  * Whether a real modpack run exercises either refusal is a leg question; this test pins
- * only the decision and the wiring.
+ * only the decision and the wiring. The wiring pins are structural (the publication seats are
+ * device-bound, per AGENTS.md); the execution half exhausts the pure decision's truth table.
  */
 class SilentDepthPublicationContractTest {
 
@@ -83,6 +84,40 @@ class SilentDepthPublicationContractTest {
                 PresentSwapchain.facet$publishFrameDepthTextureRefusal(
                         7, 0x1234L, 0x5678L, 0L, 0, 0),
                 "the guard's own order: the key is judged before the extent");
+    }
+
+    @Test
+    void depthDecisionExhaustsEveryZeroCombinationInArmOrder() {
+        String[] arms = {"name-zero", "image-zero", "view-zero", "depthkey-zero",
+                "extent-nonpositive"};
+        for (int mask = 0; mask < 32; mask++) {
+            int name = (mask & 1) == 0 ? 7 : 0;
+            long image = (mask & 2) == 0 ? 0x1234L : 0L;
+            long view = (mask & 4) == 0 ? 0x5678L : 0L;
+            long key = (mask & 8) == 0 ? 0x20000000000L : 0L;
+            int width = (mask & 16) == 0 ? 256 : 0;
+            String expected = null;
+            for (int arm = 0; arm < arms.length; arm++) {
+                if ((mask & (1 << arm)) != 0) {
+                    expected = arms[arm];
+                    break;
+                }
+            }
+            assertEquals(expected, PresentSwapchain.facet$publishFrameDepthTextureRefusal(
+                            name, image, view, key, width, 256),
+                    "mask " + mask + " names its first failing arm");
+        }
+        // Negative handles and extents: only zero is refused for identities, any
+        // nonpositive extent is refused, and a 1x1 publication passes.
+        assertNull(PresentSwapchain.facet$publishFrameDepthTextureRefusal(
+                -1, -1L, -1L, -1L, 1, 1));
+        assertEquals("extent-nonpositive", PresentSwapchain.facet$publishFrameDepthTextureRefusal(
+                7, 1L, 1L, 1L, -256, 256));
+        assertEquals("extent-nonpositive", PresentSwapchain.facet$publishFrameDepthTextureRefusal(
+                7, 1L, 1L, 1L, 256, Integer.MIN_VALUE));
+        assertNull(PresentSwapchain.facet$publishFrameDepthTextureRefusal(
+                Integer.MAX_VALUE, Long.MAX_VALUE, Long.MAX_VALUE, Long.MAX_VALUE,
+                Integer.MAX_VALUE, Integer.MAX_VALUE));
     }
 
     @Test
