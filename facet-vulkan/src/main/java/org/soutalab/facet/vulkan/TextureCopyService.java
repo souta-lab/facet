@@ -558,6 +558,7 @@ public final class TextureCopyService {
             String blitRefusal = this.host.registry().blitRefusal(destName, image, sourceImageWidth,
                     sourceImageHeight, x, y, width, height, xoffset, yoffset);
             boolean windowSource = windowAlphaSource(readFbo, image);
+            boolean sampleDestination = false;
             long sourceGeneration = windowSource ? this.host.targetGeneration() : 0L;
             long sourceView = windowSource ? this.host.frameTarget().colorView() : 0L;
             if (blitRefusal == null && windowSource && !this.host.frameTarget().colorImageSampled()) {
@@ -604,6 +605,7 @@ public final class TextureCopyService {
                         // copy, which is the identical-across-copies reading above - a probe seat, not a copy seat.
                         // A declined submit likewise leaves the source unsubmitted, so the read is skipped and
                         // named instead of reporting the stale corner as this copy's source.
+                        sampleDestination = windowSource;
                         boolean submitted = this.host.submitCopySource();
                         boolean idle = submitted && this.host.waitForIdle();
                         int probeY = facet$borrowedFrameImage(image)
@@ -736,6 +738,9 @@ public final class TextureCopyService {
                         // the host route the frame held 50,882 distinct colours, with the
                         // deferred blit 1,830 - a grey background.
                         this.host.context().facet$flushBatchedSubmits(VulkanContext.FlushSubmitCaller.TEXTURE_STANDALONE);
+                        if (sampleDestination) {
+                            traceWindowDestination(destName, xoffset, yoffset, width, height, copyCall);
+                        }
                         this.textureCopyBlits++;
                         putCopyCache(copyCacheIndex, destName, level, xoffset, yoffset, x, y, width, height, image,
                                 copyMarker);
@@ -2032,6 +2037,35 @@ public final class TextureCopyService {
             }
         }
         return count;
+    }
+
+    // COPY_ORDER measures the raw attachment before the opaque-copy shader. Read the actual
+    // destination separately so stale window alpha cannot be mistaken for the sampled alpha.
+    private void traceWindowDestination(int name, int x, int y, int width, int height, int call) {
+        String result = "unread";
+        try {
+            VulkanGlTexture mirror = this.host.registry().existing(name);
+            if (mirror != null && mirror.image() != 0L && this.host.waitForIdle()) {
+                int[] pixels = readImageRectangle(mirror.image(), x, y, width, height,
+                        org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                if (pixels != null && pixels.length > 0) {
+                    long sum = 0L;
+                    int min = 255;
+                    for (int pixel : pixels) {
+                        int alpha = pixel >>> 24;
+                        sum += alpha;
+                        min = Math.min(min, alpha);
+                    }
+                    result = "alpha=" + (double) sum / pixels.length + " minAlpha=" + min;
+                }
+            }
+        } catch (RuntimeException | LinkageError error) {
+            if (this.host.context().facet$isDeviceLost()) throw error;
+            // The blit has already been submitted. A failed diagnostic must never replay it.
+            result = "unread=" + error.getClass().getSimpleName();
+        }
+        System.out.println("[Facet] FACET_COPY_DEST present=" + this.host.presentSerial()
+                + " call=" + call + " texture=" + name + " " + result);
     }
 
     /**
