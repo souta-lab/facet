@@ -24,6 +24,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * loading screen's own framebuffer pair was recreated ahead of any draw into it, on a jar whose
  * standard scenes were already clean).
  * <p>
+ * Execution half (issue #451): the initialization rule is swept over every layout value, not
+ * sampled. The wiring pins below are structural seats per AGENTS.md: call order inside the
+ * republish seats is a device-bound shape no headless run can observe.
+ * <p>
  * What these tests prove: the decision table of the initialization rule, and the wiring - both
  * republish seats run the bootstrap before they re-point the name, the extra-slot publication
  * seat falls back to the same bootstrap when it has no recording seat, and the first-publication
@@ -58,6 +62,28 @@ class RepublishSamplingInitContractTest {
         assertFalse(GllessFrameTarget.facet$chainPairColorSamplingInitNeeded(
                         org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL),
                 "a sampled layout is a transitioned image");
+    }
+
+
+    @Test
+    void theRuleFiresForUndefinedAndNothingElse() {
+        for (int layout = -64; layout <= 4096; layout++) {
+            assertEquals(layout == org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_UNDEFINED,
+                    GllessFrameTarget.facet$chainPairColorSamplingInitNeeded(layout),
+                    "layout " + layout + " needs the bootstrap exactly when it is UNDEFINED");
+        }
+        assertFalse(GllessFrameTarget.facet$chainPairColorSamplingInitNeeded(Integer.MAX_VALUE));
+        assertFalse(GllessFrameTarget.facet$chainPairColorSamplingInitNeeded(Integer.MIN_VALUE));
+    }
+
+    @Test
+    void theRuleIsPureAndRepeatable() {
+        for (int i = 0; i < 100; i++) {
+            assertTrue(GllessFrameTarget.facet$chainPairColorSamplingInitNeeded(
+                    org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_UNDEFINED));
+            assertFalse(GllessFrameTarget.facet$chainPairColorSamplingInitNeeded(
+                    org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_GENERAL));
+        }
     }
 
     /** The slot-wise bootstrap is guarded by the rule and completes its own submission. */
