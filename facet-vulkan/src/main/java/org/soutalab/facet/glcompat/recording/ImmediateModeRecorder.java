@@ -577,16 +577,20 @@ public final class ImmediateModeRecorder {
     }
 
     private static void emitAttrib(DirectTessellator t, AttribReader r, int base) {
-        switch (r.location) {
-            case LOC_NORMAL -> t.setNormal(component(r, base, 0), component(r, base, 1), component(r, base, 2));
-            case LOC_UV0 -> t.setTextureUV(component(r, base, 0), componentOr(r, base, 1, 0.0f));
-            case LOC_UV1 -> emitLightmap(t, r, base);
-            case LOC_COLOR -> t.setColorRGBA(
+        // LOC_* are runtime values (Usage.getAttributeLocation()), not compile-time
+        // constants, so they cannot be switch case labels; dispatch with comparisons.
+        if (r.location == LOC_NORMAL) {
+            t.setNormal(component(r, base, 0), component(r, base, 1), component(r, base, 2));
+        } else if (r.location == LOC_UV0) {
+            t.setTextureUV(component(r, base, 0), componentOr(r, base, 1, 0.0f));
+        } else if (r.location == LOC_UV1) {
+            emitLightmap(t, r, base);
+        } else if (r.location == LOC_COLOR) {
+            t.setColorRGBA(
                 channel(component(r, base, 0)),
                 channel(component(r, base, 1)),
                 channel(component(r, base, 2)),
                 channel(componentOr(r, base, 3, 1.0f)));
-            default -> { }
         }
     }
 
