@@ -273,40 +273,48 @@ public final class ForgeBlockFaceData implements BlockFaceData {
         int n = t.size;
         int[] out = new int[n];
         for (int s = 0; s < n; s++) {
-            if (s == BlockFaceData.AIR || (t.air != null && t.air[s])) {
-                out[s] = BlockFaceData.BOARD_IS_AIR;
-                continue;
-            }
-            int flags = 0;
-            if (t.occludes != null) {
-                int base = s * TerrainDirs.COUNT;
-                for (int dir = 0; dir < TerrainDirs.COUNT; dir++) {
-                    if (t.occludes[base + dir]) {
-                        flags |= 1 << dir;
-                    }
-                }
-            }
-            if (t.fullCube != null && t.fullCube[s]) {
-                int lay = t.layer != null ? (t.layer[s] & BlockFaceData.BOARD_LAYER_MASK) : 0;
-                flags |= BlockFaceData.BOARD_FULL_CUBE | (lay << BlockFaceData.BOARD_LAYER_SHIFT);
-            }
-            if (t.leaves != null && t.leaves[s]) {
-                flags |= BlockFaceData.BOARD_LEAVES;
-            }
-            if (t.cullsSame != null && t.cullsSame[s]) {
-                flags |= BlockFaceData.BOARD_CULLS_SAME;
-            }
-            if (t.noGreedy != null && t.noGreedy[s]) {
-                flags |= BlockFaceData.BOARD_NO_GREEDY;
-            }
-            if ((t.generalCount != null && t.generalCount[s] > 0)
-                    || (t.fluidHeight != null && t.fluidHeight[s] > 0.0f)
-                    || (t.dynamicModel != null && t.dynamicModel[s])) {
-                flags |= BlockFaceData.BOARD_HAS_GENERAL;
-            }
-            out[s] = flags;
+            out[s] = computeBoardFlags(t, s);
         }
         return out;
+    }
+
+    /**
+     * Packs the per-state board flags consumed by {@link SectionMesher#buildBoards} for state {@code s}.
+     * Called both at construction time and inside {@link #populateStateRow} (before the release-store on
+     * {@link #rowPopulated}) so lazily populated rows publish non-zero flags instead of staying at 0.
+     */
+    static int computeBoardFlags(Tables t, int s) {
+        if (s == BlockFaceData.AIR || (t.air != null && t.air[s])) {
+            return BlockFaceData.BOARD_IS_AIR;
+        }
+        int flags = 0;
+        if (t.occludes != null) {
+            int base = s * TerrainDirs.COUNT;
+            for (int dir = 0; dir < TerrainDirs.COUNT; dir++) {
+                if (t.occludes[base + dir]) {
+                    flags |= 1 << dir;
+                }
+            }
+        }
+        if (t.fullCube != null && t.fullCube[s]) {
+            int lay = t.layer != null ? (t.layer[s] & BlockFaceData.BOARD_LAYER_MASK) : 0;
+            flags |= BlockFaceData.BOARD_FULL_CUBE | (lay << BlockFaceData.BOARD_LAYER_SHIFT);
+        }
+        if (t.leaves != null && t.leaves[s]) {
+            flags |= BlockFaceData.BOARD_LEAVES;
+        }
+        if (t.cullsSame != null && t.cullsSame[s]) {
+            flags |= BlockFaceData.BOARD_CULLS_SAME;
+        }
+        if (t.noGreedy != null && t.noGreedy[s]) {
+            flags |= BlockFaceData.BOARD_NO_GREEDY;
+        }
+        if ((t.generalCount != null && t.generalCount[s] > 0)
+                || (t.fluidHeight != null && t.fluidHeight[s] > 0.0f)
+                || (t.dynamicModel != null && t.dynamicModel[s])) {
+            flags |= BlockFaceData.BOARD_HAS_GENERAL;
+        }
+        return flags;
     }
 
     /**
@@ -660,6 +668,7 @@ public final class ForgeBlockFaceData implements BlockFaceData {
         IBlockState state = states.get(id);
         if (state == null) {
             tables.air[id] = true;
+            this.boardFlags[id] = BlockFaceData.BOARD_IS_AIR;
             rowPopulated.set(id, 1);
             return;
         }
@@ -734,6 +743,7 @@ public final class ForgeBlockFaceData implements BlockFaceData {
         if (!rowTintScratch.isEmpty()) {
             tables.tintIndices[id] = rowTintScratch.toIntArray();
         }
+        this.boardFlags[id] = computeBoardFlags(tables, id);
         rowPopulated.set(id, 1);
         populatedRowsCount++;
         // Population is lazy, so the build-time census line only ever carries
@@ -784,6 +794,7 @@ public final class ForgeBlockFaceData implements BlockFaceData {
             quadLru.removeFirstInt();
             stateQuads.set(oldestId, null);
             tables.generalCount[oldestId] = 0;
+            this.boardFlags[oldestId] = computeBoardFlags(tables, oldestId);
             rowPopulated.set(oldestId, 0);
             residentQuadBytes -= oldest.approxBytes;
             evictedQuadRowsCount++;
@@ -3491,7 +3502,7 @@ public final class ForgeBlockFaceData implements BlockFaceData {
         return stateCount;
     }
 
-    private static final class Tables {
+    static final class Tables {
         int size;
         List<IBlockState> statesList;
         List<org.soutalab.facet.core.mcpatcher.ScannedCtmRule> ctmGeneralRules = List.of();

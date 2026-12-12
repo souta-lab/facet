@@ -130,4 +130,50 @@ class MesherHotPathWave2ContractTest {
         assertEquals(7, SectionDesc.tightMinY(wallFlags));
         assertEquals(10, SectionDesc.tightMaxY(wallFlags));
     }
+
+    @Test
+    void computeBoardFlagsReflectsLazyRowPopulationAndAirState() {
+        ForgeBlockFaceData.Tables t = new ForgeBlockFaceData.Tables();
+        t.size = 4;
+        t.air = new boolean[4];
+        t.air[0] = true;
+        t.occludes = new boolean[4 * TerrainDirs.COUNT];
+        t.fullCube = new boolean[4];
+        t.layer = new byte[4];
+        t.leaves = new boolean[4];
+        t.cullsSame = new boolean[4];
+        t.noGreedy = new boolean[4];
+        t.generalCount = new int[4];
+        t.fluidHeight = new float[4];
+        t.dynamicModel = new boolean[4];
+
+        // Before lazy populateStateRow runs, state 1..3 have zeroed table rows -> boardFlags == 0.
+        assertEquals(BlockFaceData.BOARD_IS_AIR, ForgeBlockFaceData.computeBoardFlags(t, 0));
+        assertEquals(0, ForgeBlockFaceData.computeBoardFlags(t, 1));
+        assertEquals(0, ForgeBlockFaceData.computeBoardFlags(t, 2));
+
+        // Simulate lazy populateStateRow filling state 1 (opaque full cube) and state 2 (general-quad block).
+        t.fullCube[1] = true;
+        t.layer[1] = (byte) TerrainLayer.SOLID.ordinal();
+        for (int d = 0; d < TerrainDirs.COUNT; d++) {
+            t.occludes[TerrainDirs.COUNT + d] = true;
+        }
+        t.generalCount[2] = 6;
+        t.leaves[2] = true;
+        t.air[3] = true;
+
+        int f1 = ForgeBlockFaceData.computeBoardFlags(t, 1);
+        assertTrue((f1 & BlockFaceData.BOARD_FULL_CUBE) != 0);
+        assertEquals(BlockFaceData.BOARD_OCCL_MASK, f1 & BlockFaceData.BOARD_OCCL_MASK);
+        assertEquals(TerrainLayer.SOLID.ordinal(),
+                (f1 >>> BlockFaceData.BOARD_LAYER_SHIFT) & BlockFaceData.BOARD_LAYER_MASK);
+        assertFalse((f1 & BlockFaceData.BOARD_HAS_GENERAL) != 0);
+
+        int f2 = ForgeBlockFaceData.computeBoardFlags(t, 2);
+        assertTrue((f2 & BlockFaceData.BOARD_HAS_GENERAL) != 0);
+        assertTrue((f2 & BlockFaceData.BOARD_LEAVES) != 0);
+        assertFalse((f2 & BlockFaceData.BOARD_FULL_CUBE) != 0);
+
+        assertEquals(BlockFaceData.BOARD_IS_AIR, ForgeBlockFaceData.computeBoardFlags(t, 3));
+    }
 }

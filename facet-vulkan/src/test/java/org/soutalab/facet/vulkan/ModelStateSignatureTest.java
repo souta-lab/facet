@@ -80,6 +80,19 @@ class ModelStateSignatureTest {
         assertEquals(0, Lane2ImmediateRecorder.facet$windowTargetForBind(false, 987654321L));
     }
 
+    @Test void hudCacheRedirectPreservesAlphaWriteMaskOnMainBind() {
+        // While HUD cache redirect is active, draws land in HudCacheTarget's off-screen back face
+        // rather than the presented window image, so alpha writes must NOT be masked off.
+        assertEquals(0, Lane2ImmediateRecorder.facet$windowTargetForBind(true, 123456789L, true));
+        assertEquals(0, Lane2ImmediateRecorder.facet$windowTargetForBind(false, 0L, true));
+        assertEquals(1, Lane2ImmediateRecorder.facet$windowTargetForBind(true, 123456789L, false));
+        int[] redirected = signature();
+        redirected[Lane2ImmediateRecorder.SIGNATURE_WINDOW_TARGET] =
+                Lane2ImmediateRecorder.facet$windowTargetForBind(true, 123456789L, true);
+        assertEquals(Lane2ImmediateState.COLOR_CHANNEL_ALL, state(redirected)[11],
+                "HUD cache redirect draws must keep the alpha write bit (0x8) for premultiplied-over compositing");
+    }
+
     @Test void aWindowTargetSignatureMasksTheAlphaWrite() {
         int[] window = signature();
         window[Lane2ImmediateRecorder.SIGNATURE_WINDOW_TARGET] = 1;
