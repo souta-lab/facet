@@ -30,6 +30,8 @@ import static org.lwjgl.vulkan.VK10.VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU;
  * The frontend seats are device-bound, so the wiring is pinned by source
  * contracts in the shape TimestampSlotDisciplineContractTest established; the
  * resolution rule itself is a pure function and is exercised directly.
+ * Structural seat (per AGENTS.md): the constructor/transition wiring pins stay
+ * source-shape assertions because those seats are device-bound.
  */
 class K3RetreatContractTest {
 
@@ -267,5 +269,64 @@ class K3RetreatContractTest {
         String pack = window(frontend, "private synchronized void supplyFrameDescriptorsBody(int seatSlot", 400);
         assertTrue(pack.contains("facet$refreshPackDefaults();"),
                 "the pack frame entry re-resolves too (its frames never reach prepareFrame)");
+    }
+
+    // ---- Execution strengthening (#451): explicit-value grammar and the two-stage gate.
+
+    @Test
+    void explicitGrammarAcceptsNumericAndCasedForms() {
+        for (String on : new String[]{"1", "true", "TRUE", " True "}) {
+            assertTrue(Lane1TerrainFrontend.facet$gpuFeatureDefault(
+                    on, VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU, false), "explicit=" + on);
+        }
+        for (String off : new String[]{"0", "false", "FALSE", " False "}) {
+            assertFalse(Lane1TerrainFrontend.facet$gpuFeatureDefault(
+                    off, VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU, true), "explicit=" + off);
+        }
+    }
+
+    @Test
+    void anUnrecognisedExplicitValueResolvesOffNotToTheDeviceDefault() {
+        // The explicit seat parses with a false default: a typo'd property disables
+        // the feature even where the device default would be on.
+        for (String junk : new String[]{"", "yes", "on", "2", "tru"}) {
+            assertFalse(Lane1TerrainFrontend.facet$gpuFeatureDefault(
+                    junk, VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU, true), "explicit=" + junk);
+        }
+    }
+
+    @Test
+    void thePairResolvesEachSwitchIndependently() {
+        boolean[] pair = Lane1TerrainFrontend.facet$resolvePackDefaults(
+                "1", null, VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU, true);
+        assertTrue(pair[0], "explicit gpuCull on");
+        assertFalse(pair[1], "unspecified hiZ still retreats on integrated");
+        boolean[] flipped = Lane1TerrainFrontend.facet$resolvePackDefaults(
+                null, "0", VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU, false);
+        assertTrue(flipped[0], "unspecified gpuCull defaults on on discrete");
+        assertFalse(flipped[1], "explicit hiZ off");
+    }
+
+    @Test
+    void resolvedPairsAreFreshArrays() {
+        boolean[] first = Lane1TerrainFrontend.facet$resolvePackDefaults(
+                null, null, VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU, false);
+        first[0] = false;
+        boolean[] second = Lane1TerrainFrontend.facet$resolvePackDefaults(
+                null, null, VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU, false);
+        assertTrue(second[0], "mutating a returned pair does not leak into the next resolution");
+    }
+
+    @Test
+    void twoStageCullArmsOnlyWithEveryProbeAndANonIntegratedDevice() {
+        for (int deviceType : DEVICE_TYPES) {
+            boolean integrated = deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
+            assertTrue(Lane1TerrainFrontend.facet$twoStageCullArmed(true, true, true, deviceType)
+                    == !integrated, "all probes on, deviceType=" + deviceType);
+            assertFalse(Lane1TerrainFrontend.facet$twoStageCullArmed(false, true, true, deviceType));
+            assertFalse(Lane1TerrainFrontend.facet$twoStageCullArmed(true, false, true, deviceType));
+            assertFalse(Lane1TerrainFrontend.facet$twoStageCullArmed(true, true, false, deviceType));
+            assertFalse(Lane1TerrainFrontend.facet$twoStageCullArmed(false, false, false, deviceType));
+        }
     }
 }
