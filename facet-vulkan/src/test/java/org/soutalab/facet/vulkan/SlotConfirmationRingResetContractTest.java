@@ -12,6 +12,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import org.soutalab.facet.vulkan.hal.LinearRingAllocator;
+
 /**
  * The per-frame linear ring's reset wiring, pinned at the layers a CPU gate can reach, in the
  * house source-contract style.
@@ -34,6 +36,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * own semantics (bump-only reuse, a held slot deferring its reset to the last release) are
  * behavioural and are pinned by {@code LinearRingAllocatorTest}; what was missing for two months
  * was not the semantics but this wiring, which is why it is pinned here as source.
+ * <p>
+ * Structural pin note (AGENTS.md): the wiring pins are source-shape because the
+ * confirmation routes are device-bound; the reset semantics the tail invokes
+ * are executed directly on the ring allocator below.
  */
 class SlotConfirmationRingResetContractTest {
 
@@ -171,5 +177,48 @@ class SlotConfirmationRingResetContractTest {
         String body = methodBody(read(BACKEND), "boolean settleGpu(String reason)");
         assertTrue(body.contains("facet$noteSlotConfirmed(slot, false)"),
                 "vkDeviceWaitIdle confirms every pending slot, and it does so through the tail");
+    }
+
+    @Test
+    @DisplayName("a confirmed reset recycles the cursor for the next reuse")
+    void confirmedResetRecyclesTheCursor() {
+        LinearRingAllocator ring = new LinearRingAllocator(1024L);
+        assertEquals(0L, ring.alloc(256L, 16L));
+        assertEquals(256L, ring.alloc(256L, 16L));
+        assertTrue(ring.reset(), "an unheld ring resets immediately on confirmation");
+        assertEquals(0L, ring.used());
+        assertEquals(0L, ring.alloc(512L, 16L),
+                "the poll-confirmed slot's next reuse starts at the base, not the pinned cursor");
+    }
+
+    @Test
+    @DisplayName("a reset confirmed while held defers to the last release")
+    void heldResetDefersToLastRelease() {
+        LinearRingAllocator ring = new LinearRingAllocator(1024L);
+        ring.alloc(128L, 16L);
+        ring.hold();
+        ring.hold();
+        assertFalse(ring.reset(), "confirmation while held defers, never overwrites held slices");
+        assertTrue(ring.resetDeferred());
+        ring.release();
+        assertEquals(128L, ring.used(), "one hold remains: the reset is still deferred");
+        ring.release();
+        assertFalse(ring.resetDeferred());
+        assertEquals(0L, ring.used(), "the last release applies the confirmed reset");
+        assertEquals(0L, ring.alloc(64L, 16L));
+    }
+
+    @Test
+    @DisplayName("repeated confirmations and a reserved floor survive resets")
+    void repeatedResetsReturnToTheFloor() {
+        LinearRingAllocator ring = new LinearRingAllocator(1024L);
+        ring.reserveHead(64L);
+        assertEquals(64L, ring.alloc(128L, 16L));
+        assertTrue(ring.reset());
+        assertTrue(ring.reset(), "a second confirmation of an idle slot is a harmless no-op reset");
+        assertEquals(64L, ring.floor());
+        assertEquals(64L, ring.alloc(128L, 16L),
+                "every applied reset returns to the reserved floor, never below it");
+        assertEquals(128L, ring.highWater());
     }
 }
