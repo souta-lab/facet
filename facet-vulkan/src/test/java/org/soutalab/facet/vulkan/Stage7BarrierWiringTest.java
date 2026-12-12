@@ -8,7 +8,13 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.HashSet;
+import java.util.Set;
+
+import org.soutalab.facet.glcompat.capture.DirectGlCaptureEntry;
 
 /**
  * Stage 5 stage 7 (S7-d), the barrier contract's final form, pinned in the house
@@ -29,6 +35,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * call, so the coverage does not depend on which door a mod's call arrives through. The
  * pass boundary's owner is named in the stage-7 landing record: the backend's GL-draw
  * window machinery, whose operations these tests pin.
+ * <p>
+ * Issue #451 conversion: the adjudicated target ids, the census cause
+ * classification and the framebuffer bind seat are executed below; the
+ * remaining pins are structural - the dispatch route table and the funnel
+ * seats inside device-bound recording are code shape, per AGENTS.md.
  */
 class Stage7BarrierWiringTest {
 
@@ -186,6 +197,81 @@ class Stage7BarrierWiringTest {
                         && bindFlush.contains("GlDrawWindowCensus.CAUSE_BIND_FRAMEBUFFER_MAIN")
                         && bindFlush.contains("GlDrawWindowCensus.CAUSE_BIND_FRAMEBUFFER_TARGET"),
                 "the bind route stamps raw, main and target causes at the one funnel call");
+    }
+
+
+    // ------------------------------------------------------------ execution
+
+    @Test
+    void adjudicatedBarrierTargetsCarryTheirDispatchIds() {
+        assertEquals(52, DirectGlCaptureEntry.SEM_COPY_TEX_IMAGE, "copyTexImage target id");
+        assertEquals(53, DirectGlCaptureEntry.SEM_COPY_TEX_SUB_IMAGE,
+                "copyTexSubImage is in the target set by adjudication");
+        assertEquals(79, DirectGlCaptureEntry.SEM_COPY_IMAGE_SUB_DATA, "copyImageSubData target id");
+        assertEquals(78, DirectGlCaptureEntry.SEM_BLIT_FRAMEBUFFER, "blitFramebuffer target id");
+        assertEquals(70, DirectGlCaptureEntry.SEM_READ_PIXELS, "readPixels target id");
+        assertEquals(28, DirectGlCaptureEntry.SEM_BIND_FRAMEBUFFER, "bindFramebuffer target id");
+        assertEquals(29, DirectGlCaptureEntry.SEM_CLEAR, "clear target id");
+        assertEquals(30, DirectGlCaptureEntry.SEM_CLEAR_COLOR, "clearColor target id");
+        assertEquals(31, DirectGlCaptureEntry.SEM_CLEAR_DEPTH, "clearDepth target id");
+        Set<Integer> ids = new HashSet<>(java.util.List.of(
+                DirectGlCaptureEntry.SEM_COPY_TEX_IMAGE, DirectGlCaptureEntry.SEM_COPY_TEX_SUB_IMAGE,
+                DirectGlCaptureEntry.SEM_COPY_IMAGE_SUB_DATA, DirectGlCaptureEntry.SEM_BLIT_FRAMEBUFFER,
+                DirectGlCaptureEntry.SEM_READ_PIXELS, DirectGlCaptureEntry.SEM_BIND_FRAMEBUFFER,
+                DirectGlCaptureEntry.SEM_CLEAR, DirectGlCaptureEntry.SEM_CLEAR_COLOR,
+                DirectGlCaptureEntry.SEM_CLEAR_DEPTH));
+        assertEquals(9, ids.size(), "no two barrier targets share a dispatch id");
+    }
+
+    @Test
+    void orderingCausesAreDistinctAndTheLedgerFilesByCause() {
+        int[] causes = {GlDrawWindowCensus.CAUSE_OTHER, GlDrawWindowCensus.CAUSE_BIND_FRAMEBUFFER_MAIN,
+                GlDrawWindowCensus.CAUSE_BIND_FRAMEBUFFER_TARGET,
+                GlDrawWindowCensus.CAUSE_BIND_FRAMEBUFFER_RAW, GlDrawWindowCensus.CAUSE_COPY_ORDER,
+                GlDrawWindowCensus.CAUSE_CLEAR_ORDER};
+        Set<Integer> distinct = new HashSet<>();
+        for (int cause : causes) {
+            assertTrue(distinct.add(cause), "ordering causes never alias: " + cause);
+        }
+        GlDrawWindowCensus.Ledger ledger = new GlDrawWindowCensus.Ledger();
+        ledger.noteWindow(GlDrawWindowCensus.CAUSE_COPY_ORDER);
+        ledger.noteWindow(GlDrawWindowCensus.CAUSE_COPY_ORDER);
+        ledger.noteWindow(GlDrawWindowCensus.CAUSE_BIND_FRAMEBUFFER_MAIN);
+        ledger.noteWindow(999);
+        assertEquals(2, ledger.totalFor(GlDrawWindowCensus.CAUSE_COPY_ORDER),
+                "copy-order windows file under the copy cause");
+        assertEquals(1, ledger.totalFor(GlDrawWindowCensus.CAUSE_BIND_FRAMEBUFFER_MAIN),
+                "bind windows file under the bind cause");
+        assertEquals(1, ledger.totalFor(GlDrawWindowCensus.CAUSE_OTHER),
+                "an out-of-range cause folds into other, never lost");
+        assertEquals(4, ledger.total(), "every confirmed window is counted once");
+    }
+
+    @Test
+    void framebufferBindSeatRecordsDrawAndReadSlots() {
+        FramebufferBindings bindings = FramebufferBindings.current();
+        bindings.reset();
+        try {
+            assertEquals(0, bindings.drawFramebuffer(), "fresh seat: no draw binding");
+            assertEquals(0, bindings.readFramebuffer(), "fresh seat: no read binding");
+            assertTrue(bindings.drawIsMain(), "fresh seat counts as main");
+            bindings.bind(0x8D40, 7);
+            assertEquals(7, bindings.drawFramebuffer(), "GL_FRAMEBUFFER binds the draw slot");
+            assertEquals(7, bindings.readFramebuffer(), "and the read slot");
+            long serial = bindings.bindSerial();
+            bindings.bind(0x8CA8, 9);
+            assertEquals(7, bindings.drawFramebuffer(), "GL_READ_FRAMEBUFFER leaves the draw slot");
+            assertEquals(9, bindings.readFramebuffer(), "and moves only the read slot");
+            assertEquals(serial + 1, bindings.bindSerial(), "every bind bumps the serial");
+            bindings.bind(0x8CA9, 11);
+            assertEquals(11, bindings.drawFramebuffer(), "GL_DRAW_FRAMEBUFFER moves the draw slot");
+            assertEquals(9, bindings.readFramebuffer(), "and leaves the read slot");
+            bindings.forgetName(11);
+            assertEquals(0, bindings.drawFramebuffer(), "forgetting the bound name clears the draw slot");
+            assertEquals(9, bindings.readFramebuffer(), "and leaves the other slot bound");
+        } finally {
+            bindings.reset();
+        }
     }
 
     private static Path findRepoFile(String repoRelative) {
