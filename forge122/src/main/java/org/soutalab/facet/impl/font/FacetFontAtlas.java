@@ -346,6 +346,15 @@ public final class FacetFontAtlas {
         return ATLAS_LOCATION;
     }
 
+    /** Settings-only changes compare the effective raster and sampler. Resource
+     * reloads still run the normal loader to pick up in-place pack edits. */
+    static boolean sameFontRendering(int width, int height, int factor, boolean linear,
+                                     FontFilterRequest built, int requested, FontFilterRequest filter) {
+        return width > 0 && height > 0 && factor > 0
+                && chooseSupersample(width / factor, height / factor, requested) == factor
+                && atlasLinearFilter(factor, linear, built) == atlasLinearFilter(factor, linear, filter);
+    }
+
     /**
      * Re-runs the built atlas texture's own load path after a font settings change
      * (issue #1562). {@code AtlasTexture.loadTexture} gates on
@@ -361,6 +370,14 @@ public final class FacetFontAtlas {
         }
         Minecraft mc = Minecraft.getMinecraft();
         if (mc == null || mc.getResourceManager() == null) {
+            return;
+        }
+        if (atlasTexture instanceof AtlasTexture built && built.uploaded && built.content == null
+                && builtCustomFontFile.equals(customFontFile)
+                && sameFontRendering(atlasW, atlasH, supersample, asciiLinear, builtFilterOverride,
+                        supersampleOverride, filterOverride)) {
+            builtSupersampleOverride = supersampleOverride;
+            builtFilterOverride = filterOverride;
             return;
         }
         try {
@@ -787,6 +804,9 @@ public final class FacetFontAtlas {
      */
     static boolean blitSupersampledGray(BufferedImage dst, BufferedImage src, int x, int y) {
         int factor = supersample;
+        if (factor == 1) {
+            return org.soutalab.facet.vulkan.GrayAlphaImage.blit(dst, src, x, y);
+        }
         int sw = src.getWidth();
         int sh = src.getHeight();
         if (x < 0 || y < 0 || x + sw * factor > dst.getWidth() || y + sh * factor > dst.getHeight()) {
@@ -848,6 +868,14 @@ public final class FacetFontAtlas {
         int sw = src.getWidth();
         int sh = src.getHeight();
         int[] pixels = src.getRGB(0, 0, sw, sh, null, 0, sw);
+        if (factor == 1) {
+            // Match the interpolator's transparent black for invisible coloured texels.
+            for (int i = 0; i < pixels.length; i++) {
+                if ((pixels[i] >>> 24) == 0) pixels[i] = 0;
+            }
+            dst.setRGB(x, y, sw, sh, pixels, 0, sw);
+            return;
+        }
         int[] xLo = new int[sw * factor];
         int[] xHi = new int[sw * factor];
         float[] xW = new float[sw * factor];

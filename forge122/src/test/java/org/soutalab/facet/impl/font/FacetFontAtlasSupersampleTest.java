@@ -154,4 +154,35 @@ class FacetFontAtlasSupersampleTest {
             for (int x = 0; x < 98; x++) assertEquals(gray.getRGB(x, y), color.getRGB(x, y));
         }
     }
+
+    @Test
+    void nativeSizePreservesAlphaAndRejectsColouredInkOnGrayPath() throws Exception {
+        set("supersample", 1);
+        var src = new BufferedImage(2, 1, BufferedImage.TYPE_INT_ARGB);
+        src.setRGB(0, 0, 0x00ff0055);
+        src.setRGB(1, 0, 0x80434343);
+        var gray = org.soutalab.facet.vulkan.GrayAlphaImage.create(4, 3);
+        var color = new BufferedImage(4, 3, BufferedImage.TYPE_INT_ARGB);
+        assertTrue(FacetFontAtlas.blitSupersampledGray(gray, src, 1, 1));
+        FacetFontAtlas.blitSupersampledArgb(color, src, 1, 1);
+        for (var atlas : new BufferedImage[] {gray, color}) {
+            assertEquals(0, atlas.getRGB(1, 1));
+            assertEquals(0x80434343, atlas.getRGB(2, 1));
+        }
+        src.setRGB(0, 0, 0xff770044);
+        assertFalse(FacetFontAtlas.blitSupersampledGray(gray, src, 1, 1));
+        FacetFontAtlas.blitSupersampledArgb(color, src, 1, 1);
+        assertEquals(0xff770044, color.getRGB(1, 1));
+    }
+
+    @Test
+    void settingsReuseOnlyEquivalentEffectiveRasterAndFilter() {
+        var auto = FacetFontAtlas.FontFilterRequest.AUTO;
+        var sharp = FacetFontAtlas.FontFilterRequest.SHARP;
+        assertTrue(FacetFontAtlas.sameFontRendering(7680, 7936, 2, false, auto, 4, auto));
+        assertFalse(FacetFontAtlas.sameFontRendering(7680, 7936, 2, false, auto, 4, sharp));
+        assertTrue(FacetFontAtlas.sameFontRendering(3840, 3968, 1, false, auto, 1, sharp));
+        assertFalse(FacetFontAtlas.sameFontRendering(3840, 3968, 1, true, auto, 1, sharp));
+        assertFalse(FacetFontAtlas.sameFontRendering(3840, 3968, 1, false, auto, 2, auto));
+    }
 }
