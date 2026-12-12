@@ -19,6 +19,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * exception path as well) are exactly the ones whose drift would silently reopen the holes - each of
  * them was, before this bundle, a path where a failure left no record and no recovery. The proof on a
  * real device belongs to the confirmation legs, not this gate.
+ * <p>
+ * Issue #451 conversion: the fatal-verdict classification is executed
+ * exhaustively below; the remaining pins are structural - the latch, funnel
+ * and tail seats sit inside device-bound present recording, so their wiring
+ * shape is the contract, per AGENTS.md.
  */
 class DrawpathPresentBundleContractTest {
 
@@ -54,6 +59,34 @@ class DrawpathPresentBundleContractTest {
         assertFalse(GllessFrameTarget.facet$isFatalBorrowVerdict(
                 org.lwjgl.vulkan.VK10.VK_ERROR_INITIALIZATION_FAILED));
         assertFalse(GllessFrameTarget.facet$isFatalBorrowVerdict(org.lwjgl.vulkan.VK10.VK_TIMEOUT));
+    }
+
+
+    /** Exhaustive sweep: no other result code in the plausible range is fatal. */
+    @Test
+    void borrowVerdictSweepFindsExactlyTheFatalThree() {
+        java.util.Set<Integer> fatal = java.util.Set.of(
+                org.lwjgl.vulkan.KHRSwapchain.VK_ERROR_OUT_OF_DATE_KHR,
+                org.lwjgl.vulkan.KHRSurface.VK_ERROR_SURFACE_LOST_KHR,
+                org.lwjgl.vulkan.VK10.VK_ERROR_DEVICE_LOST);
+        assertEquals(3, fatal.size(), "the three fatal verdicts are distinct codes");
+        for (int result = -100; result <= 100; result++) {
+            assertEquals(fatal.contains(result),
+                    GllessFrameTarget.facet$isFatalBorrowVerdict(result),
+                    "small result code " + result + " classified by membership alone");
+        }
+        for (int code : fatal) {
+            assertTrue(GllessFrameTarget.facet$isFatalBorrowVerdict(code),
+                    "fatal verdict " + code + " classifies fatal");
+            assertFalse(GllessFrameTarget.facet$isFatalBorrowVerdict(code - 1),
+                    "the code below a fatal verdict is not fatal");
+            assertFalse(GllessFrameTarget.facet$isFatalBorrowVerdict(code + 1),
+                    "the code above a fatal verdict is not fatal");
+        }
+        assertFalse(GllessFrameTarget.facet$isFatalBorrowVerdict(Integer.MIN_VALUE),
+                "extreme codes are not fatal");
+        assertFalse(GllessFrameTarget.facet$isFatalBorrowVerdict(Integer.MAX_VALUE),
+                "extreme codes are not fatal");
     }
 
     /** The verdict is recorded at the acquire seat, where the result is this call's own. */
