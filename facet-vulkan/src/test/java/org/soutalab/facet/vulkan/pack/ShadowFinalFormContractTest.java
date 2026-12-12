@@ -11,6 +11,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -18,6 +19,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * End-to-end verification tests for the Facet v0.4.0 shadow final form and v0.4.1 residuals:
  * R-358, P1-1, P1-3, P1-4, R-353, S4, P1-5, R-333, S6, R-314, R-323, R-330.
+ *
+ * <p>Issue #451: the descriptor-write diffing, IrisFunctions resolution and
+ * include-budget seats are executed directly below. The remaining source
+ * pins are structural: they name device-bound wiring (model replay capture,
+ * terrain indirect dispatch, fullscreen draw count, ping-pong/depth-echo
+ * seats) that needs a live recorder/device frame to execute, and banned
+ * legacy identifiers whose absence is itself the contract (AGENTS.md).
  */
 class ShadowFinalFormContractTest {
 
@@ -160,6 +168,70 @@ class ShadowFinalFormContractTest {
                     () -> processor.getIncludedFile(AbsolutePackPath.fromAbsolutePath("/root.fsh")));
             assertTrue(ex.getMessage().contains("expansion budget exceeded"),
                     "R-330: overflow error names the expansion limit: " + ex.getMessage());
+        } finally {
+            Files.deleteIfExists(tmp.resolve("leaf.glsl"));
+            Files.deleteIfExists(tmp.resolve("root.fsh"));
+            Files.deleteIfExists(tmp);
+        }
+    }
+
+    @Test
+    void writeMatchesIsFieldByFieldAndFactoriesClearStaleFields() {
+        PackDescriptorManager.Write base =
+                PackDescriptorManager.Write.uniformBuffer(2, 100L, 64L, 256L);
+        assertFalse(base.matches(null), "a write never matches null");
+        assertTrue(base.matches(PackDescriptorManager.Write.uniformBuffer(2, 100L, 64L, 256L)));
+        // Every field participates in the diff.
+        assertFalse(base.matches(PackDescriptorManager.Write.uniformBuffer(3, 100L, 64L, 256L)), "binding");
+        assertFalse(base.matches(PackDescriptorManager.Write.storageBuffer(2, 100L, 64L, 256L)), "kind");
+        assertFalse(base.matches(PackDescriptorManager.Write.uniformBuffer(2, 101L, 64L, 256L)), "buffer");
+        assertFalse(base.matches(PackDescriptorManager.Write.uniformBuffer(2, 100L, 65L, 256L)), "offset");
+        assertFalse(base.matches(PackDescriptorManager.Write.uniformBuffer(2, 100L, 64L, 257L)), "range");
+        assertFalse(base.matches(PackDescriptorManager.Write.sampledImage(2, 100L)), "image seat");
+        // Reusing a slot for a different kind clears the previous seat's fields,
+        // so a stale buffer/image handle can never diff-match by accident.
+        PackDescriptorManager.Write reused = PackDescriptorManager.Write.combinedImage(1, 55L, 66L);
+        reused.setUniformBuffer(1, 100L, 0L, 128L);
+        assertEquals(0L, reused.imageView());
+        assertEquals(0L, reused.sampler());
+        assertTrue(reused.matches(PackDescriptorManager.Write.uniformBuffer(1, 100L, 0L, 128L)));
+        reused.setSampledImageGeneral(1, 77L);
+        assertEquals(0L, reused.buffer());
+        assertFalse(reused.matches(PackDescriptorManager.Write.sampledImage(1, 77L)),
+                "GENERAL layout differs from shader-read layout");
+        assertTrue(reused.matches(PackDescriptorManager.Write.sampledImageGeneral(1, 77L)));
+        // copyFrom is a snapshot, not an alias: later mutation of the source
+        // does not move the copy.
+        PackDescriptorManager.Write copy = new PackDescriptorManager.Write();
+        copy.copyFrom(reused);
+        reused.setStorageImage(1, 88L);
+        assertTrue(copy.matches(PackDescriptorManager.Write.sampledImageGeneral(1, 77L)));
+        assertFalse(copy.matches(reused));
+    }
+
+    @Test
+    void irisFunctionsRejectsUnknownNames() {
+        var floatType = org.soutalab.facet.shader.stareval.function.Type.Float;
+        assertThrows(RuntimeException.class,
+                () -> IrisFunctions.functions.resolve("facetNoSuchBuiltin", floatType),
+                "unknown names are refused, not resolved to a fallback overload");
+        assertThrows(RuntimeException.class,
+                () -> IrisFunctions.functions.resolve("", floatType));
+    }
+
+    @Test
+    void includeBudgetAllowsExpansionUnderTheLimit() throws IOException {
+        Path tmp = Files.createTempDirectory("r330-include-under");
+        try {
+            Files.writeString(tmp.resolve("leaf.glsl"), "// a\n// b\n");
+            Files.writeString(tmp.resolve("root.fsh"), "#include \"/leaf.glsl\"\n");
+            IncludeGraph graph = new IncludeGraph(tmp,
+                    ImmutableList.of(AbsolutePackPath.fromAbsolutePath("/root.fsh")));
+            IncludeProcessor processor = new IncludeProcessor(graph);
+            processor.setMaxExpandedLines(1000);
+            ImmutableList<String> expanded = processor.getIncludedFile(AbsolutePackPath.fromAbsolutePath("/root.fsh"));
+            assertTrue(expanded.contains("// a") && expanded.contains("// b"),
+                    "under-budget expansion returns the included lines: " + expanded);
         } finally {
             Files.deleteIfExists(tmp.resolve("leaf.glsl"));
             Files.deleteIfExists(tmp.resolve("root.fsh"));
