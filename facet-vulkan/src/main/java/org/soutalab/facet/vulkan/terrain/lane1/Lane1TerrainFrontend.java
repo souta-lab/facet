@@ -5313,7 +5313,7 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
                                 LightGridBuilder.UBO_BYTES));
                         writes.add(bufferWrite(stack, set, 5, maskBuffer.buffer(),
                                 LightGridBuilder.CLUSTER_MASK_BYTES));
-                        writes.add(bufferWrite(stack, set, 8, fogBuffers[kind].buffer(), FOG_BYTES));
+                        writes.add(uniformBufferWrite(stack, set, 8, fogBuffers[kind].buffer(), FOG_BYTES));
                         writes.add(uniformBufferWrite(stack, set, LIGHT_LUT_BINDING,
                                 lightLutBuffer.buffer(), LIGHT_LUT_BYTES));
                         if (capture) {
@@ -5349,9 +5349,7 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
                 .dstSet(set)
                 .dstBinding(binding)
                 .descriptorCount(1)
-                .descriptorType(binding == 8
-                        ? VK10.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER
-                        : VK10.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)
+                .descriptorType(VK10.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)
                 .pBufferInfo(info);
         return write;
     }
