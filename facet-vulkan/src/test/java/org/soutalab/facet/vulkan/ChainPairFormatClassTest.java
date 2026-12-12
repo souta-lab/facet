@@ -20,6 +20,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * the pipeline-key fold. The device-dependent halves (pass creation, the format feature check) are gated
  * on PC; what is pinned here is every decision that does not need a device, because a wrong decision here
  * is silent in game - the pair would come up in the wrong format and only the pixels would say so.
+ * <p>
+ * Structural pin note (AGENTS.md): the before-exists source pin guards a
+ * code-shape contract (no class literal on either answer seat); the rules it
+ * routes through are executed exhaustively here - every class pair through
+ * widest, every GL request value in a sweep, the full rebuild truth table,
+ * every forced-class name, and the key folds across all classes.
  */
 class ChainPairFormatClassTest {
 
@@ -223,6 +229,110 @@ class ChainPairFormatClassTest {
                 "the class-preserving ensure's before-exists answer goes through the same rule");
         assertFalse(ensure.contains("TargetFormatClass.RGBA8_UNORM"),
                 "the class-preserving ensure names no class literal for an unresolved pair");
+    }
+
+    @Test
+    void widestIsCommutativeIdempotentAndBytesOrderedForEveryPair() {
+        for (TargetFormatClass first : TargetFormatClass.values()) {
+            assertEquals(first, VulkanColorFormat.widest(first, first), "idempotent for " + first);
+            assertEquals(first, VulkanColorFormat.widest(first, null));
+            assertEquals(first, VulkanColorFormat.widest(null, first));
+            for (TargetFormatClass second : TargetFormatClass.values()) {
+                TargetFormatClass widest = VulkanColorFormat.widest(first, second);
+                assertEquals(widest, VulkanColorFormat.widest(second, first),
+                        "widest commutes for " + first + "/" + second);
+                assertTrue(widest.bytesPerPixel() >= first.bytesPerPixel()
+                                && widest.bytesPerPixel() >= second.bytesPerPixel(),
+                        "the widest is never narrower than either input");
+                if (first.bytesPerPixel() != second.bytesPerPixel()) {
+                    assertEquals(first.bytesPerPixel() > second.bytesPerPixel() ? first : second, widest,
+                            "unequal widths: the wider class wins outright");
+                }
+            }
+        }
+    }
+
+    @Test
+    void everyUnmappedGlRequestInASweepResolvesToTheDefault() {
+        java.util.Set<Integer> mapped = java.util.Set.of(0x1908, 0x8058, 0x881A, 0x8814, 0x8C3A);
+        for (int gl = 0; gl <= 0xFFFF; gl++) {
+            if (!mapped.contains(gl)) {
+                assertEquals(TargetFormatClass.RGBA8_UNORM, VulkanColorFormat.forRequest(gl),
+                        "unmapped GL internal format 0x" + Integer.toHexString(gl));
+                assertNull(TargetFormatClass.forGlInternalFormat(gl),
+                        "the mapping itself refuses 0x" + Integer.toHexString(gl));
+            }
+        }
+        assertEquals(TargetFormatClass.RGBA8_UNORM, VulkanColorFormat.forRequest(-1));
+        for (TargetFormatClass formatClass : TargetFormatClass.values()) {
+            assertTrue(formatClass.bytesPerPixel() > 0);
+            assertTrue(formatClass.vkFormat() > 0);
+        }
+    }
+
+    @Test
+    void theRebuildRuleTruthTableIsExhaustive() {
+        for (boolean sameSize : new boolean[] {true, false}) {
+            for (boolean sameMode : new boolean[] {true, false}) {
+                for (TargetFormatClass current : TargetFormatClass.values()) {
+                    for (TargetFormatClass next : TargetFormatClass.values()) {
+                        boolean expected = !sameSize || !sameMode || current != next;
+                        assertEquals(expected, GllessFrameTarget.facet$pairRebuildNeeded(
+                                        sameSize, sameMode, current, next),
+                                sameSize + "/" + sameMode + "/" + current + "->" + next);
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    void everyColourClassNameParsesAndEveryDepthNameRefuses() {
+        for (TargetFormatClass formatClass : TargetFormatClass.values()) {
+            TargetFormatClass parsed = Lane2ImmediateRecorder.facet$parseForcedTargetFormatClass(
+                    formatClass.name());
+            if (formatClass.isDepth()) {
+                assertNull(parsed, formatClass + " is not a colour class");
+            } else {
+                assertEquals(formatClass, parsed);
+                assertEquals(formatClass, Lane2ImmediateRecorder.facet$parseForcedTargetFormatClass(
+                        formatClass.name().toLowerCase(java.util.Locale.ROOT)));
+            }
+        }
+        assertEquals(TargetFormatClass.RGBA16_FLOAT,
+                Lane2ImmediateRecorder.facet$parseForcedTargetFormatClass(" RGBA16_FLOAT "),
+                "surrounding whitespace is trimmed, like the other facet properties");
+        assertNull(Lane2ImmediateRecorder.facet$parseForcedTargetFormatClass("RGBA16"));
+    }
+
+    @Test
+    void thePipelineKeyFoldSeparatesEveryClassOrdinal() {
+        long key = 0x0F0F_0F0F_0F0F_0F0FL;
+        java.util.Set<Long> folded = new java.util.HashSet<>();
+        for (TargetFormatClass formatClass : TargetFormatClass.values()) {
+            long value = Lane2ImmediateRecorder.facet$pipelineKey(key, formatClass.ordinal());
+            assertTrue(folded.add(value), "class " + formatClass + " shares a folded pipeline key");
+            assertEquals(value, Lane2ImmediateRecorder.facet$pipelineKey(key, formatClass.ordinal()),
+                    "the fold is deterministic for " + formatClass);
+        }
+        assertEquals(key, Lane2ImmediateRecorder.facet$pipelineKey(key, 0),
+                "ordinal 0 is the default class and folds to identity");
+    }
+
+    @Test
+    void thePassVariantKeySeparatesDepthFormatToo() {
+        long base = Lane2ImmediateRecorder.facet$immediateTargetKey(37, 1, 130);
+        assertNotEquals(base, Lane2ImmediateRecorder.facet$immediateTargetKey(37, 1, 129),
+                "the depth format is part of the variant key");
+        assertNotEquals(base, Lane2ImmediateRecorder.facet$immediateTargetKey(37, 1, 0));
+        java.util.Set<Long> keys = new java.util.HashSet<>();
+        for (int count = 1; count <= 8; count++) {
+            for (TargetFormatClass formatClass : TargetFormatClass.values()) {
+                assertTrue(keys.add(Lane2ImmediateRecorder.facet$immediateTargetKey(
+                                formatClass.vkFormat(), count, 130)),
+                        "count " + count + " class " + formatClass + " collides");
+            }
+        }
     }
 
     private static String gllessSource() throws IOException {
