@@ -573,6 +573,37 @@ class VideoSettingsConsumerWiringTest {
         }
     }
 
+
+    /**
+     * Issue #1562: a font settings change must not pull the full asset reload.
+     * The font options carry no ASSET_RELOAD flag (that flag makes the screen call
+     * {@code Minecraft.refreshResources()}), and the bridge pushes the change into
+     * the font atlas's own targeted reload instead. Structural pin: which flag a
+     * page entry carries is not observable by executing the entry without a
+     * running client, so the flag census stays a source check like the others.
+     */
+    @Test
+    void fontOptionsUseTargetedAtlasReloadNotFullAssetReload() throws IOException {
+        Path root = repoRoot();
+        String pages = read(root.resolve(
+                "forge122/src/main/java/org/soutalab/facet/forge/ui/FacetVideoSettingsPages.java"));
+        int fontGroup = pages.indexOf("OptionGroup font");
+        int fontGroupEnd = pages.indexOf("return new OptionPage(\"quality\"", fontGroup);
+        assertTrue(fontGroup >= 0 && fontGroupEnd > fontGroup,
+                "the Quality page's font group was not found");
+        String fontSection = pages.substring(fontGroup, fontGroupEnd);
+        assertTrue(fontSection.contains("fontSupersample")
+                        && fontSection.contains("fontFilter")
+                        && fontSection.contains("fontFile"),
+                "the font group must keep exposing all three font options");
+        assertFalse(fontSection.contains("ASSET_RELOAD"),
+                "font options must not carry REQUIRES_ASSET_RELOAD: it makes the settings"
+                        + " screen run a full Minecraft.refreshResources() reload (issue #1562)");
+        String bridge = read(root.resolve(
+                "forge122/src/main/java/org/soutalab/facet/forge/ui/EngineSettingsBridge.java"));
+        assertTrue(bridge.contains("FacetFontAtlas.reloadFontAtlasIfBuilt()"),
+                "applyFont must trigger the font atlas's targeted reload after pushing values");
+    }
     // ---------------------------------------------------------------------------------------------
     // Census plumbing
     // ---------------------------------------------------------------------------------------------
