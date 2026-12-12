@@ -32,7 +32,9 @@ import static org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
  * is accepted, and the deferred path commits each flushed entry in {@code facet$flushBatchedSubmits} once
  * the batch submit succeeds (abandoning them when it fails). These pins fail if any of the three points
  * loses the binding again; the ledger semantics themselves are pinned behaviourally in
- * {@link ForeignLayoutLedgerTest}.
+ * {@link ForeignLayoutLedgerTest}. The three wiring pins are structural (the call sites live inside
+ * device-bound submit paths with no device-free seat, per AGENTS.md); the execution half drives the
+ * recording lifecycle the wiring binds, including multi-image and chained one-shot recordings.
  */
 class OneShotLayoutRecordingWiringTest {
 
@@ -113,6 +115,56 @@ class OneShotLayoutRecordingWiringTest {
         VulkanGlTexture.abandonLayoutRecording(commandBuffer, "injected one-shot abandonment");
         assertEquals(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VulkanGlTexture.foreignLayoutOf(image),
                 "a dropped one-shot recording must not move the depth out of the read layout");
+    }
+
+    @Test
+    void aOneShotRecordingCommitsEveryImageItTouchedAtomically() {
+        long commandBuffer = 0x9602L;
+        long depth = 0x96000003L;
+        long colour = 0x96000004L;
+        VulkanGlTexture.declareForeignImage(depth, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        VulkanGlTexture.declareForeignImage(colour, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+
+        VulkanGlTexture.beginLayoutRecording(commandBuffer, "test one-shot pair");
+        VulkanGlTexture.noteForeignTransition(commandBuffer, depth,
+                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, null);
+        VulkanGlTexture.noteForeignTransition(commandBuffer, colour,
+                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, null);
+        assertEquals(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VulkanGlTexture.foreignLayoutOf(depth),
+                "neither image moves before the one-shot submit is accepted");
+        assertEquals(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VulkanGlTexture.foreignLayoutOf(colour));
+
+        VulkanGlTexture.commitLayoutRecording(commandBuffer);
+        assertEquals(VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+                VulkanGlTexture.foreignLayoutOf(depth), "commit moves the depth image");
+        assertEquals(VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+                VulkanGlTexture.foreignLayoutOf(colour), "the same commit moves the colour image");
+    }
+
+    @Test
+    void aChainedOneShotRecordingEndsWhereItsLastTransitionLands() {
+        long commandBuffer = 0x9603L;
+        long image = 0x96000005L;
+        VulkanGlTexture.declareForeignImage(image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+
+        VulkanGlTexture.beginLayoutRecording(commandBuffer, "test one-shot chain");
+        VulkanGlTexture.noteForeignTransition(commandBuffer, image,
+                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, null);
+        int from = VulkanGlTexture.foreignTransitionFrom(commandBuffer, image,
+                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        assertEquals(VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, from,
+                "the chain reads its own pending layout, not the confirmed one");
+        VulkanGlTexture.noteForeignTransition(commandBuffer, image, from,
+                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, null);
+        assertEquals(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VulkanGlTexture.foreignLayoutOf(image),
+                "the confirmed layout never moved during recording");
+
+        VulkanGlTexture.commitLayoutRecording(commandBuffer);
+        assertEquals(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VulkanGlTexture.foreignLayoutOf(image),
+                "a round-trip chain commits back to the read layout");
     }
 
     /** A slice of one method, from its signature, long enough to cover the lines this pin reads. */
