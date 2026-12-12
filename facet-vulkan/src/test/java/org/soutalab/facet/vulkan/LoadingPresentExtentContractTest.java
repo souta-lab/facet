@@ -41,6 +41,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class LoadingPresentExtentContractTest {
 
     @Test
+    void splashPumpDiscardsThePreResizeDrawable() {
+        int[] previous = CopyReadSide.windowSizeCache;
+        try {
+            CopyReadSide.windowSizeCache = new int[] {1920, 1080};
+            CopyReadSide.refreshLoadingSize(new int[] {468, 1018});
+            assertArrayEquals(new int[] {468, 1018}, CopyReadSide.cachedWindowFramebufferSize());
+            CopyReadSide.refreshLoadingSize(null);
+            org.junit.jupiter.api.Assertions.assertNull(CopyReadSide.windowSizeCache);
+        } finally {
+            CopyReadSide.windowSizeCache = previous;
+        }
+    }
+
+    @Test
     void theBlitDestinationIsTheWholeSwapchainExtent() {
         assertArrayEquals(new int[] {0, 0, 1920, 1080},
                 VulkanSwapchain.presentBlitDestinationOffsets(1920, 1080));
