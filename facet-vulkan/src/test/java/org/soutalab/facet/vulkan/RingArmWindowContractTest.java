@@ -9,13 +9,18 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import org.soutalab.facet.vulkan.hal.LinearRingAllocator;
 
 /**
- * The shared ring arm's records window, pinned at the layers a CPU gate can reach, in the
- * house source-contract style (the violation behind it needs a device and validation to
- * reproduce at runtime; its arithmetic is pinned in {@code InstanceDataStoreTest} and the
- * allocator's floor in {@code LinearRingAllocatorTest}).
+ * The shared ring arm's records window, pinned at the layers a CPU gate can reach.
+ * The allocator partition itself is executed directly (issue #451): a window
+ * allocator over the head and a general allocator floored past it must never
+ * hand out the same byte, across resets and deferred resets. The remaining
+ * pins are structural: the arm/ring wiring needs a device and validation to
+ * reproduce at runtime, so which seat reserves, clamps and refuses is pinned
+ * in the house source-contract style.
  * <p>
  * The arm's defect was a declaration shape: the store's binding 0 descriptor named the
  * whole slot buffer of the shared ring (base 0, range = the slot's capacity), so every
@@ -126,6 +131,78 @@ class RingArmWindowContractTest {
             at += needle.length();
         }
         return count;
+    }
+
+    @Test
+    @DisplayName("executed: the window and the floored general allocator never share a byte")
+    void thePartitionNeverSharesBytes() {
+        long slot = 4096L;
+        long window = slot / 2L;
+        LinearRingAllocator records = new LinearRingAllocator(window);
+        LinearRingAllocator general = new LinearRingAllocator(slot);
+        general.reserveHead(window);
+        assertEquals(window, general.floor(), "the general cursor floors at the window's end");
+        for (int round = 0; round < 3; round++) {
+            long recordSlice = records.alloc(512L, 256L);
+            long generalSlice = general.alloc(512L, 256L);
+            assertTrue(recordSlice >= 0L && recordSlice + 512L <= window,
+                    "records slices stay inside the window");
+            assertTrue(generalSlice >= window && generalSlice + 512L <= slot,
+                    "general slices stay past the window");
+            records.reset();
+            general.reset();
+            assertEquals(0L, records.used(), "the window rewinds to its own base");
+            assertEquals(0L, general.used(), "the general allocator rewinds to the floor");
+            assertEquals(window, general.alloc(16L, 1L),
+                    "after reset the first general slice lands exactly on the floor,"
+                            + " never inside the window");
+            general.reset();
+        }
+    }
+
+    @Test
+    @DisplayName("executed: reserving over live slices is refused, and a deferred reset still lands on the floor")
+    void reserveRefusalsAndDeferredReset() {
+        LinearRingAllocator general = new LinearRingAllocator(4096L);
+        general.alloc(256L, 1L);
+        assertThrows(IllegalStateException.class, () -> general.reserveHead(1024L),
+                "a head may not be reserved over slices still handed out");
+        general.reset();
+        assertThrows(IllegalArgumentException.class, () -> general.reserveHead(-1L));
+        assertThrows(IllegalArgumentException.class, () -> general.reserveHead(4096L),
+                "the reservation must leave room for the general tenants");
+        general.reserveHead(1024L);
+        general.hold();
+        long held = general.alloc(256L, 1L);
+        assertEquals(1024L, held);
+        general.reset();
+        assertTrue(general.resetDeferred(), "a reset under a hold is remembered, not applied");
+        assertThrows(IllegalStateException.class, () -> general.reserveHead(2048L),
+                "no re-partition while a reset is deferred");
+        long after = general.alloc(256L, 1L);
+        assertTrue(after > held, "slices keep bumping past the held ones, never over them");
+        general.release();
+        assertEquals(0L, general.used(), "the last release applies the deferred reset");
+        assertEquals(1024L, general.alloc(16L, 1L),
+                "the deferred reset returns to the floor, not to zero");
+    }
+
+    @Test
+    @DisplayName("executed: a half-slot window leaves the descriptor sum inside the slot")
+    void halfSlotWindowArithmetic() {
+        // The VUID sum the clamp protects: base + dynamic offset + range, with the
+        // offset bounded by the window and the range equal to the window.
+        for (long slot : new long[]{1024L, 4096L, 1L << 20, (1L << 20) + 512L}) {
+            long window = Math.min(1L << 20, slot / 2L);
+            long worstOffset = window - 256L;
+            assertTrue(worstOffset + window <= slot,
+                    "offset + range stays inside a " + slot + "-byte slot");
+            LinearRingAllocator records = new LinearRingAllocator(window);
+            assertEquals(-1L, records.alloc(window + 1L, 1L),
+                    "a records slice larger than the window is refused, not spilled");
+            assertEquals(0L, records.alloc(window, 1L),
+                    "a records slice of exactly the window fits at its base");
+        }
     }
 
     @Test
