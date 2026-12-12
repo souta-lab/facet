@@ -40,7 +40,7 @@ public final class CommandBufferBuilder {
             rangeIndex = emitDrawsRecordedAt(accumulatedDraws, finalBuffer, rangeIndex, cmdIndex);
         }
         while (rangeIndex < accumulatedDraws.size()) {
-            emitDrawRangeToBuffer(accumulatedDraws.get(rangeIndex), finalBuffer, rangeIndex);
+            appendDrawRange(accumulatedDraws.get(rangeIndex), finalBuffer, rangeIndex);
             rangeIndex++;
         }
     }
@@ -50,24 +50,19 @@ public final class CommandBufferBuilder {
             List<AccumulatedDraw> accumulatedDraws, CommandBuffer out, int rangeIndex, int cmdIndex) {
         while (rangeIndex < accumulatedDraws.size()
                 && accumulatedDraws.get(rangeIndex).commandIndex == cmdIndex) {
-            emitDrawRangeToBuffer(accumulatedDraws.get(rangeIndex), out, rangeIndex);
+            appendDrawRange(accumulatedDraws.get(rangeIndex), out, rangeIndex);
             rangeIndex++;
         }
         return rangeIndex;
     }
 
-    /**
-     * Emit a draw range to the output buffer, with transform if needed.
-     */
-    private static void emitDrawRangeToBuffer(
-            AccumulatedDraw draw,
-            CommandBuffer out,
-            int vboIdx) {
-
-        if (draw.restoreData != null) {
-            out.writeDrawRangeRestore(vboIdx, draw.restoreData);
-        } else {
+    /** Appends one draw range; draws carrying restore data go through the restore variant. */
+    private static void appendDrawRange(AccumulatedDraw draw, CommandBuffer out, int vboIdx) {
+        final AccumulatedDraw.RestoreData restore = draw.restoreData;
+        if (restore == null) {
             out.writeDrawRange(vboIdx);
+            return;
         }
+        out.writeDrawRangeRestore(vboIdx, restore);
     }
 }
