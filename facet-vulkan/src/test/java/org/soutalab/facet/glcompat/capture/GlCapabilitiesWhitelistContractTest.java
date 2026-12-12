@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -23,6 +24,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * extension's defining entry points must pass {@link DirectGlCaptureEntry#isImplemented},
  * the named unsupported extensions must stay unadvertised, and no name outside the
  * whitelist plus the terms' version pseudo-extensions may be advertised.
+ *
+ * <p>Execution tests (issue #451) drive the advertised-set, string and
+ * implementation-predicate seats directly. The one structural pin is
+ * {@code blanketReflectiveFillIsGone}: the absence of a reflective fill in the
+ * install path is a code-shape contract, since installing capabilities needs
+ * the live LWJGL surface; the set it would fill is judged by execution above.
  */
 class GlCapabilitiesWhitelistContractTest {
 
@@ -133,6 +140,52 @@ class GlCapabilitiesWhitelistContractTest {
             assertTrue(SUPPORTED_DEFINING_CALLS.containsKey(name) || versions.contains(name),
                     "advertised name outside the whitelist: " + name);
         }
+    }
+
+    @Test
+    void advertisedListIsTheWhitelistSortedAndJoined() {
+        List<String> names = DirectGlCaptureEntry.advertisedExtensions();
+        List<String> expected = new java.util.ArrayList<>(SUPPORTED_DEFINING_CALLS.keySet());
+        java.util.Collections.sort(expected);
+        assertEquals(expected, names,
+                "the GL_EXTENSIONS list is exactly the whitelist, in stable sorted order");
+        assertEquals(String.join(" ", expected), DirectGlCaptureEntry.advertisedExtensionsString(),
+                "the GL_EXTENSIONS string is that list space-joined, nothing more");
+        for (String unsupported : UNSUPPORTED) {
+            assertFalse(names.contains(unsupported),
+                    unsupported + " must not appear in the extensions list either");
+        }
+    }
+
+    @Test
+    void advertisedSetsAreCopiesTheCallerCannotPoison() {
+        Set<String> first = DirectGlCaptureEntry.advertisedExtensionNames();
+        first.clear();
+        first.add("GL_ARB_direct_state_access");
+        Set<String> second = DirectGlCaptureEntry.advertisedExtensionNames();
+        assertTrue(second.containsAll(SUPPORTED_DEFINING_CALLS.keySet()),
+                "mutating a returned set does not shrink the whitelist");
+        assertFalse(second.contains("GL_ARB_direct_state_access"),
+                "mutating a returned set does not grow the whitelist");
+        List<String> names = DirectGlCaptureEntry.advertisedExtensions();
+        names.clear();
+        assertEquals(SUPPORTED_DEFINING_CALLS.size(),
+                DirectGlCaptureEntry.advertisedExtensions().size(),
+                "mutating a returned list does not shrink the whitelist");
+    }
+
+    @Test
+    void implementationPredicateRefusesUnknownAndNoopNames() {
+        assertFalse(DirectGlCaptureEntry.isImplemented("glDefinitelyNotARealEntryPoint"),
+                "an unknown symbol is not implemented");
+        assertFalse(DirectGlCaptureEntry.isImplemented(""),
+                "the empty name is not implemented");
+        // The draw-indirect pair is the documented sharp case: one half routes,
+        // the other is a counted no-op, so the predicate must split them.
+        assertTrue(DirectGlCaptureEntry.isImplemented("glDrawElementsIndirect"),
+                "the routed half of the indirect pair is implemented");
+        assertFalse(DirectGlCaptureEntry.isImplemented("glDrawArraysIndirect"),
+                "the no-op half of the indirect pair is not implemented");
     }
 
     @Test
