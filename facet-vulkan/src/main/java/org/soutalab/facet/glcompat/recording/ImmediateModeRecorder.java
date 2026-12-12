@@ -34,8 +34,10 @@ import static org.soutalab.facet.glcompat.gtnh.bytebuf.MemoryUtilities.memGetInt
 import static org.soutalab.facet.glcompat.gtnh.bytebuf.MemoryUtilities.memGetShort;
 
 /**
- * Records immediate mode GL calls (glBegin/glEnd/glVertex) via {@link DirectTessellator}.
- * Used both during display list compilation and for live immediate mode emulation in core profile.
+ * Immediate-mode entry points (glBegin / glEnd / glVertex and the client-array
+ * draw conversions) funnelled into a {@link DirectTessellator}. Display-list
+ * compilation records through here, and so does the live core-profile
+ * emulation of immediate mode, so both paths share one vertex sink.
  */
 public final class ImmediateModeRecorder {
     private static final DirectTessellator tessellator = new DirectTessellator(TessellatorManager.DEFAULT_BUFFER_SIZE);
@@ -71,34 +73,24 @@ public final class ImmediateModeRecorder {
         return tessellator().isDrawing();
     }
 
-    /**
-     * Set the current texture coordinate.
-     * Called by GLStateManager.glTexCoord*.
-     */
+    /** Current texture coordinate, forwarded from GLStateManager.glTexCoord*. */
     public static void setTexCoord(float s, float t) {
         tessellator().setTextureUV(s, t);
     }
 
-    /**
-     * Set the current lightmap coordinate as packed brightness.
-     * Called by GLStateManager.glMultiTexCoord2f for unit 1 during recording/drawing.
-     */
+    /** Lightmap coordinate for texture unit 1, packed into the brightness word. */
     public static void setLightmapCoord(float s, float t) {
-        tessellator().setBrightness(((int) t << 16) | ((int) s & 0xFFFF));
+        final int low = (int) s & 0xFFFF;
+        final int high = (int) t << 16;
+        tessellator().setBrightness(high | low);
     }
 
-    /**
-     * Set the current normal vector.
-     * Called by GLStateManager.glNormal*.
-     */
+    /** Current normal, forwarded from GLStateManager.glNormal*. */
     public static void setNormal(float x, float y, float z) {
         tessellator().setNormal(x, y, z);
     }
 
-    /**
-     * Set the current color on the internal tessellator.
-     * Called by GLStateManager.glColor* when inside a glBegin/glEnd block.
-     */
+    /** Current colour, forwarded from GLStateManager.glColor* inside a begin/end block. */
     public static void setColor(float r, float g, float b, float a) {
         tessellator().setColorRGBA(channel(r), channel(g), channel(b), channel(a));
     }
@@ -107,20 +99,12 @@ public final class ImmediateModeRecorder {
         return (int) (value * 255.0f);
     }
 
-    /**
-     * Start recording a new primitive.
-     * Resets the tessellator to clear any data from the previous draw.
-     *
-     * @param primitiveType GL primitive type (GL_QUADS, GL_TRIANGLES, etc.)
-     */
+    /** Open a primitive (GL_QUADS, GL_TRIANGLES, ...) on a freshly reset tessellator. */
     public static void begin(int primitiveType) {
         startPrimitive(primitiveType, false);
     }
 
-    /**
-     * Start recording a new primitive with initial color sync from GLSM cache.
-     * Used for live immediate mode emulation only (not display list recording).
-     */
+    /** Like {@link #begin}, plus a colour sync from the cached GL state; live emulation only. */
     public static void beginLive(int primitiveType) {
         startPrimitive(primitiveType, true);
     }
@@ -136,43 +120,30 @@ public final class ImmediateModeRecorder {
     }
 
     /**
-     * End the current primitive, convert to quads/lines, and return them immediately.
-     * This allows the caller to create AccumulatedDraw at the correct command position.
+     * Close the open primitive and hand the tessellator back at once, so the
+     * caller can place the accumulated draw at this exact command position.
      *
-     * @return Result containing quads, lines, and flags, or null if no geometry was produced
+     * @return the tessellator holding the geometry, or null when it stayed empty
      */
     public static DirectTessellator end() {
         final DirectTessellator t = tessellator();
-        if (!t.isDrawing()) {
-            throw new IllegalStateException("glEnd called without glBegin");
+        if (t.isDrawing()) {
+            t.setDrawing(false);
+            return t.isEmpty() ? null : t;
         }
-
-        t.setDrawing(false);
-
-        if (t.isEmpty()) return null;
-
-        return t;
+        throw new IllegalStateException("glEnd called without glBegin");
     }
 
-    /**
-     * Record a vertex with current attributes.
-     * Color is read from GLStateManager at call time.
-     */
+    /** One vertex under the attributes current at call time. */
     public static void vertex(float x, float y, float z) {
         final DirectTessellator t = tessellator();
-        if (!t.isDrawing()) {
-            throw new IllegalStateException("glVertex called outside glBegin/glEnd");
+        if (t.isDrawing()) {
+            t.addVertex(x, y, z);
+            return;
         }
-        t.addVertex(x, y, z);
+        throw new IllegalStateException("glVertex called outside glBegin/glEnd");
     }
 
-    /**
-     * Check if any immediate mode geometry has been captured.
-     *
-     * <p>Note: With immediate flush mode, this will typically return false as geometry
-     * is returned from end() immediately. This method is kept for edge cases
-     * where primitives might fail to convert (e.g., incomplete quads).
-     */
     /**
      * Emit one vertex from the enabled client arrays at {@code index} ({@code glArrayElement}),
      * inside the open glBegin/glEnd block. Reuses the recorded-draw reader machinery, so VBO-backed
@@ -190,26 +161,34 @@ public final class ImmediateModeRecorder {
         });
     }
 
+    /**
+     * Whether any vertex has been captured. With immediate flushing this is
+     * normally false (end() hands geometry back at once); it survives for the
+     * edge cases where a primitive fails to convert, e.g. incomplete quads.
+     */
     public static boolean hasGeometry() {
         return tessellator().getVertexCount() != 0;
     }
 
-    /**
-     * Reset all state including current texcoord/normal.
-     * Called when starting a new display list.
-     */
+    /** Drop all captured state, current texcoord and normal included; used at display-list start. */
     public static void reset() {
         tessellator().reset();
     }
 
     private static final int LOC_POSITION = Usage.POSITION.getAttributeLocation();
+    private static final int LOC_NORMAL = Usage.NORMAL.getAttributeLocation();
     private static final int LOC_COLOR = Usage.COLOR.getAttributeLocation();
     private static final int LOC_UV0 = Usage.PRIMARY_UV.getAttributeLocation();
     private static final int LOC_UV1 = Usage.SECONDARY_UV.getAttributeLocation();
-    private static final int LOC_NORMAL = Usage.NORMAL.getAttributeLocation();
-    private static final int NUM_ATTRIBS = 1 + Arrays.stream(Usage.values())
-        .mapToInt(Usage::getAttributeLocation)
-            .max().orElse(0);
+    private static final int NUM_ATTRIBS = computeAttribSlotCount();
+
+    private static int computeAttribSlotCount() {
+        int highest = 0;
+        for (Usage usage : Usage.values()) {
+            highest = Math.max(highest, usage.getAttributeLocation());
+        }
+        return highest + 1;
+    }
 
     private static final ByteBuffer[] scratchAttribBuffers = new ByteBuffer[NUM_ATTRIBS];
     private static final long[] scratchAttribBaseOffsets = new long[NUM_ATTRIBS];
@@ -217,19 +196,20 @@ public final class ImmediateModeRecorder {
     private static final ByteBuffer[] scratchVBOBuffers = new ByteBuffer[NUM_ATTRIBS];
     private static final long[] scratchVBOReadOffsets = new long[NUM_ATTRIBS];
 
+    /** One enabled attribute staged for readback: where its bytes live and how to walk them. */
     private static final class AttribReader {
-        ByteBuffer data;
-        int stride;
-        int baseOffset;
-        int size;
-        int loc;
-        VAOManager.Attrib attrib;
+        ByteBuffer buffer;
+        int step;
+        int origin;
+        int components;
+        int location;
+        VAOManager.Attrib source;
     }
 
-    private static final AttribReader[] readers = new AttribReader[NUM_ATTRIBS];
-    private static int nonPositionCount;
-    private static final int[] nonPositionIndices = new int[NUM_ATTRIBS - 1];
-    private static int positionReaderIndex = -1;
+    private static final AttribReader[] readerTable = new AttribReader[NUM_ATTRIBS];
+    private static int secondaryCount;
+    private static final int[] secondarySlots = new int[NUM_ATTRIBS - 1];
+    private static int positionSlot = -1;
     private static final AtomicInteger INVALID_READ_LOG_COUNT = new AtomicInteger();
     private static final int INVALID_READ_LOG_LIMIT = 64;
 
@@ -264,7 +244,7 @@ public final class ImmediateModeRecorder {
     }
 
     static {
-        Arrays.setAll(readers, i -> new AttribReader());
+        Arrays.setAll(readerTable, i -> new AttribReader());
     }
 
     /**
@@ -281,35 +261,37 @@ public final class ImmediateModeRecorder {
     }
 
     /**
-     * Process a glDrawElements call during display list recording when the indices live in client memory.
-     * The index range is scanned first so only the vertex window the draw actually touches is read back.
+     * glDrawElements with client-memory indices, recorded. The index range is
+     * scanned up front, so the readback window covers only the vertices the
+     * draw actually touches.
      */
     public static DirectTessellator processDrawElementsFromAttribs(int mode, int count, int indexType, long indices) {
         DLREC_PROCESS_CALLS.incrementAndGet();
-        final long minMax = QuadConverter.scanMinMaxIndex(indices, indexType, count);
-        if (minMax == -1L) {
+        final long window = QuadConverter.scanMinMaxIndex(indices, indexType, count);
+        if (window == -1L) {
             DLREC_NULL_EMPTY.incrementAndGet();
             return null;
         }
-        final int minVertex = (int) (minMax & 0xFFFFFFFFL);
-        final int maxVertex = (int) (minMax >>> 32);
-        return withReaders(minVertex, maxVertex - minVertex + 1, null, true, () -> {
+        final int lowVertex = (int) window;
+        final int windowSize = (int) (window >>> 32) - lowVertex + 1;
+        return withReaders(lowVertex, windowSize, null, true, () -> {
             begin(mode);
             final DirectTessellator t = tessellator();
-            final int indexSize = GLTypes.sizeBytes(indexType);
+            final int stride = GLTypes.sizeBytes(indexType);
             for (int i = 0; i < count; i++) {
-                final long at = indices + (long) i * indexSize;
-                final int vertex = switch (indexType) {
-                    case GL11.GL_UNSIGNED_BYTE -> memGetByte(at) & 0xFF;
-                    case GL11.GL_UNSIGNED_SHORT -> memGetShort(at) & 0xFFFF;
-                    default -> memGetInt(at);
-                };
-                readVertexFromBuffer(t, vertex);
+                readVertexFromBuffer(t, indexFromClientMemory(indices + (long) i * stride, indexType));
             }
             final DirectTessellator result = end();
             if (result == null) DLREC_NULL_EMPTY.incrementAndGet();
             return result;
         });
+    }
+
+    /** One index read straight from client memory at {@code address}, widened per its GL type. */
+    private static int indexFromClientMemory(long address, int indexType) {
+        if (indexType == GL11.GL_UNSIGNED_BYTE) return memGetByte(address) & 0xFF;
+        if (indexType == GL11.GL_UNSIGNED_SHORT) return memGetShort(address) & 0xFFFF;
+        return memGetInt(address);
     }
 
     /**
@@ -362,7 +344,7 @@ public final class ImmediateModeRecorder {
         final int readVBOCount = readbackAttribVBOs(firstVertex, vertexCount);
         try {
             prepareReaders();
-            if (positionReaderIndex < 0) {
+            if (positionSlot < 0) {
                 if (countNoPosition) DLREC_NULL_NO_POSITION.incrementAndGet();
                 return noPosition;
             }
@@ -483,29 +465,32 @@ public final class ImmediateModeRecorder {
         }
     }
 
+    /** Stage every scratch buffer that holds bytes into its reader slot, splitting position out. */
     private static void prepareReaders() {
-        nonPositionCount = 0;
-        positionReaderIndex = -1;
+        secondaryCount = 0;
+        positionSlot = -1;
 
-        for (int i = 0; i < NUM_ATTRIBS; i++) {
-            final ByteBuffer buf = scratchAttribBuffers[i];
+        for (int slot = 0; slot < NUM_ATTRIBS; slot++) {
+            final ByteBuffer buf = scratchAttribBuffers[slot];
             if (buf == null) continue;
-            final VAOManager.Attrib a = GLStateManager.getVertexAttrib(i);
-
-            final AttribReader r = readers[i];
-            r.data = buf;
-            r.stride = a.effectiveStride();
-            r.baseOffset = (int) (a.offset - scratchAttribBaseOffsets[i]);
-            r.size = a.size;
-            r.loc = i;
-            r.attrib = a;
-
-            if (i == LOC_POSITION) {
-                positionReaderIndex = i;
+            bindReader(slot, buf);
+            if (slot == LOC_POSITION) {
+                positionSlot = slot;
             } else {
-                nonPositionIndices[nonPositionCount++] = i;
+                secondarySlots[secondaryCount++] = slot;
             }
         }
+    }
+
+    private static void bindReader(int slot, ByteBuffer buf) {
+        final VAOManager.Attrib a = GLStateManager.getVertexAttrib(slot);
+        final AttribReader r = readerTable[slot];
+        r.buffer = buf;
+        r.step = a.effectiveStride();
+        r.origin = (int) (a.offset - scratchAttribBaseOffsets[slot]);
+        r.components = a.size;
+        r.location = slot;
+        r.source = a;
     }
 
     private static DirectTessellator readVerticesFromBuffer(int mode, int first, int count) {
@@ -526,18 +511,16 @@ public final class ImmediateModeRecorder {
     }
 
     public static int readIndex(ByteBuffer ebo, int indexType, int eboOffset, int i) {
-        return switch (indexType) {
-            case GL11.GL_UNSIGNED_BYTE -> ebo.get(eboOffset + i) & 0xFF;
-            case GL11.GL_UNSIGNED_SHORT -> ebo.getShort(eboOffset + i * 2) & 0xFFFF;
-            case GL11.GL_UNSIGNED_INT -> ebo.getInt(eboOffset + i * 4);
-            default -> i;
-        };
+        if (indexType == GL11.GL_UNSIGNED_BYTE) return ebo.get(eboOffset + i) & 0xFF;
+        if (indexType == GL11.GL_UNSIGNED_SHORT) return ebo.getShort(eboOffset + i * 2) & 0xFFFF;
+        if (indexType == GL11.GL_UNSIGNED_INT) return ebo.getInt(eboOffset + i * 4);
+        return i;
     }
 
     private static void readVertexFromBuffer(DirectTessellator t, int vertexIndex) {
-        for (int i = 0; i < nonPositionCount; i++) {
-            final AttribReader r = readers[nonPositionIndices[i]];
-            final int base = r.baseOffset + vertexIndex * r.stride;
+        for (int i = 0; i < secondaryCount; i++) {
+            final AttribReader r = readerTable[secondarySlots[i]];
+            final int base = r.origin + vertexIndex * r.step;
             if (!canRead(r, vertexIndex)) {
                 logInvalidRead(r, vertexIndex, base);
                 continue;
@@ -545,28 +528,26 @@ public final class ImmediateModeRecorder {
             emitAttrib(t, r, base);
         }
 
-        if (positionReaderIndex >= 0) {
-            final AttribReader r = readers[positionReaderIndex];
-            final int base = r.baseOffset + vertexIndex * r.stride;
+        if (positionSlot >= 0) {
+            final AttribReader r = readerTable[positionSlot];
+            final int base = r.origin + vertexIndex * r.step;
             if (!canRead(r, vertexIndex)) {
                 logInvalidRead(r, vertexIndex, base);
                 return;
             }
-            t.addVertex(
-                r.attrib.readComponent(r.data, base, 0),
-                r.attrib.readComponent(r.data, base, 1),
-                (r.size >= 3) ? r.attrib.readComponent(r.data, base, 2) : 0.0f);
+            final float z = r.components >= 3 ? component(r, base, 2) : 0.0f;
+            t.addVertex(component(r, base, 0), component(r, base, 1), z);
         }
     }
 
     private static boolean canRead(AttribReader reader, int vertexIndex) {
-        if (reader.data == null || reader.size <= 0 || reader.stride < 0 || vertexIndex < 0) {
+        if (reader.buffer == null || reader.components <= 0 || reader.step < 0 || vertexIndex < 0) {
             return false;
         }
 
-        final long base = reader.baseOffset + (long) vertexIndex * reader.stride;
-        final long end = base + (long) reader.size * reader.attrib.typeSizeBytes();
-        return base >= 0 && end >= base && end <= reader.data.capacity();
+        final long base = reader.origin + (long) vertexIndex * reader.step;
+        final long end = base + (long) reader.components * reader.source.typeSizeBytes();
+        return base >= 0 && end >= base && end <= reader.buffer.capacity();
     }
 
     private static void logInvalidRead(AttribReader reader, int vertexIndex, int base) {
@@ -576,46 +557,49 @@ public final class ImmediateModeRecorder {
                 "[ImmediateModeRecorder] Skipping out-of-bounds vertex attribute read #{} location={} vertex={} "
                     + "base={} capacity={} size={} type=0x{} stride={} vbo={}",
                 logNumber,
-                reader.loc,
+                reader.location,
                 vertexIndex,
                 base,
-                reader.data == null ? -1 : reader.data.capacity(),
-                reader.size,
-                Integer.toHexString(reader.attrib.type),
-                reader.stride,
-                reader.attrib.vboId);
+                reader.buffer == null ? -1 : reader.buffer.capacity(),
+                reader.components,
+                Integer.toHexString(reader.source.type),
+                reader.step,
+                reader.source.vboId);
         }
     }
 
     private static float component(AttribReader r, int base, int index) {
-        return r.attrib.readComponent(r.data, base, index);
+        return r.source.readComponent(r.buffer, base, index);
     }
 
     private static float componentOr(AttribReader r, int base, int index, float fallback) {
-        return r.size > index ? component(r, base, index) : fallback;
+        return r.components > index ? component(r, base, index) : fallback;
     }
 
     private static void emitAttrib(DirectTessellator t, AttribReader r, int base) {
-        if (r.loc == LOC_NORMAL) {
-            t.setNormal(component(r, base, 0), component(r, base, 1), component(r, base, 2));
-        } else if (r.loc == LOC_UV0) {
-            t.setTextureUV(component(r, base, 0), componentOr(r, base, 1, 0.0f));
-        } else if (r.loc == LOC_UV1) {
-            if (r.attrib.type == GL11.GL_SHORT) {
-                final int s = r.data.getShort(base) & 0xFFFF;
-                final int u = (r.size >= 2) ? (r.data.getShort(base + 2) & 0xFFFF) : 0;
-                t.setBrightness((u << 16) | s);
-            } else if (r.attrib.type == GL11.GL_FLOAT) {
-                final int s = (int) r.data.getFloat(base);
-                final int u = (r.size >= 2) ? (int) r.data.getFloat(base + 4) : 0;
-                t.setBrightness((u << 16) | (s & 0xFFFF));
-            }
-        } else if (r.loc == LOC_COLOR) {
-            t.setColorRGBA(
+        switch (r.location) {
+            case LOC_NORMAL -> t.setNormal(component(r, base, 0), component(r, base, 1), component(r, base, 2));
+            case LOC_UV0 -> t.setTextureUV(component(r, base, 0), componentOr(r, base, 1, 0.0f));
+            case LOC_UV1 -> emitLightmap(t, r, base);
+            case LOC_COLOR -> t.setColorRGBA(
                 channel(component(r, base, 0)),
                 channel(component(r, base, 1)),
                 channel(component(r, base, 2)),
                 channel(componentOr(r, base, 3, 1.0f)));
+            default -> { }
+        }
+    }
+
+    /** UV1 is the lightmap: two coordinates packed into the single brightness word. */
+    private static void emitLightmap(DirectTessellator t, AttribReader r, int base) {
+        if (r.source.type == GL11.GL_SHORT) {
+            final int first = r.buffer.getShort(base) & 0xFFFF;
+            final int second = r.components >= 2 ? r.buffer.getShort(base + 2) & 0xFFFF : 0;
+            t.setBrightness(second << 16 | first);
+        } else if (r.source.type == GL11.GL_FLOAT) {
+            final int first = (int) r.buffer.getFloat(base) & 0xFFFF;
+            final int second = r.components >= 2 ? (int) r.buffer.getFloat(base + 4) : 0;
+            t.setBrightness(second << 16 | first);
         }
     }
 
