@@ -49,17 +49,24 @@ final class SectionVisibilityBaker {
         long[] o4 = occl[4];
         long[] o5 = occl[5];
 
+        int[] states = snapshot.states();
         int opaqueCount = 0;
+        int minNonAirY = INNER;
+        int maxNonAirY = -1;
         for (int y = 0; y < INNER; y++) {
             int sy = y + 1;
             int yBase = y << 8;
             int snapY = sy * WorldSectionSnapshot.SIZE;
+            boolean rowHasNonAir = false;
             for (int z = 0; z < INNER; z++) {
                 int sz = z + 1;
                 int yzBase = yBase | (z << 4);
                 int snapYZ = (snapY + sz) * WorldSectionSnapshot.SIZE;
                 for (int x = 0; x < INNER; x++) {
                     int snapIdx = snapYZ + (x + 1);
+                    if (states[snapIdx] != 0) {
+                        rowHasNonAir = true;
+                    }
                     int w = snapIdx >>> 6;
                     long bit = 1L << (snapIdx & 63);
                     long all = o0[w] & o1[w] & o2[w] & o3[w] & o4[w] & o5[w];
@@ -69,6 +76,10 @@ final class SectionVisibilityBaker {
                         opaqueCount++;
                     }
                 }
+            }
+            if (rowHasNonAir) {
+                if (y < minNonAirY) minNonAirY = y;
+                maxNonAirY = y;
             }
         }
 
@@ -81,9 +92,18 @@ final class SectionVisibilityBaker {
             visMask = floodFillBoundary();
         }
 
+        // Pad tight Y bounds by 1 block above/below to conservatively cover overhanging models.
+        // Kill switch (-Dfacet.debug.probes=facet.lane1.noTightYBounds=true): leave the bounds
+        // unbaked so every consumer (GPU cull/draw shaders and the CPU frustum path, all of which
+        // read the bounds through SectionDesc) falls back to the full [0, 16] section height.
+        int yBoundsBits = (maxNonAirY >= 0
+                && !org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.lane1.noTightYBounds"))
+                ? SectionDesc.packYBounds(Math.max(0, minNonAirY - 1), Math.min(15, maxNonAirY + 1))
+                : 0;
         return visMask
                 | SectionDesc.FLAG_VISIBILITY_BAKED
-                | (skyExposed ? SectionDesc.FLAG_SKY_EXPOSED : 0);
+                | (skyExposed ? SectionDesc.FLAG_SKY_EXPOSED : 0)
+                | yBoundsBits;
     }
 
     private int floodFillBoundary() {

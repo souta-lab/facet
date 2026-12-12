@@ -83,6 +83,33 @@ public record SectionDesc(
     public static final int FLAG_SKY_EXPOSED = 1 << 16;
 
     /**
+     * Bit in {@link #flags()} marking that tight section-local Y bounds are packed into
+     * bits 18..25 ({@code minY} in bits 18..21 as 0..15; {@code maxY} in bits 22..25 as
+     * 0..15 representing exclusive upper bound {@code maxY + 1} in 1..16). Descriptors
+     * without this bit fall back conservatively to {@code [0, 16]}.
+     */
+    public static final int FLAG_Y_BOUNDS_BAKED = 1 << 17;
+    public static final int Y_MIN_SHIFT = 18;
+    public static final int Y_MAX_SHIFT = 22;
+
+    /** Packs tight inclusive block Y bounds {@code [minY, maxY]} (both in 0..15) into {@link #flags()}. */
+    public static int packYBounds(int minY, int maxY) {
+        int lo = Math.max(0, Math.min(15, minY));
+        int hi = Math.max(lo, Math.min(15, maxY));
+        return FLAG_Y_BOUNDS_BAKED | (lo << Y_MIN_SHIFT) | (hi << Y_MAX_SHIFT);
+    }
+
+    /** Returns the conservative section-local lower Y bound in blocks ({@code 0..15}). */
+    public static int tightMinY(int flags) {
+        return (flags & FLAG_Y_BOUNDS_BAKED) != 0 ? ((flags >>> Y_MIN_SHIFT) & 15) : 0;
+    }
+
+    /** Returns the conservative section-local upper Y bound in blocks ({@code 1..16}). */
+    public static int tightMaxY(int flags) {
+        return (flags & FLAG_Y_BOUNDS_BAKED) != 0 ? (((flags >>> Y_MAX_SHIFT) & 15) + 1) : 16;
+    }
+
+    /**
      * Returns the bit index (0..14) in {@link #flags()} for the unordered face pair
      * {@code (faceA, faceB)} where {@code faceA != faceB} and both lie in {@code 0..5}.
      */
