@@ -1,5 +1,6 @@
 package org.soutalab.facet.forge.ui;
 
+import org.soutalab.facet.impl.font.FacetFontAtlas;
 import org.soutalab.facet.forge.terrain.FacetTerrainDriver;
 import org.soutalab.facet.forge.terrain.MesherOptions;
 import org.soutalab.facet.forge.terrain.NativeLeafCulling;
@@ -38,6 +39,21 @@ public final class EngineSettingsBridge {
         applyLod(config);
         applyHudCache(config);
         applyDebug(config);
+        applyFont(config);
+    }
+
+    /**
+     * Glyph atlas settings (issue #1179): the supersample request and the magnification
+     * filter. The atlas reads the pushed values when it next (re)builds, which a
+     * settings change triggers through the pages' asset-reload side effect.
+     */
+    public static void applyFont(FacetConfig config) {
+        FacetFontAtlas.setSupersampleOverride(config.font.fontSupersample.requestedFactor());
+        FacetFontAtlas.setFilterOverride(switch (config.font.fontFilter) {
+            case AUTO -> FacetFontAtlas.FontFilterRequest.AUTO;
+            case SHARP -> FacetFontAtlas.FontFilterRequest.SHARP;
+            case SMOOTH -> FacetFontAtlas.FontFilterRequest.SMOOTH;
+        });
     }
 
     /** HUD cache (ruling §2.2): opt-in toggle, bounded refresh rate, user Live exclusions. */
