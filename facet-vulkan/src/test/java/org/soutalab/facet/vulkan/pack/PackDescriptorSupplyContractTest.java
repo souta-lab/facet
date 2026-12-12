@@ -77,6 +77,45 @@ class PackDescriptorSupplyContractTest {
         bareStage().supplyFrameDescriptors(1); // must not throw
     }
 
+    @Test
+    void drawStageForwardsEverySlotInOrder() {
+        TerrainDrawStage stage = bareStage();
+        List<Integer> supplied = new ArrayList<>();
+        stage.setDescriptorSupply(supplied::add);
+        stage.supplyFrameDescriptors(0);
+        stage.supplyFrameDescriptors(2);
+        stage.supplyFrameDescriptors(1);
+        stage.supplyFrameDescriptors(2);
+        assertEquals(List.of(0, 2, 1, 2), supplied,
+                "every frame's supply is forwarded with its slot unchanged, repeats included");
+    }
+
+    @Test
+    void replacingOrClearingTheSupplyTakesEffectImmediately() {
+        TerrainDrawStage stage = bareStage();
+        List<Integer> first = new ArrayList<>();
+        List<Integer> second = new ArrayList<>();
+        stage.setDescriptorSupply(first::add);
+        stage.supplyFrameDescriptors(1);
+        stage.setDescriptorSupply(second::add);
+        stage.supplyFrameDescriptors(2);
+        assertEquals(List.of(1), first, "the replaced supply receives nothing further");
+        assertEquals(List.of(2), second);
+        stage.setDescriptorSupply(null);
+        stage.supplyFrameDescriptors(3); // cleared seat: no-op, must not throw
+        assertEquals(List.of(2), second);
+    }
+
+    @Test
+    void driverDefaultSupplyIgnoresEverySlot() throws Exception {
+        RecordingDriver driver = new RecordingDriver();
+        for (int slot = -1; slot <= 4; slot++) {
+            driver.supplyFrameDescriptors(slot);
+        }
+        assertTrue(driver.calls.isEmpty(),
+                "the default supply owes nothing for any slot value");
+    }
+
     private static TerrainDrawStage bareStage() {
         TerrainWorld world = new TerrainWorld(null);
         return new TerrainDrawStage(world, new TerrainCullStage(world),
