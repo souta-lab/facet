@@ -238,6 +238,8 @@ tasks.named('test') {
                     }
                 }
     }
+    // Keep compiler output out of the source tree and within the scope of clean.
+    systemProperty 'facet.spirvCache.dir', layout.buildDirectory.dir('test-spirv-cache').get().asFile.absolutePath
     systemProperty 'org.lwjgl.librarypath', shadercNatives.get().asFile.absolutePath
     // The dual-write parity contract (RenderStateTableDualWriteParityTest) presupposed two
     // stores kept in step by dual writes. The ON-only cutover (q-0890) deleted both that

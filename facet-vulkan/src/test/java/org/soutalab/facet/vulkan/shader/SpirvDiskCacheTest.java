@@ -1,10 +1,7 @@
 package org.soutalab.facet.vulkan.shader;
 
 
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -18,25 +15,10 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-class SpirvDiskCacheTest {
+class SpirvDiskCacheTest extends IsolatedSpirvCache {
 
     private static final String SOURCE = "#version 450\nvoid main() { }\n";
     private static final byte[] SPIRV = {3, 2, 35, 7, 0, 0, 1, 0, 11, 22, 33, 44};
-
-    @TempDir
-    Path dir;
-
-    @BeforeEach
-    void pointTheCacheAtTheTempDir() {
-        System.setProperty("facet.spirvCache.dir", this.dir.toString());
-        System.clearProperty("facet.spirvCache.enabled");
-    }
-
-    @AfterEach
-    void restoreProperties() {
-        System.clearProperty("facet.spirvCache.dir");
-        System.clearProperty("facet.spirvCache.enabled");
-    }
 
     private Path entryFile(String source, boolean vertex) {
         return this.dir.resolve(SpirvDiskCache.keyFor(source, vertex) + ".spvbin");

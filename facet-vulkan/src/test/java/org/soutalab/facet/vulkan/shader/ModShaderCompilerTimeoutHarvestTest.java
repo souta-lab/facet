@@ -1,12 +1,8 @@
 package org.soutalab.facet.vulkan.shader;
 
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assumptions;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 
-import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -21,23 +17,7 @@ import static org.junit.jupiter.api.Assertions.fail;
  * uncompilable stage (the ComplementaryReimagined startup seat, G4REMEASURE-2026-12-07: three
  * ~104k-char fragment compiles burned the full 30 s deadline and left nothing cached).
  */
-final class ModShaderCompilerTimeoutHarvestTest {
-
-    @TempDir
-    Path dir;
-
-    @BeforeEach
-    void pointTheCacheAtTheTempDir() {
-        System.setProperty("facet.spirvCache.dir", this.dir.toString());
-        System.clearProperty("facet.spirvCache.enabled");
-    }
-
-    @AfterEach
-    void restoreProperties() {
-        System.clearProperty("facet.spirvCache.dir");
-        System.clearProperty("facet.spirvCache.enabled");
-        System.clearProperty("facet.shaderc.timeoutMs");
-    }
+final class ModShaderCompilerTimeoutHarvestTest extends IsolatedSpirvCache {
 
     /** A fragment whose honest compile takes far longer than the 1 ms deadline used below. */
     private static String slowFragment() {
