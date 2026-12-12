@@ -49,28 +49,32 @@ class FacetFontAtlasSupersampleTest {
     }
 
     @Test
-    void vanillaPageSetSupersamplesByFourAndLargeAtlasesStepDown() {
-        // Vanilla: 16 pages compact to 1280x1152 at source size.
-        assertEquals(4, FacetFontAtlas.chooseSupersample(1280, 1152));
-        // A Japanese-capable pack (~60 pages, 2048x2176): 4x would pass the 8192 edge cap.
-        assertEquals(2, FacetFontAtlas.chooseSupersample(2048, 2176));
-        // Every page shipped at a larger sheet size (4096x4224) or an HD pack: 2x would overflow the
-        // 8192 edge cap, so no supersampling - the texels are already there.
+    void autoSupersampleIsOneAtEveryPackedSize() {
+        // AUTO (issue #1179, RTX 4080 menu measurement): the bilinear-upscaled bitmap raster adds
+        // no glyph detail, only bloat/gray (button p99 183-195 vs vanilla 224); factor 1 matched
+        // vanilla essentially exactly. So AUTO is 1 for the vanilla page set, a Japanese-capable
+        // pack, the full 222-page set, and HD packs alike - and the upload therefore samples
+        // nearest, like vanilla's own sheets.
+        assertEquals(1, FacetFontAtlas.chooseSupersample(1280, 1152));
+        assertEquals(1, FacetFontAtlas.chooseSupersample(2048, 2176));
+        assertEquals(1, FacetFontAtlas.chooseSupersample(3840, 3968));
         assertEquals(1, FacetFontAtlas.chooseSupersample(4096, 4224));
         assertEquals(1, FacetFontAtlas.chooseSupersample(5120, 4608));
-        // The budget is the edge cap squared, so a mid-size atlas whose 4x raster lands exactly on
-        // 8192x8192 supersamples by 4.
-        assertEquals(4, FacetFontAtlas.chooseSupersample(2048, 2048));
+        assertEquals(1, FacetFontAtlas.chooseSupersample(2048, 2048));
+        assertFalse(FacetFontAtlas.atlasLinearFilter(FacetFontAtlas.chooseSupersample(3840, 3968), false));
     }
 
     @Test
-    void fullVanillaUnicodePageSetSupersamplesByTwo() {
-        // The measured real-world case behind issue #1179 and q-facet-v040-1399: 222 shipped unicode
-        // pages pack to a 3840x3968 source plan. Per-glyph resolution is vanilla's, so the factor must
-        // not collapse to 1 - 2x (7680x7936) fits both the edge cap and the texel budget, and the
-        // upload therefore samples linearly.
-        assertEquals(2, FacetFontAtlas.chooseSupersample(3840, 3968));
-        assertTrue(FacetFontAtlas.atlasLinearFilter(FacetFontAtlas.chooseSupersample(3840, 3968), false));
+    void explicitSupersampleRequestsStillPriceAgainstTheBudget() {
+        // The smooth look stays an explicit opt-in: X2/X4 requests still supersample as far as
+        // the edge cap and texel budget allow, and step down where the texels are already there.
+        assertEquals(4, FacetFontAtlas.chooseSupersample(1280, 1152, 4));
+        assertEquals(2, FacetFontAtlas.chooseSupersample(2048, 2176, 4));
+        assertEquals(2, FacetFontAtlas.chooseSupersample(3840, 3968, 2));
+        assertEquals(2, FacetFontAtlas.chooseSupersample(3840, 3968, 4));
+        assertEquals(1, FacetFontAtlas.chooseSupersample(4096, 4224, 2));
+        assertEquals(1, FacetFontAtlas.chooseSupersample(3840, 3968, 1));
+        assertTrue(FacetFontAtlas.atlasLinearFilter(FacetFontAtlas.chooseSupersample(3840, 3968, 2), false));
     }
 
     @Test
