@@ -75,12 +75,35 @@ final class HudCacheCompositePass {
     boolean record(VkCommandBuffer cmd, MemoryStack stack, HudCacheTarget hudTarget, int frontFace,
                    long dstColorView, int dstColorFormat, int width, int height,
                    boolean dstDisplayOrder) {
-        if (hudTarget == null || !hudTarget.allocated() || dstColorView == 0L || width <= 0 || height <= 0) {
+        if (hudTarget == null || !hudTarget.allocated()) {
             return false;
         }
-        long srcImage = hudTarget.faceImage(frontFace);
-        long srcView = hudTarget.faceView(frontFace);
-        int currentLayout = hudTarget.faceLayout(frontFace);
+        return recordInto(cmd, stack, hudTarget.faceImage(frontFace), hudTarget.faceView(frontFace),
+                hudTarget.faceLayout(frontFace),
+                layout -> hudTarget.noteFaceLayout(frontFace, layout),
+                dstColorView, dstColorFormat, width, height, dstDisplayOrder);
+    }
+
+    /**
+     * Source-explicit form for producers that own their image outside a
+     * {@link HudCacheTarget} (the native panorama sink, #1609 step 3): the
+     * caller states the source's current layout; a transition, when needed,
+     * is recorded but no layout bookkeeping is written back.
+     */
+    boolean record(VkCommandBuffer cmd, MemoryStack stack, long srcImage, long srcView, int srcLayout,
+                   long dstColorView, int dstColorFormat, int width, int height,
+                   boolean dstDisplayOrder) {
+        return recordInto(cmd, stack, srcImage, srcView, srcLayout, null,
+                dstColorView, dstColorFormat, width, height, dstDisplayOrder);
+    }
+
+    private boolean recordInto(VkCommandBuffer cmd, MemoryStack stack, long srcImage, long srcView,
+                               int currentLayout, java.util.function.IntConsumer layoutNote,
+                               long dstColorView, int dstColorFormat, int width, int height,
+                               boolean dstDisplayOrder) {
+        if (dstColorView == 0L || width <= 0 || height <= 0) {
+            return false;
+        }
         if (srcImage == 0L || srcView == 0L || currentLayout == VK_IMAGE_LAYOUT_UNDEFINED) {
             return false;
         }
@@ -93,7 +116,9 @@ final class HudCacheCompositePass {
                     FullscreenPassPipeline.hudCacheSrcStage(currentLayout),
                     FullscreenPassPipeline.hudCacheSrcAccess(currentLayout),
                     VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
-            hudTarget.noteFaceLayout(frontFace, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            if (layoutNote != null) {
+                layoutNote.accept(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            }
         }
 
         FullscreenPassPipeline.Image[] images = new FullscreenPassPipeline.Image[] {

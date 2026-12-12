@@ -9049,6 +9049,106 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
         }
     }
 
+    /**
+     * Native panorama present seat (#1609 step 3): draws the sink's completed
+     * composite image into this frame's presented target, in-frame, in the
+     * {@link HudCacheCompositePass} shape. The sink keeps its standalone
+     * submit (its fence wait leaves the composite in
+     * {@code SHADER_READ_ONLY_OPTIMAL}, ready to sample); every write to the
+     * presented image happens here, inside the frame's own submission, so the
+     * present borrow's acquire is waited by that submission alone.
+     * Modelled on {@code facet$compositeHudCacheFront}; when the unified
+     * frame recording is already open (the usual case at drawScreen head,
+     * after the screen bracket's opener) the draw is recorded in place and
+     * only the dynamic-state trackers are reset.
+     */
+    public void compositePanoramaNative(PanoramaVulkanSink sink) {
+        if (sink == null || sink.compositeImage() == 0L || sink.compositeView() == 0L) {
+            return;
+        }
+        if (this.frame.gpuStalled || this.immediateWindowBusy || this.frameTarget == null) {
+            return;
+        }
+        if (this.frame.commandState.inRenderPass()
+                || (this.frame.commandState.recording() && !this.frame.frameBufferOpen)) {
+            return;
+        }
+        if (this.abandonedFrameId == this.frame.frameId && this.frame.frameId != 0L) {
+            return;
+        }
+        GllessFrameTarget gllessTarget = this.frameTarget instanceof GllessFrameTarget
+                ? (GllessFrameTarget) this.frameTarget : null;
+        boolean dstDisplayOrder = gllessTarget != null && gllessTarget.hasLivePresentBorrow();
+        if (this.frame.commandState.recording() && this.frame.frameBufferOpen) {
+            // In-place form: the frame's acquire barriers already ran at open.
+            try (MemoryStack stack = MemoryStack.stackPush()) {
+                if (this.hudCacheCompositePass == null) {
+                    this.hudCacheCompositePass = new HudCacheCompositePass(this.context);
+                }
+                boolean composited = this.hudCacheCompositePass.record(
+                        this.frame.commandBuffer, stack,
+                        sink.compositeImage(), sink.compositeView(),
+                        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                        this.frameTarget.colorView(), this.context.facet$frameColorFormat(),
+                        this.targetWidth, this.targetHeight, dstDisplayOrder);
+                if (composited) {
+                    facet$resetDynamicStateTrackers();
+                }
+            }
+            return;
+        }
+        this.immediateWindowBusy = true;
+        boolean opened = false;
+        try {
+            this.frame.frameSubmitReachedQueue = false;
+            this.frameTarget.beginFrame();
+            opened = true;
+            this.windowOpen = true;
+            this.frame.beginFrame(false);
+            try (MemoryStack stack = MemoryStack.stackPush()) {
+                if (gllessTarget != null) {
+                    gllessTarget.recordAcquireBarriers(this.frame.commandBuffer, true);
+                } else {
+                    this.frameTarget.recordAcquireBarriers(this.frame.commandBuffer);
+                }
+                if (this.hudCacheCompositePass == null) {
+                    this.hudCacheCompositePass = new HudCacheCompositePass(this.context);
+                }
+                boolean composited = this.hudCacheCompositePass.record(
+                        this.frame.commandBuffer, stack,
+                        sink.compositeImage(), sink.compositeView(),
+                        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                        this.frameTarget.colorView(), this.context.facet$frameColorFormat(),
+                        this.targetWidth, this.targetHeight,
+                        gllessTarget != null && gllessTarget.hasLivePresentBorrow());
+                if (composited) {
+                    facet$resetDynamicStateTrackers();
+                }
+                if (gllessTarget != null) {
+                    gllessTarget.recordReleaseBarriers(this.frame.commandBuffer, true);
+                } else {
+                    this.frameTarget.recordReleaseBarriers(this.frame.commandBuffer);
+                }
+            }
+            org.soutalab.facet.vulkan.FrameCoordinator.Submission submission = this.frame.submitCommands();
+            if (facet$windowPollNeeded(submission)) {
+                this.frame.facet$pollCompletedSlots();
+            }
+            this.frameTarget.endFrame();
+            opened = false;
+        } finally {
+            this.windowOpen = false;
+            if (opened) {
+                try {
+                    this.frameTarget.endFrame();
+                } catch (RuntimeException ignored) {
+                    // Best-effort cleanup on abort.
+                }
+            }
+            this.immediateWindowBusy = false;
+        }
+    }
+
     void facet$destroyHudCacheComposite() {
         this.hudCacheRedirectActive = false;
         this.hudCacheOverrideSuspendedOffMain = false;

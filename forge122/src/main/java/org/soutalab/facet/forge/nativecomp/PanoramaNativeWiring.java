@@ -174,6 +174,18 @@ public final class PanoramaNativeWiring {
             lastDecision = result.decision();
             if (result.decision() == PanoramaNativeGate.Decision.RENDER && sink != null) {
                 new NativePanoramaRecorder().execute(NativePanoramaPlan.canonical(), sink);
+                // Step 3 presentation wiring: the sink's composite strands in
+                // its own image unless it is drawn into the frame's presented
+                // target. Open the frame recording explicitly (GuiMainMenu
+                // overrides drawScreen, so the screen bracket's opener cannot
+                // be relied on here), then let the funnel record the in-frame
+                // composite at this same frame point — before renderSkybox
+                // (suppressed on RENDER) and before logo/buttons draw over it.
+                if (sink instanceof PanoramaVulkanSink) {
+                    org.soutalab.facet.vulkan.FrameCoordinator.ensureFrameRecordingAny();
+                    org.soutalab.facet.vulkan.FrameCoordinator.compositePanoramaNativeAny(
+                            (PanoramaVulkanSink) sink);
+                }
             }
             return result;
         } catch (Throwable t) {
