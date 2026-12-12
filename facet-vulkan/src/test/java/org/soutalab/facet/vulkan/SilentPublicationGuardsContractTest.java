@@ -28,6 +28,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * </ul>
  * Whether a real modpack run exercises either refusal is a leg question; this test pins
  * only the decisions and the wiring.
+ * <p>
+ * Structural seats (per AGENTS.md): the wiring pins (guards deriving from the
+ * pure decisions, tallies riding the verification lines) sit inside
+ * device-bound methods with no device-free execution seat, so they stay by
+ * source shape. The decisions themselves are executed exhaustively below.
  */
 class SilentPublicationGuardsContractTest {
 
@@ -87,6 +92,45 @@ class SilentPublicationGuardsContractTest {
         assertEquals("name-zero",
                 PresentSwapchain.facet$publishFrameTextureRefusal(0, 0L, 0, 0),
                 "the guard's own order: the name is judged first");
+    }
+
+    @Test
+    void slotDecisionIsExhaustiveOverItsTruthTable() {
+        for (boolean hasOffTarget : new boolean[]{false, true}) {
+            for (int slot = -3; slot <= 3; slot++) {
+                String expected = !hasOffTarget ? "slot-offtarget-null"
+                        : slot <= 0 ? "slot-nonpositive" : null;
+                assertEquals(expected,
+                        Lane2ImmediateRecorder.facet$slotPublishRefusalReason(hasOffTarget, slot),
+                        "hasOffTarget=" + hasOffTarget + " slot=" + slot);
+            }
+        }
+        assertNull(Lane2ImmediateRecorder.facet$slotPublishRefusalReason(
+                true, Integer.MAX_VALUE), "the largest slot is still an extra slot");
+        assertEquals("slot-nonpositive", Lane2ImmediateRecorder
+                .facet$slotPublishRefusalReason(true, Integer.MIN_VALUE));
+    }
+
+    @Test
+    void publishDecisionIsExhaustiveOverItsTruthTable() {
+        for (int name : new int[]{0, 1, -1}) {
+            for (long image : new long[]{0L, 1L, -1L}) {
+                for (int width : new int[]{-1, 0, 1}) {
+                    for (int height : new int[]{-1, 0, 1}) {
+                        String expected = name == 0 ? "name-zero"
+                                : image == 0L ? "image-zero"
+                                : width <= 0 || height <= 0 ? "extent-nonpositive" : null;
+                        assertEquals(expected, PresentSwapchain
+                                        .facet$publishFrameTextureRefusal(name, image, width, height),
+                                "name=" + name + " image=" + image
+                                        + " extent=" + width + "x" + height);
+                    }
+                }
+            }
+        }
+        assertNull(PresentSwapchain.facet$publishFrameTextureRefusal(
+                Integer.MAX_VALUE, Long.MAX_VALUE, Integer.MAX_VALUE, Integer.MAX_VALUE),
+                "extreme but usable arguments still publish");
     }
 
     @Test
