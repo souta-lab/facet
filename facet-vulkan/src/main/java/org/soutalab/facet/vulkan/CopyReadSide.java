@@ -608,6 +608,27 @@ final class CopyReadSide {
         }
 
         @Override
+        public boolean queueCopySource() {
+            if (funnel.immediateWindowBusy
+                    || frame.gpuStalled
+                    || frame.context.facet$isDeviceLost()
+                    || hasPendingImmediateWork()) return false;
+            // Finish and queue only: the copy appends its blit entry behind this one and its flush submits
+            // both (#1561). No flush here is the whole point; the caller owes it on every exit.
+            funnel.queueOpenFrameBuffer();
+            if (frame.frameBufferOpen
+                    || frame.commandState.recording()
+                    || frame.gpuStalled
+                    || frame.context.facet$isDeviceLost()) {
+                // Refusing after queueing: the entry may already be queued, and a refused copy must not
+                // leave it for a later boundary - flush it here, as the flushing form would have.
+                frame.context.facet$flushBatchedSubmits(VulkanContext.FlushSubmitCaller.READBACK);
+                return false;
+            }
+            return true;
+        }
+
+        @Override
         public boolean waitForIdle() {
             return funnel.waitForIdle();
         }

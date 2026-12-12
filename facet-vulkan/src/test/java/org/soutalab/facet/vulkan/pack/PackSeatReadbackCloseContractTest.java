@@ -63,17 +63,23 @@ class PackSeatReadbackCloseContractTest {
     @Test
     @DisplayName("seat C: the out-of-band buffer finish closes the seat in its finally, as BOUNDARY")
     void submitOpenFrameBufferClosesTheSeat() throws IOException {
-        String body = methodBody(read(RECORDER), "void submitOpenFrameBuffer()");
+        // #1561 split the queueing half out (queueOpenFrameBuffer) so the texture copy can append its
+        // blit entry behind the frame entry and flush once; the seat close rides the finish, so it lives
+        // in the queueing half, and the flushing form flushes only what it queued.
+        String body = methodBody(read(RECORDER), "boolean queueOpenFrameBuffer()");
         int finish = body.indexOf("this.frame.facet$finishFrameBuffer();");
         int finallyAt = body.indexOf("} finally {", finish);
         int close = body.indexOf("endNativeFrame(", finallyAt);
         int reason = body.indexOf("SeatCloseReason.BOUNDARY", close);
-        int flush = body.indexOf("this.context.facet$flushBatchedSubmits(VulkanContext.FlushSubmitCaller.PRESENT);", reason);
         assertTrue(finish >= 0, "the out-of-band finish still ends the frame buffer");
         assertTrue(finallyAt > finish, "the finish runs inside a try whose finally carries the close");
         assertTrue(close > finallyAt, "the seat closes in the finish's finally, so a failed finish cannot strand it");
         assertTrue(reason > close, "the close files under the owner's BOUNDARY disposition, not a new class");
-        assertTrue(flush > reason, "the batched submits flush after the close, as the boundary does");
+        String submit = methodBody(read(RECORDER), "void submitOpenFrameBuffer()");
+        int queue = submit.indexOf("queueOpenFrameBuffer()");
+        int flush = submit.indexOf("this.context.facet$flushBatchedSubmits(VulkanContext.FlushSubmitCaller.PRESENT);", queue);
+        assertTrue(queue >= 0 && flush > queue,
+                "the flushing form queues (closing the seat) and only then flushes, as the boundary does");
         assertEquals(1, occurrences(read(RECORDER), "SeatCloseReason.BOUNDARY"),
                 "this is the recorder's one BOUNDARY close: the readback serve's exit path");
     }
