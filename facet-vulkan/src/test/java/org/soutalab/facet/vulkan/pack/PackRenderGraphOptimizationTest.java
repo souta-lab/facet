@@ -34,6 +34,11 @@ import static org.lwjgl.vulkan.VK13.*;
  * output suppression, pure graphics-to-graphics barrier omission with image-level WAW/RAW
  * barriers, narrowed {@code SHADER_READ_ONLY_OPTIMAL} stage masks, frame-tail Hi-Z/centerDepth
  * scheduling, and {@code FinalPass} swapchain {@code LoadOp.DONT_CARE}.
+ * <p>
+ * Issue #451 conversion: stage-mask mapping and the target optimizers'
+ * edge cases are executed below; the one remaining pin is structural -
+ * frame-tail call ordering inside device-bound recording is code shape,
+ * per AGENTS.md.
  */
 class PackRenderGraphOptimizationTest {
 
@@ -313,5 +318,87 @@ class PackRenderGraphOptimizationTest {
         int centerDepthCall = src.indexOf("centerDepthSampler.recordSample(cmd, attachments, slot);");
         assertTrue(finalPassBranch > 0 && hizCall > finalPassBranch && centerDepthCall > finalPassBranch,
                 "centerDepthSampler.recordSample and recordPackHiZFromDepth must run after FinalPass at frame tail");
+    }
+
+    // ------------------------------------------------------------ execution
+
+    @Test
+    void shaderStageFlagsMapToPipelineStageBitsExhaustively() {
+        int[][] pairs = {
+                {VK_SHADER_STAGE_VERTEX_BIT, (int) VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT},
+                {VK_SHADER_STAGE_GEOMETRY_BIT, (int) VK_PIPELINE_STAGE_2_GEOMETRY_SHADER_BIT},
+                {VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT,
+                        (int) VK_PIPELINE_STAGE_2_TESSELLATION_CONTROL_SHADER_BIT},
+                {VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT,
+                        (int) VK_PIPELINE_STAGE_2_TESSELLATION_EVALUATION_SHADER_BIT},
+                {VK_SHADER_STAGE_FRAGMENT_BIT, (int) VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT},
+                {VK_SHADER_STAGE_COMPUTE_BIT, (int) VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT},
+        };
+        for (int subset = 1; subset < (1 << pairs.length); subset++) {
+            int flags = 0;
+            long expected = 0L;
+            for (int i = 0; i < pairs.length; i++) {
+                if ((subset & (1 << i)) != 0) {
+                    flags |= pairs[i][0];
+                    expected |= pairs[i][1];
+                }
+            }
+            assertEquals(expected, PackAttachments.pipelineStageMaskForShaderStages(flags),
+                    "stage subset " + subset + " maps bit for bit, nothing widened");
+        }
+        long fallback = PackAttachments.pipelineStageMaskForShaderStages(0);
+        assertTrue(fallback != 0L, "no named stage falls back to the layout's stage mask, never zero");
+        assertEquals(fallback, PackAttachments.pipelineStageMaskForShaderStages(1 << 30),
+                "an unnamed stage bit alone also takes the fallback");
+    }
+
+    @Test
+    void swapchainOptimizerLeavesNullEmptyAndClearViewsAlone() {
+        assertEquals(null, PackFrameExecutor.optimizeSwapchainColorTargets(
+                null, BlendStateSpec.opaque(1), true, false), "null swapchain passes through");
+        var empty = new ActiveRenderTargets(List.of(), null, 800, 600);
+        assertTrue(PackFrameExecutor.optimizeSwapchainColorTargets(
+                empty, BlendStateSpec.opaque(1), true, false) == empty,
+                "no color attachments: the same instance returns");
+        var clear = new ActiveRenderTargets(List.of(new ActiveRenderTargets.RenderTargetView(
+                555L, 37, ActiveRenderTargets.LoadOp.CLEAR, ActiveRenderTargets.StoreOp.STORE)),
+                null, 800, 600);
+        ActiveRenderTargets opt = PackFrameExecutor.optimizeSwapchainColorTargets(
+                clear, BlendStateSpec.opaque(1), true, false);
+        assertEquals(ActiveRenderTargets.LoadOp.DONT_CARE, opt.colorAttachments().get(0).loadOp(),
+                "a CLEAR the opaque pass overwrites wholesale is also dead");
+        var nullHandle = new ActiveRenderTargets(List.of(new ActiveRenderTargets.RenderTargetView(
+                0L, 37, ActiveRenderTargets.LoadOp.LOAD, ActiveRenderTargets.StoreOp.STORE)),
+                null, 800, 600);
+        assertEquals(ActiveRenderTargets.LoadOp.LOAD,
+                PackFrameExecutor.optimizeSwapchainColorTargets(
+                        nullHandle, BlendStateSpec.opaque(1), true, false)
+                        .colorAttachments().get(0).loadOp(),
+                "a null-handle attachment is never rewritten");
+        assertEquals(800, opt.width(), "extent survives optimization");
+        assertEquals(600, opt.height());
+    }
+
+    @Test
+    void fullscreenOptimizerHandlesEmptyAndMisalignedOutputs() {
+        var empty = new ActiveRenderTargets(List.of(), null, 640, 480);
+        assertTrue(PackFrameExecutor.optimizeFullscreenColorTargets(empty,
+                List.of("colortex0"), List.of(), BlendStateSpec.opaque(1), true, false, -1) == empty,
+                "no attachments: same instance");
+        var one = new ActiveRenderTargets(List.of(new ActiveRenderTargets.RenderTargetView(
+                999L, 37, ActiveRenderTargets.LoadOp.LOAD, ActiveRenderTargets.StoreOp.STORE)),
+                null, 640, 480);
+        ActiveRenderTargets misaligned = PackFrameExecutor.optimizeFullscreenColorTargets(one,
+                List.of("colortex0", "colortex1"), List.of("colortex0"),
+                BlendStateSpec.opaque(1), true, false, -1, List.of("colortex1"));
+        assertEquals(999L, misaligned.colorAttachments().get(0).imageViewHandle(),
+                "misaligned output names never drop a live attachment to null");
+        ActiveRenderTargets deadOnly = PackFrameExecutor.optimizeFullscreenColorTargets(one,
+                List.of("colortex0"), List.of(), BlendStateSpec.opaque(1), true, false, -1,
+                List.of("colortex0"));
+        assertEquals(0L, deadOnly.colorAttachments().get(0).imageViewHandle(),
+                "the sole output dead: dropped to VK_NULL_HANDLE");
+        assertEquals(ActiveRenderTargets.StoreOp.DONT_CARE,
+                deadOnly.colorAttachments().get(0).storeOp());
     }
 }
