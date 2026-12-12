@@ -55,6 +55,29 @@ public final class GeneralQuad {
     public static final int NO_ALPHA = 255;
 
     /**
+     * Bit 24 of the shade meta word (word 20): when set, the general vertex/fragment shaders
+     * tile the sprite across {@code tileU x tileV} cells (packed as {@code (tileU - 1)} in
+     * bits 16..19 and {@code (tileV - 1)} in bits 20..23) using {@code fract()} + {@code textureGrad}.
+     * Used exclusively for plane-pure flat-water greedy merges on the built-in (pack-OFF) path.
+     */
+    public static final int SHADE_FLAG_TILED = 1 << 24;
+
+    /** Packs shade, alpha, and tiled repeat extents {@code 1..16} into word 20. */
+    public static int packTiledShadeWord(int shade, int alpha, int tileU, int tileV) {
+        if (shade < 0 || shade > 255 || alpha < 0 || alpha > 255) {
+            throw new IllegalArgumentException("shade/alpha must be 0..255: " + shade + ", " + alpha);
+        }
+        if (tileU < 1 || tileU > 16 || tileV < 1 || tileV > 16) {
+            throw new IllegalArgumentException("tile extents must be 1..16: " + tileU + "x" + tileV);
+        }
+        return (shade & 0xFF)
+                | ((alpha & 0xFF) << 8)
+                | (((tileU - 1) & 0xF) << 16)
+                | (((tileV - 1) & 0xF) << 20)
+                | SHADE_FLAG_TILED;
+    }
+
+    /**
      * The canonical full-sprite UV assignment in corner order - corner 0..3 map to
      * {@code (0,0), (0,1), (1,1), (1,0)} - used when a quad carries no UV of its own.
      */

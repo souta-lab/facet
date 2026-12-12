@@ -617,11 +617,11 @@ class SectionMesherTest {
                 darkTops++;
             }
         }
-        // No quad crosses the light boundary. Under the corner merge key the two
-        // boundary columns (whose unit corner fields mix lit and dark samples)
-        // also split off their uniform interiors, so the floor emits 4 tops:
-        // lit interior, lit boundary column, dark boundary column, dark interior.
-        assertEquals(4, darkTops, "different face light must not merge");
+        // Under exact integer affine greedy merging, the two boundary columns (x=7 with
+        // west=60/east=44 and x=8 with west=44/east=28) form an exact linear ramp 60 -> 44 -> 28
+        // and merge bit-identically into a single 2x16 ramp quad while staying strictly separate
+        // from the flat lit (0..6) and flat dark (9..15) interiors, yielding 3 tops total.
+        assertEquals(3, darkTops, "lit interior + exact affine boundary ramp + dark interior");
     }
 
     /** Total face area (in unit faces) of one texture's quads in a layer - greedy-proof counting. */

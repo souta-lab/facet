@@ -54,9 +54,9 @@ class AxisFragmentGradientContractTest {
         // tiles with fract(), so it has no wrap-boundary spike to fix; changing
         // its fetch form would be scope creep with its own LOD behaviour delta.
         assertTrue(Lane1Shaders.GENERAL_FRAGMENT.contains("texture(atlas, fragAtlasUv)"),
-                "the general stage keeps its original fetch");
-        assertFalse(Lane1Shaders.GENERAL_FRAGMENT.contains("textureGrad"),
-                "the general stage gains no explicit-gradient fetch");
+                "the general stage keeps its original implicit-LOD fetch for untiled quads");
+        assertTrue(Lane1Shaders.GENERAL_FRAGMENT.contains("if (fragTiled > 0.5)"),
+                "explicit-gradient fetch in the general stage is gated strictly to tiled flat-water merges");
     }
 
     @Test

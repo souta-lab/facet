@@ -1061,6 +1061,8 @@ public final class Lane1Shaders {
             layout(location = 0) out vec2 fragAtlasUv;
             layout(location = 1) out vec4 fragColor;
             layout(location = 2) out float fragFogFactor;
+            layout(location = 3) flat out vec4 fragSpriteRect;
+            layout(location = 4) flat out float fragTiled;
             uint aoScore(uint f) {
                 return ((f >> 12u) << 7u) + ((f >> 6u) & 63u) + (f & 63u);
             }
@@ -1099,7 +1101,19 @@ public final class Lane1Shaders {
                 vec4 rect = textureRects[rectIndex];
                 int uvBits = floatBitsToInt(generalWords[wordBase + 16u + uint(corner)]);
                 vec2 localUv = vec2(float(uvBits & 0xFFFF), float((uvBits >> 16) & 0xFFFF)) / 32768.0;
-                fragAtlasUv = rect.xy + localUv * rect.zw;
+                uint shadeWord = floatBitsToUint(generalWords[wordBase + 20u]);
+                if (((shadeWord >> 24u) & 1u) != 0u) {
+                    vec2 tileExtent = vec2(
+                            float(((shadeWord >> 16u) & 15u) + 1u),
+                            float(((shadeWord >> 20u) & 15u) + 1u));
+                    fragAtlasUv = localUv * tileExtent;
+                    fragSpriteRect = rect;
+                    fragTiled = 1.0;
+                } else {
+                    fragAtlasUv = rect.xy + localUv * rect.zw;
+                    fragSpriteRect = vec4(0.0);
+                    fragTiled = 0.0;
+                }
                 uint flags = floatBitsToUint(generalWords[wordBase + 15u]);
                 vec3 tint = ((flags & 1u) != 0u) ? unpackUnorm4x8(flags).gba : vec3(1.0);
                 // Per-corner smooth light (R-107): in the section's corner-light column the
@@ -1265,9 +1279,19 @@ public final class Lane1Shaders {
             layout(location = 0) in vec2 fragAtlasUv;
             layout(location = 1) in vec4 fragColor;
             layout(location = 2) in float fragFogFactor;
+            layout(location = 3) flat in vec4 fragSpriteRect;
+            layout(location = 4) flat in float fragTiled;
             layout(location = 0) out vec4 outColor;
             void main() {
-                vec4 texel = texture(atlas, fragAtlasUv);
+                vec4 texel;
+                if (fragTiled > 0.5) {
+                    vec2 uv = fragSpriteRect.xy + fract(fragAtlasUv) * fragSpriteRect.zw;
+                    texel = textureGrad(atlas, uv,
+                            dFdx(fragAtlasUv) * fragSpriteRect.zw,
+                            dFdy(fragAtlasUv) * fragSpriteRect.zw);
+                } else {
+                    texel = texture(atlas, fragAtlasUv);
+                }
                 if (texel.a < fog.alphaCutoff) discard;
                 vec3 rgb = texel.rgb * fragColor.rgb;
                 rgb = mix(rgb, fog.fogColor.rgb, clamp(fragFogFactor, 0.0, 1.0));

@@ -295,6 +295,12 @@ public final class TerrainDrawStage implements PackTerrainDriver {
         long cachedQuads;
         boolean cachedPackedValid;
         long cachedPackedEpoch;
+        // Meshelium TranslucentPrefix content-equality dedupe: snapshot of the previous
+        // section order and packed in-section plan runs so a movement-triggered re-sort that
+        // yields the exact same draw permutation keeps cachedPackedValid & cachedPackedEpoch.
+        int[] prevOrder = new int[0];
+        int[] prevPlan = new int[0];
+        long packedReuseOnEqualOrder;
         // Per-section translucent quad-sort plan cache (flat slot-indexed array, zero boxing).
         // Each entry carries its own translucentGeneration stamp for O(1) invalidation and
         // reuses the exact packed runs while the camera stays within the exact safe radius.
@@ -1814,6 +1820,23 @@ public final class TerrainDrawStage implements PackTerrainDriver {
                 && translucentVisibleHash == state.sortedVisibleHash) {
             return;
         }
+        boolean canReusePacked = state.cachedPackedValid
+                && translucentGeneration == state.sortedTranslucentGeneration
+                && translucentVisibleCount == state.sortedVisibleCount
+                && translucentVisibleHash == state.sortedVisibleHash;
+        int prevCount = state.count;
+        int prevPlanTotal = state.planCommandTotal;
+        if (canReusePacked) {
+            if (state.prevOrder.length < prevCount) {
+                state.prevOrder = new int[Math.max(prevCount, Math.max(16, state.prevOrder.length * 2))];
+            }
+            System.arraycopy(state.order, 0, state.prevOrder, 0, prevCount);
+            int prevPlanInts = prevPlanTotal * 4;
+            if (state.prevPlan.length < prevPlanInts) {
+                state.prevPlan = new int[Math.max(prevPlanInts, Math.max(64, state.prevPlan.length * 2))];
+            }
+            System.arraycopy(state.plan, 0, state.prevPlan, 0, prevPlanInts);
+        }
         if (moved) {
             state.originX = pose.x();
             state.originY = pose.y();
@@ -1847,9 +1870,19 @@ public final class TerrainDrawStage implements PackTerrainDriver {
         state.sortedTranslucentGeneration = translucentGeneration;
         state.sortedVisibleCount = translucentVisibleCount;
         state.sortedVisibleHash = translucentVisibleHash;
-        state.cachedPackedValid = false;
         state.rebuilds++;
         buildTranslucentPlans(state, count, translucentGeneration);
+        boolean contentEqual = canReusePacked
+                && count == prevCount
+                && state.planCommandTotal == prevPlanTotal
+                && Arrays.equals(state.order, 0, count, state.prevOrder, 0, count)
+                && Arrays.equals(state.plan, 0, state.planCommandTotal * 4,
+                        state.prevPlan, 0, prevPlanTotal * 4);
+        if (contentEqual) {
+            state.packedReuseOnEqualOrder++;
+        } else {
+            state.cachedPackedValid = false;
+        }
     }
 
     /**
@@ -1858,6 +1891,10 @@ public final class TerrainDrawStage implements PackTerrainDriver {
      */
     int translucentSortRebuilds(TerrainPassKind kind) {
         return (int) (kind.isShadow() ? shadowTranslucent : mainTranslucent).rebuilds;
+    }
+
+    long translucentPackedReuseOnEqualOrder(TerrainPassKind kind) {
+        return (kind.isShadow() ? shadowTranslucent : mainTranslucent).packedReuseOnEqualOrder;
     }
 
     /**
