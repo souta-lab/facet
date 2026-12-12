@@ -51,20 +51,21 @@ import static org.soutalab.facet.glcompat.gtnh.lwjgl2.LWJGLServiceProvider.LWJGL
 public class RenderSystem {
     /** Bind-based fallback until {@link #initRenderer()} detects a DSA flavour, so pre-init callers never see null. */
     private static DSAAccess dsaState = new DSAUnsupported();
+    private static boolean rendererInitialized;
+    private static int maxImageUnits;
     private static boolean supportsCompute;
     private static boolean supportsImageLoadStore;
+    private static int maxSSBOBindings;
     private static boolean supportsSSBO;
     private static boolean supportsBufferStorage;
+    private static boolean supportsGpuShader4;
     private static boolean supportsClearTexture;
     private static boolean supportsStencilTexturing;
+    private static int maxGlslVersion;
     private static boolean supportsTextureStorage;
     private static boolean supportsTesselation;
     private static boolean supportsSamplerObjects;
     private static boolean supportsProgramBinary;
-    private static int maxImageUnits;
-    private static int maxSSBOBindings;
-    private static int maxGlslVersion;
-    private static boolean supportsGpuShader4;
 
     private static volatile boolean isGLES;
     private static volatile int glesVersion;
@@ -106,10 +107,9 @@ public class RenderSystem {
         GLStateManager.gpuCheckpoint(type);
     }
 
-    private static boolean rendererInitialized;
-
     public static void initRenderer() {
-        if (rendererInitialized) return;
+        final boolean firstInit = !rendererInitialized;
+        if (!firstInit) return;
         rendererInitialized = true;
 
         final boolean wasDetected = glesDetected;
@@ -146,8 +146,8 @@ public class RenderSystem {
 
         DirectGlExecutor.EXECUTOR.init();
 
-        supportsCompute = supportsCompute();
         supportsTesselation = GLStateManager.capabilities.GL_ARB_tessellation_shader || GLStateManager.capabilities.OpenGL40;
+        supportsCompute = supportsCompute();
 
         supportsImageLoadStore = GLStateManager.capabilities.OpenGL42
                 || GLStateManager.capabilities.GL_ARB_shader_image_load_store
@@ -433,14 +433,16 @@ public class RenderSystem {
 
     private static boolean hasExtension(String name) {
         final int count = GLSMQueries.glGetInteger(GL30.GL_NUM_EXTENSIONS);
-        for (int i = 0; i < count; i++) {
-            if (name.equals(GLSMQueries.glGetStringi(GL11.GL_EXTENSIONS, i))) return true;
+        int index = 0;
+        while (index < count) {
+            if (name.equals(GLSMQueries.glGetStringi(GL11.GL_EXTENSIONS, index++))) return true;
         }
         return false;
     }
 
     public static boolean isGLES() {
-        if (!glesDetected) detectGLES();
+        if (glesDetected) return isGLES;
+        detectGLES();
         return isGLES;
     }
 
@@ -448,10 +450,8 @@ public class RenderSystem {
         if (glesDetected) return;
         try {
             final String v = EXECUTOR.getString(GL11.GL_VERSION);
-            if (v != null && v.startsWith("OpenGL ES ")) {
-                isGLES = true;
-                glesVersion = Integer.parseInt(parseGlVersionString(v));
-            }
+            isGLES = v != null && v.startsWith("OpenGL ES ");
+            if (isGLES) glesVersion = Integer.parseInt(parseGlVersionString(v));
             glesDetected = true;
         } catch (Throwable t) {
             // No GL context on this thread yet (splash); retry on next call.
@@ -580,16 +580,21 @@ public class RenderSystem {
     public static final FloatBuffer PROJECTION_MATRIX_BUFFER = BufferUtils.createFloatBuffer(16);
 
     public static void setupProjectionMatrix(Matrix4f matrix) {
-        GLSMMatrices.glMatrixMode(GL11.GL_PROJECTION);
-        GLSMMatrices.glPushMatrix();
-        matrix.get(0, PROJECTION_MATRIX_BUFFER);
-        GLSMMatrices.glLoadMatrix(PROJECTION_MATRIX_BUFFER);
-        GLSMMatrices.glMatrixMode(GL11.GL_MODELVIEW);
+        inProjectionMode(() -> {
+            GLSMMatrices.glPushMatrix();
+            matrix.get(0, PROJECTION_MATRIX_BUFFER);
+            GLSMMatrices.glLoadMatrix(PROJECTION_MATRIX_BUFFER);
+        });
     }
 
     public static void restoreProjectionMatrix() {
+        inProjectionMode(GLSMMatrices::glPopMatrix);
+    }
+
+    /** Runs {@code body} with the projection matrix stack selected, returning to the modelview stack afterwards. */
+    private static void inProjectionMode(Runnable body) {
         GLSMMatrices.glMatrixMode(GL11.GL_PROJECTION);
-        GLSMMatrices.glPopMatrix();
+        body.run();
         GLSMMatrices.glMatrixMode(GL11.GL_MODELVIEW);
     }
 
@@ -747,16 +752,8 @@ public class RenderSystem {
         packedFloatRenderableForTesting = packedFloatRenderable;
     }
 
-    public static boolean supportsTesselation() {
-        return supportsTesselation;
-    }
-
     public static boolean supportsSamplerObjects() {
         return supportsSamplerObjects;
-    }
-
-    public static boolean supportsProgramBinary() {
-        return supportsProgramBinary;
     }
 
     public static int genSampler() {
@@ -770,6 +767,14 @@ public class RenderSystem {
 
     public static void samplerParameteri(int sampler, int pname, int param) {
         if (samplerUsable(sampler)) EXECUTOR.samplerParameteri(sampler, pname, param);
+    }
+
+    public static boolean supportsTesselation() {
+        return supportsTesselation;
+    }
+
+    public static boolean supportsProgramBinary() {
+        return supportsProgramBinary;
     }
 
     private static boolean samplerUsable(int sampler) {
@@ -827,11 +832,8 @@ public class RenderSystem {
         if (!matcher.matches()) {
             throw new IllegalStateException("Could not parse GL version from \"" + info + "\"");
         }
-        final String major = matcher.group("major");
-        final String minor = matcher.group("minor");
-        String bugfix = matcher.group("bugfix");
-        if (bugfix == null || bugfix.isEmpty()) bugfix = "0";
-        return major + minor + bugfix;
+        final String bugfix = matcher.group("bugfix");
+        return matcher.group("major") + matcher.group("minor") + (bugfix == null || bugfix.isEmpty() ? "0" : bugfix);
     }
 
     /** Lowest core profile version facet can run on, packed as {@code major * 10 + minor}. */
@@ -846,8 +848,9 @@ public class RenderSystem {
      * the driver's version string was unparsable, which carries no information and only steps down once.
      */
     public static int probeCapAfterRejection(int requested, int actual) {
-        if (actual >= MIN_CORE_VERSION && actual < requested) return actual;
-        if (actual >= 0 && actual < MIN_CORE_VERSION && requested > MIN_CORE_VERSION) return MIN_CORE_VERSION;
-        return requested - 1;
+        final boolean driverAdmitsLess = actual >= MIN_CORE_VERSION && actual < requested;
+        if (driverAdmitsLess) return actual;
+        final boolean belowFloor = actual >= 0 && actual < MIN_CORE_VERSION;
+        return belowFloor && requested > MIN_CORE_VERSION ? MIN_CORE_VERSION : requested - 1;
     }
 }
