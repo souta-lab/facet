@@ -807,7 +807,7 @@ public final class VulkanDynamicMesh {
      * shader applies no model view at all, so the whole transform would vanish). The title screen's panorama is
      * exactly that shape - sixty-four tiles rotated and offset - so the product has to be complete.
      */
-    private static void facet$copyTransformedVertices(long sourceAddress, long vertexTarget, int stride, int count,
+    static void facet$copyTransformedVertices(long sourceAddress, long vertexTarget, int stride, int count,
             float[] modelView) {
         long addedVertices = (long) stride * count;
         float m00 = modelView[0], m01 = modelView[4], m02 = modelView[8], tx = modelView[12];
@@ -823,32 +823,75 @@ public final class VulkanDynamicMesh {
             // per-vertex multiply-add produced x*1+0 verbatim - the same bytes a straight copy writes, at a tenth of
             // the cost (10.5% of the F3 leg's warm samples were this loop on identity quads).
             MemoryUtil.memCopy(sourceAddress, vertexTarget, addedVertices);
-        } else if (axisAligned) {
-            // The common case, kept as its own loop: a diagonal product is three multiply-adds and it is what GUI draws
-            // and the HUD use, so it should not pay for the off-axis terms it does not have.
-            // One bulk copy carries every attribute, then each position is overwritten from the source: the per-vertex
-            // memCopy of the stride's tail was the accept path's largest item (l29aprof: 65 of 366 samples here).
-            MemoryUtil.memCopy(sourceAddress, vertexTarget, addedVertices);
-            for (int i = 0; i < count; i++) {
-                long source = sourceAddress + (long) i * stride;
-                long target = vertexTarget + (long) i * stride;
-                MemoryUtil.memPutFloat(target, m00 * MemoryUtil.memGetFloat(source) + tx);
-                MemoryUtil.memPutFloat(target + 4, m11 * MemoryUtil.memGetFloat(source + 4) + ty);
-                MemoryUtil.memPutFloat(target + 8, m22 * MemoryUtil.memGetFloat(source + 8) + tz);
-            }
         } else {
-            MemoryUtil.memCopy(sourceAddress, vertexTarget, addedVertices);
-            for (int i = 0; i < count; i++) {
-                long source = sourceAddress + (long) i * stride;
-                long target = vertexTarget + (long) i * stride;
-                float x = MemoryUtil.memGetFloat(source);
-                float y = MemoryUtil.memGetFloat(source + 4);
-                float z = MemoryUtil.memGetFloat(source + 8);
-                MemoryUtil.memPutFloat(target, (m00 * x) + (m01 * y) + (m02 * z) + tx);
-                MemoryUtil.memPutFloat(target + 4, (m10 * x) + (m11 * y) + (m12 * z) + ty);
-                MemoryUtil.memPutFloat(target + 8, (m20 * x) + (m21 * y) + (m22 * z) + tz);
+            // Stage each chunk in cached memory, transform it there, and bulk-copy it into the target.
+            // The target is host-visible device memory (the memory profile prefers DEVICE_LOCAL |
+            // HOST_VISIBLE), where scattered per-float writes are uncached and slow: on the title screen
+            // (RTX 4080, 3840x2160, issue #1561) this loop took 55% of the client thread's JFR samples,
+            // ahead of window recording itself, because every font/GUI batch's positions were rewritten
+            // float by float into the mapped arena. The staged form writes the target only through
+            // sequential bulk copies; the float arithmetic is unchanged, so the bytes are identical.
+            // Chunking bounds the scratch whatever the batch size, and staging also keeps a source
+            // that aliases the target correct.
+            long stage = facet$transformStage();
+            int chunkVertices = Math.max(1, TRANSFORM_STAGE_BYTES / stride);
+            for (int offset = 0; offset < count; offset += chunkVertices) {
+                int chunk = Math.min(chunkVertices, count - offset);
+                long chunkBytes = (long) chunk * stride;
+                MemoryUtil.memCopy(sourceAddress + (long) offset * stride, stage, chunkBytes);
+                if (axisAligned) {
+                    // The common case, kept as its own loop: a diagonal product is three multiply-adds
+                    // and it is what GUI draws and the HUD use, so it should not pay for the off-axis
+                    // terms it does not have. A component the matrix leaves alone (scale 1, no
+                    // translation) already holds its final bytes from the bulk copy, so it is neither
+                    // read nor rewritten.
+                    boolean writeX = m00 != 1.0f || tx != 0.0f;
+                    boolean writeY = m11 != 1.0f || ty != 0.0f;
+                    boolean writeZ = m22 != 1.0f || tz != 0.0f;
+                    for (int i = 0; i < chunk; i++) {
+                        long vertex = stage + (long) i * stride;
+                        if (writeX) {
+                            MemoryUtil.memPutFloat(vertex, m00 * MemoryUtil.memGetFloat(vertex) + tx);
+                        }
+                        if (writeY) {
+                            MemoryUtil.memPutFloat(vertex + 4, m11 * MemoryUtil.memGetFloat(vertex + 4) + ty);
+                        }
+                        if (writeZ) {
+                            MemoryUtil.memPutFloat(vertex + 8, m22 * MemoryUtil.memGetFloat(vertex + 8) + tz);
+                        }
+                    }
+                } else {
+                    for (int i = 0; i < chunk; i++) {
+                        long vertex = stage + (long) i * stride;
+                        float x = MemoryUtil.memGetFloat(vertex);
+                        float y = MemoryUtil.memGetFloat(vertex + 4);
+                        float z = MemoryUtil.memGetFloat(vertex + 8);
+                        MemoryUtil.memPutFloat(vertex, (m00 * x) + (m01 * y) + (m02 * z) + tx);
+                        MemoryUtil.memPutFloat(vertex + 4, (m10 * x) + (m11 * y) + (m12 * z) + ty);
+                        MemoryUtil.memPutFloat(vertex + 8, (m20 * x) + (m21 * y) + (m22 * z) + tz);
+                    }
+                }
+                MemoryUtil.memCopy(stage, vertexTarget + (long) offset * stride, chunkBytes);
             }
         }
+    }
+
+    /** Bytes of cached scratch {@link #facet$copyTransformedVertices} stages one chunk through. */
+    private static final int TRANSFORM_STAGE_BYTES = 256 * 1024;
+
+    /**
+     * The transform staging scratch, allocated once and kept for the process: this class is
+     * render-thread only (see the class documentation), so one shared stage needs no locking.
+     */
+    private static long transformStageAddress;
+
+    private static long facet$transformStage() {
+        long stage = transformStageAddress;
+        if (stage == 0L) {
+            stage = MemoryUtil.memAddress(MemoryUtil.memAlloc(TRANSFORM_STAGE_BYTES));
+            transformStageAddress = stage;
+        }
+        return stage;
     }
 
     /**
