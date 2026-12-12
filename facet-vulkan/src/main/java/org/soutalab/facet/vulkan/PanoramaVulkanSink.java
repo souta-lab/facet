@@ -511,6 +511,7 @@ public final class PanoramaVulkanSink implements PanoramaCommandSink {
                 .dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED);
         barriers.get(0).subresourceRange().aspectMask(VK_IMAGE_ASPECT_COLOR_BIT)
                 .levelCount(1).layerCount(layers);
+        BackendCallCounters.noteBarrier();
         vkCmdPipelineBarrier2(cmd, org.lwjgl.vulkan.VkDependencyInfo.calloc(stack).sType$Default()
                 .pImageMemoryBarriers(barriers));
     }
