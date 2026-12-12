@@ -9,6 +9,7 @@ import java.nio.file.Paths;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -31,6 +32,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * flush re-issues them (through the same rectangle arithmetic the group path uses) and re-zeroes the
  * depth bias immediately before the draw, the flush's drop branch counts into {@code modelRunDropped},
  * and the verification summary prints the run tally beside the drop counter.
+ *
+ * <p>Execution tests drive the shared rectangle arithmetic directly, including its
+ * allocation-free into-form; the flush/install wiring seats are device-bound, so those
+ * remain structural source pins per AGENTS.md.
  */
 class ModelRunFlushStateContractTest {
 
@@ -174,5 +179,37 @@ class ModelRunFlushStateContractTest {
         String diagnostics = read(VULKAN + "BackendDiagnostics.java");
         assertTrue(diagnostics.contains("\" modelRunsDrawn=\" + funnel.modelRunsDrawn"));
         assertTrue(diagnostics.contains("\" modelRunsMerged=\" + funnel.modelRunsMerged"));
+    }
+
+    @Test
+    void intoFormWritesTheCallersArrayAndReturnsIt() {
+        int[] out = new int[8];
+        int[] rect = Lane2ImmediateRecorder.facet$viewportScissorRectInto(
+                new int[] {10, 20, 300, 200}, new int[] {0, 0, 150, 400}, true, 1280, 720, out);
+        assertSame(out, rect, "the flush path reuses its scratch array, no per-flush allocation");
+        assertArrayEquals(new int[] {10, 20, 300, 200, 10, 20, 140, 200}, out);
+    }
+
+    @Test
+    void clipWithNegativeOriginIntersectsFromTheViewportEdge() {
+        assertArrayEquals(new int[] {0, 0, 1280, 720, 0, 0, 50, 50},
+                Lane2ImmediateRecorder.facet$viewportScissorRect(
+                        new int[] {0, 0, 1280, 720}, new int[] {-50, -50, 100, 100}, true, 1280, 720));
+    }
+
+    @Test
+    void zeroExtentViewportIsEmptyOnBothAxes() {
+        assertArrayEquals(new int[] {100, 0, 0, 0, 100, 0, 0, 0},
+                Lane2ImmediateRecorder.facet$viewportScissorRect(
+                        new int[] {100, 100, 0, 50}, null, false, 1280, 720));
+    }
+
+    @Test
+    void clipTouchingTheViewportEdgeIsDisjoint() {
+        // A clip starting exactly at the viewport's far edge shares no column with it:
+        // the scissor collapses to zero on both axes, not a one-axis sliver.
+        assertArrayEquals(new int[] {0, 0, 100, 100, 100, 0, 0, 0},
+                Lane2ImmediateRecorder.facet$viewportScissorRect(
+                        new int[] {0, 0, 100, 100}, new int[] {100, 0, 10, 10}, true, 1280, 720));
     }
 }
