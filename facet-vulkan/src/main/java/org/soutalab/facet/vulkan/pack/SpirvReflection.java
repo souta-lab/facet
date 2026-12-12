@@ -546,6 +546,186 @@ public final class SpirvReflection {
      * name the attribute entity at a location (name, bit width, signedness) without
      * changing the assembly's inputs.
      */
+    /**
+     * Returns the exact set of {@code Location} slots occupied by {@code Input} interface variables
+     * declared on the entry point of {@code words}, accounting for vectors, 64-bit wide vectors,
+     * matrices, and fixed-size arrays. Returns {@code null} when {@code words} is not a valid
+     * SPIR-V module or when any input variable has a struct or non-constant-array type whose
+     * location span cannot be resolved statically (callers must then skip inter-stage output
+     * stripping conservatively).
+     */
+    public static Set<Integer> occupiedInputLocations(int[] words) {
+        if (words == null || words.length <= 5 || words[0] != 0x07230203) {
+            return null;
+        }
+        Map<Integer, Integer> intWidths = new LinkedHashMap<>();
+        Map<Integer, Integer> floatWidths = new LinkedHashMap<>();
+        Map<Integer, int[]> vectorTypes = new LinkedHashMap<>();
+        Map<Integer, int[]> matrixTypes = new LinkedHashMap<>();
+        Map<Integer, int[]> arrayTypes = new LinkedHashMap<>();
+        Map<Integer, Integer> intConstants = new LinkedHashMap<>();
+        Map<Integer, Integer> pointerPointee = new LinkedHashMap<>();
+        Map<Integer, Integer> locations = new LinkedHashMap<>();
+        Set<Integer> builtInIds = new HashSet<>();
+        Set<Integer> memberBuiltInStructs = new HashSet<>();
+        Set<Integer> memberLocationStructs = new HashSet<>();
+        Map<Integer, int[]> variables = new LinkedHashMap<>();
+        Set<Integer> entryInterfaceIds = new HashSet<>();
+        Set<Integer> referencedInFunctions = new HashSet<>();
+        boolean inFunction = false;
+
+        int i = 5;
+        while (i < words.length) {
+            int wordCount = (words[i] >>> 16) & 0xFFFF;
+            int opcode = words[i] & 0xFFFF;
+            if (wordCount <= 0 || i + wordCount > words.length) {
+                return null;
+            }
+            if (opcode == 54) { // OpFunction
+                inFunction = true;
+            } else if (opcode == 56) { // OpFunctionEnd
+                inFunction = false;
+            } else if (inFunction) {
+                for (int k = i + 1; k < i + wordCount; k++) {
+                    referencedInFunctions.add(words[k]);
+                }
+            }
+            switch (opcode) {
+                case OP_ENTRY_POINT -> {
+                    for (int k = i + 3 + stringWordLength(words, i + 3, i + wordCount); k < i + wordCount; k++) {
+                        entryInterfaceIds.add(words[k]);
+                    }
+                }
+                case OP_TYPE_INT -> {
+                    if (wordCount >= 4) {
+                        intWidths.put(words[i + 1], words[i + 2]);
+                    }
+                }
+                case OP_TYPE_FLOAT -> {
+                    if (wordCount >= 3) {
+                        floatWidths.put(words[i + 1], words[i + 2]);
+                    }
+                }
+                case 23 -> { // OpTypeVector: ResultId, ComponentType, ComponentCount
+                    if (wordCount >= 4) {
+                        vectorTypes.put(words[i + 1], new int[]{words[i + 2], words[i + 3]});
+                    }
+                }
+                case 24 -> { // OpTypeMatrix: ResultId, ColumnType, ColumnCount
+                    if (wordCount >= 4) {
+                        matrixTypes.put(words[i + 1], new int[]{words[i + 2], words[i + 3]});
+                    }
+                }
+                case OP_TYPE_ARRAY -> { // ResultId, ElementType, LengthId
+                    if (wordCount >= 4) {
+                        arrayTypes.put(words[i + 1], new int[]{words[i + 2], words[i + 3]});
+                    }
+                }
+                case OP_CONSTANT -> { // ResultType, ResultId, Literal...
+                    if (wordCount == 4 && intWidths.getOrDefault(words[i + 1], 0) == 32) {
+                        intConstants.put(words[i + 2], words[i + 3]);
+                    }
+                }
+                case OP_TYPE_POINTER -> {
+                    if (wordCount >= 4) {
+                        pointerPointee.put(words[i + 1], words[i + 3]);
+                    }
+                }
+                case OP_DECORATE -> {
+                    if (wordCount >= 4 && words[i + 2] == DECORATION_LOCATION) {
+                        locations.put(words[i + 1], words[i + 3]);
+                    } else if (wordCount >= 4 && words[i + 2] == 11) { // BuiltIn
+                        builtInIds.add(words[i + 1]);
+                    }
+                }
+                case OP_MEMBER_DECORATE -> {
+                    if (wordCount >= 5 && words[i + 3] == DECORATION_LOCATION) {
+                        memberLocationStructs.add(words[i + 1]);
+                    } else if (wordCount >= 5 && words[i + 3] == 11) { // BuiltIn
+                        memberBuiltInStructs.add(words[i + 1]);
+                    }
+                }
+                case OP_VARIABLE -> {
+                    if (wordCount >= 4) {
+                        variables.put(words[i + 2], new int[]{words[i + 1], words[i + 3]});
+                    }
+                }
+                default -> {
+                }
+            }
+            i += wordCount;
+        }
+
+        Set<Integer> occupied = new HashSet<>();
+        for (Map.Entry<Integer, int[]> entry : variables.entrySet()) {
+            int id = entry.getKey();
+            if (entry.getValue()[1] != STORAGE_INPUT
+                    || !entryInterfaceIds.contains(id)
+                    || !referencedInFunctions.contains(id)) {
+                continue;
+            }
+            int pointee = pointerPointee.getOrDefault(entry.getValue()[0], -1);
+            Integer location = locations.get(id);
+            if (location == null || location < 0) {
+                if (builtInIds.contains(id)
+                        || (memberBuiltInStructs.contains(pointee) && !memberLocationStructs.contains(pointee))) {
+                    continue; // Built-in input (e.g. gl_FragCoord / gl_PerVertex).
+                }
+                // Input interface block with per-member Locations or unknown decoration: bail conservatively.
+                return null;
+            }
+            int slots = locationSlotCount(pointee, intWidths, floatWidths, vectorTypes,
+                    matrixTypes, arrayTypes, intConstants, 0);
+            if (slots <= 0) {
+                return null;
+            }
+            for (int s = 0; s < slots; s++) {
+                occupied.add(location + s);
+            }
+        }
+        return occupied;
+    }
+
+    private static int locationSlotCount(int typeId,
+                                         Map<Integer, Integer> intWidths,
+                                         Map<Integer, Integer> floatWidths,
+                                         Map<Integer, int[]> vectorTypes,
+                                         Map<Integer, int[]> matrixTypes,
+                                         Map<Integer, int[]> arrayTypes,
+                                         Map<Integer, Integer> intConstants,
+                                         int depth) {
+        if (depth > 8 || typeId < 0) {
+            return -1;
+        }
+        if (intWidths.containsKey(typeId) || floatWidths.containsKey(typeId)) {
+            return 1;
+        }
+        int[] vec = vectorTypes.get(typeId);
+        if (vec != null) {
+            int compType = vec[0];
+            int compCount = vec[1];
+            int bits = intWidths.getOrDefault(compType, floatWidths.getOrDefault(compType, 32));
+            return (bits >= 64 && compCount >= 3) ? 2 : 1;
+        }
+        int[] mat = matrixTypes.get(typeId);
+        if (mat != null) {
+            int colSlots = locationSlotCount(mat[0], intWidths, floatWidths, vectorTypes,
+                    matrixTypes, arrayTypes, intConstants, depth + 1);
+            return colSlots > 0 && mat[1] > 0 ? colSlots * mat[1] : -1;
+        }
+        int[] arr = arrayTypes.get(typeId);
+        if (arr != null) {
+            Integer len = intConstants.get(arr[1]);
+            if (len == null || len <= 0 || len > 64) {
+                return -1;
+            }
+            int elemSlots = locationSlotCount(arr[0], intWidths, floatWidths, vectorTypes,
+                    matrixTypes, arrayTypes, intConstants, depth + 1);
+            return elemSlots > 0 ? elemSlots * len : -1;
+        }
+        return -1;
+    }
+
     public static List<InputDetail> inputDetails(int[] words) {
         Map<Integer, String> names = new LinkedHashMap<>();
         Map<Integer, int[]> intTypes = new LinkedHashMap<>();

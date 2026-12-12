@@ -771,7 +771,17 @@ public final class FacetPackCompiler {
         PackPlanOptimizer.Result optimizedPlan = PackPlanOptimizer.optimize(
                 renderTargets, passes, bindingNamesByPass);
         renderTargets = optimizedPlan.renderTargets();
-        passes = optimizedPlan.passes();
+        passes = new ArrayList<>(optimizedPlan.passes());
+        if (!optimizedPlan.deadOutputsByPass().isEmpty()
+                && !org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.pack.noDeadOutputDce")) {
+            this.activeSingleMipTargets = singleMipTargets;
+            try {
+                applyDeadOutputFragmentDce(passes, fullscreenPatches, namedBindings,
+                        uniformPacker.layout(), caps);
+            } finally {
+                this.activeSingleMipTargets = null;
+            }
+        }
         PackExecutionPlan executionPlan = new PackExecutionPlan(
                 renderTargets, uniformPacker.layout(), passes, buildCustomImages(pack),
                 new PackSkyWeatherDirectives(
@@ -3390,6 +3400,121 @@ public final class FacetPackCompiler {
         if (logSummary.length() > 0) {
             ShaderLogger.LOGGER.info("FACET_HALFRES_PLAN {}", logSummary);
         }
+    }
+
+    /**
+     * Recompiles fullscreen passes whose {@link OrderedPass#deadOutputs()} is non-empty with
+     * those provably unread MRT output locations demoted to plain local globals, allowing
+     * {@code shaderc -O} to dead-code-eliminate all ALU and texture fetches that only fed
+     * discarded attachments. Visually bit-identical (those attachments are already nulled out
+     * by {@code PackFrameExecutor}).
+     */
+    private void applyDeadOutputFragmentDce(
+            List<OrderedPass> passes,
+            Map<ProgramSource, PatchedSources> fullscreenPatches,
+            Map<String, List<NamedDescriptorBinding>> namedBindings,
+            PackUniformLayout uniformLayout,
+            PackCompilerCapabilities caps) {
+        if (fullscreenPatches == null || fullscreenPatches.isEmpty()) {
+            return;
+        }
+        Map<String, PatchedSources> patchedByName = new LinkedHashMap<>();
+        for (Map.Entry<ProgramSource, PatchedSources> entry : fullscreenPatches.entrySet()) {
+            patchedByName.put(entry.getKey().getName(), entry.getValue());
+        }
+        int recompiledCount = 0;
+        int totalWordsSaved = 0;
+        for (int i = 0; i < passes.size(); i++) {
+            OrderedPass pass = passes.get(i);
+            List<String> deadOutputs = pass.deadOutputs();
+            if (deadOutputs == null || deadOutputs.isEmpty()) {
+                continue;
+            }
+            SpirvModuleBundle origSpirv = pass.program().orElse(null);
+            if (origSpirv == null || origSpirv.fragmentWords() == null) {
+                continue;
+            }
+            PatchedSources patched = patchedByName.get(pass.name());
+            if (patched == null || patched.fragment() == null) {
+                continue;
+            }
+            Set<Integer> deadLocations = new LinkedHashSet<>();
+            int colorIdx = 0;
+            for (String outputName : pass.outputTargets()) {
+                if (outputName != null && !outputName.startsWith("depthtex") && !outputName.startsWith("shadowtex")) {
+                    if (deadOutputs.contains(outputName)) {
+                        deadLocations.add(colorIdx);
+                    }
+                    colorIdx++;
+                }
+            }
+            if (deadLocations.isEmpty()) {
+                continue;
+            }
+            boolean halfResFragCoord = false;
+            if (pass instanceof OrderedPass.DeferredPass d && d.halfResPlan() != null) {
+                halfResFragCoord = d.halfResPlan().fragCoordScaled();
+            } else if (pass instanceof OrderedPass.CompositePass c && c.halfResPlan() != null) {
+                halfResFragCoord = c.halfResPlan().fragCoordScaled();
+            }
+            PackSpirvCompiler.CompiledProgram recompiled;
+            try {
+                recompiled = applyExplicitLodZero(trimToLimits(pass.name(),
+                        spirvCompiler.compileGraphicsWithDeadOutputs(
+                                pass.name(), patched.vertex(), patched.fragment(),
+                                patched.geometry(), uniformLayout, deadLocations, halfResFragCoord),
+                        caps));
+            } catch (RuntimeException ignored) {
+                continue;
+            }
+            SpirvModuleBundle newSpirv = recompiled.spirv();
+            if (newSpirv == null || newSpirv.fragmentWords() == null
+                    || newSpirv.fragmentWords().length >= origSpirv.fragmentWords().length) {
+                continue;
+            }
+            int saved = origSpirv.fragmentWords().length - newSpirv.fragmentWords().length;
+            OrderedPass updated = replaceFullscreenPassProgram(pass, newSpirv);
+            if (updated == null) {
+                continue;
+            }
+            passes.set(i, updated);
+            namedBindings.put(pass.name(), recompiled.namedBindings());
+            registerStateVariant("pass:" + pass.name(), recompiled);
+            recompiledCount++;
+            totalWordsSaved += saved;
+        }
+        if (recompiledCount > 0) {
+            ShaderLogger.LOGGER.info(
+                    "[Facet] FACET_DEAD_OUTPUT_DCE passes={} fragWordsSaved={}",
+                    recompiledCount, totalWordsSaved);
+        }
+    }
+
+    private static @Nullable OrderedPass replaceFullscreenPassProgram(
+            OrderedPass pass, SpirvModuleBundle newSpirv) {
+        if (pass instanceof OrderedPass.BeginPass b) {
+            return new OrderedPass.BeginPass(b.name(), newSpirv, b.inputTargets(), b.outputTargets(),
+                    b.barrier(), b.flipTargets(), b.viewport(), b.deadOutputs());
+        }
+        if (pass instanceof OrderedPass.ShadowCompositePass sc) {
+            return new OrderedPass.ShadowCompositePass(sc.name(), newSpirv, sc.inputTargets(),
+                    sc.outputTargets(), sc.barrier(), sc.flipTargets(), sc.viewport(), sc.deadOutputs());
+        }
+        if (pass instanceof OrderedPass.PreparePass p) {
+            return new OrderedPass.PreparePass(p.name(), newSpirv, p.inputTargets(), p.outputTargets(),
+                    p.barrier(), p.flipTargets(), p.viewport(), p.blendSpec(), p.deadOutputs());
+        }
+        if (pass instanceof OrderedPass.DeferredPass d) {
+            return new OrderedPass.DeferredPass(d.name(), newSpirv, d.inputTargets(), d.outputTargets(),
+                    d.barrier(), d.flipTargets(), d.viewport(), d.blendSpec(), d.mipmappedInputs(),
+                    d.halfResPlan(), d.deadOutputs());
+        }
+        if (pass instanceof OrderedPass.CompositePass c) {
+            return new OrderedPass.CompositePass(c.name(), newSpirv, c.inputTargets(), c.outputTargets(),
+                    c.barrier(), c.flipTargets(), c.viewport(), c.blendSpec(), c.mipmappedInputs(),
+                    c.halfResPlan(), c.deadOutputs());
+        }
+        return null;
     }
 
     /** The plan name of the synthesized present final: the pack final's own name. */
