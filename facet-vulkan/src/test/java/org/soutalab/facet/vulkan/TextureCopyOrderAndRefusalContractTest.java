@@ -170,6 +170,30 @@ class TextureCopyOrderAndRefusalContractTest {
         assertTrue(servedAt > submitAt, "\"served\" is answered only after the submit");
     }
 
+    /**
+     * #1561 submit coalescing, structural for the same device-bound reason as above: the native route
+     * queues the source recording (no flush), records the blit behind it, and the blit's one flush
+     * submits both - while every refusal after queueing flushes the queued source itself, so the host
+     * route's device wait never waits on merely queued work.
+     */
+    @Test
+    void theSourceQueuesAndTheBlitFlushCarriesBoth() throws IOException {
+        String method = serveTextureCopyBody(source());
+        int queueAt = method.indexOf("this.host.queueCopySource()");
+        int blitAt = method.indexOf("blitInto(");
+        int flushAt = method.indexOf(
+                "facet$flushBatchedSubmits(VulkanContext.FlushSubmitCaller.TEXTURE_STANDALONE);", blitAt);
+        assertTrue(queueAt >= 0, "the source is queued, not flushed, before the copy");
+        assertTrue(blitAt > queueAt, "the blit is recorded behind the queued source entry");
+        assertTrue(flushAt > blitAt, "one flush after the blit submits source and blit together");
+        assertTrue(method.indexOf("this.host.submitCopySource()", queueAt) < 0
+                        || method.indexOf("this.host.submitCopySource()", queueAt) > flushAt,
+                "no flushing source submit remains on the native route after the queue");
+        int refusalFlush = method.indexOf("if (copySourceQueued) {", flushAt);
+        assertTrue(refusalFlush > flushAt,
+                "a blit refusal after queueing flushes the queued source before the host route");
+    }
+
     // -- harness -----------------------------------------------------------------------------
 
     private static Map<String, Object> defaults() {

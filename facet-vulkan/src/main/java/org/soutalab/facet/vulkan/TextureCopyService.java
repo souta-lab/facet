@@ -144,6 +144,18 @@ public final class TextureCopyService {
         /** Submit any open frame recording before an asynchronous copy, without waiting for GPU completion. */
         boolean submitCopySource();
 
+        /**
+         * Queue any open frame recording ahead of an asynchronous copy <em>without</em> flushing it to the
+         * queue: the copy's own deferred entry is appended behind it and the copy's single flush submits
+         * both in one {@code vkQueueSubmit}, array order preserving frame-then-copy. The caller owes that
+         * flush before it answers - and on every refusal after queueing, so no queued source is left for a
+         * later boundary to submit after the draws that were meant to read the copy. The default is the
+         * flushing form, which is always correct and merely uncoalesced.
+         */
+        default boolean queueCopySource() {
+            return submitCopySource();
+        }
+
         /** {@return whether the GPU confirmed every submission}; a false is a refusal, never a fallback. */
         boolean waitForIdle();
 
@@ -555,6 +567,7 @@ public final class TextureCopyService {
         // nor round-trips the pixels through host memory. Everything checkable was checked before this point, and the
         // blit's own refusal names itself; the host route below stays reachable and the counters say which ran.
         {
+            boolean copySourceQueued = false;
             String blitRefusal = this.host.registry().blitRefusal(destName, image, sourceImageWidth,
                     sourceImageHeight, x, y, width, height, xoffset, yoffset);
             boolean windowSource = windowAlphaSource(readFbo, image);
@@ -706,13 +719,25 @@ public final class TextureCopyService {
                         }
                     }
                 }
-                if (!this.host.submitCopySource()) {
+                // #1561 submit coalescing: queue the frame recording instead of flushing it, so the blit
+                // entry appended below and this source go out in the blit's one vkQueueSubmit. Queue order
+                // is still source draws, then blit, then (recorded after this call returns) the blur draws
+                // that sample the mirror - deferring the blit itself past those draws would read stale, and
+                // is not what this does. Measured before: two flushes per panorama iteration (present +
+                // textureStandalone, ~15 queue submits per menu frame at present 120).
+                if (!this.host.queueCopySource()) {
                     blitRefusal = "the source's recordings could not be submitted before the native copy";
+                } else {
+                    copySourceQueued = true;
                 }
             }
             if (windowSource && (this.host.targetGeneration() != sourceGeneration
                     || this.host.frameTarget() == null || this.host.frameTarget().colorImage() != image
                     || this.host.frameTarget().colorView() != sourceView)) {
+                if (copySourceQueued) {
+                    this.host.context().facet$flushBatchedSubmits(
+                            VulkanContext.FlushSubmitCaller.TEXTURE_STANDALONE);
+                }
                 return refuseTextureCopy("the source frame image changed while preparing the copy");
             }
             if (blitRefusal == null) {
@@ -730,7 +755,9 @@ public final class TextureCopyService {
                         VkCommandBuffer submitted = commands;
                         commands = null;
                         this.host.context().facet$submitDeferred(submitted, 0L);
-                        // Ordering: the deferred list is normally flushed at the frame boundary, which is *after* the
+                        // Ordering: this flush also carries the queued source entry ahead of the blit (one
+                        // vkQueueSubmit, array order), which is the coalescing above. The deferred list is
+                        // normally flushed at the frame boundary, which is *after* the
                         // draws that sample the mirror this blit fills - the blur passes (`rotateAndBlurSkybox`) land
                         // in the same frame's recordings and would read the stale mirror. Submitting now keeps the
                         // blit in queue order before everything the game records from here on, which is the ordering
@@ -759,6 +786,12 @@ public final class TextureCopyService {
                         this.host.context().facet$abandonCommands(commands);
                     }
                 }
+            }
+            if (copySourceQueued) {
+                // The blit never appended its entry, so the queued source owes its own flush here: the host
+                // route below waits for the device, and a merely queued entry is not submitted work a wait
+                // can confirm.
+                this.host.context().facet$flushBatchedSubmits(VulkanContext.FlushSubmitCaller.TEXTURE_STANDALONE);
             }
             this.textureCopyBlitRefusals++;
             this.lastTextureCopyBlitRefusal = blitRefusal;
