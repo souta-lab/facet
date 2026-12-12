@@ -24,6 +24,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * Contract tests pinning performance optimizations across {@link FacetPackCompiler},
  * {@link PackFrameExecutor}, and {@link PackAttachments} (PERF-BUG-HUNT-2026-12-04).
+ * <p>
+ * Issue #451 conversion: the gather and allocation gates are executed
+ * exhaustively below; the remaining pin is structural - compute local-size
+ * caching inside device-bound registration is code shape, per AGENTS.md.
  */
 class PackExecPerfContractTest {
 
@@ -369,5 +373,64 @@ class PackExecPerfContractTest {
                 "B-6a: registerPrograms must cache computeLocalSize at load time");
         assertTrue(src.contains("info != null && info.computeLocalSize != null"),
                 "B-6a: runComputePass must use cached computeLocalSize before falling back");
+    }
+
+    // ------------------------------------------------------------ execution
+
+    @Test
+    void shadowBeGatherGateIsExactConjunction() {
+        for (int bits = 0; bits < 8; bits++) {
+            boolean translucent = (bits & 1) != 0;
+            boolean renderBes = (bits & 2) != 0;
+            boolean telemetry = (bits & 4) != 0;
+            boolean expected = telemetry && !translucent && renderBes;
+            assertTrue(PackFrameExecutor.shouldGatherShadowBlockEntities(
+                            translucent, renderBes, telemetry) == expected,
+                    "gather gate bits " + bits);
+        }
+    }
+
+    private static PackExecutionPlan.RenderTargetSpec spec(
+            String name, PackExecutionPlan.RenderTargetSpec.Kind kind) {
+        return new PackExecutionPlan.RenderTargetSpec(name, kind, 37, 1.0f, false,
+                new float[4], true, false, 1.0f, 0, 0, false, false, false);
+    }
+
+    @Test
+    void allocationGateFloorsAndReferencedKinds() {
+        var none = java.util.Set.<String>of();
+        for (String floor : List.of("colortex0", "depthtex0", "shadowtex0", "shadowcolor0")) {
+            for (var kind : PackExecutionPlan.RenderTargetSpec.Kind.values()) {
+                assertTrue(PackAttachments.shouldAllocateTarget(spec(floor, kind), none),
+                        floor + " is a floor target for every kind");
+            }
+        }
+        for (var kind : List.of(PackExecutionPlan.RenderTargetSpec.Kind.COLOR_TEXTURE,
+                PackExecutionPlan.RenderTargetSpec.Kind.SHADOW_COLOR)) {
+            assertFalse(PackAttachments.shouldAllocateTarget(spec("colortex3", kind), none),
+                    kind + " unreferenced is skipped");
+            assertTrue(PackAttachments.shouldAllocateTarget(
+                    spec("colortex3", kind), java.util.Set.of("colortex3")),
+                    kind + " referenced allocates");
+            assertFalse(PackAttachments.shouldAllocateTarget(
+                    spec("colortex3", kind), java.util.Set.of("colortex4")),
+                    kind + " referenced under another name still skips");
+        }
+        for (var kind : List.of(PackExecutionPlan.RenderTargetSpec.Kind.DEPTH_TEXTURE,
+                PackExecutionPlan.RenderTargetSpec.Kind.SHADOW_MAP,
+                PackExecutionPlan.RenderTargetSpec.Kind.CUSTOM_TEXTURE)) {
+            assertTrue(PackAttachments.shouldAllocateTarget(spec("depthtex1", kind), none),
+                    kind + " is outside the skip rule and always allocates");
+        }
+    }
+
+    @Test
+    void mipGateShadowAndUnregisteredAnswers() {
+        var mip = Map.of("composite", List.of("colortex2"));
+        assertTrue(PackFrameExecutor.isMipRequested(mip, "composite", "shadowcolor0"));
+        assertTrue(PackFrameExecutor.isMipRequested(mip, "composite", "colortex2"));
+        assertFalse(PackFrameExecutor.isMipRequested(mip, "composite", "colortex3"));
+        assertTrue(PackFrameExecutor.isMipRequested(mip, "deferred", "colortex3"),
+                "unregistered passes keep mips");
     }
 }
