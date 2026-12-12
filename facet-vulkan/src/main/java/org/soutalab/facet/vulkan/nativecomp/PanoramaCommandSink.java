@@ -32,4 +32,13 @@ public interface PanoramaCommandSink {
 
     /** Ends the command buffer and submits it. Called exactly once per executed plan. */
     void submitFrame();
+
+    /**
+     * Whether this sink's composite lands in a target frame readers can read
+     * back at a known layout (the gate's frame-reader guard). Default false:
+     * a sink that cannot promise this keeps every frame on capture.
+     */
+    default boolean frameReaderGuaranteed() {
+        return false;
+    }
 }

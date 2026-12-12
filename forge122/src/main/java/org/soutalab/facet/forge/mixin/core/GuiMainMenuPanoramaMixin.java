@@ -29,4 +29,21 @@ public abstract class GuiMainMenuPanoramaMixin {
         org.soutalab.facet.forge.nativecomp.PanoramaNativeWiring
                 .onMainMenuDraw((net.minecraft.client.gui.GuiScreen) (Object) this);
     }
+
+    /**
+     * Takeover seat (#1609 step 3): when the gate decided RENDER for this
+     * frame (evaluated at drawScreen HEAD, which vanilla calls before
+     * renderSkybox), the native plan has taken the panorama over, so the
+     * capture panorama draw is cancelled. On any other decision the vanilla
+     * method runs untouched. {@code require = 0} for the same reason as the
+     * gate seat: a mapping drift must never break menu startup.
+     */
+    @Inject(method = "func_73971_a", at = @At("HEAD"), cancellable = true, require = 0)
+    private void facet$panoramaNativeTakeover(int mouseX, int mouseY, float partialTicks,
+                                              CallbackInfo info) {
+        if (org.soutalab.facet.forge.nativecomp.PanoramaNativeWiring
+                .shouldSuppressPanoramaCapture()) {
+            info.cancel();
+        }
+    }
 }

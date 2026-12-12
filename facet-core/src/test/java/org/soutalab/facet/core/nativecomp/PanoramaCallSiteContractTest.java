@@ -121,4 +121,13 @@ class PanoramaCallSiteContractTest {
         assertEquals(Decision.RENDER, r.decision());
         assertEquals(DeclineReason.NONE, r.reason());
     }
+
+    @Test
+    void takeoverSuppressesCaptureOnlyOnRenderWithSinkBound() {
+        assertTrue(PanoramaCallSite.shouldSuppressCapturePanorama(Decision.RENDER, true));
+        assertFalse(PanoramaCallSite.shouldSuppressCapturePanorama(Decision.RENDER, false));
+        assertFalse(PanoramaCallSite.shouldSuppressCapturePanorama(Decision.SKIP_UNCHANGED, true));
+        assertFalse(PanoramaCallSite.shouldSuppressCapturePanorama(Decision.DECLINE_CAPTURE, true));
+        assertFalse(PanoramaCallSite.shouldSuppressCapturePanorama(null, true));
+    }
 }

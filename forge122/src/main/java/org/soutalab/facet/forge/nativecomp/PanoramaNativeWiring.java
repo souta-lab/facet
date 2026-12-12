@@ -10,6 +10,9 @@ import org.soutalab.facet.core.nativecomp.PanoramaCallSite;
 import org.soutalab.facet.core.nativecomp.PanoramaNativeGate;
 import org.soutalab.facet.core.nativecomp.PanoramaNativeGate.FrameFacts;
 import org.soutalab.facet.core.nativecomp.PanoramaNativeGate.Result;
+import org.soutalab.facet.vulkan.PanoramaSinkRegistry;
+import org.soutalab.facet.vulkan.PanoramaVulkanSink;
+import org.soutalab.facet.vulkan.VulkanContext;
 import org.soutalab.facet.vulkan.nativecomp.NativePanoramaRecorder;
 import org.soutalab.facet.vulkan.nativecomp.PanoramaCommandSink;
 
@@ -53,6 +56,9 @@ public final class PanoramaNativeWiring {
     private static final PanoramaNativeGate GATE = new PanoramaNativeGate();
     private static final AtomicLong RESOURCE_GENERATION = new AtomicLong(1L);
     private static volatile PanoramaCommandSink boundSink;
+    private static volatile PanoramaNativeGate.Decision lastDecision;
+    private static volatile long decodedGeneration = Long.MIN_VALUE;
+    private static volatile int[][] decodedFaces;
     private static volatile boolean reloadListenerRegistered;
     private static volatile Boolean foreignMenuLoadedCache;
     private static volatile Boolean panoramaEntryResolvedCache;
@@ -66,6 +72,82 @@ public final class PanoramaNativeWiring {
         boundSink = sink;
     }
 
+    /**
+     * Constructs and binds the production LWJGL Vulkan sink (#1609 step 3)
+     * against a live backend context. Face pixels are decoded through the
+     * normal resource manager (resource packs keep working) and cached per
+     * resource generation; the sink re-uploads when the generation moves.
+     */
+    public static void bindProductionSink(VulkanContext context) {
+        if (context == null || boundSink != null) {
+            return;
+        }
+        PanoramaVulkanSink sink = new PanoramaVulkanSink(context, new PanoramaVulkanSink.FacePixels() {
+            @Override
+            public int[] faceArgb(int face) {
+                int[][] all = decodedFaces();
+                return all == null ? null : all[face];
+            }
+
+            @Override
+            public long generation() {
+                return RESOURCE_GENERATION.get();
+            }
+        });
+        bindSink(sink);
+    }
+
+    /**
+     * Takeover seat (#1609 step 3): true only when the gate's most recent
+     * evaluation for this menu decided RENDER with a sink bound — the one
+     * case where the capture panorama draw ({@code renderSkybox}) is
+     * suppressed because the native plan takes the frame over.
+     */
+    public static boolean shouldSuppressPanoramaCapture() {
+        return PanoramaCallSite.shouldSuppressCapturePanorama(lastDecision, boundSink != null);
+    }
+
+    /** Decodes (and caches per generation) the six faces through the resource manager. */
+    private static int[][] decodedFaces() {
+        long generation = RESOURCE_GENERATION.get();
+        int[][] cached = decodedFaces;
+        if (cached != null && decodedGeneration == generation) {
+            return cached;
+        }
+        try {
+            Minecraft mc = Minecraft.getMinecraft();
+            if (mc == null) {
+                return null;
+            }
+            int[][] decoded = new int[PanoramaNativeGate.FACE_COUNT][];
+            for (int face = 0; face < PanoramaNativeGate.FACE_COUNT; face++) {
+                try (InputStream in = mc.getResourceManager()
+                        .getResource(new ResourceLocation(PanoramaNativeGate.FACE_RESOURCES[face]))
+                        .getInputStream()) {
+                    java.awt.image.BufferedImage image = javax.imageio.ImageIO.read(in);
+                    if (image == null) {
+                        return null;
+                    }
+                    int size = NativePanoramaPlan.FACE_SIZE;
+                    int[] pixels = new int[size * size];
+                    for (int y = 0; y < size; y++) {
+                        for (int x = 0; x < size; x++) {
+                            int sx = Math.min(x * image.getWidth() / size, image.getWidth() - 1);
+                            int sy = Math.min(y * image.getHeight() / size, image.getHeight() - 1);
+                            pixels[y * size + x] = image.getRGB(sx, sy);
+                        }
+                    }
+                    decoded[face] = pixels;
+                }
+            }
+            decodedFaces = decoded;
+            decodedGeneration = generation;
+            return decoded;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
     /** Evaluates one main-menu frame; executes the plan only on RENDER with a sink bound. */
     public static Result onMainMenuDraw(GuiScreen screen) {
         try {
@@ -74,6 +156,9 @@ public final class PanoramaNativeWiring {
                 return null;
             }
             ensureReloadListener(mc);
+            if (boundSink == null) {
+                bindProductionSink(PanoramaSinkRegistry.liveContext());
+            }
             PanoramaCommandSink sink = boundSink;
             FrameFacts facts = PanoramaCallSite.facts(
                     screen,
@@ -83,9 +168,10 @@ public final class PanoramaNativeWiring {
                     PanoramaNativeGate.nativeEnabledFromProperty(),
                     facesLoaded(mc),
                     RESOURCE_GENERATION.get(),
-                    sink != null,
+                    sink != null && sink.frameReaderGuaranteed(),
                     panoramaTimer(screen));
             Result result = GATE.evaluate(facts);
+            lastDecision = result.decision();
             if (result.decision() == PanoramaNativeGate.Decision.RENDER && sink != null) {
                 new NativePanoramaRecorder().execute(NativePanoramaPlan.canonical(), sink);
             }

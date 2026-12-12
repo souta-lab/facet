@@ -50,6 +50,21 @@ public final class PanoramaCallSite {
     }
 
     /**
+     * Takeover seat predicate (#1609 step 3): the capture panorama draw
+     * ({@code GuiMainMenu.renderSkybox}) is suppressed for a frame only when
+     * the gate decided {@link PanoramaNativeGate.Decision#RENDER} for that
+     * frame and a production sink is bound to take the frame over. A skip
+     * (timer unchanged) does not suppress: the native composite of the
+     * previous frame is what the frame shows, and capture's own panorama
+     * draw is the seat that would re-present it until presentation of the
+     * native target is wired. Any decline never suppresses.
+     */
+    public static boolean shouldSuppressCapturePanorama(PanoramaNativeGate.Decision decision,
+                                                      boolean sinkBound) {
+        return sinkBound && decision == PanoramaNativeGate.Decision.RENDER;
+    }
+
+    /**
      * Exact-screen identity: true only when {@code screen} is non-null and its
      * runtime class is identical ({@code ==}) to {@code expectedScreenClass}.
      */

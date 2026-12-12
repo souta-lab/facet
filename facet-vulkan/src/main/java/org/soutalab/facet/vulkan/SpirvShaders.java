@@ -73,6 +73,18 @@ public final class SpirvShaders {
     /** Fragment module for the masked clear form: the push-constant clear colour on every output. */
     public static final String CLEAR_MASK_FRAGMENT = "clear_mask.frag";
 
+    /** Fullscreen vertex module for the native panorama passes (#1609 step 3). */
+    public static final String PANORAMA_FULLSCREEN_VERTEX = "panorama_fullscreen.vert";
+
+    /** Fragment module sampling one layer of the panorama face array (#1609 step 3). */
+    public static final String PANORAMA_FACES_FRAGMENT = "panorama_faces.frag";
+
+    /** Fragment module for one native panorama blur iteration (#1609 step 3). */
+    public static final String PANORAMA_BLUR_FRAGMENT = "panorama_blur.frag";
+
+    /** Fragment module for the native panorama composite quad (#1609 step 3). */
+    public static final String PANORAMA_COMPOSITE_FRAGMENT = "panorama_composite.frag";
+
     /** Vertex module for the dynamic (non-terrain) geometry of roadmap stages S4/S6. */
     public static final String UI_VERTEX = "ui_quad.vert";
 
