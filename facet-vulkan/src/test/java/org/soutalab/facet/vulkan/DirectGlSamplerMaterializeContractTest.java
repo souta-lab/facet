@@ -123,9 +123,9 @@ class DirectGlSamplerMaterializeContractTest {
         Class<?> entryClass = Class.forName(
                 "org.soutalab.facet.vulkan.VulkanTextureRegistry$Entry");
         var constructor = entryClass.getDeclaredConstructor(
-                int.class, int.class, int.class, VulkanGlTexture.class);
+                int.class, int.class, int.class, VulkanGlTexture.class, int.class);
         constructor.setAccessible(true);
-        return constructor.newInstance(glId, 16, 16, texture);
+        return constructor.newInstance(glId, 16, 16, texture, 1);
     }
 
     // ------------------------------------------------------------ source access
