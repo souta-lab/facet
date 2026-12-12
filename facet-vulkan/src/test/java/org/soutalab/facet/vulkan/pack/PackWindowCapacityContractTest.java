@@ -219,4 +219,62 @@ class PackWindowCapacityContractTest {
         assertFalse(body.contains("return null"),
                 "R-213: staging has no size refusal left - the chain always serves");
     }
+
+    @Test
+    void windowPoolSizingIsMonotonicPowerOfTwoAndAlwaysCoversDemand() {
+        int previous = 0;
+        for (int demand = 0; demand <= 300_000; demand += 977) {
+            int sets = PackDescriptorManager.windowPoolMaxSets(demand);
+            assertTrue(sets >= Math.max(8192, demand), "covers demand " + demand);
+            assertEquals(0, sets & (sets - 1), "power of two at demand " + demand);
+            assertTrue(sets >= previous, "monotonic at demand " + demand);
+            assertTrue(sets == 8192 || sets / 2 < demand,
+                    "smallest such power at demand " + demand);
+            previous = sets;
+        }
+        // Descriptor budget: floor, per-set scaling, and saturation.
+        for (int maxSets : new int[]{8192, 16384, 32768, 1 << 20}) {
+            int previousCount = 0;
+            for (int perSet = 0; perSet <= 64; perSet++) {
+                int count = PackDescriptorManager.windowPoolDescriptorCount(maxSets, perSet);
+                assertTrue(count >= 65536, "historical floor holds");
+                assertTrue(count >= previousCount, "monotonic in per-set need");
+                assertTrue(count >= Math.min(Integer.MAX_VALUE,
+                        (long) maxSets * Math.max(8, perSet)) || count == Integer.MAX_VALUE);
+                previousCount = count;
+            }
+        }
+        assertEquals(Integer.MAX_VALUE,
+                PackDescriptorManager.windowPoolDescriptorCount(Integer.MAX_VALUE, 64),
+                "the budget saturates instead of overflowing");
+    }
+
+    @Test
+    void stagingPlacementExactFitAndAlignmentBoundaries() {
+        // Exact fit in the tail: no append, cursor lands on the buffer end.
+        PackFrameExecutor.StagingPlacement exact = PackFrameExecutor.placeWindowStaging(
+                List.of(128L), 0, 112L, 16);
+        assertEquals(0, exact.bufferIndex());
+        assertEquals(112L, exact.offset());
+        assertEquals(0L, exact.appendSize());
+        assertEquals(128L, exact.nextCursor());
+        // One byte past exact fit moves on.
+        PackFrameExecutor.StagingPlacement past = PackFrameExecutor.placeWindowStaging(
+                List.of(128L, 128L), 0, 112L, 17);
+        assertEquals(1, past.bufferIndex());
+        assertEquals(0L, past.offset());
+        // Alignment: every tail offset is 16-byte aligned, whatever the cursor.
+        for (long cursor = 0; cursor < 64; cursor++) {
+            PackFrameExecutor.StagingPlacement placed = PackFrameExecutor.placeWindowStaging(
+                    List.of(STAGING_BUFFER_BYTES), 0, cursor, 8);
+            assertEquals(0L, placed.offset() % 16L, "cursor " + cursor);
+            assertTrue(placed.offset() >= cursor, "never overlaps the cursor");
+            assertEquals(placed.offset() + 8, placed.nextCursor());
+        }
+        // A zero-length draw still places inside the chain without appending
+        // past an existing buffer.
+        PackFrameExecutor.StagingPlacement zero = PackFrameExecutor.placeWindowStaging(
+                List.of(64L), 0, 64L, 0);
+        assertTrue(zero.offset() + 0 <= 64L || zero.appendSize() > 0L);
+    }
 }
