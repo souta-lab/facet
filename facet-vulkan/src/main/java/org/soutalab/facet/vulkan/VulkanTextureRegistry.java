@@ -1120,6 +1120,17 @@ public final class VulkanTextureRegistry {
         return entry == null ? null : entry.texture;
     }
 
+    /** {@return the published external image wrapper for {@code glTextureId}, or {@code null} if none}. */
+    public VulkanGlTexture existingExternal(int glTextureId) {
+        return this.externalImages.get(glTextureId);
+    }
+
+    /** {@return the published external wrapper if present, otherwise an existing owned mirror, or {@code null}}. */
+    public VulkanGlTexture existingOrExternal(int glTextureId) {
+        VulkanGlTexture external = this.externalImages.get(glTextureId);
+        return external != null ? external : existing(glTextureId);
+    }
+
     /**
      * {@return the Vulkan mirror of the given GL texture, creating it if needed}, or {@code null} when the name is 0
      * or the mirror could not be created - the caller then refuses the batch instead of drawing with a wrong image.

@@ -62,6 +62,12 @@ class DirectGlExternalFboContractTest {
                 "submitDraw must prepare external samplers before drawing");
         assertTrue(source.contains("mainSampledTexture.ensureHandBackLayout(cmd, mainImages.colorLayout())"),
                 "submitDraw must restore main.colorImage() back to main.colorLayout() in finally");
+        assertTrue(source.contains("this.textures.existingExternal(glTextureId)"),
+                "external color attachment resolution must read externalImages, not entries-only existing()");
+        assertTrue(source.contains("this.textures.existingExternal((int) id)"),
+                "resolveSamplers must check externalImages before falling back to mirror creation");
+        assertTrue(source.contains("textures.existingExternal(color.externalGlTextureId()) != color.externalTexture()"),
+                "stale external attachment check must compare against externalImages");
     }
 
     private static Path findRepoFile(String repoRelative) {
