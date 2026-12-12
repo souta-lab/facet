@@ -2881,7 +2881,7 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
             hiZParams.set(ValueLayout.JAVA_INT, 64L, prevCameraSection.x());
             hiZParams.set(ValueLayout.JAVA_INT, 68L, prevCameraSection.y());
             hiZParams.set(ValueLayout.JAVA_INT, 72L, prevCameraSection.z());
-            hiZParams.set(ValueLayout.JAVA_INT, 76L, 1);
+            hiZParams.set(ValueLayout.JAVA_INT, 76L, hiZActiveFlag(true, pyramid.yFlipped));
             hiZParams.set(ValueLayout.JAVA_FLOAT, 80L, prevCameraSection.fracX());
             hiZParams.set(ValueLayout.JAVA_FLOAT, 84L, prevCameraSection.fracY());
             hiZParams.set(ValueLayout.JAVA_FLOAT, 88L, prevCameraSection.fracZ());
@@ -3380,7 +3380,7 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
             hiZParams.set(ValueLayout.JAVA_INT, 64L, prevCameraSection.x());
             hiZParams.set(ValueLayout.JAVA_INT, 68L, prevCameraSection.y());
             hiZParams.set(ValueLayout.JAVA_INT, 72L, prevCameraSection.z());
-            hiZParams.set(ValueLayout.JAVA_INT, 76L, 1);
+            hiZParams.set(ValueLayout.JAVA_INT, 76L, hiZActiveFlag(true, pyramid.yFlipped));
             hiZParams.set(ValueLayout.JAVA_FLOAT, 80L, prevCameraSection.fracX());
             hiZParams.set(ValueLayout.JAVA_FLOAT, 84L, prevCameraSection.fracY());
             hiZParams.set(ValueLayout.JAVA_FLOAT, 88L, prevCameraSection.fracZ());
@@ -4016,10 +4016,13 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
                         depthReadLayout, depthLayout, compute, exitStages, shaderRead, depthExitAccess);
             }
         }
+        boolean sourceYFlipped = !packSource
+                && target instanceof GllessFrameTarget glless && glless.hasLivePresentBorrow();
         if (split) {
             long seedFrame = frameId;
-            return graphicsValue -> submitHiZReduction(async, graphicsValue, image, slot, seedFrame);
+            return graphicsValue -> submitHiZReduction(async, graphicsValue, image, slot, seedFrame, sourceYFlipped);
         }
+        image.yFlipped = sourceYFlipped;
         image.built = true;
         hiZValid = !hiZGuarded;
         return null;
@@ -4046,7 +4049,7 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
     }
 
     private synchronized void submitHiZReduction(AsyncComputeQueue async, long graphicsValue, HiZImage image,
-                                                 int slot, long seedFrame) {
+                                                 int slot, long seedFrame, boolean sourceYFlipped) {
         image.inGeneral = true;
         image.built = false;
         hiZValid = false;
@@ -4067,8 +4070,22 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
             hiZReductionTiming.submitted(slot, seedFrame, image.computeValue);
         }
         hiZSlots[slot].computeValue = image.computeValue;
+        image.yFlipped = sourceYFlipped;
         image.built = true;
         hiZValid = !hiZGuarded;
+    }
+
+    /**
+     * Encodes {@code hiz.prevCamSection.w} for {@link Lane1Shaders}'s Hi-Z visibility test:
+     * {@code 0} when inactive, {@code 1} for GL-order depth (row 0 = bottom, {@code ndc.y = -1}),
+     * and {@code -1} for {@link org.soutalab.facet.vulkan.PresentFlip} display-order depth
+     * (row 0 = top, {@code ndc.y = +1}).
+     */
+    static int hiZActiveFlag(boolean hiZActive, boolean yFlipped) {
+        if (!hiZActive) {
+            return 0;
+        }
+        return yFlipped ? -1 : 1;
     }
 
     private void waitForHiZ(HiZImage image, int stages) {
@@ -4521,6 +4538,7 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
         private int references = 1;
         private boolean inGeneral;
         private boolean built;
+        private boolean yFlipped;
         private long computeValue;
 
         HiZImage(int width, int height, int levels, int format, int viewAspect, int barrierAspect, int usage,

@@ -72,6 +72,11 @@ public final class Lane1Shaders {
                     }
                     vec3 ndc = clip.xyz / clip.w;
                     vec2 uv = ndc.xy * 0.5 + 0.5;
+                    // PresentFlip (borrowed swapchain): depth was rendered with a negative-height
+                    // viewport (row 0 = top = ndc.y +1), encoded as prevCamSection.w < 0.
+                    if (hiz.prevCamSection.w < 0) {
+                        uv.y = 1.0 - uv.y;
+                    }
                     minUv = min(minUv, uv);
                     maxUv = max(maxUv, uv);
                     minZ = min(minZ, ndc.z);
