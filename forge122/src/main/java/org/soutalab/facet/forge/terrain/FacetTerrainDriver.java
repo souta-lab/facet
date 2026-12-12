@@ -292,6 +292,23 @@ public final class FacetTerrainDriver {
 
     /** Sections whose upload the store refused, with the frame at which a retry is due. */
     private final Long2LongOpenHashMap starvedUntil = new Long2LongOpenHashMap();
+    /**
+     * Slab-pressure eviction parameters (#1134 S3): when a slab refuses an upload
+     * (e.g. the 192 MiB general slab saturating in dense modded biomes), evict up to
+     * {@code MAX_SLAB_EVICTIONS_PER_FRAME} strictly farther / lower-priority resident
+     * sections so deferred slab frees reclaim space for near-camera terrain instead of
+     * starving it indefinitely.
+     */
+    static final int MAX_SLAB_EVICTIONS_PER_FRAME = 8;
+    static final long SLAB_EVICTED_COOLDOWN_FRAMES = 120L;
+    static final long SLAB_REFUSED_RETRY_AFTER_EVICT_FRAMES = 4L;
+    private final long[] evictKeysScratch = new long[MAX_SLAB_EVICTIONS_PER_FRAME];
+    private final double[] evictDistancesScratch = new double[MAX_SLAB_EVICTIONS_PER_FRAME];
+    private final long[] refusedKeysScratch = new long[MAX_UPLOADS_PER_FRAME];
+    private double lastCameraX;
+    private double lastCameraY;
+    private double lastCameraZ;
+    private long evictedUnderSlabPressure;
 
     /** Per-section block-entity bucket holding the section frustum box and its tile entities. */
     private static final class TileEntitySectionBucket {
@@ -1207,6 +1224,9 @@ public final class FacetTerrainDriver {
     public void setupTerrain(double cameraX, double cameraY, double cameraZ,
                              net.minecraft.client.renderer.culling.ICamera camera) {
         this.buildCamera = camera;
+        this.lastCameraX = cameraX;
+        this.lastCameraY = cameraY;
+        this.lastCameraZ = cameraZ;
         setupTerrainCalls++;
         if (world == null) {
             return;
@@ -2926,6 +2946,58 @@ public final class FacetTerrainDriver {
         return picks;
     }
 
+    /**
+     * Selects up to {@code limit} resident sections strictly farther (higher priority
+     * distance, with out-of-frustum sections penalised by {@link #OFF_FRUSTUM_DISTANCE_PENALTY}
+     * so off-screen sections evict first) than {@code minRefusedPriorityDistance}, ordered
+     * farthest-first into {@code outKeys}/{@code outDistances}. Zero allocations.
+     */
+    static int pickFarthestEvictions(LongOpenHashSet resident,
+                                     double cameraX, double cameraY, double cameraZ,
+                                     double minRefusedPriorityDistance, int limit,
+                                     long[] outKeys, double[] outDistances,
+                                     java.util.function.LongPredicate inFrustum) {
+        if (limit <= 0 || resident.isEmpty()) {
+            return 0;
+        }
+        int picks = 0;
+        LongIterator it = resident.iterator();
+        while (it.hasNext()) {
+            long k = it.nextLong();
+            double d = distanceSq(k, cameraX, cameraY, cameraZ);
+            if (inFrustum != null && !inFrustum.test(k)) {
+                d += OFF_FRUSTUM_DISTANCE_PENALTY;
+            }
+            if (!(d > minRefusedPriorityDistance)) {
+                continue;
+            }
+            if (picks < limit) {
+                int at = picks++;
+                while (at > 0 && outDistances[at - 1] < d) {
+                    outKeys[at] = outKeys[at - 1];
+                    outDistances[at] = outDistances[at - 1];
+                    at--;
+                }
+                outKeys[at] = k;
+                outDistances[at] = d;
+            } else if (d > outDistances[limit - 1]) {
+                int at = limit - 1;
+                while (at > 0 && outDistances[at - 1] < d) {
+                    outKeys[at] = outKeys[at - 1];
+                    outDistances[at] = outDistances[at - 1];
+                    at--;
+                }
+                outKeys[at] = k;
+                outDistances[at] = d;
+            }
+        }
+        return picks;
+    }
+
+    long evictedUnderSlabPressure() {
+        return evictedUnderSlabPressure;
+    }
+
     /** D-7: whether the section's box intersects the frame camera's frustum (zero-alloc on Frustum). */
     private boolean sectionInBuildFrustum(long k) {
         net.minecraft.client.renderer.culling.ICamera camera = buildCamera;
@@ -3028,6 +3100,8 @@ public final class FacetTerrainDriver {
         }
         int uploads = 0;
         int processed = 0;
+        int refusedThisDrain = 0;
+        double minRefusedPriorityDist = Double.POSITIVE_INFINITY;
         long budgetStart = System.nanoTime();
         ObjectIterator<Long2ObjectMap.Entry<CompletableFuture<MeshBuffers>>> it =
                 pending.long2ObjectEntrySet().iterator();
@@ -3153,10 +3227,46 @@ public final class FacetTerrainDriver {
                         markDirty(k);
                         starvedUntil.put(k, frameCounter + 30L);
                         frameRefusals++;
+                        if (refusedThisDrain < refusedKeysScratch.length) {
+                            refusedKeysScratch[refusedThisDrain++] = k;
+                        }
+                        double refusedDist = distanceSq(k, lastCameraX, lastCameraY, lastCameraZ);
+                        if (buildCamera != null && !sectionInBuildFrustum(k)) {
+                            refusedDist += OFF_FRUSTUM_DISTANCE_PENALTY;
+                        }
+                        if (refusedDist < minRefusedPriorityDist) {
+                            minRefusedPriorityDist = refusedDist;
+                        }
                     }
                 }
             } finally {
                 scheduler.releaseBuffers(buffers);
+            }
+        }
+        if (refusedThisDrain > 0 && !resident.isEmpty()) {
+            int evictCount = pickFarthestEvictions(
+                    resident, lastCameraX, lastCameraY, lastCameraZ,
+                    minRefusedPriorityDist, MAX_SLAB_EVICTIONS_PER_FRAME,
+                    evictKeysScratch, evictDistancesScratch,
+                    buildCamera != null ? this::sectionInBuildFrustum : null);
+            int evicted = 0;
+            for (int i = 0; i < evictCount; i++) {
+                long farKey = evictKeysScratch[i];
+                if (resident.remove(farKey)) {
+                    removeResidentSectionData(farKey, backend);
+                    if (present.contains(farKey)) {
+                        markDirty(farKey);
+                        starvedUntil.put(farKey, frameCounter + SLAB_EVICTED_COOLDOWN_FRAMES);
+                    }
+                    evicted++;
+                    evictedUnderSlabPressure++;
+                }
+            }
+            if (evicted > 0) {
+                for (int i = 0; i < refusedThisDrain; i++) {
+                    starvedUntil.put(refusedKeysScratch[i],
+                            frameCounter + SLAB_REFUSED_RETRY_AFTER_EVICT_FRAMES);
+                }
             }
         }
         frameUploads = uploads;
