@@ -162,9 +162,13 @@ public final class FacetFontAtlas {
     /** Player filter request, pushed through EngineSettingsBridge. */
     private static volatile FontFilterRequest filterOverride = FontFilterRequest.AUTO;
 
+    /** Player custom font file ("" = the built-in raster), pushed through EngineSettingsBridge. */
+    private static volatile String customFontFile = "";
+
     /** The override values the most recent raster was built with; the reload gate compares them. */
     private static int builtSupersampleOverride;
     private static FontFilterRequest builtFilterOverride = FontFilterRequest.AUTO;
+    private static String builtCustomFontFile = "";
 
     /** Pushes the player's supersample request: 0 = automatic, otherwise 1, 2 or 4. */
     public static void setSupersampleOverride(int requestedFactor) {
@@ -176,12 +180,21 @@ public final class FacetFontAtlas {
         filterOverride = request == null ? FontFilterRequest.AUTO : request;
     }
 
+    /** Pushes the player's custom font file; null is the built-in raster, spelled "". */
+    public static void setCustomFontFile(String path) {
+        customFontFile = path == null ? "" : path;
+    }
+
     static int supersampleOverride() {
         return supersampleOverride;
     }
 
     static FontFilterRequest filterOverride() {
         return filterOverride;
+    }
+
+    static String customFontFile() {
+        return customFontFile;
     }
 
     /**
@@ -192,8 +205,12 @@ public final class FacetFontAtlas {
      * that skip. Pure, so the gate's contract is unit-testable.
      */
     static boolean fontSettingsReloadNeeded(int builtSupersample, FontFilterRequest builtFilter,
-                                            int currentSupersample, FontFilterRequest currentFilter) {
-        return builtSupersample != currentSupersample || builtFilter != currentFilter;
+                                            int currentSupersample, FontFilterRequest currentFilter,
+                                            String builtFontFile, String currentFontFile) {
+        return builtSupersample != currentSupersample || builtFilter != currentFilter
+                || !java.util.Objects.equals(
+                        builtFontFile == null ? "" : builtFontFile,
+                        currentFontFile == null ? "" : currentFontFile);
     }
 
     /**
@@ -556,14 +573,22 @@ public final class FacetFontAtlas {
         packing = FacetFontAtlasPacking.plan(unicodeDim, asciiDim, present);
         atlasW = packing.atlasWidth();
         atlasH = packing.atlasHeight();
-        boolean vectorAscii = VECTOR_FONT && (packAscii == null || packAscii.metrics() == null);
-        BufferedImage image = rasteriseGrayAlpha(mc, asciiSheet, vectorAscii);
+        // The custom font (issue #1319) drives the same vector re-rasterisation the
+        // probe gates, with the player's file as the glyph source instead of the AWT
+        // logical font. An unset setting resolves to null without touching the disk,
+        // so the default build is unchanged; a set-but-unusable file also resolves to
+        // null (counted below) and the build keeps the built-in raster.
+        java.awt.Font customFont = loadCustomFont(mc);
+        boolean vectorFont = VECTOR_FONT || customFont != null;
+        boolean vectorAscii = vectorFont && (packAscii == null || packAscii.metrics() == null);
+        BufferedImage image = rasteriseGrayAlpha(mc, asciiSheet, vectorAscii, vectorFont, customFont);
         if (image == null) {
-            image = rasteriseArgb(mc, asciiSheet, vectorAscii);
+            image = rasteriseArgb(mc, asciiSheet, vectorAscii, vectorFont, customFont);
         }
         builtVectorFont = VECTOR_FONT;
         builtSupersampleOverride = supersampleOverride;
         builtFilterOverride = filterOverride;
+        builtCustomFontFile = customFontFile;
         atlasImageBytes = (long) image.getColorModel().getPixelSize() / 8 * atlasW * atlasH;
         // Diagnostics: write the rasterised sheet where a probe asks for it, so "the atlas cell a glyph samples
         // holds what the resource manager served" is a picture and not an assumption.
@@ -586,6 +611,28 @@ public final class FacetFontAtlas {
         builtPackSignature = packSignature(mc);
         builtCustomAscii = packAscii != null && packAscii.metrics() != null;
         return image;
+    }
+
+    /**
+     * {@return the player's custom font, loaded from the pushed path, or null when the
+     * setting is blank or the file cannot be used}. A configured-but-unusable file is
+     * counted like a sheet load failure (#436), so the fallback is diagnosable instead
+     * of silent; the build then proceeds with the built-in raster exactly as if the
+     * setting were blank.
+     */
+    private static java.awt.Font loadCustomFont(Minecraft mc) {
+        String configured = customFontFile;
+        if (configured == null || configured.isBlank()) {
+            return null;
+        }
+        java.nio.file.Path gameDir = mc.gameDir != null ? mc.gameDir.toPath() : null;
+        java.nio.file.Path file = CustomFont.resolve(configured, gameDir);
+        java.awt.Font font = file == null ? null : CustomFont.load(file);
+        if (font == null) {
+            noteLoadFailure("custom font " + configured,
+                    new java.io.FileNotFoundException("unresolvable or unreadable font file"));
+        }
+        return font;
     }
 
     /**
@@ -654,7 +701,8 @@ public final class FacetFontAtlas {
         }
     }
 
-    private static BufferedImage rasteriseGrayAlpha(Minecraft mc, BufferedImage ascii, boolean vectorAscii) {
+    private static BufferedImage rasteriseGrayAlpha(Minecraft mc, BufferedImage ascii, boolean vectorAscii,
+                                                    boolean vectorFont, java.awt.Font customFont) {
         FacetFontAtlasPacking current = packing;
         BufferedImage image = org.soutalab.facet.vulkan.GrayAlphaImage.create(atlasW, atlasH);
         for (int p = 0; p < 256; p++) {
@@ -669,8 +717,9 @@ public final class FacetFontAtlas {
                     || !blitSupersampledGray(image, page, (int) pageOriginX(p), (int) pageOriginY(p)))) {
                 return null;
             }
-            if (page != null && VECTOR_FONT && !pageCustom) {
-                overlayVectorGlyphs(image, page, (int) pageOriginX(p), (int) pageOriginY(p), p * 256);
+            if (page != null && vectorFont && !pageCustom) {
+                overlayVectorGlyphs(image, page, (int) pageOriginX(p), (int) pageOriginY(p), p * 256,
+                        customFont);
             }
         }
         if (ascii != null && (ascii.getWidth() * supersample != asciiDim
@@ -679,7 +728,7 @@ public final class FacetFontAtlas {
             return null;
         }
         if (ascii != null && vectorAscii) {
-            overlayVectorGlyphs(image, ascii, 0, (int) asciiOriginY(), 0);
+            overlayVectorGlyphs(image, ascii, 0, (int) asciiOriginY(), 0, customFont);
         }
         return image;
     }
@@ -819,7 +868,8 @@ public final class FacetFontAtlas {
         }
     }
 
-    private static BufferedImage rasteriseArgb(Minecraft mc, BufferedImage ascii, boolean vectorAscii) {
+    private static BufferedImage rasteriseArgb(Minecraft mc, BufferedImage ascii, boolean vectorAscii,
+                                               boolean vectorFont, java.awt.Font customFont) {
         FacetFontAtlasPacking current = packing;
         BufferedImage image = new BufferedImage(atlasW, atlasH, BufferedImage.TYPE_INT_ARGB);
         for (int p = 0; p < 256; p++) {
@@ -831,15 +881,16 @@ public final class FacetFontAtlas {
             // A missing page (or a counted load failure) leaves its cell blank, like the per-page path.
             if (page != null) {
                 blitSupersampledArgb(image, page, (int) pageOriginX(p), (int) pageOriginY(p));
-                if (VECTOR_FONT && !pageCustom) {
-                    overlayVectorGlyphs(image, page, (int) pageOriginX(p), (int) pageOriginY(p), p * 256);
+                if (vectorFont && !pageCustom) {
+                    overlayVectorGlyphs(image, page, (int) pageOriginX(p), (int) pageOriginY(p), p * 256,
+                            customFont);
                 }
             }
         }
         if (ascii != null) {
             blitSupersampledArgb(image, ascii, 0, (int) asciiOriginY());
             if (vectorAscii) {
-                overlayVectorGlyphs(image, ascii, 0, (int) asciiOriginY(), 0);
+                overlayVectorGlyphs(image, ascii, 0, (int) asciiOriginY(), 0, customFont);
             }
         }
         return image;
@@ -858,12 +909,26 @@ public final class FacetFontAtlas {
      */
     static void overlayVectorGlyphs(BufferedImage atlas, BufferedImage sheet, int originX, int originY,
                                             int firstChar) {
+        overlayVectorGlyphs(atlas, sheet, originX, originY, firstChar, null);
+    }
+
+    /**
+     * The overlay with an explicit glyph source: {@code prototype} is the player's
+     * custom font (issue #1319), derived to the cell size; null keeps the AWT logical
+     * font the probe path has always used. Everything else - eligibility, tofu
+     * rejection, ink-box fitting - is the same for both sources, so a custom font
+     * changes glyph shapes only, never the sheet geometry the UVs are computed from.
+     */
+    static void overlayVectorGlyphs(BufferedImage atlas, BufferedImage sheet, int originX, int originY,
+                                            int firstChar, java.awt.Font prototype) {
         int srcCell = sheet.getWidth() / 16;
         int cellPx = srcCell * supersample;
         if (srcCell <= 0 || cellPx <= 0) {
             return;
         }
-        java.awt.Font font = new java.awt.Font(java.awt.Font.SANS_SERIF, java.awt.Font.PLAIN, cellPx);
+        java.awt.Font font = prototype != null
+                ? prototype.deriveFont(java.awt.Font.PLAIN, (float) cellPx)
+                : new java.awt.Font(java.awt.Font.SANS_SERIF, java.awt.Font.PLAIN, cellPx);
         // Padded temp (issue #1179): at font size cellPx the AWT ascent alone can exceed the cell
         // (size 16 -> ascent ~18), so rendering into a cell-sized image clipped every glyph's
         // bottom/descenders before placement ever saw true bounds. One cell of padding on each
@@ -1061,7 +1126,8 @@ public final class FacetFontAtlas {
                         && !builtCustomAscii && !builtCustomUnicode
                         && !VectorGlyphRaster.reloadNeeded(VECTOR_FONT, builtVectorFont)
                         && !fontSettingsReloadNeeded(builtSupersampleOverride, builtFilterOverride,
-                                supersampleOverride, filterOverride)
+                                supersampleOverride, filterOverride,
+                                builtCustomFontFile, customFontFile)
                         && (page == null || page.metrics() == null)) {
                     return;
                 }
