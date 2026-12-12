@@ -1,6 +1,11 @@
 package org.soutalab.facet.glcompat.backend;
 
+import java.util.ArrayList;
+import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.soutalab.facet.core.glcompat.DirectGlVulkanSink;
+import org.soutalab.facet.vulkan.FramebufferAttachmentTable;
+import org.soutalab.facet.vulkan.VulkanTextureRegistry;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -61,5 +66,84 @@ class DirectGlFramebufferControllerTest {
 
         assertNotEquals(GL_FRAMEBUFFER_COMPLETE, fb.checkFramebufferStatus(GL_FRAMEBUFFER),
                 "16x0 texture attachment must not report GL_FRAMEBUFFER_COMPLETE");
+    }
+
+    @Test
+    void ensureSinkFramebufferRealizesExternalTableFboAndTracksLifecycle() {
+        DirectGlRuntime runtime = new DirectGlRuntime();
+        List<long[]> createdColors = new ArrayList<>();
+        List<int[]> createdExtents = new ArrayList<>();
+        List<Long> destroyedIds = new ArrayList<>();
+        long[] nextSinkId = {100L};
+
+        DirectGlVulkanSink.FramebufferOps fbOps = new DirectGlVulkanSink.FramebufferOps() {
+            @Override
+            public long createFramebuffer(long[] colorTextureIds, long depthTextureId, int width, int height) {
+                createdColors.add(colorTextureIds.clone());
+                createdExtents.add(new int[] {width, height});
+                return nextSinkId[0]++;
+            }
+
+            @Override
+            public void destroyFramebuffer(long framebufferId) {
+                destroyedIds.add(framebufferId);
+            }
+
+            @Override
+            public void clearFramebuffer(long framebufferId, DirectGlVulkanSink.ClearSpec spec) {
+            }
+
+            @Override
+            public void blitFramebuffer(long srcFramebufferId, long dstFramebufferId,
+                                        DirectGlVulkanSink.BlitRegion region) {
+            }
+        };
+        DirectGlVulkanSink sink = (DirectGlVulkanSink) java.lang.reflect.Proxy.newProxyInstance(
+                DirectGlVulkanSink.class.getClassLoader(),
+                new Class<?>[] {DirectGlVulkanSink.class},
+                (proxy, method, args) -> "framebufferOps".equals(method.getName()) ? fbOps : null);
+        runtime.setSink(sink);
+
+        int externalFbo = 50472;
+        int externalTex = 50473;
+        FramebufferAttachmentTable table = FramebufferAttachmentTable.current();
+        try {
+            VulkanTextureRegistry.captureStore().texLevels().put(((long) externalTex) << 16, new int[] {944, 1018, GL_RGBA});
+            table.attachColor(externalFbo, 0, externalTex);
+
+            long firstId = runtime.framebufferController.ensureSinkFramebuffer(externalFbo);
+            assertEquals(100L, firstId, "external game FBO recorded in FramebufferAttachmentTable must realize");
+            assertEquals(1, createdColors.size());
+            assertEquals(externalTex, createdColors.get(0)[0]);
+            assertEquals(944, createdExtents.get(0)[0]);
+            assertEquals(1018, createdExtents.get(0)[1]);
+
+            // Second call with unchanged table version and extent hits cache
+            assertEquals(firstId, runtime.framebufferController.ensureSinkFramebuffer(externalFbo));
+            assertEquals(1, createdColors.size());
+
+            // Resize invalidates and recreates
+            VulkanTextureRegistry.captureStore().texLevels().put(((long) externalTex) << 16, new int[] {472, 509, GL_RGBA});
+            long resizedId = runtime.framebufferController.ensureSinkFramebuffer(externalFbo);
+            assertEquals(101L, resizedId);
+            assertEquals(List.of(100L), destroyedIds);
+            assertEquals(472, createdExtents.get(1)[0]);
+            assertEquals(509, createdExtents.get(1)[1]);
+
+            // Deleting the FBO destroys the cached sink FBO
+            runtime.framebufferController.deleteFramebuffers(externalFbo);
+            assertEquals(List.of(100L, 101L), destroyedIds);
+
+            // Re-realize, then forgetSinkIdentities drops cache without destroying on the outgoing sink
+            long thirdId = runtime.framebufferController.ensureSinkFramebuffer(externalFbo);
+            assertEquals(102L, thirdId);
+            runtime.framebufferController.forgetSinkIdentities();
+            long fourthId = runtime.framebufferController.ensureSinkFramebuffer(externalFbo);
+            assertEquals(103L, fourthId);
+            assertEquals(List.of(100L, 101L), destroyedIds);
+        } finally {
+            table.framebufferDeleted(externalFbo);
+            VulkanTextureRegistry.captureStore().texLevels().remove(((long) externalTex) << 16);
+        }
     }
 }

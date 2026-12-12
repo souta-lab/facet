@@ -310,7 +310,8 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
             }
             targets = main;
         } else {
-            if (fbo == null) {
+            if (fbo == null || (fbo.hasStaleExternalAttachment(this.textures)
+                    && !refreshStaleExternalAttachments(fbo))) {
                 refuseDraw(TARGET_INCOMPATIBLE, "color target or fragment output tuple unsupported");
                 return;
             }
@@ -407,27 +408,31 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
                 }
                 recycleHeldMainDrawEntry(heldEntry);
             }
-            if (!mainTarget) {
-                // A side-FBO draw is not held: it executes now, during the capture,
-                // and is censused as such (the ruling's Lane 3 census).
-                if (FrameCoordinator.captureActiveAny()) {
-                    FrameCoordinator.noteLane3SideFboDuringCaptureAny();
-                }
-                closeOpenMainRendering(cmd);
-                beginSideRendering(cmd, stack, fbo, targets);
-                this.dynamicStateLedger.invalidate();
-            } else {
-                // The pack window's Lane 3 overlay (Q-B ruling): a direct-GL mod's draw
-                // on the main target passes during the window - ordinary mods keep
-                // working outranks the depth fidelity the overlay loses against the
-                // pack's own depth - and the pass is counted, not hidden. The count
-                // sits here, past every refusal exit, so it names draws that record.
-                if (FrameCoordinator.packWindowOpenAny()) {
-                    FrameCoordinator.notePackLane3OverlayAny();
-                }
-                ensureMainRendering(cmd, stack, main);
-            }
+            DirectGlFrameBridge.MainImages mainImages = DirectGlFrameBridge.mainImages();
+            VulkanGlTexture mainSampledTexture = prepareExternalSamplers(cmd, samplers, mainImages);
+            boolean sideOpen = false;
             try {
+                if (!mainTarget) {
+                    // A side-FBO draw is not held: it executes now, during the capture,
+                    // and is censused as such (the ruling's Lane 3 census).
+                    if (FrameCoordinator.captureActiveAny()) {
+                        FrameCoordinator.noteLane3SideFboDuringCaptureAny();
+                    }
+                    closeOpenMainRendering(cmd);
+                    beginSideRendering(cmd, stack, fbo, targets);
+                    sideOpen = true;
+                    this.dynamicStateLedger.invalidate();
+                } else {
+                    // The pack window's Lane 3 overlay (Q-B ruling): a direct-GL mod's draw
+                    // on the main target passes during the window - ordinary mods keep
+                    // working outranks the depth fidelity the overlay loses against the
+                    // pack's own depth - and the pass is counted, not hidden. The count
+                    // sits here, past every refusal exit, so it names draws that record.
+                    if (FrameCoordinator.packWindowOpenAny()) {
+                        FrameCoordinator.notePackLane3OverlayAny();
+                    }
+                    ensureMainRendering(cmd, stack, main);
+                }
                 VK10.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
                 pushPointSize(cmd, stack, drawLayout, drawState);
                 applyDynamicState(cmd, stack, targets, drawState, drawLayout, mainTarget);
@@ -455,8 +460,11 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
                             draw.firstInstance());
                 }
             } finally {
-                if (!mainTarget) {
+                if (!mainTarget && sideOpen) {
                     finishSideRendering(cmd, stack, fbo);
+                }
+                if (mainSampledTexture != null && mainImages != null) {
+                    mainSampledTexture.ensureHandBackLayout(cmd, mainImages.colorLayout());
                 }
                 // A main draw leaves the coalesced bracket open: the next main entrance
                 // joins it, and the next other-kind entrance closes it first.
@@ -652,7 +660,11 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
      * The resolution keeps the two families apart so the dimension guard can compare
      * what the program declared against what is actually bound.
      */
-    record ResolvedSampler(long image, long imageView, long sampler, int imageLayout) {
+    record ResolvedSampler(long image, long imageView, long sampler, int imageLayout,
+                           VulkanGlTexture externalTexture) {
+        ResolvedSampler(long image, long imageView, long sampler, int imageLayout) {
+            this(image, imageView, sampler, imageLayout, null);
+        }
     }
 
     private ResolvedSampler[] resolveSamplers(VkCommandBuffer cmd, ProgramRec program, FboRec fbo) {
@@ -698,6 +710,16 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
                 continue;
             }
             VulkanGlTexture texture = id == 0 ? null : this.textures.existing((int) id);
+            if (id != 0 && (!VulkanDescriptorWrites.facet$isLive(texture) || !texture.isExternal())
+                    && FramebufferAttachmentTable.current().framebufferOfTexture((int) id) != 0
+                    && DirectGlFrameBridge.hasFramebufferColorTexturePublisher()) {
+                closeOpenMainRendering(cmd);
+                if (!DirectGlFrameBridge.publishFramebufferColorTexture((int) id)) {
+                    refuseDraw(SAMPLER_UNBOUND, "framebuffer sampler " + i + " could not be published");
+                    return null;
+                }
+                texture = this.textures.existing((int) id);
+            }
             if (!VulkanDescriptorWrites.facet$isLive(texture)) {
                 // The name can stand for pixels only the capture store holds: a guest
                 // that uploaded through raw GL calls announced no image, and no Lane 2
@@ -724,13 +746,8 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
                 refuseDraw(FEEDBACK, "sampler " + i + " aliases the draw attachment");
                 return null;
             }
-            if (texture.isExternal()
-                    && VulkanGlTexture.foreignTransitionFrom(cmd.address(), image, texture.samplingLayout()) != -1) {
-                refuseDraw(TARGET_INCOMPATIBLE, "external sampler " + i + " was not prepared for sampling");
-                return null;
-            }
             resolved[i] = new ResolvedSampler(image, texture.view(), texture.sampler(),
-                    texture.samplingLayout());
+                    texture.samplingLayout(), texture.isExternal() ? texture : null);
             if (i == 1 && org.soutalab.facet.core.DebugProps.bool("facet.debug.samplerResolve")
                     && SAMPLER1_IMAGE_LINES++ < 64) {
                 System.out.println("[Facet] FACET_SAMPLER1_IMAGE id=" + id + " image=" + image
@@ -961,19 +978,27 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
                 DirectGlRefusalCensus.note(descriptorStageReason(failure), failure.toString());
                 return;
             }
-            VK10.vkCmdBindPipeline(targetCmd, VK10.VK_PIPELINE_BIND_POINT_COMPUTE, rec.computePipeline);
-            if (programSet != null) {
-                VK10.vkCmdBindDescriptorSets(targetCmd, VK10.VK_PIPELINE_BIND_POINT_COMPUTE, layout,
-                        UNIFORM_SET, stack.longs(programSet.set()), stack.ints(programSet.dynamicOffset()));
-            } else if (uniforms != null) {
-                VK10.vkCmdBindDescriptorSets(targetCmd, VK10.VK_PIPELINE_BIND_POINT_COMPUTE, layout,
-                        UNIFORM_SET, stack.longs(uniforms.set()), stack.ints(uniforms.offset()));
+            DirectGlFrameBridge.MainImages mainImages = DirectGlFrameBridge.mainImages();
+            VulkanGlTexture mainSampledTexture = prepareExternalSamplers(targetCmd, samplers, mainImages);
+            try {
+                VK10.vkCmdBindPipeline(targetCmd, VK10.VK_PIPELINE_BIND_POINT_COMPUTE, rec.computePipeline);
+                if (programSet != null) {
+                    VK10.vkCmdBindDescriptorSets(targetCmd, VK10.VK_PIPELINE_BIND_POINT_COMPUTE, layout,
+                            UNIFORM_SET, stack.longs(programSet.set()), stack.ints(programSet.dynamicOffset()));
+                } else if (uniforms != null) {
+                    VK10.vkCmdBindDescriptorSets(targetCmd, VK10.VK_PIPELINE_BIND_POINT_COMPUTE, layout,
+                            UNIFORM_SET, stack.longs(uniforms.set()), stack.ints(uniforms.offset()));
+                }
+                if (samplerSet != VK_NULL_HANDLE) {
+                    VK10.vkCmdBindDescriptorSets(targetCmd, VK10.VK_PIPELINE_BIND_POINT_COMPUTE, layout,
+                            SAMPLER_SET, stack.longs(samplerSet), null);
+                }
+                VK10.vkCmdDispatch(targetCmd, groupsX, groupsY, groupsZ);
+            } finally {
+                if (mainSampledTexture != null && mainImages != null) {
+                    mainSampledTexture.ensureHandBackLayout(targetCmd, mainImages.colorLayout());
+                }
             }
-            if (samplerSet != VK_NULL_HANDLE) {
-                VK10.vkCmdBindDescriptorSets(targetCmd, VK10.VK_PIPELINE_BIND_POINT_COMPUTE, layout,
-                        SAMPLER_SET, stack.longs(samplerSet), null);
-            }
-            VK10.vkCmdDispatch(targetCmd, groupsX, groupsY, groupsZ);
         }
         BackendCallCounters.noteLane3Dispatch();
     }
@@ -1266,10 +1291,14 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
         // the attachment layout would be as wrong as leaving a routed one in the
         // sampling layout for its next reader.
         for (FramebufferImage color : fbo.colorImages) {
-            transition(cmd, stack, color, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                    VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                    SIDE_SAMPLING_STAGE, SIDE_SAMPLING_ACCESS,
-                    SIDE_COLOR_ATTACHMENT_STAGE, SIDE_COLOR_ATTACHMENT_ACCESS);
+            if (color != null && color.externalTexture() != null) {
+                color.externalTexture().ensureHandBackLayout(cmd, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+            } else {
+                transition(cmd, stack, color, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                        VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                        SIDE_SAMPLING_STAGE, SIDE_SAMPLING_ACCESS,
+                        SIDE_COLOR_ATTACHMENT_STAGE, SIDE_COLOR_ATTACHMENT_ACCESS);
+            }
         }
         transition(cmd, stack, fbo.depth, depthLayout, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
                 SIDE_SAMPLING_STAGE, SIDE_SAMPLING_ACCESS,
@@ -1288,10 +1317,14 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
     private void finishSideRendering(VkCommandBuffer cmd, MemoryStack stack, FboRec fbo) {
         VulkanDynamicRendering.endRendering(cmd);
         for (FramebufferImage color : fbo.colorImages) {
-            transition(cmd, stack, color, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                    SIDE_COLOR_ATTACHMENT_STAGE, SIDE_COLOR_ATTACHMENT_ACCESS,
-                    SIDE_SAMPLING_STAGE, SIDE_SAMPLING_ACCESS);
+            if (color != null && color.externalTexture() != null) {
+                color.externalTexture().ensureSampledLayout(cmd);
+            } else {
+                transition(cmd, stack, color, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                        SIDE_COLOR_ATTACHMENT_STAGE, SIDE_COLOR_ATTACHMENT_ACCESS,
+                        SIDE_SAMPLING_STAGE, SIDE_SAMPLING_ACCESS);
+            }
         }
         transition(cmd, stack, fbo.depth, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
@@ -2831,10 +2864,17 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
                     continue;
                 }
                 TextureRec colorRec = textureRecs.get(colorTextureId);
-                VulkanGlTexture colorTexture = colorRec == null ? null : textures.existing((int) colorTextureId);
-                if (colorTexture == null || colorRec.depth != null
-                        || colorRec.width < width || colorRec.height < height) {
-                    return 0;
+                if (colorRec != null) {
+                    VulkanGlTexture colorTexture = textures.existing((int) colorTextureId);
+                    if (colorTexture == null || colorRec.depth != null
+                            || colorRec.width < width || colorRec.height < height) {
+                        return 0;
+                    }
+                } else {
+                    VulkanGlTexture ext = resolveExternalColorAttachment((int) colorTextureId);
+                    if (ext == null || ext.width() < width || ext.height() < height) {
+                        return 0;
+                    }
                 }
             }
 
@@ -2851,13 +2891,24 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
                         continue;
                     }
                     TextureRec colorRec = textureRecs.get(colorTextureId);
-                    VulkanGlTexture colorTexture = textures.existing((int) colorTextureId);
-                    long view = attachmentView(stack, colorTexture.image(), colorRec.format,
-                            VK10.VK_IMAGE_ASPECT_COLOR_BIT);
-                    rec.colorImages[point] = new FramebufferImage(colorTexture.image(), colorRec.format,
-                            VK10.VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-                    rec.colorViews[point] = view;
-                    colorViews.add(targetView(view, colorRec.format));
+                    if (colorRec != null) {
+                        VulkanGlTexture colorTexture = textures.existing((int) colorTextureId);
+                        long view = attachmentView(stack, colorTexture.image(), colorRec.format,
+                                VK10.VK_IMAGE_ASPECT_COLOR_BIT);
+                        rec.colorImages[point] = new FramebufferImage(colorTexture.image(), colorRec.format,
+                                VK10.VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                        rec.colorViews[point] = view;
+                        colorViews.add(targetView(view, colorRec.format));
+                    } else {
+                        VulkanGlTexture ext = textures.existing((int) colorTextureId);
+                        int format = ext.format();
+                        long view = attachmentView(stack, ext.image(), format,
+                                VK10.VK_IMAGE_ASPECT_COLOR_BIT);
+                        rec.colorImages[point] = new FramebufferImage(ext.image(), format,
+                                VK10.VK_IMAGE_ASPECT_COLOR_BIT, ext.samplingLayout(), ext, (int) colorTextureId);
+                        rec.colorViews[point] = view;
+                        colorViews.add(targetView(view, format));
+                    }
                     anyColor = true;
                 }
             }
@@ -2938,6 +2989,10 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
         VkCommandBuffer cmd = DirectGlFrameBridge.commandBuffer();
         ActiveRenderTargets main = DirectGlFrameBridge.mainTargets();
         FboRec fbo = this.framebuffers.get(framebufferId);
+        if (fbo != null && fbo.hasStaleExternalAttachment(this.textures)
+                && !refreshStaleExternalAttachments(fbo)) {
+            return;
+        }
         // A guest framebuffer clears through the same draw-buffer routing its draws
         // take - GL clears the draw buffers, not every attachment point - so the
         // routed targets are the clear's targets too, and an unsuppliable routing
@@ -3395,7 +3450,98 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
         return image != null && (image.aspects() & VK10.VK_IMAGE_ASPECT_STENCIL_BIT) != 0;
     }
 
-    private record FramebufferImage(long handle, int format, int aspects, int layout) {
+    private VulkanGlTexture resolveExternalColorAttachment(int glTextureId) {
+        VulkanGlTexture ext = this.textures.existing(glTextureId);
+        if ((!VulkanDescriptorWrites.facet$isLive(ext) || !ext.isExternal())
+                && DirectGlFrameBridge.hasFramebufferColorTexturePublisher()) {
+            VkCommandBuffer openCmd = DirectGlFrameBridge.commandBuffer();
+            if (openCmd != null) {
+                closeOpenMainRendering(openCmd);
+            }
+            DirectGlFrameBridge.publishFramebufferColorTexture(glTextureId);
+            ext = this.textures.existing(glTextureId);
+        }
+        return VulkanDescriptorWrites.facet$isLive(ext) && ext.isExternal() && !ext.isDepthExternal() ? ext : null;
+    }
+
+    private boolean refreshStaleExternalAttachments(FboRec fbo) {
+        int width = fbo.targets.width();
+        int height = fbo.targets.height();
+        List<ActiveRenderTargets.RenderTargetView> updatedViews = new ArrayList<>(fbo.colorImages.length);
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            for (int point = 0; point < fbo.colorImages.length; point++) {
+                FramebufferImage current = fbo.colorImages[point];
+                if (current == null) {
+                    updatedViews.add(NO_ATTACHMENT);
+                    continue;
+                }
+                if (current.externalTexture() == null) {
+                    updatedViews.add(fbo.targets.colorAttachments().get(point));
+                    continue;
+                }
+                VulkanGlTexture live = resolveExternalColorAttachment(current.externalGlTextureId());
+                if (live == null || live.width() < width || live.height() < height) {
+                    return false;
+                }
+                if (live == current.externalTexture()) {
+                    updatedViews.add(fbo.targets.colorAttachments().get(point));
+                    continue;
+                }
+                int format = live.format();
+                long newView = attachmentView(stack, live.image(), format, VK10.VK_IMAGE_ASPECT_COLOR_BIT);
+                long oldView = fbo.colorViews[point];
+                if (oldView != VK_NULL_HANDLE) {
+                    final long handle = oldView;
+                    VulkanRetireQueue.retire(this.device.address(),
+                            () -> VK10.vkDestroyImageView(this.device, handle, null));
+                }
+                fbo.colorImages[point] = new FramebufferImage(live.image(), format,
+                        VK10.VK_IMAGE_ASPECT_COLOR_BIT, live.samplingLayout(), live, current.externalGlTextureId());
+                fbo.colorViews[point] = newView;
+                updatedViews.add(targetView(newView, format));
+            }
+        }
+        if (fbo.colorImages.length > 0) {
+            fbo.color = fbo.colorImages[0];
+            fbo.colorView = fbo.colorViews[0];
+        }
+        fbo.targets = new ActiveRenderTargets(updatedViews, fbo.targets.depthAttachment(), width, height);
+        return true;
+    }
+
+    /**
+     * Transitions any external sampled images (such as {@code mainFBO} or a chain-pair FBO) into
+     * their declared sampling layout ahead of a draw or dispatch (#1560). Returns the external
+     * texture standing for {@code main.colorImage()} when it was transitioned, so the caller can
+     * hand it back to {@code main.colorLayout()} once rendering finishes.
+     */
+    private VulkanGlTexture prepareExternalSamplers(VkCommandBuffer cmd, ResolvedSampler[] samplers,
+                                                    DirectGlFrameBridge.MainImages main) {
+        if (samplers == null) {
+            return null;
+        }
+        VulkanGlTexture mainSampled = null;
+        for (ResolvedSampler sampler : samplers) {
+            if (sampler == null || sampler.externalTexture() == null) {
+                continue;
+            }
+            VulkanGlTexture ext = sampler.externalTexture();
+            if (VulkanGlTexture.foreignTransitionFrom(cmd.address(), sampler.image(), sampler.imageLayout()) != -1) {
+                closeOpenMainRendering(cmd);
+                ext.ensureSampledLayout(cmd);
+                if (main != null && sampler.image() == main.colorImage()) {
+                    mainSampled = ext;
+                }
+            }
+        }
+        return mainSampled;
+    }
+
+    private record FramebufferImage(long handle, int format, int aspects, int layout,
+                                    VulkanGlTexture externalTexture, int externalGlTextureId) {
+        FramebufferImage(long handle, int format, int aspects, int layout) {
+            this(handle, format, aspects, layout, null, 0);
+        }
     }
 
     private static int restingLayout(VkCommandBuffer cmd, FramebufferImage image) {
@@ -4139,6 +4285,16 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
                 }
             }
             return this.depth != null && this.depth.handle() == image;
+        }
+
+        boolean hasStaleExternalAttachment(VulkanTextureRegistry textures) {
+            for (FramebufferImage color : this.colorImages) {
+                if (color != null && color.externalTexture() != null
+                        && textures.existing(color.externalGlTextureId()) != color.externalTexture()) {
+                    return true;
+                }
+            }
+            return false;
         }
     }
 

@@ -1189,6 +1189,8 @@ public final class FrameCoordinator implements org.soutalab.facet.vulkan.pack.Pa
                 DirectGlFrameBridge.bindFrame(this.commandBuffer, publication.targets(), publication.images());
                 DirectGlFrameBridge.registerDeferredMainDepthClearConsumer(
                         this.funnel::facet$consumeDeferredMainDepthClearForDirectGl);
+                DirectGlFrameBridge.registerFramebufferColorTexturePublisher(
+                        this.funnel::facet$publishFramebufferColorTexture);
             }
             // N05(2): bind every foreign-image transition recorded into this buffer to this recording. It becomes
             // fact only when the submission that carries it is accepted; opening a recording on a handle that still

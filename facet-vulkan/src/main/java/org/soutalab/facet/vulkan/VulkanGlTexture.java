@@ -1373,6 +1373,12 @@ public final class VulkanGlTexture {
         result.fullContentArrived = true;
         result.generation = SHARED_GENERATIONS.incrementAndGet();
         result.foreignAspect = aspect;
+        if (aspect == VK_IMAGE_ASPECT_COLOR_BIT) {
+            int frameFmt = context.facet$frameColorFormat();
+            if (frameFmt != 0) {
+                result.imageFormat = frameFmt;
+            }
+        }
         result.directGlAttachment = allowUninitializedAttachment;
         result.nearestFilter = nearestFilter;
         result.nearestMinFilter = nearestMinFilter;
@@ -4311,9 +4317,19 @@ public final class VulkanGlTexture {
         }
     }
 
-    /** {@return the Vulkan format of this mirror's image}, for a caller that has to query transfer features for it. */
+    /** The actual Vulkan format of this image (defaults to RGBA8 for owned mirrors; set for external FBO images). */
+    private int imageFormat = IMAGE_FORMAT;
+
+    /** Records the actual Vulkan format of an external published image (#1560). */
+    public void noteExternalFormat(int vkFormat) {
+        if (vkFormat != 0) {
+            this.imageFormat = vkFormat;
+        }
+    }
+
+    /** {@return the Vulkan format of this image}, for callers that build views or query transfer features. */
     public int format() {
-        return IMAGE_FORMAT;
+        return this.imageFormat;
     }
 
     /** {@return the number of GPU blits recorded into this mirror}, for the copy path's census. */

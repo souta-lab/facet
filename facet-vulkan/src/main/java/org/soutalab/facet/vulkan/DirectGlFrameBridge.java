@@ -1,6 +1,7 @@
 package org.soutalab.facet.vulkan;
 
 import java.util.function.DoubleSupplier;
+import java.util.function.IntPredicate;
 import org.lwjgl.vulkan.VkCommandBuffer;
 import org.soutalab.facet.core.frame.ActiveRenderTargets;
 
@@ -37,6 +38,7 @@ public final class DirectGlFrameBridge {
 
     private static volatile VulkanDirectGlSink converterSink;
     private static volatile DoubleSupplier deferredMainDepthClearConsumer;
+    private static volatile IntPredicate framebufferColorTexturePublisher;
 
     private DirectGlFrameBridge() {
     }
@@ -61,6 +63,7 @@ public final class DirectGlFrameBridge {
     public static void unbindFrame() {
         frame = null;
         deferredMainDepthClearConsumer = null;
+        framebufferColorTexturePublisher = null;
     }
 
     /**
@@ -82,6 +85,21 @@ public final class DirectGlFrameBridge {
     static double consumeDeferredMainDepthClear() {
         DoubleSupplier consumer = deferredMainDepthClearConsumer;
         return consumer == null ? Double.NaN : consumer.getAsDouble();
+    }
+
+    /** Registers the Lane 2 recorder's framebuffer colour-texture publisher for the open frame (#1560). */
+    public static void registerFramebufferColorTexturePublisher(IntPredicate publisher) {
+        framebufferColorTexturePublisher = publisher;
+    }
+
+    static boolean hasFramebufferColorTexturePublisher() {
+        return framebufferColorTexturePublisher != null;
+    }
+
+    /** Publishes a game/mod framebuffer's colour texture into the registry so DirectGL can attach or sample it. */
+    static boolean publishFramebufferColorTexture(int glTextureId) {
+        IntPredicate publisher = framebufferColorTexturePublisher;
+        return publisher != null && publisher.test(glTextureId);
     }
 
     /** Registers the converter sink whose held instance foreign recordings must close. */
