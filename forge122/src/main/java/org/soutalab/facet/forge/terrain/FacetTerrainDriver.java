@@ -2740,6 +2740,9 @@ public final class FacetTerrainDriver {
                 org.soutalab.facet.vulkan.FramePassTimings.end("stAsync");
             }
             if (statsActive) setupStats.noteSnapshotAttempt(deferred);
+            if (deferred) {
+                continue;
+            }
             if (!filled) {
                 continue;
             }
