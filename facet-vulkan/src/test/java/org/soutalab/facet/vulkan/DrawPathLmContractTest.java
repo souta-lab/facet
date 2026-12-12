@@ -13,8 +13,15 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Source contracts and behavioral pins for the draw-path L-M bundle
- * (DP-22, DP-23, DP-24, DP-26).
+ * Contracts for the draw-path L-M bundle (DP-22, DP-23, DP-24, DP-26).
+ *
+ * <p>The counter and gate seats are executed directly (issue #451): the
+ * discard/draw statistics are independent counters, and the font-window gate
+ * is a plain boolean whose suppression count only moves when noted. The
+ * remaining pins are structural: the drop path inside {@code facet$drawModelRun},
+ * the VERIFY line composition and the forge122 font capture live behind a live
+ * backend / another module's classpath, so their wiring is pinned by source
+ * shape while the values they move are judged by execution here.
  */
 class DrawPathLmContractTest {
 
@@ -172,6 +179,54 @@ class DrawPathLmContractTest {
                 "the gate is inactive after endFontWindow, so a later begin is not suppressed");
         assertEquals(before + 1L, DirectGlCaptureEntry.fontWindowSuppressed(),
                 "no further suppression is counted once the window has closed");
+    }
+
+    /** DP-22/DP-23 executed: discarded and drawn are independent counters. */
+    @Test
+    void discardedAndDrawnCountersMoveIndependently() {
+        ImmediateStatistics stats = new ImmediateStatistics();
+        assertEquals(0L, stats.immediateGroupsDiscarded());
+        assertEquals(0L, stats.groupDrawCount());
+        stats.noteImmediateGroupsDiscarded();
+        stats.noteImmediateGroupsDiscarded();
+        assertEquals(2L, stats.immediateGroupsDiscarded(),
+                "each dropped run counts one discard");
+        assertEquals(0L, stats.groupDrawCount(),
+                "a discard records no group draw count - the DP-22 contract");
+        stats.noteGroupDrawCount();
+        assertEquals(1L, stats.groupDrawCount());
+        assertEquals(2L, stats.immediateGroupsDiscarded(),
+                "a successful draw does not un-count earlier discards");
+        ImmediateStatistics fresh = new ImmediateStatistics();
+        assertEquals(0L, fresh.immediateGroupsDiscarded(),
+                "counters are per-instance, not shared statics");
+        assertEquals(0L, fresh.groupDrawCount());
+    }
+
+    /** DP-26 executed: the font gate is a boolean, not a nesting counter. */
+    @Test
+    void fontWindowGateIsBooleanAndCountsOnlyNotedSuppressions() {
+        long before = DirectGlCaptureEntry.fontWindowSuppressed();
+        DirectGlCaptureEntry.endFontWindow();
+        assertFalse(DirectGlCaptureEntry.isFontWindowActive(),
+                "closing an unopened window is harmless and stays closed");
+        DirectGlCaptureEntry.beginFontWindow();
+        DirectGlCaptureEntry.beginFontWindow();
+        try {
+            assertTrue(DirectGlCaptureEntry.isFontWindowActive());
+            assertEquals(before, DirectGlCaptureEntry.fontWindowSuppressed(),
+                    "opening the window counts no suppression by itself");
+            DirectGlCaptureEntry.noteFontWindowSuppressed();
+            DirectGlCaptureEntry.noteFontWindowSuppressed();
+            DirectGlCaptureEntry.noteFontWindowSuppressed();
+            assertEquals(before + 3L, DirectGlCaptureEntry.fontWindowSuppressed(),
+                    "each suppressed legacy begin counts exactly one");
+        } finally {
+            DirectGlCaptureEntry.endFontWindow();
+        }
+        assertFalse(DirectGlCaptureEntry.isFontWindowActive(),
+                "one close ends the window even after two opens - a boolean gate,"
+                        + " so closeWindow's two end paths cannot leave it stuck open");
     }
 
     private static int countOccurrences(String text, String needle) {
