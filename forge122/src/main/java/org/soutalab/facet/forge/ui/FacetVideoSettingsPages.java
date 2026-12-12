@@ -3,6 +3,7 @@ package org.soutalab.facet.forge.ui;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.resources.I18n;
 import org.lwjgl.opengl.Display;
+import org.soutalab.facet.forge.ui.OptionEntry.ButtonOption;
 import org.soutalab.facet.forge.ui.OptionEntry.ConfigTarget;
 import org.soutalab.facet.forge.ui.OptionEntry.CycleOption;
 import org.soutalab.facet.forge.ui.OptionEntry.OptionGroup;
@@ -480,6 +481,7 @@ public final class FacetVideoSettingsPages {
                 )
         ));
 
+        CycleOption<String> fontFile = fontFileCycle(facetOpts);
         OptionGroup font = new OptionGroup("facet.options.groups.font", List.of(
                 new CycleOption<>(
                         "facet.options.font_supersample.name",
@@ -507,22 +509,63 @@ public final class FacetVideoSettingsPages {
                             EngineSettingsBridge.applyFont(facetOpts);
                         }
                 ),
-                new CycleOption<>(
-                        "facet.options.font_file.name",
-                        "facet.options.font_file.tooltip",
+                fontFile,
+                new ButtonOption(
+                        "facet.options.font_file_browse.name",
+                        "facet.options.font_file_browse.tooltip",
                         ConfigTarget.FACET,
                         NONE,
-                        fontFileChoices(),
-                        FacetVideoSettingsPages::fontFileLabel,
-                        () -> facetOpts.font.fontFile,
-                        v -> {
-                            facetOpts.font.fontFile = v;
-                            EngineSettingsBridge.applyFont(facetOpts);
-                        }
-                )
+                        "facet.options.font_file_browse.caption",
+                        () -> openFontFilePicker(fontFile)
+                ).enabledWhen(org.soutalab.facet.vulkan.FacetFileDialog::isAvailable)
         ));
 
         return new OptionPage("quality", "facet.options.pages.quality", List.of(details, mipmaps, zoom, font));
+    }
+
+    /** The custom font cycle itself, shared between the font group and the file picker button. */
+    private static CycleOption<String> fontFileCycle(FacetConfig facetOpts) {
+        return new CycleOption<>(
+                "facet.options.font_file.name",
+                "facet.options.font_file.tooltip",
+                ConfigTarget.FACET,
+                NONE,
+                fontFileChoices(),
+                FacetVideoSettingsPages::fontFileLabel,
+                () -> facetOpts.font.fontFile,
+                v -> {
+                    facetOpts.font.fontFile = v;
+                    EngineSettingsBridge.applyFont(facetOpts);
+                }
+        );
+    }
+
+    /**
+     * The font file button's action: opens the system file dialog and, when the
+     * player picks a file, fills the picked path into the font cycle as its
+     * pending value, so the choice previews, undoes and applies exactly like a
+     * cycled one (targeted font atlas reload included). When no dialog can be opened - a
+     * non-SDL build, a platform without a dialog implementation - nothing
+     * happens and the cycle stays the way to choose. The dialog reports from
+     * SDL's callback context, so the pending value is only touched back on
+     * the client thread.
+     */
+    private static void openFontFilePicker(CycleOption<String> fontFile) {
+        Minecraft mc = Minecraft.getMinecraft();
+        if (mc == null || mc.gameDir == null) {
+            return;
+        }
+        java.nio.file.Path gameDir = mc.gameDir.toPath();
+        org.soutalab.facet.vulkan.FacetFileDialog.openFontFile(
+                gameDir.resolve(org.soutalab.facet.impl.font.CustomFont.DIRECTORY_NAME),
+                picked -> {
+                    Minecraft client = Minecraft.getMinecraft();
+                    if (client == null) {
+                        return;
+                    }
+                    client.addScheduledTask(() -> fontFile.setValue(
+                            org.soutalab.facet.impl.font.CustomFont.toSettingValue(picked, gameDir)));
+                });
     }
 
     /**
