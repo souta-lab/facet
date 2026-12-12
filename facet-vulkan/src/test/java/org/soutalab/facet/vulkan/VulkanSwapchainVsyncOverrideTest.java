@@ -1,6 +1,8 @@
 package org.soutalab.facet.vulkan;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -14,6 +16,27 @@ import static org.junit.jupiter.api.Assertions.assertNull;
  * fallback, and neither set means "whatever the game asked for" (null).
  */
 class VulkanSwapchainVsyncOverrideTest {
+
+    @Test
+    @ResourceLock(Resources.SYSTEM_PROPERTIES)
+    void standalonePropertyReachesProductionReader() {
+        // Initialize the cached startup override before temporarily changing the property.
+        VulkanSwapchain.vsyncRequested();
+        String key = "facet.vulkan.vsync";
+        String original = System.getProperty(key);
+        try {
+            System.setProperty(key, "false");
+            assertEquals(Boolean.FALSE, VulkanSwapchain.parseVsyncOverride());
+            System.setProperty(key, "true");
+            assertEquals(Boolean.TRUE, VulkanSwapchain.parseVsyncOverride());
+        } finally {
+            if (original == null) {
+                System.clearProperty(key);
+            } else {
+                System.setProperty(key, original);
+            }
+        }
+    }
 
     @Test
     void directPropertyFalseForcesVsyncOff() {

@@ -345,7 +345,7 @@ public final class VulkanSwapchain {
     /** {@code -Dfacet.vulkan.vsync=true|false} forces the request; unset means "whatever the game asked for". */
     private static final Boolean VSYNC_OVERRIDE = parseVsyncOverride();
 
-    private static Boolean parseVsyncOverride() {
+    static Boolean parseVsyncOverride() {
         // Read the direct property first (#1396): this key was previously read only through
         // FacetDebugFlags.probeString, which searches the -Dfacet.debug.probes token list and
         // never the direct property, so a standalone -Dfacet.vulkan.vsync=false was silently
