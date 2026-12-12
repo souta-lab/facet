@@ -1067,19 +1067,21 @@ public final class TerrainDrawStage implements PackTerrainDriver {
                             continue;
                         }
                     }
+                    SectionDesc desc = descriptors[slot];
+                    double ox = coords[cBase] * 16.0 - poseX;
+                    double oy = coords[cBase + 1] * 16.0 - poseY;
+                    double oz = coords[cBase + 2] * 16.0 - poseZ;
+                    int dFlags = desc.flags();
+                    double tyMin = SectionDesc.tightMinY(dFlags);
+                    double tyMax = SectionDesc.tightMaxY(dFlags);
                     boolean inFrustum = translucentOnly
-                            ? frustum.intersectsSectionAabbPadded(
-                                    coords[cBase] * 16.0 - poseX,
-                                    coords[cBase + 1] * 16.0 - poseY,
-                                    coords[cBase + 2] * 16.0 - poseZ, 1.0)
-                            : frustum.intersectsSectionAabb(
-                                    coords[cBase] * 16.0 - poseX,
-                                    coords[cBase + 1] * 16.0 - poseY,
-                                    coords[cBase + 2] * 16.0 - poseZ);
+                            ? frustum.intersectsAabb(ox - 1.0, oy + tyMin - 1.0, oz - 1.0,
+                                    ox + 17.0, oy + tyMax + 1.0, oz + 17.0)
+                            : frustum.intersectsAabb(ox, oy + tyMin, oz,
+                                    ox + 16.0, oy + tyMax, oz + 16.0);
                     if (!inFrustum) {
                         continue;
                     }
-                    SectionDesc desc = descriptors[slot];
                     cacheDescs[count] = desc;
                     cacheRanges[count] = snapLayers[slot];
                     cacheFaceCounts[count] = snapFaceCounts[slot];
