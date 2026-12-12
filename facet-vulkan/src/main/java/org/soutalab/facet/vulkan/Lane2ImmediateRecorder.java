@@ -23111,7 +23111,8 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
                 vkCmdBindVertexBuffers(this.frame.commandBuffer, 0, stack.longs(vertexBuffer), stack.longs(0L));
                 vkCmdBindIndexBuffer(this.frame.commandBuffer, indexBuffer, 0L, VK_INDEX_TYPE_UINT32);
                 long droppedBefore = this.batchDroppedDraws;
-                int acceptedDraws = this.batchExecutor.execute(plan, new BatchDrawSink(stack));
+                int acceptedDraws = this.batchExecutor.execute(plan, this.batchDrawSink.reset(stack));
+                this.batchDrawSink.clearStack();
                 // The segment is accounted by the executor's verdict, not by submission
                 // (G2-24): each entry the sink refused was counted at the seat as it
                 // refused it, so the seat counter's growth over this call is the dropped
@@ -23129,6 +23130,7 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
             // The segment bound pipelines, sets and buffers outside the immediate bind cache's knowledge:
             // the next per-group draw rebinds everything, exactly as after a window head.
             java.util.Arrays.fill(this.immediateBindCache, -1L);
+            facet$invalidateDirectTwinBindCache();
         }
         this.batchStateDonors.clear();
         this.batchTextureBindings.clear();
@@ -23758,6 +23760,7 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
         }
         // The binds above bypass the flush's bind cache: whatever it believes is bound no longer is.
         java.util.Arrays.fill(this.immediateBindCache, -1L);
+        facet$invalidateDirectTwinBindCache();
         if (BATCH_TIMINGS) this.particleDrawNanos += System.nanoTime() - variantStart;
         this.particleDrawCount++;
         return true;
@@ -23766,25 +23769,70 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
 
     /** What a direct twin draw binds: the twin's handles, its records set index, its push size and its counter family. */
     private static final class TwinDraw {
-        final long handle;
-        final long layout;
-        final int recordsSet;
-        final int pushBytes;
+        long handle;
+        long layout;
+        int recordsSet;
+        int pushBytes;
         /** The draw counters' family: 0 texture, 1 item, 2 block, 3 colour. */
-        final int family;
+        int family;
         /** The twin pipeline's baked front face: the P21 issuer's base at the bind. */
-        final int frontFace;
+        int frontFace;
 
         TwinDraw(long handle, long layout, int recordsSet, int pushBytes, int family, int frontFace) {
+            set(handle, layout, recordsSet, pushBytes, family, frontFace);
+        }
+
+        TwinDraw set(long handle, long layout, int recordsSet, int pushBytes, int family, int frontFace) {
             this.handle = handle;
             this.layout = layout;
             this.recordsSet = recordsSet;
             this.pushBytes = pushBytes;
             this.family = family;
             this.frontFace = frontFace;
+            return this;
         }
     }
 
+    private final TwinDraw directTwinScratch = new TwinDraw(0L, 0L, 0, 0, 0, 0);
+    private long directTwinPipeline;
+    private long directTwinLayout;
+    private int directTwinRecordsSet = -1;
+    private long directTwinRecordsDesc;
+    private int directTwinRecordsOffset = Integer.MIN_VALUE;
+    private long directTwinTexDesc;
+
+    void facet$invalidateDirectTwinBindCache() {
+        this.directTwinPipeline = 0L;
+        this.directTwinLayout = 0L;
+        this.directTwinRecordsSet = -1;
+        this.directTwinRecordsDesc = 0L;
+        this.directTwinRecordsOffset = Integer.MIN_VALUE;
+        this.directTwinTexDesc = 0L;
+    }
+
+    /**
+     * Populates {@code dst} with the direct-draw binding for a prepared pipeline and returns
+     * {@code dst}, or {@code null} when {@code twin} is not one of the record-reading twins.
+     */
+    static TwinDraw facet$fillTwinDraw(Object twin, TwinDraw dst) {
+        if (twin instanceof VulkanImmediateTextureRecordsPipeline value) {
+            return dst.set(value.facet$handle(), value.facet$pipelineLayout(), 1, 0, 0,
+                    value.facet$frontFace());
+        }
+        if (twin instanceof VulkanImmediateItemRecordsPipeline value) {
+            return dst.set(value.facet$handle(), value.facet$pipelineLayout(), 1,
+                    value.pushBytes(), 1, value.facet$frontFace());
+        }
+        if (twin instanceof VulkanImmediateBlockRecordsPipeline value) {
+            return dst.set(value.facet$handle(), value.facet$pipelineLayout(), 1, 0, 2,
+                    value.facet$frontFace());
+        }
+        if (twin instanceof VulkanImmediateColourRecordsPipeline value) {
+            return dst.set(value.facet$handle(), value.facet$pipelineLayout(), 0,
+                    value.facet$pushConstantBytes(), 3, value.facet$frontFace());
+        }
+        return null;
+    }
 
     /**
      * {@return the direct-draw binding for a prepared pipeline}, or null when it is not one of
@@ -23794,23 +23842,7 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
      * and zero for the rest, whose records pairs read everything through varyings.
      */
     static TwinDraw facet$twinDraw(Object twin) {
-        if (twin instanceof VulkanImmediateTextureRecordsPipeline value) {
-            return new TwinDraw(value.facet$handle(), value.facet$pipelineLayout(), 1, 0, 0,
-                    value.facet$frontFace());
-        }
-        if (twin instanceof VulkanImmediateItemRecordsPipeline value) {
-            return new TwinDraw(value.facet$handle(), value.facet$pipelineLayout(), 1,
-                    value.pushBytes(), 1, value.facet$frontFace());
-        }
-        if (twin instanceof VulkanImmediateBlockRecordsPipeline value) {
-            return new TwinDraw(value.facet$handle(), value.facet$pipelineLayout(), 1, 0, 2,
-                    value.facet$frontFace());
-        }
-        if (twin instanceof VulkanImmediateColourRecordsPipeline value) {
-            return new TwinDraw(value.facet$handle(), value.facet$pipelineLayout(), 0,
-                    value.facet$pushConstantBytes(), 3, value.facet$frontFace());
-        }
-        return null;
+        return facet$fillTwinDraw(twin, new TwinDraw(0L, 0L, 0, 0, 0, 0));
     }
 
 
@@ -23838,15 +23870,48 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
     /** Binds a direct twin draw's pipeline, sets and push, in the order the records layout declares. */
     void facet$bindTwinDraw(TwinDraw twin, PreparedImmediate prepared,
             java.nio.ByteBuffer push, MemoryStack stack) {
-        vkCmdBindPipeline(this.frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, twin.handle);
-        facet$issueFrontFace(twin.frontFace);
-        if (twin.recordsSet != 0) {
-            vkCmdBindDescriptorSets(this.frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
-                    twin.layout, 0, stack.longs(prepared.descriptor), null);
+        if (twin.handle != this.directTwinPipeline) {
+            vkCmdBindPipeline(this.frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, twin.handle);
+            facet$issueFrontFace(twin.frontFace);
+            this.directTwinPipeline = twin.handle;
+            if (twin.layout != this.directTwinLayout) {
+                this.directTwinLayout = twin.layout;
+                this.directTwinTexDesc = 0L;
+                this.directTwinRecordsSet = -1;
+                this.directTwinRecordsDesc = 0L;
+                this.directTwinRecordsOffset = Integer.MIN_VALUE;
+            }
         }
-        vkCmdBindDescriptorSets(this.frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
-                twin.layout, twin.recordsSet, stack.longs(this.drawRecords.descriptorSet()),
-                stack.ints((int) this.drawRecords.descriptorDynamicOffset()));
+        LongBuffer setBuf = null;
+        if (twin.recordsSet != 0) {
+            long texDesc = prepared.descriptor;
+            if (texDesc != this.directTwinTexDesc) {
+                setBuf = stack.mallocLong(1);
+                setBuf.put(0, texDesc);
+                vkCmdBindDescriptorSets(this.frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                        twin.layout, 0, setBuf, null);
+                this.directTwinTexDesc = texDesc;
+            }
+        } else {
+            this.directTwinTexDesc = 0L;
+        }
+        long recDesc = this.drawRecords.descriptorSet();
+        int recOff = (int) this.drawRecords.descriptorDynamicOffset();
+        if (twin.recordsSet != this.directTwinRecordsSet
+                || recDesc != this.directTwinRecordsDesc
+                || recOff != this.directTwinRecordsOffset) {
+            if (setBuf == null) {
+                setBuf = stack.mallocLong(1);
+            }
+            setBuf.put(0, recDesc);
+            IntBuffer offBuf = stack.mallocInt(1);
+            offBuf.put(0, recOff);
+            vkCmdBindDescriptorSets(this.frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                    twin.layout, twin.recordsSet, setBuf, offBuf);
+            this.directTwinRecordsSet = twin.recordsSet;
+            this.directTwinRecordsDesc = recDesc;
+            this.directTwinRecordsOffset = recOff;
+        }
         this.drawRecords.noteSetBound();
         if (twin.pushBytes > 0) {
             org.lwjgl.vulkan.VK10.nvkCmdPushConstants(this.frame.commandBuffer, twin.layout,
@@ -23890,7 +23955,7 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
      */
     boolean facet$drawGroupDirect(ImmediateGroup group, VulkanDynamicMesh mesh,
             PreparedImmediate prepared, java.nio.ByteBuffer push) {
-        TwinDraw twin = facet$twinDraw(prepared.pipeline);
+        TwinDraw twin = facet$fillTwinDraw(prepared.pipeline, this.directTwinScratch);
         int recordIndex = facet$recordForDirectDraw(push);
         if (twin == null || twin.handle == 0L || recordIndex < 0 || mesh == null
                 || mesh.indexCount() <= 0) {
@@ -23956,7 +24021,7 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
      */
     boolean facet$emitNonQuadGroup(ImmediateGroup group, VulkanDynamicMesh mesh,
             PreparedImmediate prepared, java.nio.ByteBuffer push) {
-        TwinDraw twin = facet$twinDraw(prepared.pipeline);
+        TwinDraw twin = facet$fillTwinDraw(prepared.pipeline, this.directTwinScratch);
         if (twin == null || twin.handle == 0L || this.batchRing == null || mesh == null
                 || mesh.vertexAddress() == 0L || mesh.layout() == null
                 || mesh.layout().stride <= 0 || mesh.vertexCount() <= 0) {
@@ -24153,8 +24218,12 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
      * state through the production issuers, so the pass viewport, scissor and bias trackers stay truthful
      * for the groups that follow the segment.
      */
+    private final BatchDrawSink batchDrawSink = new BatchDrawSink();
+
     private final class BatchDrawSink implements org.soutalab.facet.vulkan.batch.BatchPlanExecutor.DrawSink {
-        private final MemoryStack stack;
+        private MemoryStack stack;
+        private LongBuffer singleSetBuf;
+        private IntBuffer singleOffsetBuf;
         private BatchTwinBinding twin;
         /** The state key bindState last ran for in this execution, or -1 before the first. */
         private int boundStateKey = -1;
@@ -24167,9 +24236,41 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
         private boolean textureDropped;
         /** Whether set 0 currently holds the bindless texture array (bound with an array twin). */
         private boolean arraySetBound;
+        private long boundRecordsLayout;
+        private int boundRecordsSetIndex = -1;
+        private long boundRecordsDescSet;
+        private int boundRecordsOffset = Integer.MIN_VALUE;
+        private long boundArrayLayout;
+        private long boundArraySet;
+        private long boundTexLayout;
 
-        BatchDrawSink(MemoryStack stack) {
+        BatchDrawSink reset(MemoryStack stack) {
             this.stack = stack;
+            this.singleSetBuf = stack.mallocLong(1);
+            this.singleOffsetBuf = stack.mallocInt(1);
+            this.twin = null;
+            this.boundStateKey = -1;
+            this.issuedLineWidth = Float.NaN;
+            this.lastPushedInstance = -1;
+            this.lastPushedLayout = 0L;
+            this.textureSlot = Integer.MIN_VALUE;
+            this.textureDropped = false;
+            this.arraySetBound = false;
+            this.boundRecordsLayout = 0L;
+            this.boundRecordsSetIndex = -1;
+            this.boundRecordsDescSet = 0L;
+            this.boundRecordsOffset = Integer.MIN_VALUE;
+            this.boundArrayLayout = 0L;
+            this.boundArraySet = 0L;
+            this.boundTexLayout = 0L;
+            return this;
+        }
+
+        void clearStack() {
+            this.stack = null;
+            this.singleSetBuf = null;
+            this.singleOffsetBuf = null;
+            this.twin = null;
         }
 
         @Override
@@ -24182,23 +24283,48 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
             // the colour family, whose layout declares the records set alone. The dynamic offset is
             // read now, at execution: a store grow during the window moved the slice, and the
             // offset that names this window's records is the current one.
-            vkCmdBindDescriptorSets(Lane2ImmediateRecorder.this.frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, this.twin.layout,
-                    this.twin.recordsSet, this.stack.longs(drawRecords.descriptorSet()),
-                    this.stack.ints((int) drawRecords.descriptorDynamicOffset()));
+            long recDescSet = drawRecords.descriptorSet();
+            int recDynOffset = (int) drawRecords.descriptorDynamicOffset();
+            if (this.twin.layout != this.boundRecordsLayout
+                    || this.twin.recordsSet != this.boundRecordsSetIndex
+                    || recDescSet != this.boundRecordsDescSet
+                    || recDynOffset != this.boundRecordsOffset) {
+                this.singleSetBuf.put(0, recDescSet);
+                this.singleOffsetBuf.put(0, recDynOffset);
+                vkCmdBindDescriptorSets(Lane2ImmediateRecorder.this.frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, this.twin.layout,
+                        this.twin.recordsSet, this.singleSetBuf, this.singleOffsetBuf);
+                this.boundRecordsLayout = this.twin.layout;
+                this.boundRecordsSetIndex = this.twin.recordsSet;
+                this.boundRecordsDescSet = recDescSet;
+                this.boundRecordsOffset = recDynOffset;
+                if (this.twin.recordsSet == 0) {
+                    this.arraySetBound = false;
+                    this.boundArrayLayout = 0L;
+                    this.boundArraySet = 0L;
+                    this.boundTexLayout = 0L;
+                }
+            }
             drawRecords.noteSetBound();
             if (this.twin.array) {
                 // An array twin's set 0 is the texture array, bound once with the pipeline: its
                 // entries name their textures in their records, so no per-texture bind follows
                 // for them, and a per-texture drop verdict left over from an earlier entry of
                 // this segment never applies to them.
-                vkCmdBindDescriptorSets(Lane2ImmediateRecorder.this.frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, this.twin.layout,
-                        0, this.stack.longs(this.twin.arraySet), null);
-                this.arraySetBound = true;
+                if (!this.arraySetBound || this.twin.layout != this.boundArrayLayout
+                        || this.twin.arraySet != this.boundArraySet) {
+                    this.singleSetBuf.put(0, this.twin.arraySet);
+                    vkCmdBindDescriptorSets(Lane2ImmediateRecorder.this.frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, this.twin.layout,
+                            0, this.singleSetBuf, null);
+                    this.boundArrayLayout = this.twin.layout;
+                    this.boundArraySet = this.twin.arraySet;
+                    this.boundTexLayout = 0L;
+                    this.arraySetBound = true;
+                }
                 this.textureDropped = false;
                 return;
             }
             if (this.twin.recordsSet != 0 && this.textureSlot != Integer.MIN_VALUE && !this.textureDropped
-                    && !this.arraySetBound) {
+                    && !this.arraySetBound && this.boundTexLayout != this.twin.layout) {
                 // A pipeline bind disturbs the sets bound under an incompatible layout, and the executor
                 // does not re-ask for the texture across a pipeline change: rebind the current texture's
                 // set under this pipeline's layout before any draw reads it. Skipped when the set 0
@@ -24226,9 +24352,16 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
                 // (the entries' flag suppresses the ask); defensively, the only set this twin
                 // reads at set 0 is the array itself, so rebind that and never enter the
                 // per-texture registration, eviction-check or drop procedure for it.
-                vkCmdBindDescriptorSets(Lane2ImmediateRecorder.this.frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, this.twin.layout,
-                        0, this.stack.longs(this.twin.arraySet), null);
-                this.arraySetBound = true;
+                if (!this.arraySetBound || this.twin.layout != this.boundArrayLayout
+                        || this.twin.arraySet != this.boundArraySet) {
+                    this.singleSetBuf.put(0, this.twin.arraySet);
+                    vkCmdBindDescriptorSets(Lane2ImmediateRecorder.this.frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, this.twin.layout,
+                            0, this.singleSetBuf, null);
+                    this.boundArrayLayout = this.twin.layout;
+                    this.boundArraySet = this.twin.arraySet;
+                    this.boundTexLayout = 0L;
+                    this.arraySetBound = true;
+                }
                 return;
             }
             this.textureSlot = textureSlot;
@@ -24241,6 +24374,8 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
 
         private void bindTextureSet(int textureSlot) {
             this.arraySetBound = false;
+            this.boundArrayLayout = 0L;
+            this.boundArraySet = 0L;
             BatchTextureBinding binding = batchTextureBindings.get(textureSlot);
             long descriptor = binding.descriptor;
             boolean stillCached = binding.facet$setStillCached();
@@ -24255,13 +24390,16 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
                         : binding.facet$rebuild(current, lightmapTexture);
                 if (rebuilt == 0L) {
                     this.textureDropped = true;
+                    this.boundTexLayout = 0L;
                     return;
                 }
                 binding.descriptor = rebuilt;
                 descriptor = rebuilt;
             }
+            this.singleSetBuf.put(0, descriptor);
             vkCmdBindDescriptorSets(Lane2ImmediateRecorder.this.frame.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, this.twin.layout, 0,
-                    this.stack.longs(descriptor), null);
+                    this.singleSetBuf, null);
+            this.boundTexLayout = this.twin.layout;
         }
 
         @Override
@@ -24350,6 +24488,7 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
         // whatever ran between this window and the last (terrain, the previous pass, a blit) bound other values, so
         // the cache is only valid inside one drawPendingImmediate segment.
         java.util.Arrays.fill(this.immediateBindCache, -1L);
+        facet$invalidateDirectTwinBindCache();
         if (this.currentImmediateMesh != null || this.currentGeometryLease != null
                 || this.fontBatch.facet$hasPendingWork()) {
             closeCurrentImmediateGroup();
@@ -24530,6 +24669,7 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
                     // A captured segment in front of this group executes before the model run it precedes.
                     facet$flushBatchSegment();
                     this.modelReplay.facet$drawModelRun(group);
+                    facet$invalidateDirectTwinBindCache();
                     this.frame.gpuMark("run");
                     // A model run is drawn from the replay's own instance buffer, but it is still a group in the queue
                     // and a clear can ride it exactly as it rides a mesh group. This path used to `continue` past the

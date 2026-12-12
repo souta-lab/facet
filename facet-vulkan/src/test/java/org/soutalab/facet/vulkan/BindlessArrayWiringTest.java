@@ -147,7 +147,7 @@ class BindlessArrayWiringTest {
                 "the batcher holds no frame-wide bindless flag");
         assertTrue(read(EXECUTOR).contains("public int execute(BatchPlan plan, DrawSink sink)"),
                 "the executor takes no frame-wide shape argument");
-        assertTrue(read(BACKEND).contains("int acceptedDraws = this.batchExecutor.execute(plan, new BatchDrawSink(stack));"),
+        assertTrue(read(BACKEND).contains("int acceptedDraws = this.batchExecutor.execute(plan, this.batchDrawSink.reset(stack));"),
                 "the flush hands the executor the plan and the sink only, and accounts by its verdict");
     }
 

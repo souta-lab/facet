@@ -158,4 +158,28 @@ class DrawKeyRadixSortTest {
         assertTrue(Long.compareUnsigned(byState, byPipeline) < 0);
         assertTrue(Long.compareUnsigned(byLayer, byState) < 0);
     }
+
+    @Test
+    void preScanFastPathsPreserveUnsignedLexicographicOrder() {
+        // 1. Already sorted in unsigned (primary, secondary) order including high-bit unsigned keys.
+        long[] pSorted = {0L, 1L, 0x7FFF_FFFF_FFFF_FFFFL, Long.MIN_VALUE, Long.MIN_VALUE, -1L};
+        long[] sSorted = {10L, 5L, 0L, 1L, 2L, 0L};
+        int[] order1 = {0, 1, 2, 3, 4, 5};
+        DrawKeyRadixSort.sort(order1, pSorted, sSorted, order1.length, new int[order1.length], new int[256]);
+        assertArrayEquals(new int[]{0, 1, 2, 3, 4, 5}, order1);
+
+        // 2. Monotonic secondary with unsorted primary (typical ImmediateBatcher frame).
+        long[] pUnsorted = {Long.MIN_VALUE, 5L, Long.MIN_VALUE, 5L, -1L};
+        long[] sMono = {0L, 1L, 2L, 3L, 4L};
+        int[] order2 = {0, 1, 2, 3, 4};
+        DrawKeyRadixSort.sort(order2, pUnsorted, sMono, order2.length, new int[order2.length], new int[256]);
+        assertArrayEquals(new int[]{1, 3, 0, 2, 4}, order2);
+
+        // 3. Equal primary with unsorted secondary (exercises secondary-only pass + primaryDiff == 0).
+        long[] pEqual = {42L, 42L, 42L, 42L};
+        long[] sUnsorted = {300L, 10L, 50000L, 10L};
+        int[] order3 = {0, 1, 2, 3};
+        DrawKeyRadixSort.sort(order3, pEqual, sUnsorted, order3.length, new int[order3.length], new int[256]);
+        assertArrayEquals(new int[]{1, 3, 0, 2}, order3);
+    }
 }
