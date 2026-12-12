@@ -612,6 +612,17 @@ public final class FrameCoordinator implements org.soutalab.facet.vulkan.pack.Pa
     long guiFrameRecordingOpens;
 
     /**
+     * The authority coordinator's {@link #guiFrameRecordingOpens} total, for the
+     * {@code FACET_VERIFY} readout (q-facet-v040-1613): PR #1593 landed the counter
+     * with no reader, so the decisive leg could not observe it; this is the reader.
+     * Zero before any coordinator exists.
+     */
+    public static long guiFrameRecordingOpensAny() {
+        FrameCoordinator authority = packWindowAuthority;
+        return authority == null ? 0L : authority.guiFrameRecordingOpens;
+    }
+
+    /**
      * Opens the frame's recording for a GUI-phase entry (C-03): raw GL11 immediate
      * geometry (glBegin/glEnd, glCallList replay) reaches the Lane 3 sink synchronously
      * and is refused NO_FRAME when no recording is open, and a screen's draw phase can

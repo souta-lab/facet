@@ -897,6 +897,13 @@ final class BackendDiagnostics {
                 // reads here whether the draws that passed the assembler reached the sink.
                 + " lane3SinkCallsTotal=" + BackendCallCounters.lane3SinkCalls()
                 + " lane3DrawsTotal=" + BackendCallCounters.lane3Draws()
+                // The C-03 recording-open census (PR #1593) and the Lane 3 target /
+                // present composition census (q-facet-v040-1613): the decisive leg
+                // reads here whether GUI-phase entries opened the recording, which
+                // target the Lane 3 draws recorded into, and which image the
+                // present served - the three numbers the C-03 seat turns on.
+                + " guiFrameRecordingOpens=" + FrameCoordinator.guiFrameRecordingOpensAny()
+                + " " + Lane3FrameTargetCensus.summary()
                 // The native-pass refusals (DP-37): until now they existed only in the
                 // FACET_NATIVE_PASS census line at snapshot time, outside this verify body.
                 + " nativePassExecRefusals=" + funnel.nativePassRegistry.executionRefusalCount()
