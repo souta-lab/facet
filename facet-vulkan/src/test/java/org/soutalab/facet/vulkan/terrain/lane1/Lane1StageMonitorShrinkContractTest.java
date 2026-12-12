@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -27,6 +28,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * These tests pin the invariant behaviourally on a host-backed store and pin
  * the frontend wiring by source contract (the frontend seats are
  * device-bound).
+ * <p>
+ * Structural pin note (AGENTS.md): the frontend source pins below cover
+ * device-bound staging seats; the store invariant they rely on is executed
+ * directly, including the volatile/lock-free shape by reflection.
  */
 class Lane1StageMonitorShrinkContractTest {
 
@@ -125,6 +130,48 @@ class Lane1StageMonitorShrinkContractTest {
         }
         // And collectDirtySlots agrees the sequence stands for "no change".
         assertEquals(0, store.collectDirtySlots(seq, new int[16]));
+    }
+
+    @Test
+    void sequenceFieldIsVolatileAndVolatileAccessorIsNotSynchronized() throws Exception {
+        java.lang.reflect.Field field = TerrainSectionStore.class.getDeclaredField("slotMutationSeq");
+        assertTrue(java.lang.reflect.Modifier.isVolatile(field.getModifiers()),
+                "the lock-free change check needs a volatile sequence");
+        assertFalse(java.lang.reflect.Modifier.isSynchronized(
+                        TerrainSectionStore.class.getMethod("slotMutationSeqVolatile").getModifiers()),
+                "the volatile accessor must not take the store monitor");
+        assertTrue(java.lang.reflect.Modifier.isSynchronized(
+                        TerrainSectionStore.class.getMethod("slotMutationSeq").getModifiers()),
+                "the monitor read stays synchronized for the locked sync");
+    }
+
+    @Test
+    void sequenceIsMonotonicAcrossUploadRemoveAndReupload() {
+        TerrainSectionStore store = newStore();
+        long seq = store.slotMutationSeqVolatile();
+        store.upload(0, 0, 0, geometry(2), 1L);
+        long afterUpload = store.slotMutationSeqVolatile();
+        assertTrue(afterUpload > seq);
+        store.remove(0, 0, 0, 2L);
+        long afterRemove = store.slotMutationSeqVolatile();
+        assertTrue(afterRemove > afterUpload);
+        store.upload(0, 0, 0, geometry(5), 3L);
+        assertTrue(store.slotMutationSeqVolatile() > afterRemove,
+                "re-uploading a removed section is a new mutation, never a sequence reuse");
+        assertEquals(store.slotMutationSeq(), store.slotMutationSeqVolatile());
+    }
+
+    @Test
+    void collectDirtySlotsReportsChangeOnlyAfterAMutation() {
+        TerrainSectionStore store = newStore();
+        store.upload(1, 0, 0, geometry(2), 1L);
+        long seq = store.slotMutationSeqVolatile();
+        assertEquals(0, store.collectDirtySlots(seq, new int[16]),
+                "an unchanged sequence collects nothing");
+        store.upload(4, 0, 0, geometry(1), 1L);
+        int dirty = store.collectDirtySlots(seq, new int[16]);
+        assertTrue(dirty != 0, "a mutation after the captured sequence must be reported");
+        assertEquals(0, store.collectDirtySlots(store.slotMutationSeqVolatile(), new int[16]));
     }
 
     @Test
