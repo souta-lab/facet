@@ -82,7 +82,7 @@ class VanillaHiZWorldEndBoundaryTest {
     void worldEndSkipInRenderPassIsCountedAndSuppressesFrameEndRebuild() throws Exception {
         FrameCoordinator coordinator = new FrameCoordinator(null, null);
         Lane2ImmediateRecorder funnel = TestInstances.allocate(Lane2ImmediateRecorder.class);
-        funnel.frameTarget = TestInstances.allocate(FrameImageTarget.class);
+        funnel.frameTarget = TestInstances.allocate(GllessFrameTarget.class);
         VulkanBackendAdapter owner = TestInstances.allocate(VulkanBackendAdapter.class);
         org.soutalab.facet.vulkan.terrain.lane1.Lane1TerrainFrontend lane1 =
                 TestInstances.allocate(org.soutalab.facet.vulkan.terrain.lane1.Lane1TerrainFrontend.class);
