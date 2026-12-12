@@ -34,6 +34,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * The suite assumes the test JVM carries no {@code facet.vulkan.failTextureUpload*} properties, which is the
  * shipped test configuration; every test that arms the override disarms it again, so no armed state can leak
  * into another test in the same JVM.
+ * <p>
+ * Structural seat (per AGENTS.md): the two consultation-ordering pins stay source-shape
+ * assertions because the ordering lives inside device-bound upload entries; the injector
+ * itself and the refusal answers are executed directly.
  */
 class TextureUploadFaultTest {
 
@@ -186,5 +190,76 @@ class TextureUploadFaultTest {
             return fromModule;
         }
         throw new IllegalStateException("cannot locate " + repoRelative + " from " + Paths.get("").toAbsolutePath());
+    }
+
+    // ---- Execution strengthening (#451): the injector's arm-combination rules.
+
+    @Test
+    void aNullSiteLabelNeverMatchesASiteArmButStillCounts() {
+        VulkanTextureFault.armForTest(-1L, "mirror");
+        assertFalse(VulkanTextureFault.shouldFail(null));
+        assertEquals(1L, VulkanTextureFault.requests());
+        assertEquals(0, VulkanTextureFault.injections());
+        assertTrue(VulkanTextureFault.shouldFail("mirror-gl:1"),
+                "the null label did not spend the one-shot site arm");
+    }
+
+    @Test
+    void siteMatchingIsSubstringAndCaseSensitive() {
+        VulkanTextureFault.armForTest(-1L, "rror-gl:7");
+        assertFalse(VulkanTextureFault.shouldFail("MIRROR-GL:7"), "case must match exactly");
+        assertTrue(VulkanTextureFault.shouldFail("mirror-gl:7"), "a substring anywhere in the label matches");
+    }
+
+    @Test
+    void aNullOrEmptySiteArmArmsNothing() {
+        VulkanTextureFault.armForTest(-1L, null);
+        assertFalse(VulkanTextureFault.shouldFail("mirror-gl:1"));
+        VulkanTextureFault.armForTest(0L, "");
+        assertFalse(VulkanTextureFault.shouldFail("mirror-gl:1"),
+                "a zero count arm is no arm: counting is 1-based");
+        assertEquals(0, VulkanTextureFault.injections());
+    }
+
+    @Test
+    void whenTheCountArmFiresFirstTheSiteArmIsSpent() {
+        VulkanTextureFault.armForTest(1L, "mirror-gl:9");
+        assertTrue(VulkanTextureFault.shouldFail("mirror-gl:1"), "the count arm fires on the first upload");
+        assertFalse(VulkanTextureFault.shouldFail("mirror-gl:9"),
+                "one injection total: the site arm does not fire after the count arm");
+        assertEquals(1, VulkanTextureFault.injections());
+    }
+
+    @Test
+    void whenTheSiteArmFiresFirstTheCountArmStillFiresAtItsRequest() {
+        VulkanTextureFault.armForTest(3L, "mirror-gl:9");
+        assertTrue(VulkanTextureFault.shouldFail("mirror-gl:9"), "the site arm fires first");
+        assertFalse(VulkanTextureFault.shouldFail("mirror-gl:1"));
+        assertTrue(VulkanTextureFault.shouldFail("mirror-gl:2"),
+                "the count arm is request-numbered, independent of the earlier site injection");
+        assertEquals(2, VulkanTextureFault.injections());
+        assertEquals(3L, VulkanTextureFault.requests());
+    }
+
+    @Test
+    void rearmingResetsBothCountersAndTheOneShot() {
+        VulkanTextureFault.armForTest(1L, "");
+        assertTrue(VulkanTextureFault.shouldFail("mirror-gl:1"));
+        assertEquals(1, VulkanTextureFault.injections());
+        VulkanTextureFault.armForTest(1L, "");
+        assertEquals(0L, VulkanTextureFault.requests());
+        assertEquals(0, VulkanTextureFault.injections());
+        assertTrue(VulkanTextureFault.shouldFail("mirror-gl:1"), "the fresh arm fires again");
+    }
+
+    @Test
+    void disarmingResetsCountersAndStopsCounting() {
+        VulkanTextureFault.armForTest(5L, "");
+        assertFalse(VulkanTextureFault.shouldFail("mirror-gl:1"));
+        assertEquals(1L, VulkanTextureFault.requests());
+        VulkanTextureFault.disarmForTest();
+        assertEquals(0L, VulkanTextureFault.requests());
+        assertFalse(VulkanTextureFault.shouldFail("mirror-gl:1"));
+        assertEquals(0L, VulkanTextureFault.requests(), "unarmed uploads are not counted");
     }
 }
