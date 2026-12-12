@@ -360,6 +360,22 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
         DirectGlFrameBridge.MainImages lane3MainImages = mainTarget ? DirectGlFrameBridge.mainImages() : null;
         Lane3FrameTargetCensus.noteDraw(mainTarget,
                 lane3MainImages == null ? 0L : lane3MainImages.colorImage());
+        if (mainTarget) {
+            // The C-03 arm census's seat (facet-c03seat2-1213 section 3), at the same
+            // point for the same reason: the fixed state this main draw records under
+            // and its vertex bounds under the GLSM matrices, so a re-run leg can
+            // separate the depth / transform / frame-boundary / fixed-state seats.
+            Lane3ArmCensus.noteMainDraw(FrameCoordinator.currentFrameIdAny(),
+                    state.renderState().depthTestEnabled(), drawState.depthFunc(),
+                    state.renderState().cullMode(),
+                    PresentFlip.frontFace(frontFaceOf(drawState.frontFaceCcw()),
+                            FrameCoordinator.mainTargetBorrowedAny()),
+                    state.renderState().colorWriteMask(), state.renderState().blendEnabled(),
+                    drawState.srcRgb(), drawState.dstRgb(), drawState.srcAlpha(), drawState.dstAlpha(),
+                    Lane3ArmCensus.LINES
+                            ? armNdcBounds(program, vertexBuffer, vertices, draw) : null,
+                    lane3MainImages == null ? 0L : lane3MainImages.colorImage());
+        }
         try (MemoryStack stack = MemoryStack.stackPush()) {
             UniformDraw uniforms;
             ProgramSetDraw programSet = null;
@@ -1163,6 +1179,94 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
         this.openMainCmd = cmd;
         this.openMainTarget = main;
         applyDeferredMainDepthClearIfAny(cmd, stack, main);
+    }
+
+    /** Most vertices the arm census projects per draw; a bounds sample, not a replay. */
+    private static final int ARM_NDC_MAX_VERTICES = 8192;
+
+    /**
+     * The C-03 arm census's NDC read: the draw's vertex bounds under the GLSM
+     * fixed-function matrices (projection x modelView) as they stand at this
+     * acceptance seat - the snapshot the streaming re-issue takes, which is seat
+     * S2's suspect variable. Returns {minX, minY, maxX, maxY} over the vertices in
+     * front of the camera, or null when the bounds cannot be read at this seat:
+     * no span, no mapped buffer, no float3/float4 position at location 0, or every
+     * vertex at or behind the camera. The census counts a null as unknown rather
+     * than letting the seat invent a number.
+     */
+    private static float[] armNdcBounds(ProgramRec program, BufferRec vertexBuffer,
+                                        VertexBindingSpan vertices, DrawCommand draw) {
+        if (program == null || vertexBuffer == null || vertices == null
+                || vertexBuffer.buffer == null || vertexBuffer.buffer.mappedAddress() == 0L) {
+            return null;
+        }
+        AttribDesc[] layout = vertices.attribs() != null && vertices.attribs().length > 0
+                ? vertices.attribs() : program.attribs;
+        if (layout == null) {
+            return null;
+        }
+        int positionOffset = -1;
+        int offset = 0;
+        for (AttribDesc attrib : layout) {
+            if (attrib.location() == 0) {
+                if (attrib.vkFormat() == VK10.VK_FORMAT_R32G32B32_SFLOAT
+                        || attrib.vkFormat() == VK10.VK_FORMAT_R32G32B32A32_SFLOAT) {
+                    positionOffset = offset;
+                }
+                break;
+            }
+            offset += attribByteSize(attrib.vkFormat());
+        }
+        if (positionOffset < 0) {
+            return null;
+        }
+        int spanVertices = vertices.vertexCount();
+        int first = draw.indexed() ? 0 : Math.max(0, draw.firstVertex());
+        int count = draw.indexed() ? spanVertices
+                : Math.min(spanVertices - first, Math.max(0, draw.vertexCount()));
+        if (count <= 0) {
+            return null;
+        }
+        count = Math.min(count, ARM_NDC_MAX_VERTICES);
+        float[] projection = new float[16];
+        float[] modelView = new float[16];
+        org.soutalab.facet.glcompat.GLSMMatrices.getProjectionMatrix().get(projection);
+        org.soutalab.facet.glcompat.GLSMMatrices.getModelViewMatrix().get(modelView);
+        float[] mvp = new float[16];
+        for (int column = 0; column < 4; column++) {
+            for (int row = 0; row < 4; row++) {
+                float sum = 0.0f;
+                for (int k = 0; k < 4; k++) {
+                    sum += projection[k * 4 + row] * modelView[column * 4 + k];
+                }
+                mvp[column * 4 + row] = sum;
+            }
+        }
+        long base = vertexBuffer.buffer.mappedAddress() + vertices.offsetBytes() + positionOffset;
+        int stride = vertices.strideBytes();
+        float minX = Float.MAX_VALUE;
+        float minY = Float.MAX_VALUE;
+        float maxX = -Float.MAX_VALUE;
+        float maxY = -Float.MAX_VALUE;
+        boolean any = false;
+        for (int i = 0; i < count; i++) {
+            long address = base + (long) (first + i) * stride;
+            float x = MemoryUtil.memGetFloat(address);
+            float y = MemoryUtil.memGetFloat(address + 4);
+            float z = MemoryUtil.memGetFloat(address + 8);
+            float cx = mvp[0] * x + mvp[4] * y + mvp[8] * z + mvp[12];
+            float cy = mvp[1] * x + mvp[5] * y + mvp[9] * z + mvp[13];
+            float cw = mvp[3] * x + mvp[7] * y + mvp[11] * z + mvp[15];
+            if (cw <= 0.0f) {
+                continue;
+            }
+            any = true;
+            minX = Math.min(minX, cx / cw);
+            maxX = Math.max(maxX, cx / cw);
+            minY = Math.min(minY, cy / cw);
+            maxY = Math.max(maxY, cy / cw);
+        }
+        return any ? new float[] {minX, minY, maxX, maxY} : null;
     }
 
     private void applyDeferredMainDepthClearIfAny(VkCommandBuffer cmd, MemoryStack stack, ActiveRenderTargets main) {

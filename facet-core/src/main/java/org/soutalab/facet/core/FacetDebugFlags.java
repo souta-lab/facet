@@ -111,6 +111,7 @@ public final class FacetDebugFlags {
             "facet.debug.flickerSample",
             "facet.debug.glprobeDrawUv",
             "facet.debug.groupCensus",
+            "facet.debug.c03ArmCensus",
             "facet.debug.guiDrawCensus",
             "facet.debug.indirectGateDump",
             "facet.debug.indirectGateDumpLimit",

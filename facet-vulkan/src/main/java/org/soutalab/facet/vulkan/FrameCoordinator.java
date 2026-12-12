@@ -623,6 +623,16 @@ public final class FrameCoordinator implements org.soutalab.facet.vulkan.pack.Pa
     }
 
     /**
+     * The authority coordinator's current frame id, for the far census seats
+     * (the C-03 arm census pairs every note by frame). -1 before any
+     * coordinator exists.
+     */
+    public static long currentFrameIdAny() {
+        FrameCoordinator authority = packWindowAuthority;
+        return authority == null ? -1L : authority.frameId;
+    }
+
+    /**
      * Opens the frame's recording for a GUI-phase entry (C-03): raw GL11 immediate
      * geometry (glBegin/glEnd, glCallList replay) reaches the Lane 3 sink synchronously
      * and is refused NO_FRAME when no recording is open, and a screen's draw phase can
@@ -648,6 +658,10 @@ public final class FrameCoordinator implements org.soutalab.facet.vulkan.pack.Pa
         boolean recording = authority.funnel.facet$ensureFrameRecording();
         if (recording && !wasRecording) {
             authority.guiFrameRecordingOpens++;
+            // The C-03 arm census's opener seat: this frame's recording was opened
+            // by the GUI bracket's opener, so the census can pair the open with
+            // whether the frame ever reached a submit (S3's auxiliary line).
+            Lane3ArmCensus.noteOpenerOpened(authority.frameId);
         }
         return recording;
     }
@@ -1673,6 +1687,9 @@ public final class FrameCoordinator implements org.soutalab.facet.vulkan.pack.Pa
         this.recordedImmediateGroups.clear();
         this.frameSubmitReachedQueue = (true);
         this.setLastFrameReachedQueue(true);
+        // The C-03 arm census's submit seat: this frame's buffer reached the queue,
+        // the fact the per-frame pairing (draws / opener / present) turns on.
+        Lane3ArmCensus.noteFrameSubmitted(this.frameId);
     }
 
 public void setLastFrameReachedQueue(boolean reached) {

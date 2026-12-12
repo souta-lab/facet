@@ -904,6 +904,11 @@ final class BackendDiagnostics {
                 // present served - the three numbers the C-03 seat turns on.
                 + " guiFrameRecordingOpens=" + FrameCoordinator.guiFrameRecordingOpensAny()
                 + " " + Lane3FrameTargetCensus.summary()
+                // The C-03 arm census (facet-c03seat2-1213 section 3, stacked on
+                // q-facet-v040-1613): per-frame first-draw state, the deferred
+                // depth clear's occurrence/consumer/order, and the opener ->
+                // submit -> present pairing the S1-S4 separation reads.
+                + " " + Lane3ArmCensus.summary()
                 // The native-pass refusals (DP-37): until now they existed only in the
                 // FACET_NATIVE_PASS census line at snapshot time, outside this verify body.
                 + " nativePassExecRefusals=" + funnel.nativePassRegistry.executionRefusalCount()
