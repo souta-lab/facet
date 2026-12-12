@@ -15,6 +15,7 @@ import java.nio.file.Paths;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.lwjgl.system.APIUtil.apiCreateCIF;
@@ -28,6 +29,11 @@ import static org.lwjgl.system.libffi.LibFFI.ffi_type_pointer;
  * construction compiles the newer call in and throws {@code NoSuchMethodError} on the older runtime.
  * The factory must prefer the typed shape, fall back to the untyped one, report neither as {@code null},
  * and {@link GlTrampolines} must never go back to constructing descriptors directly.
+ * <p>
+ * Structural pin note (AGENTS.md): the tree-wide banned-identifier scan and the
+ * no-static-initializer pin are code-shape contracts (a direct construction is
+ * the defect, wherever it appears); the resolution, caching, trampoline-type
+ * selection and holder shape they protect are executed directly here.
  */
 class CallbackDescriptorsTest {
 
@@ -49,6 +55,12 @@ class CallbackDescriptorsTest {
         }
 
         public BothShapes(MethodHandles.Lookup lookup, FFICIF cif) {
+        }
+    }
+
+    /** Stand-in whose typed shape is not public: resolution must not reach it. */
+    public static final class PrivateShape {
+        private PrivateShape(Class<?> type, MethodHandles.Lookup lookup, FFICIF cif) {
         }
     }
 
@@ -101,6 +113,66 @@ class CallbackDescriptorsTest {
                 GlTrampolines.GlTrampolineI.class, MethodHandles.lookup(), cif);
         assertNotSame(first, second,
                 "create() itself does not cache; per-signature caching lives in GlTrampolines.descriptorFor");
+    }
+
+    @Test
+    void resolvesTheRealDescriptorShapeOnThisRuntime() {
+        Constructor<?> constructor = CallbackDescriptors.resolveConstructor(Callback.Descriptor.class);
+        assertNotNull(constructor, "this runtime's descriptor must offer a known shape");
+        assertTrue(constructor.getParameterCount() == 2 || constructor.getParameterCount() == 3,
+                "only the two known shapes resolve");
+        assertEquals(FFICIF.class,
+                constructor.getParameterTypes()[constructor.getParameterCount() - 1],
+                "the CIF is the last parameter on either shape");
+    }
+
+    @Test
+    void aNonPublicShapeDoesNotResolve() {
+        assertNull(CallbackDescriptors.resolveConstructor(PrivateShape.class),
+                "resolution reads public constructors only, like the real descriptor's");
+    }
+
+    @Test
+    void signatureDescriptorsAreCachedPerSignature() {
+        byte[] ints = {GlFunctionTable.A_INT, GlFunctionTable.A_PTR};
+        Callback.Descriptor first = GlTrampolines.descriptorFor(ints);
+        assertNotNull(first);
+        assertSame(first, GlTrampolines.descriptorFor(ints.clone()),
+                "the same signature reuses its descriptor");
+        assertNotSame(first, GlTrampolines.descriptorFor(
+                        new byte[] {GlFunctionTable.A_FLOAT, GlFunctionTable.A_PTR}),
+                "a float signature gets its own descriptor - its arguments land in other registers");
+        assertNotSame(first, GlTrampolines.descriptorFor(
+                        new byte[] {GlFunctionTable.A_PTR, GlFunctionTable.A_INT}),
+                "argument order is part of the signature");
+    }
+
+    @Test
+    void trampolineTypeFollowsTheWidestFloatingArgument() {
+        assertSame(GlTrampolines.GlTrampolineI.class, GlTrampolines.trampolineType(new byte[0]));
+        assertSame(GlTrampolines.GlTrampolineI.class, GlTrampolines.trampolineType(
+                new byte[] {GlFunctionTable.A_INT, GlFunctionTable.A_LONG, GlFunctionTable.A_PTR}));
+        assertSame(GlTrampolines.GlTrampolineFloatI.class, GlTrampolines.trampolineType(
+                new byte[] {GlFunctionTable.A_INT, GlFunctionTable.A_FLOAT}));
+        assertSame(GlTrampolines.GlTrampolineDoubleI.class, GlTrampolines.trampolineType(
+                new byte[] {GlFunctionTable.A_FLOAT, GlFunctionTable.A_DOUBLE}),
+                "a double anywhere outranks floats - the upcall must declare it");
+    }
+
+    @Test
+    void descriptorHoldersAreVolatileLazyFields() throws Exception {
+        for (String holder : new String[] {"uniformDescriptor", "float4Descriptor", "double1Descriptor"}) {
+            java.lang.reflect.Field field = GlTrampolines.class.getDeclaredField(holder);
+            assertEquals(Callback.Descriptor.class, field.getType(), holder);
+            assertTrue(java.lang.reflect.Modifier.isPrivate(field.getModifiers()), holder);
+            assertTrue(java.lang.reflect.Modifier.isStatic(field.getModifiers()), holder);
+            assertTrue(java.lang.reflect.Modifier.isVolatile(field.getModifiers()),
+                    holder + " is published through a volatile field for the double-checked lazy build");
+            assertTrue(!java.lang.reflect.Modifier.isFinal(field.getModifiers()),
+                    holder + " must stay assignable by its lazy accessor");
+        }
+        assertSame(GlTrampolines.uniformDescriptor(), GlTrampolines.uniformDescriptor(),
+                "the uniform descriptor is built once and then reused");
     }
 
     @Test
