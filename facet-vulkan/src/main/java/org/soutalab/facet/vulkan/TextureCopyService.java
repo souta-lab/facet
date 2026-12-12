@@ -304,7 +304,29 @@ public final class TextureCopyService {
      * have to be read separately - a single sample at the readback cannot tell "the depth is 1.0 when the cube draws"
      * from "the depth is 1.0 after the cube and 0.75 before the next one".
      */
-    private int copyCallsThisPresent;
+    private final CopyTrace copyTrace = new CopyTrace();
+
+    static final class CopyTrace {
+        private int calls;
+        private int cacheLines;
+        private int sampleLines;
+
+        void beginPresent() { calls = 0; }
+        int nextCall() { return ++calls; }
+
+        // A cache line carries no numeric pixels. Keep the measured sample budget intact.
+        boolean claim(long present, boolean cached) {
+            if (present < 50) return false;
+            if (cached) {
+                if (cacheLines >= 40) return false;
+                cacheLines++;
+            } else {
+                if (sampleLines >= 40) return false;
+                sampleLines++;
+            }
+            return true;
+        }
+    }
 
     /** How many native blits were declined because the window's alpha rule cannot be expressed by a blit. */
     private int textureCopyWindowAlphaBlitsDeclined;
@@ -321,7 +343,6 @@ public final class TextureCopyService {
     private int copyReadLogs;
     /** Bounded lines for reads refused because the image is a non-default-format chain pair (QUEUE 404, R10). */
     private int formatRefusedReadLogs;
-    private int copyOrderLogs;
     private int copyCallerLogs;
     /** Bounded lines for the window-alpha predicate's live inputs (see {@link #windowAlphaSource(int, long)}). */
     private int windowAlphaProbeLogs;
@@ -499,7 +520,7 @@ public final class TextureCopyService {
         if (this.textureCopyPresent != this.host.presentSerial()) {
             this.textureCopyPresent = this.host.presentSerial();
             this.copiesThisPresent = 0;
-            this.copyCallsThisPresent = 0;
+            this.copyTrace.beginPresent();
             this.copyCacheSize = 0;
             this.textureCopiesServedThisPresent = 0;
             if (this.textureCopiesServedLastPresent > this.textureCopiesServedPeakPerPresent) {
@@ -507,6 +528,7 @@ public final class TextureCopyService {
             }
             this.textureCopiesServedLastPresent = 0;
         }
+        int copyCall = this.copyTrace.nextCall();
         int copyCacheIndex = findCopyCacheIndex(destName, level, xoffset, yoffset, x, y, width, height, image);
         if (copyCacheIndex >= 0 && this.copyCacheMarker[copyCacheIndex] == copyMarker) {
             this.textureCopiesReusedInFrame++;
@@ -516,10 +538,9 @@ public final class TextureCopyService {
             // the native-blit probe below, so a menu frame whose copies are mostly cache hits printed no
             // FACET_COPY_ORDER at all. The cached pixels are the ones served earlier in this same present at
             // the same content marker, so this line names the route and the marker instead of re-reading.
-            if (COPY_ORDER_PROBE && this.copyOrderLogs < 40 && this.host.presentSerial() >= 50) {
-                this.copyOrderLogs++;
+            if (COPY_ORDER_PROBE && this.copyTrace.claim(this.host.presentSerial(), true)) {
                 System.out.println("[Facet] FACET_COPY_ORDER present=" + this.host.presentSerial()
-                        + " call=" + (this.copiesThisPresent + 1)
+                        + " call=" + copyCall
                         + " route=cache src=" + x + "," + y + " " + width + "x" + height
                         + " corner=cached marker=" + copyMarker);
             }
@@ -565,8 +586,7 @@ public final class TextureCopyService {
                 // against 122.1 for a panorama-only frame) and the blur chain magnified it across the background.
                 boolean pendingBeforeCopy = this.host.hasPendingImmediateWork();
                 this.host.flushPendingBeforeGlDraw();
-                if (COPY_ORDER_PROBE && this.copyOrderLogs < 40 && this.host.presentSerial() >= 50) {
-                    this.copyOrderLogs++;
+                if (COPY_ORDER_PROBE && this.copyTrace.claim(this.host.presentSerial(), false)) {
                     // What the corner holds *after* the flush: the copy's own source, measured before the copy takes it.
                     // A landscape here means the draws land where they should and the blit reads elsewhere; the overlay's
                     // text means the panorama is not drawn yet at this point in the frame.
@@ -633,7 +653,7 @@ public final class TextureCopyService {
                                     }
                                     VulkanGlTexture.dumpStageImage(
                                             "corner-p" + this.host.presentSerial() + "-c"
-                                                    + (this.copiesThisPresent + 1),
+                                                    + copyCall,
                                             rgba, width, height);
                                 } finally {
                                     org.lwjgl.system.MemoryUtil.memFree(rgba);
@@ -642,7 +662,7 @@ public final class TextureCopyService {
                         }
                     }
                     System.out.println("[Facet] FACET_COPY_ORDER present=" + this.host.presentSerial()
-                            + " call=" + (this.copiesThisPresent + 1)
+                            + " call=" + copyCall
                             + " pending=" + pendingBeforeCopy
                             + " src=" + x + "," + y + " " + width + "x" + height + " corner=" + corner);
                     // #1178: the depth counterpart of the corner read, on the route the panorama copy actually
@@ -654,7 +674,7 @@ public final class TextureCopyService {
                     // frame's cube) and the seventh (after the blurs, the state the next frame's cube inherits).
                     // A failed submit or read is named on the line instead of staying silent, so an absent
                     // sample is never read as a cleared box.
-                    if (windowSource && (this.copiesThisPresent == 0 || this.copiesThisPresent == 6)
+                    if (windowSource && (copyCall == 1 || copyCall == 7)
                             && this.host.frameTarget() != null
                             && this.host.frameTarget().depthImage() != 0L) {
                         boolean depthSubmitted = this.host.submitCopySource();
@@ -675,11 +695,11 @@ public final class TextureCopyService {
                                 }
                             }
                             System.out.println("[Facet] FACET_DEPTH_END present=" + this.host.presentSerial()
-                                    + " call=" + (this.copiesThisPresent + 1) + " route=native"
+                                    + " call=" + copyCall + " route=native"
                                     + " min=" + depth3(depthMin) + " atOne=" + depthAtOne + "/" + depthBox.length);
                         } else {
                             System.out.println("[Facet] FACET_DEPTH_END present=" + this.host.presentSerial()
-                                    + " call=" + (this.copiesThisPresent + 1) + " route=native"
+                                    + " call=" + copyCall + " route=native"
                                     + " read=" + (depthIdle ? "unread" : "unsubmitted"));
                         }
                     }
@@ -720,7 +740,6 @@ public final class TextureCopyService {
                         putCopyCache(copyCacheIndex, destName, level, xoffset, yoffset, x, y, width, height, image,
                                 copyMarker);
                         this.copiesThisPresent++;
-                        this.copyCallsThisPresent++;
                         this.textureCopiesServed++;
                         this.textureCopiesServedThisPresent++;
                         this.textureCopiesServedLastPresent++;
@@ -756,7 +775,6 @@ public final class TextureCopyService {
             return refuseTextureCopy("the GPU did not confirm the draws before the copy completed");
         }
         this.copiesThisPresent++;
-        this.copyCallsThisPresent++;
         // The depth the *next* frame's cube will test against, read at the last copy call of this present (after the
         // seven blurs), beside the value at the first call (right after this frame's cube). Both ends of one frame in
         // one line: "the cube is depth-rejected by the previous frame's blur depth" and "the depth is 1.0 when the
@@ -764,7 +782,7 @@ public final class TextureCopyService {
         if (VulkanGlTexture.mirrorDumpConfigured() && this.host.frameTarget() != null
                 && this.host.frameTarget().depthImage() != 0L
                 && this.host.presentSerial() >= 100 && this.host.presentSerial() <= 102
-                && (this.copyCallsThisPresent == 1 || this.copyCallsThisPresent == 7)) {
+                && (copyCall == 1 || copyCall == 7)) {
             int depthFormat = VulkanDepthFormat.chosen();
             int depthLayout = this.host.frameTarget().depthLayout();
             float[] box = readDepthRectangle(this.host.frameTarget().depthImage(), 0, 0, 256, 256, depthFormat,
@@ -779,7 +797,7 @@ public final class TextureCopyService {
                     }
                 }
                 System.out.println("[Facet] FACET_DEPTH_END present=" + this.host.presentSerial()
-                        + " call=" + this.copyCallsThisPresent + " min=" + depth3(min)
+                        + " call=" + copyCall + " min=" + depth3(min)
                         + " atOne=" + atOne + "/" + box.length);
                 // The colour box at the same two ends, so the cube's own contribution is a mask rather than an
                 // inference: the box after the blurs (call 7) is the state the next frame's cube inherits, and the box
@@ -802,7 +820,7 @@ public final class TextureCopyService {
                             rgba.put(index * 4 + 3, (byte) ((value >>> 24) & 0xFF));
                         }
                         VulkanGlTexture.dumpStageImage("boxend-" + band + "-p" + this.host.presentSerial() + "-c"
-                                + this.copyCallsThisPresent, rgba, 256, 256);
+                                + copyCall, rgba, 256, 256);
                     } finally {
                         org.lwjgl.system.MemoryUtil.memFree(rgba);
                     }
@@ -861,8 +879,7 @@ public final class TextureCopyService {
         // probe printed nothing, leaving #1178's numeric alpha acceptance unmeasurable for three legs.
         // The pixels are already in hand, so the line costs no extra readback: same shape as the native
         // line, with route=host and the alpha the copy will actually serve (after the window-alpha rule).
-        if (COPY_ORDER_PROBE && this.copyOrderLogs < 40 && this.host.presentSerial() >= 50) {
-            this.copyOrderLogs++;
+        if (COPY_ORDER_PROBE && this.copyTrace.claim(this.host.presentSerial(), false)) {
             long sumR = 0L, sumG = 0L, sumB = 0L, sumA = 0L;
             int bright = 0;
             for (int pixel : pixels) {
@@ -874,7 +891,7 @@ public final class TextureCopyService {
             }
             int n = Math.max(1, pixels.length);
             System.out.println("[Facet] FACET_COPY_ORDER present=" + this.host.presentSerial()
-                    + " call=" + this.copyCallsThisPresent
+                    + " call=" + copyCall
                     + " route=host src=" + x + "," + y + " " + width + "x" + height
                     + " corner=" + String.format(java.util.Locale.ROOT,
                             "mean=%.1f rgb=%.1f,%.1f,%.1f alpha=%.1f bright=%.4f",
