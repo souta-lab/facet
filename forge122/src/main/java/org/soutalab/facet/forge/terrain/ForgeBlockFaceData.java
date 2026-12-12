@@ -661,6 +661,22 @@ public final class ForgeBlockFaceData implements BlockFaceData {
         populateStateRow(id, epoch);
     }
 
+    /**
+     * Publishes row {@code id}'s recomputed board flags into the derived cache,
+     * before the caller's release-store on {@code rowPopulated} so a reader that
+     * observes the row as populated also observes its flags. The cache is
+     * constructor-built in production; a hand-wired table (the cold/warm
+     * contract fixtures allocate this class without its constructor) carries
+     * no cache array, and that absence must not block row publication - the
+     * flags are derived data, while {@code rowPopulated} is the contract.
+     */
+    private void publishBoardFlags(int id, int flags) {
+        int[] cache = this.boardFlags;
+        if (cache != null) {
+            cache[id] = flags;
+        }
+    }
+
     private synchronized void populateStateRow(int id, long epoch) {
         if (rowPopulated.get(id) != 0) {
             return;
@@ -668,7 +684,7 @@ public final class ForgeBlockFaceData implements BlockFaceData {
         IBlockState state = states.get(id);
         if (state == null) {
             tables.air[id] = true;
-            this.boardFlags[id] = BlockFaceData.BOARD_IS_AIR;
+            publishBoardFlags(id, BlockFaceData.BOARD_IS_AIR);
             rowPopulated.set(id, 1);
             return;
         }
@@ -743,7 +759,7 @@ public final class ForgeBlockFaceData implements BlockFaceData {
         if (!rowTintScratch.isEmpty()) {
             tables.tintIndices[id] = rowTintScratch.toIntArray();
         }
-        this.boardFlags[id] = computeBoardFlags(tables, id);
+        publishBoardFlags(id, computeBoardFlags(tables, id));
         rowPopulated.set(id, 1);
         populatedRowsCount++;
         // Population is lazy, so the build-time census line only ever carries
@@ -794,7 +810,7 @@ public final class ForgeBlockFaceData implements BlockFaceData {
             quadLru.removeFirstInt();
             stateQuads.set(oldestId, null);
             tables.generalCount[oldestId] = 0;
-            this.boardFlags[oldestId] = computeBoardFlags(tables, oldestId);
+            publishBoardFlags(oldestId, computeBoardFlags(tables, oldestId));
             rowPopulated.set(oldestId, 0);
             residentQuadBytes -= oldest.approxBytes;
             evictedQuadRowsCount++;
