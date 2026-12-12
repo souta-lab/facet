@@ -1302,6 +1302,12 @@ final class CopyReadSide {
      */
     private static final long WINDOW_SIZE_CACHE_NANOS = 200_000_000L;
 
+    // A splash pump can deliver a tiled resize before any game framebuffer bind.
+    static void refreshLoadingSize(int[] pixels) {
+        windowSizeCache = pixels;
+        windowSizeCacheNanos = System.nanoTime();
+    }
+
     static int[] cachedWindowFramebufferSize() {
         int[] cached = windowSizeCache;
         long now = System.nanoTime();

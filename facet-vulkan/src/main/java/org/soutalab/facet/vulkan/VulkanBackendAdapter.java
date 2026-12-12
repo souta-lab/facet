@@ -227,6 +227,7 @@ public final class VulkanBackendAdapter implements VulkanRenderer {
         // The extent the ensure below follows is SDL's stored size, which only moves when its event
         // queue is pumped - and nothing pumps it during the FML load (item 5's post-#737 remainder).
         FacetWindow.sdlPumpEvents();
+        if (FacetWindow.sdl()) CopyReadSide.refreshLoadingSize(FacetWindow.liveSdlPixels());
         if (!this.windowBackend || this.frameCoordinator.gpuStalled || !ensureSwapchain()) return null;
         return this.loadingSurface.present(this.context, this.funnel.swapchain, width, height, colors, showMemory,
                 rotate, logoOffset, logo, forge, font, titles, messages, steps, totals, angle);
@@ -238,6 +239,7 @@ public final class VulkanBackendAdapter implements VulkanRenderer {
         // Same pump as the Forge splash entry above: the CLS splash's extent following starves the
         // same way without it.
         FacetWindow.sdlPumpEvents();
+        if (FacetWindow.sdl()) CopyReadSide.refreshLoadingSize(FacetWindow.liveSdlPixels());
         if (!this.windowBackend || this.frameCoordinator.gpuStalled || !ensureSwapchain()) return null;
         return this.loadingSurface.presentCustom(this.context, this.funnel.swapchain, width, height,
                 renderer, progressStarted);
@@ -245,6 +247,8 @@ public final class VulkanBackendAdapter implements VulkanRenderer {
 
     public void finishLoadingProgress() {
         this.loadingSurface.finish(() -> this.frameCoordinator.settleGpu("loading screen finished"));
+        // Do not carry the last splash measurement into the menu.
+        if (FacetWindow.sdl()) CopyReadSide.refreshLoadingSize(null);
     }
 
 
