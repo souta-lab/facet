@@ -36,6 +36,8 @@ class AnnouncedEvictionMaterializeContractTest {
                 new it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<BufferedImage>());
         setField(registry, "announcedImageOrder",
                 new it.unimi.dsi.fastutil.ints.IntLinkedOpenHashSet());
+        setField(registry, "announcedLeaseGenerations",
+                new it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap());
         setField(registry, "entries",
                 new it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap<>());
         setField(registry, "staleIds", new it.unimi.dsi.fastutil.ints.IntOpenHashSet());

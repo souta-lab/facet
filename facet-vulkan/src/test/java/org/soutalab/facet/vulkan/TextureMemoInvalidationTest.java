@@ -32,6 +32,7 @@ class TextureMemoInvalidationTest {
         int[] ids = emptyIds();
         VulkanGlTexture[] textures = new VulkanGlTexture[slots];
         int[] generations = new int[slots];
+        int[] leaseGenerations = new int[slots];
 
         int first = 7;
         int second = 8;
@@ -44,7 +45,7 @@ class TextureMemoInvalidationTest {
             generations[slot] = name * 3;
         }
 
-        assertTrue(VulkanTextureRegistry.facet$dropMemoEntry(ids, textures, generations, second));
+        assertTrue(VulkanTextureRegistry.facet$dropMemoEntry(ids, textures, generations, leaseGenerations, second));
 
         assertEquals(Integer.MIN_VALUE, ids[VulkanTextureRegistry.facet$memoSlot(second)]);
         assertEquals(0, generations[VulkanTextureRegistry.facet$memoSlot(second)]);
@@ -61,6 +62,7 @@ class TextureMemoInvalidationTest {
         int[] ids = emptyIds();
         VulkanGlTexture[] textures = new VulkanGlTexture[slots];
         int[] generations = new int[slots];
+        int[] leaseGenerations = new int[slots];
 
         int resident = 11;
         int colliding = resident + slots;
@@ -72,12 +74,12 @@ class TextureMemoInvalidationTest {
         generations[slot] = 5;
 
         // The colliding name is not the one in the slot, so dropping it must not evict the resident.
-        assertFalse(VulkanTextureRegistry.facet$dropMemoEntry(ids, textures, generations, colliding));
+        assertFalse(VulkanTextureRegistry.facet$dropMemoEntry(ids, textures, generations, leaseGenerations, colliding));
         assertEquals(resident, ids[slot]);
         assertEquals(5, generations[slot]);
 
         // And dropping the resident does clear it.
-        assertTrue(VulkanTextureRegistry.facet$dropMemoEntry(ids, textures, generations, resident));
+        assertTrue(VulkanTextureRegistry.facet$dropMemoEntry(ids, textures, generations, leaseGenerations, resident));
         assertEquals(Integer.MIN_VALUE, ids[slot]);
         assertEquals(0, generations[slot]);
     }
@@ -88,8 +90,9 @@ class TextureMemoInvalidationTest {
         int[] ids = emptyIds();
         VulkanGlTexture[] textures = new VulkanGlTexture[slots];
         int[] generations = new int[slots];
+        int[] leaseGenerations = new int[slots];
 
-        assertFalse(VulkanTextureRegistry.facet$dropMemoEntry(ids, textures, generations, 42));
+        assertFalse(VulkanTextureRegistry.facet$dropMemoEntry(ids, textures, generations, leaseGenerations, 42));
         for (int index = 0; index < slots; index++) {
             assertEquals(Integer.MIN_VALUE, ids[index]);
             assertEquals(0, generations[index]);
