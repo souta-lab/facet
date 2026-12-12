@@ -42,6 +42,7 @@ layout(location = 2) out float v_FogDistance;
 layout(location = 3) flat out vec4 v_Matte;
 layout(location = 4) flat out vec4 v_FogColour;
 layout(location = 5) flat out vec4 v_FogParams;
+layout(location = 6) flat out float v_CombineAlphaRef;
 
 /**
  * The lit family's eye-space reconstruction, shared with immediate_tex_color_lit_records.vert: the block
@@ -77,5 +78,6 @@ void main() {
     v_FogDistance = (int(record.u_FogParams.w + 0.5) & 7) == 0 ? 0.0 : facetFogDistance(clip, record);
     v_FogColour = record.u_FogColor;
     v_FogParams = record.u_FogParams;
+    v_CombineAlphaRef = record.u_TexPad.z;
     gl_Position = clip;
 }
