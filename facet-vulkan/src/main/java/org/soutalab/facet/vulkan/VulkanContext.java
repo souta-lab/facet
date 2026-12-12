@@ -7347,8 +7347,14 @@ public final class VulkanContext {
         facet$flushUploads(true);
     }
 
+    /** A late terrain update may already be inside dynamic rendering. Submit its copies
+     * ahead of the frame without recording transfer commands in the rendering scope. */
+    public void flushTerrainUploadsDuringRendering() {
+        facet$flushUploads(false);
+    }
+
     /**
-     * The flush itself. {@code allowFramePrelude} is false only for {@link #settleUploads()}, whose callers
+     * The flush itself. {@code allowFramePrelude} is also false for {@link #settleUploads()}, whose callers
      * wait for the copies to complete: a copy recorded into a frame buffer that has not been submitted yet
      * cannot be waited on by the settle, so that path always takes the standalone submit.
      */

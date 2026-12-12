@@ -2607,17 +2607,10 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
         if (axisSpace instanceof DeviceLocalSlabSpace || !frameDescs[slot].isHostMapped()) {
             // Ensure batched vkCmdCopyBuffer uploads into DEVICE_LOCAL terrain slabs and
             // descriptor/range snapshots land before this frame's cull/draw reads them.
-            // With the Transfer Prelude on, the flush at this seat records the copies into the
-            // open frame buffer itself, ahead of the cull/draw commands recorded next, under the
-            // flush's own barrier2 pair - one submit, copies first. With the prelude off, the
-            // PR-3 form holds: while a frame buffer is open the mid-frame flush is skipped,
-            // because the frame boundary's standalone flush submits the pending copies ahead of
-            // the frame buffer on the same queue. The Step 1 promoted form skipped the flush
-            // under the prelude too, which left the boundary flush - folded into the frame
-            // buffer's tail, after the draws - as the copies' only carrier: draw-before-transfer.
-            // Outside an open frame buffer (a direct-submit path) the flush stays.
+            // This method also runs from recordDraw after dynamic rendering has begun.
+            // Keep late copies ahead of the draw but outside its rendering scope.
             if (!FrameCoordinator.frameBufferOpenAny() || VulkanContext.UNIFIED_TRANSFER_PRELUDE) {
-                context.flushUploads();
+                context.flushTerrainUploadsDuringRendering();
             }
         }
         syncedDescSeq[slot] = currentSeq;
@@ -5340,7 +5333,7 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
         }
     }
 
-    private VkWriteDescriptorSet bufferWrite(MemoryStack stack, long set, int binding,
+    static VkWriteDescriptorSet bufferWrite(MemoryStack stack, long set, int binding,
                                              long bufferHandle, long range) {
         VkDescriptorBufferInfo.Buffer info = VkDescriptorBufferInfo.calloc(1, stack);
         info.get(0).buffer(bufferHandle).offset(0L).range(range);
@@ -5354,7 +5347,7 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
         return write;
     }
 
-    private VkWriteDescriptorSet uniformBufferWrite(MemoryStack stack, long set, int binding,
+    static VkWriteDescriptorSet uniformBufferWrite(MemoryStack stack, long set, int binding,
                                                     long bufferHandle, long range) {
         VkDescriptorBufferInfo.Buffer info = VkDescriptorBufferInfo.calloc(1, stack);
         info.get(0).buffer(bufferHandle).offset(0L).range(range);

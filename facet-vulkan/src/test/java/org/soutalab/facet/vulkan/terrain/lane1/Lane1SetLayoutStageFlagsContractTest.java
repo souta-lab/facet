@@ -24,6 +24,18 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class Lane1SetLayoutStageFlagsContractTest {
 
+    @Test
+    void visibilityMaskAndFogUseDifferentDescriptorTypesAtBindingEight() {
+        try (var stack = org.lwjgl.system.MemoryStack.stackPush()) {
+            var visibility = Lane1TerrainFrontend.bufferWrite(stack, 1L, 8, 2L, 128L);
+            var fog = Lane1TerrainFrontend.uniformBufferWrite(stack, 3L, 8, 4L, 64L);
+            assertEquals(8, visibility.dstBinding());
+            assertEquals(8, fog.dstBinding());
+            assertEquals(VK10.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, visibility.descriptorType());
+            assertEquals(rowsByBinding(false).get(8).descriptorType(), fog.descriptorType());
+        }
+    }
+
     private static Map<Integer, Lane1TerrainFrontend.SetLayoutBinding> rowsByBinding(boolean capture) {
         return Lane1TerrainFrontend.setLayoutBindings(capture).stream()
                 .collect(Collectors.toMap(Lane1TerrainFrontend.SetLayoutBinding::binding, Function.identity()));
