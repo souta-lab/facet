@@ -8,6 +8,8 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -16,7 +18,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * submitting alone, and the frame boundary holds its flush for that present while a borrow is
  * live. The mechanism lives inside device-bound methods, so - like
  * {@link LandedFixGuardContractTest} - these pins are by source shape: each names the review
- * condition it guards, and fails when the guard is removed or reverted.
+ * condition it guards, and fails when the guard is removed or reverted. Those pins are the
+ * structural seats per AGENTS.md (issue #451); the external entry's entrance refusal and the
+ * pooled entry's default flags are executed directly below.
  */
 class PresentTransitionFoldContractTest {
 
@@ -159,6 +163,35 @@ class PresentTransitionFoldContractTest {
         int discardDrainAt = discard.indexOf("drainForCleanup(\"present transition pool\")");
         assertTrue(discardFlushAt >= 0 && discardDrainAt > discardFlushAt,
                 "discarding the transition set flushes before its pool drain");
+    }
+
+
+    // -- execution: the external entry's entrance and pooled-entry defaults -----
+
+    @Test
+    void theExternalEntranceRefusesANullBufferOnBothOverloads() throws Exception {
+        VulkanContext context = TestInstances.allocate(VulkanContext.class);
+        assertThrows(IllegalArgumentException.class,
+                () -> context.facet$submitDeferredExternal(null, 0L, 0L),
+                "the scalar form refuses a null buffer before touching the device");
+        assertThrows(IllegalArgumentException.class,
+                () -> context.facet$submitDeferredExternal(null,
+                        new long[]{1L}, new int[]{1}, new long[]{2L}),
+                "the array form refuses a null buffer before compacting anything");
+        assertThrows(IllegalArgumentException.class,
+                () -> context.facet$submitDeferredExternal(null, null, null, null),
+                "null semaphore lists do not soften the null-buffer refusal");
+    }
+
+    @Test
+    void aFreshPooledEntryIsOwnedByDefault() throws Exception {
+        Class<?> entryType = Class.forName(
+                "org.soutalab.facet.vulkan.VulkanContext$DeferredSubmit");
+        Object entry = TestInstances.allocate(entryType);
+        java.lang.reflect.Field external = entryType.getDeclaredField("externalBuffer");
+        external.setAccessible(true);
+        assertFalse(external.getBoolean(entry),
+                "a pooled entry starts owned; only the external entrance marks it borrowed");
     }
 
     /** Test working directories differ between the module gate and a repo-root run; both shapes are tried. */
