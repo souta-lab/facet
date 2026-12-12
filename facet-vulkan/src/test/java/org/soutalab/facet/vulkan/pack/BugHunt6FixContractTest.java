@@ -3,12 +3,18 @@ package org.soutalab.facet.vulkan.pack;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.List;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -179,5 +185,91 @@ class BugHunt6FixContractTest {
         }
         throw new IllegalStateException("cannot locate " + repoRelative + " from "
                 + Paths.get("").toAbsolutePath());
+    }
+
+    @Test
+    void partlyBuiltRollbackWithNoPartsOrOnlyNullsLeavesFailureUntouched() throws Exception {
+        RuntimeException failure = new RuntimeException("build failed");
+        invokeRollback(failure);
+        invokeRollback(failure, new AutoCloseable[10]);
+        assertEquals(0, failure.getSuppressed().length);
+    }
+
+    @Test
+    void partlyBuiltRollbackContinuesPastEveryCloseFailureAndSuppressesInOrder() throws Exception {
+        List<String> closed = new ArrayList<>();
+        Exception checkedFailure = new Exception("checked close failed");
+        RuntimeException uncheckedFailure = new RuntimeException("unchecked close failed");
+        AutoCloseable checked = () -> { closed.add("checked"); throw checkedFailure; };
+        AutoCloseable middle = () -> closed.add("middle");
+        AutoCloseable unchecked = () -> { closed.add("unchecked"); throw uncheckedFailure; };
+        AutoCloseable last = () -> closed.add("last");
+        RuntimeException failure = new RuntimeException("build failed");
+        invokeRollback(failure, checked, null, middle, unchecked, last);
+        assertEquals(List.of("checked", "middle", "unchecked", "last"), closed);
+        assertEquals(2, failure.getSuppressed().length);
+        assertSame(checkedFailure, failure.getSuppressed()[0]);
+        assertSame(uncheckedFailure, failure.getSuppressed()[1]);
+    }
+
+    @Test
+    void partlyBuiltRollbackPreservesPreExistingSuppressedFailures() throws Exception {
+        RuntimeException failure = new RuntimeException("build failed");
+        Exception prior = new Exception("already suppressed");
+        failure.addSuppressed(prior);
+        Exception closeFailure = new Exception("close failed");
+        AutoCloseable failing = () -> { throw closeFailure; };
+        invokeRollback(failure, failing);
+        assertEquals(2, failure.getSuppressed().length);
+        assertSame(prior, failure.getSuppressed()[0]);
+        assertSame(closeFailure, failure.getSuppressed()[1]);
+    }
+
+    @Test
+    void partlyBuiltRollbackCollectsCloseFailuresOntoAnErrorOriginal() throws Exception {
+        Error failure = new Error("build failed");
+        Exception closeFailure = new Exception("close failed");
+        AutoCloseable failing = () -> { throw closeFailure; };
+        invokeRollback(failure, failing);
+        assertEquals(1, failure.getSuppressed().length);
+        assertSame(closeFailure, failure.getSuppressed()[0]);
+    }
+
+    @Test
+    void partlyBuiltRollbackErrorFromClosePropagatesAndSkipsLaterParts() {
+        // Characterization: the helper catches Exception only, so an Error from
+        // a part's close() escapes and later parts stay unclosed. If the catch
+        // is widened, this test flips.
+        List<String> closed = new ArrayList<>();
+        Error closeError = new Error("close blew up");
+        AutoCloseable first = () -> closed.add("first");
+        AutoCloseable erroring = () -> { closed.add("erroring"); throw closeError; };
+        AutoCloseable later = () -> closed.add("later");
+        RuntimeException failure = new RuntimeException("build failed");
+        InvocationTargetException thrown = assertThrows(InvocationTargetException.class,
+                () -> invokeRollback(failure, first, erroring, later));
+        assertSame(closeError, thrown.getCause());
+        assertEquals(List.of("first", "erroring"), closed);
+        assertEquals(0, failure.getSuppressed().length);
+    }
+
+    @Test
+    void partlyBuiltRollbackSelfSuppressionIsRefusedAndSkipsLaterParts() {
+        List<String> closed = new ArrayList<>();
+        RuntimeException failure = new RuntimeException("build failed");
+        AutoCloseable self = () -> { closed.add("self"); throw failure; };
+        AutoCloseable later = () -> closed.add("later");
+        InvocationTargetException thrown = assertThrows(InvocationTargetException.class,
+                () -> invokeRollback(failure, self, later));
+        assertTrue(thrown.getCause() instanceof IllegalArgumentException);
+        assertEquals(List.of("self"), closed);
+        assertEquals(0, failure.getSuppressed().length);
+    }
+
+    private static void invokeRollback(Throwable failure, AutoCloseable... parts) throws Exception {
+        Method rollback = PackFrameExecutor.class.getDeclaredMethod(
+                "closePartlyBuilt", Throwable.class, AutoCloseable[].class);
+        rollback.setAccessible(true);
+        rollback.invoke(null, failure, (Object) parts);
     }
 }

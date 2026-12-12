@@ -8,6 +8,9 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -18,6 +21,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * reader could not distinguish "never called" from "called and swallowed". These tests pin the counting
  * doors (the hint's per-id and per-name counters) and, as source contracts, the wiring that feeds them:
  * the rewrite branch that emits the count before its return, and the surface report's two lines.
+ * <p>
+ * Structural-pin label (AGENTS.md, issue #451): the route-table tests below are source-string
+ * pins, kept because the transformer's route table coverage is itself the contract - which GL
+ * names route to which hint seat and which stay in the counted no-op set - and because the
+ * routes land in converter classes this module's test classpath cannot load. The counting
+ * doors and every hint seat that can run device-free are executed directly (the census tests
+ * at the top and the execution tests at the bottom); only the game/device-bound route wiring
+ * stays structural.
  */
 class FacetGllessSurfaceNoopTest {
 
@@ -2108,5 +2119,112 @@ class FacetGllessSurfaceNoopTest {
             assertTrue(hint.contains(route[3]),
                     "the hint forwards " + route[0] + " to its capture route");
         }
+    }
+
+    // ---- Execution tests (issue #451): the hint seats that run device-free, driven directly ----
+
+    @Test
+    void routedHintSeatsResolveAsPublicStaticEntryPoints() throws Exception {
+        // The transformer emits INVOKESTATIC to these exact signatures; a renamed or
+        // re-typed seat is a linkage death in a mod, not a compile error here.
+        Object[][] seats = {
+                {"glCompileShader", new Class<?>[] {int.class}},
+                {"glLegacyVertexV", new Class<?>[] {int.class, int.class, long.class}},
+                {"glLegacyVertex4s", new Class<?>[] {int.class, int.class, int.class, int.class}},
+                {"glLineStipple", new Class<?>[] {int.class, short.class}},
+                {"glDrawArraysInstanced", new Class<?>[] {int.class, int.class, int.class, int.class}},
+                {"glDrawElementsInstanced",
+                        new Class<?>[] {int.class, int.class, int.class, long.class, int.class}},
+                {"noteSurfaceNoop", new Class<?>[] {int.class}},
+                {"noteUnsupportedInstanced", new Class<?>[] {String.class, String.class}},
+        };
+        for (Object[] seat : seats) {
+            java.lang.reflect.Method method = FacetGllessHint.class.getMethod(
+                    (String) seat[0], (Class<?>[]) seat[1]);
+            assertTrue(java.lang.reflect.Modifier.isPublic(method.getModifiers())
+                            && java.lang.reflect.Modifier.isStatic(method.getModifiers()),
+                    seat[0] + " must stay a public static transformer target");
+            assertEquals(void.class, method.getReturnType(), seat[0] + " answers with a plain return");
+        }
+    }
+
+    @Test
+    void surfaceNoopCountsArrayIsTheLiveCensusAtItsBounds() {
+        int[] counts = FacetGllessHint.surfaceNoopCounts();
+        assertSame(counts, FacetGllessHint.surfaceNoopCounts(),
+                "the report reads the same live array the counting door writes");
+        assertEquals(4096, counts.length, "sized to the transformer's tracking bound");
+        int lastBefore = counts[counts.length - 1];
+        FacetGllessHint.noteSurfaceNoop(counts.length - 1);
+        assertEquals(lastBefore + 1, counts[counts.length - 1],
+                "the last tracked id counts like any other");
+        FacetGllessHint.noteSurfaceNoop(counts.length);
+        assertEquals(lastBefore + 1, counts[counts.length - 1],
+                "the first untracked id must not wrap into the last count");
+    }
+
+    @Test
+    void deviceFreeHintAnswersAreTheHonestZeroAnswers() {
+        assertEquals(16384, FacetGllessHint.claimedMaxTextureSize(),
+                "the one claimed texture extent every surface answers");
+        assertFalse(FacetGllessHint.glIsObject(0), "name 0 is no object on any surface");
+        assertFalse(FacetGllessHint.glIsObjectOfKind(FacetGllessHint.KIND_TEXTURE, 0),
+                "name 0 is no texture either");
+        assertFalse(FacetGllessHint.glIsSync(0L), "sync 0 is no sync object");
+        // Empty generator calls write nothing and must not fault on the null buffer.
+        FacetGllessHint.glGenNames(0, 0L);
+        FacetGllessHint.glGenNames(-1, 0L);
+        FacetGllessHint.glGenNames(0, 0L, FacetGllessHint.KIND_TEXTURE);
+        FacetGllessHint.glGenNames(3, 0L, FacetGllessHint.KIND_BUFFER);
+    }
+
+    @Test
+    void unsupportedInstancedSummaryCountsEachKindApart() {
+        String name = "glDrawArraysInstancedBaseInstance";
+        String before = FacetGllessHint.unsupportedInstancedSummary();
+        FacetGllessHint.noteUnsupportedInstanced(name, "baseInstance");
+        FacetGllessHint.noteUnsupportedInstanced(name, "baseInstance");
+        String after = FacetGllessHint.unsupportedInstancedSummary();
+        assertTrue(after.contains(name + "/baseInstance="),
+                "the narrowing kind lands in the aggregate the surface report prints");
+        assertFalse(before.equals(after), "each noted narrowing moves the aggregate");
+        assertTrue(after.startsWith("dropped="), "the summary leads with the total dropped");
+    }
+
+    @Test
+    void transformerBytecodeCarriesTheCountingRoute() throws Exception {
+        // Class-file resolution of the same contract the source pins state: the compiled
+        // transformer - the artifact Mixin/LaunchWrapper actually runs - names the counting
+        // door and both surface-report lines, whatever the source layout becomes.
+        java.util.Set<String> utf8 = new java.util.HashSet<>();
+        try (java.io.InputStream in = FacetGllessSurfaceNoopTest.class.getResourceAsStream(
+                "/org/soutalab/facet/core/FacetGllessNativeTransformer.class")) {
+            assertNotNull(in, "compiled transformer not on the test classpath");
+            java.io.DataInputStream data = new java.io.DataInputStream(in);
+            data.readInt();
+            data.readUnsignedShort();
+            data.readUnsignedShort();
+            int count = data.readUnsignedShort();
+            for (int i = 1; i < count; i++) {
+                int tag = data.readUnsignedByte();
+                switch (tag) {
+                    case 1 -> utf8.add(data.readUTF());
+                    case 3, 4 -> data.skipBytes(4);
+                    case 5, 6 -> { data.skipBytes(8); i++; }
+                    case 7, 8, 16, 19, 20 -> data.skipBytes(2);
+                    case 9, 10, 11, 12, 17, 18 -> data.skipBytes(4);
+                    case 15 -> data.skipBytes(3);
+                    default -> throw new IOException("unknown constant pool tag " + tag);
+                }
+            }
+        }
+        assertTrue(utf8.contains("noteSurfaceNoop"),
+                "the compiled rewrite emits the surface-noop count");
+        assertTrue(utf8.stream().anyMatch(s -> s.contains("FACET_GL_SURFACE_NOOP")),
+                "the compiled surface report names the no-op set's calls");
+        assertTrue(utf8.stream().anyMatch(s -> s.contains("FACET_UNSUPPORTED_INSTANCED")),
+                "the compiled surface report aggregates the instanced drops");
+        assertFalse(utf8.contains("glCompileShader") && !utf8.contains("noteSurfaceNoop"),
+                "compile routing and noop counting coexist in the compiled transformer");
     }
 }

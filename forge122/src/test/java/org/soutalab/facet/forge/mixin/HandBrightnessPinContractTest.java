@@ -7,6 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -22,6 +23,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * head hook performs the dual transfer (backend coordinate and GLSM mirror), so a later refactor cannot quietly move the pin out of the hand window, feed it a different
  * entity's brightness, or drop one of the two mirrors and leave the display-list replay shading with
  * the stale residue again.
+ * <p>
+ * Structural-pin label (AGENTS.md): the seat/unpack/report checks below are
+ * source-shape pins, allowed because the pin's placement inside the hand
+ * bracket is the contract and it only fires inside the game. The mirror
+ * seat the supply lands in - {@code GLSMCurrentAttribs}' light-map pair -
+ * is driven directly by the execution tests at the end of this class.
  */
 class HandBrightnessPinContractTest {
 
@@ -114,5 +121,58 @@ class HandBrightnessPinContractTest {
         int close = mixin.indexOf("\n    }", end);
         assertFalse(mixin.substring(end, close).contains("facet$seedHandLightmapFromPlayer"),
                 "the pin belongs to the start of the first-person scope only");
+    }
+
+
+    // ---- execution: the mirror seat the pin supplies ------------------------
+
+    @Test
+    void theSuppliedPairLandsInTheLightmapMirrorLowHalfFirst() {
+        float previousX = org.soutalab.facet.glcompat.GLStateManager.getLastBrightnessX();
+        float previousY = org.soutalab.facet.glcompat.GLStateManager.getLastBrightnessY();
+        try {
+            int packed = (240 << 16) | 160;
+            org.soutalab.facet.glcompat.GLSMCurrentAttribs.setLightmapTextureCoords(
+                    org.lwjgl.opengl.GL13.GL_TEXTURE1,
+                    (float) (packed & 0xFFFF), (float) ((packed >> 16) & 0xFFFF));
+            assertEquals(160.0f,
+                    org.soutalab.facet.glcompat.GLStateManager.getLastBrightnessX(), 0.0f,
+                    "the low half is the mirror's x (block light)");
+            assertEquals(240.0f,
+                    org.soutalab.facet.glcompat.GLStateManager.getLastBrightnessY(), 0.0f,
+                    "the high half is the mirror's y (sky light)");
+            int night = (0 << 16) | 32;
+            org.soutalab.facet.glcompat.GLSMCurrentAttribs.setLightmapTextureCoords(
+                    org.lwjgl.opengl.GL13.GL_TEXTURE1,
+                    (float) (night & 0xFFFF), (float) ((night >> 16) & 0xFFFF));
+            assertEquals(32.0f,
+                    org.soutalab.facet.glcompat.GLStateManager.getLastBrightnessX(), 0.0f,
+                    "the player's night pair overwrites the stale full-bright residue");
+            assertEquals(0.0f,
+                    org.soutalab.facet.glcompat.GLStateManager.getLastBrightnessY(), 0.0f);
+        } finally {
+            org.soutalab.facet.glcompat.GLSMCurrentAttribs.setLightmapTextureCoords(
+                    org.lwjgl.opengl.GL13.GL_TEXTURE1, previousX, previousY);
+        }
+    }
+
+    @Test
+    void aSupplyOnAnotherUnitDoesNotMoveTheLightmapMirror() {
+        float previousX = org.soutalab.facet.glcompat.GLStateManager.getLastBrightnessX();
+        float previousY = org.soutalab.facet.glcompat.GLStateManager.getLastBrightnessY();
+        try {
+            org.soutalab.facet.glcompat.GLSMCurrentAttribs.setLightmapTextureCoords(
+                    org.lwjgl.opengl.GL13.GL_TEXTURE1, 80.0f, 96.0f);
+            org.soutalab.facet.glcompat.GLSMCurrentAttribs.setLightmapTextureCoords(
+                    org.lwjgl.opengl.GL13.GL_TEXTURE0, 240.0f, 240.0f);
+            assertEquals(80.0f,
+                    org.soutalab.facet.glcompat.GLStateManager.getLastBrightnessX(), 0.0f,
+                    "unit 0's coordinates are not the light map and must not reseed it");
+            assertEquals(96.0f,
+                    org.soutalab.facet.glcompat.GLStateManager.getLastBrightnessY(), 0.0f);
+        } finally {
+            org.soutalab.facet.glcompat.GLSMCurrentAttribs.setLightmapTextureCoords(
+                    org.lwjgl.opengl.GL13.GL_TEXTURE1, previousX, previousY);
+        }
     }
 }

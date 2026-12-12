@@ -29,6 +29,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * {@link #executorGatesSetupAndDispatchesByShape}); and the
  * {@code prepareBeforeShadow} directive moves the whole prepare block ahead
  * of the shadow stage instead of being parsed and ignored.
+ * <p>
+ * The executor gate pin at the end is structural (the code shape itself is
+ * the contract for that device-bound seat, per AGENTS.md); the plan-shape
+ * seats themselves are executed through real pack compiles below.
  */
 class PackComputePlanShapeContractTest {
 
@@ -372,5 +376,53 @@ class PackComputePlanShapeContractTest {
         }
         throw new IllegalStateException("cannot locate " + repoRelative + " from "
                 + Paths.get("").toAbsolutePath());
+    }
+
+    @Test
+    void dispatchShapesAreDistinctValues() {
+        OrderedPass.ComputeDispatch cover = new OrderedPass.ComputeDispatch.Cover();
+        assertEquals(cover, new OrderedPass.ComputeDispatch.Cover());
+        assertFalse(cover.equals(new OrderedPass.ComputeDispatch.Absolute(1, 1, 1)),
+                "cover is not an absolute 1x1x1 dispatch");
+        assertFalse(new OrderedPass.ComputeDispatch.Absolute(8, 4, 2)
+                        .equals(new OrderedPass.ComputeDispatch.Absolute(8, 4, 1)),
+                "the Z count is part of the absolute shape");
+        assertFalse(new OrderedPass.ComputeDispatch.Relative(0.5f, 0.25f)
+                        .equals(new OrderedPass.ComputeDispatch.Relative(0.25f, 0.5f)),
+                "the relative fractions are ordered, not a set");
+        OrderedPass.ComputeDispatch.Absolute absolute =
+                new OrderedPass.ComputeDispatch.Absolute(8, 4, 2);
+        assertEquals(8, absolute.groupsX());
+        assertEquals(4, absolute.groupsY());
+        assertEquals(2, absolute.groupsZ());
+        OrderedPass.ComputeDispatch.Relative relative =
+                new OrderedPass.ComputeDispatch.Relative(0.5f, 0.25f);
+        assertEquals(0.5f, relative.scaleX());
+        assertEquals(0.25f, relative.scaleY());
+    }
+
+    @Test
+    void unitWorkGroupsAndFullRenderFractionsReachThePlanVerbatim(@TempDir Path tempDir)
+            throws IOException {
+        Path shaders = basePack(tempDir);
+        write(shaders, "composite.vsh", POST_VSH);
+        write(shaders, "composite.fsh", POST_FSH);
+        write(shaders, "composite.csh",
+                computeSource("const ivec3 workGroups = ivec3(1, 1, 1);"));
+        write(shaders, "composite1.vsh", POST_VSH);
+        write(shaders, "composite1.fsh", POST_FSH);
+        write(shaders, "composite1.csh",
+                computeSource("const vec2 workGroupsRender = vec2(1.0, 1.0);"));
+
+        try (CompiledShaderPack compiled = compile(shaders)) {
+            List<OrderedPass.ComputePass> compute = computePasses(compiled);
+            assertEquals(2, compute.size());
+            assertEquals(new OrderedPass.ComputeDispatch.Absolute(1, 1, 1),
+                    compute.get(0).dispatch(),
+                    "a unit absolute dispatch is not collapsed into cover");
+            assertEquals(new OrderedPass.ComputeDispatch.Relative(1.0f, 1.0f),
+                    compute.get(1).dispatch(),
+                    "full-extent fractions are not collapsed into cover");
+        }
     }
 }

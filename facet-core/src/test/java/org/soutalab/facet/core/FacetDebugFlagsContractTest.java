@@ -17,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -36,6 +37,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * resolve within the same file and class-qualified names resolve by Java source file name.
  * The scan excludes {@code FacetDebugFlags.java}, whose probes accessor is counted by the registry.
  * The {@code facet-core:test} task tracks Java sources from all three scanned trees as inputs.
+ * <p>
+ * Structural pin (AGENTS.md): the direct-property census is a coverage/banned-identifier
+ * contract - its subject is which property names appear anywhere in the three source
+ * trees, which no execution of a single seat can observe - so that one test stays a
+ * source scan. Everything else here executes {@link FacetDebugFlags} directly: probe
+ * token parsing, the typed lookups and their failure defaults, and the registry's own
+ * shape.
  */
 final class FacetDebugFlagsContractTest {
 
@@ -199,5 +207,77 @@ final class FacetDebugFlagsContractTest {
         unregistered.removeAll(FacetDebugFlags.REGISTERED_PROPERTIES);
         assertTrue(unregistered.isEmpty(),
                 "unregistered direct facet.* properties found in src/main: " + unregistered);
+    }
+
+    @Test
+    void probeTokenLookupEdgesResolveAsDocumented() {
+        assertNull(FacetDebugFlags.lookupProbeToken(null, "facet.debug.a"));
+        assertNull(FacetDebugFlags.lookupProbeToken("", "facet.debug.a"));
+        assertNull(FacetDebugFlags.lookupProbeToken("facet.debug.a", null));
+        assertNull(FacetDebugFlags.lookupProbeToken("facet.debug.a", ""));
+        // Empty entries and surrounding whitespace are not tokens.
+        assertEquals("true", FacetDebugFlags.lookupProbeToken(" , facet.debug.a , ", "facet.debug.a"));
+        // Whitespace around the key and value of an explicit entry is trimmed.
+        assertEquals("7", FacetDebugFlags.lookupProbeToken("facet.debug.n = 7", "facet.debug.n"));
+        // A value may itself contain '='; only the first one splits key from value.
+        assertEquals("a=b", FacetDebugFlags.lookupProbeToken("facet.debug.s=a=b", "facet.debug.s"));
+        // An explicit empty value is present-but-empty, not absent.
+        assertEquals("", FacetDebugFlags.lookupProbeToken("facet.debug.s=", "facet.debug.s"));
+        // A key that is only a prefix of a listed token does not match it.
+        assertNull(FacetDebugFlags.lookupProbeToken("facet.debug.abc=1", "facet.debug.ab"));
+        assertNull(FacetDebugFlags.lookupProbeToken("facet.debug.abc", "facet.debug.ab"));
+        // The first occurrence of a repeated key wins.
+        assertEquals("1", FacetDebugFlags.lookupProbeToken(
+                "facet.debug.n=1,facet.debug.n=2", "facet.debug.n"));
+    }
+
+    @Test
+    void typedProbeLookupsDecodeAndFallBackToDefaults() {
+        String prev = System.getProperty(FacetDebugFlags.PROBES_PROPERTY);
+        try {
+            System.setProperty(FacetDebugFlags.PROBES_PROPERTY,
+                    "facet.debug.hex=0x10,facet.debug.neg=-3,facet.debug.empty=,"
+                            + "facet.debug.big=5000000000,facet.debug.word=hello,"
+                            + "facet.debug.on=1,facet.debug.off=0,facet.debug.maybe=yes");
+            // Integer.decode/Long.decode semantics: hex prefixes are honoured.
+            assertEquals(Integer.valueOf(16), FacetDebugFlags.probeInt("facet.debug.hex"));
+            assertEquals(Integer.valueOf(-3), FacetDebugFlags.probeInt("facet.debug.neg"));
+            assertEquals(Long.valueOf(5000000000L), FacetDebugFlags.probeLong("facet.debug.big"));
+            // Present-but-empty and non-numeric values read as absent, not as zero.
+            assertNull(FacetDebugFlags.probeInt("facet.debug.empty"));
+            assertNull(FacetDebugFlags.probeLong("facet.debug.empty"));
+            assertNull(FacetDebugFlags.probeInt("facet.debug.word"));
+            assertEquals(7, FacetDebugFlags.probeInt("facet.debug.word", 7));
+            assertEquals(9L, FacetDebugFlags.probeLong("facet.debug.missing", 9L));
+            // The boolean grammar: 1/true on, 0/false off, anything else the default.
+            assertTrue(FacetDebugFlags.probeBool("facet.debug.on"));
+            assertFalse(FacetDebugFlags.probeBool("facet.debug.off", true));
+            assertTrue(FacetDebugFlags.probeBool("facet.debug.maybe", true));
+            assertFalse(FacetDebugFlags.probeBool("facet.debug.maybe"));
+            assertEquals("hello", FacetDebugFlags.probeString("facet.debug.word"));
+            assertNull(FacetDebugFlags.probeString("facet.debug.missing"));
+        } finally {
+            if (prev == null) {
+                System.clearProperty(FacetDebugFlags.PROBES_PROPERTY);
+            } else {
+                System.setProperty(FacetDebugFlags.PROBES_PROPERTY, prev);
+            }
+        }
+    }
+
+    @Test
+    void registryShapeIsTheSanctionedNamespace() {
+        assertEquals("facet.debug.probes", FacetDebugFlags.PROBES_PROPERTY);
+        assertTrue(FacetDebugFlags.REGISTERED_PROPERTIES.contains(FacetDebugFlags.PROBES_PROPERTY),
+                "the consolidated probes switch is itself a registered direct property");
+        for (String key : FacetDebugFlags.REGISTERED_PROPERTIES) {
+            assertTrue(key.startsWith("facet.") && key.length() > "facet.".length()
+                            && key.equals(key.trim()) && !key.contains(" "),
+                    "registered key outside the facet.* namespace shape: '" + key + "'");
+        }
+        assertThrows(UnsupportedOperationException.class,
+                () -> FacetDebugFlags.REGISTERED_PROPERTIES.add("facet.debug.unregistered"),
+                "the registry is immutable: a key is sanctioned by editing the source set, "
+                        + "never by mutating it at runtime");
     }
 }

@@ -25,6 +25,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *   <li>Zero-allocation fast paths in {@code PackFrameExecutor}, {@code PackAttachments}, and
  *       {@code PackDescriptorManager}.</li>
  * </ol>
+ * The source-level pins are structural (allocation shape itself is the contract
+ * for those device-bound seats, per AGENTS.md); the pure decisions are executed
+ * directly, including exhaustive sweeps below.
  */
 class PackDescriptorZeroAllocContractTest {
 
@@ -259,5 +262,73 @@ class PackDescriptorZeroAllocContractTest {
             return fromNested;
         }
         throw new IllegalStateException("repo file not found: " + repoRelative);
+    }
+
+    @Test
+    @DisplayName("samplerKey packs each flag into its own bit position")
+    void samplerKeyBitPositions() {
+        assertEquals(0, PackTextures.samplerKey(false, false, false, false));
+        assertEquals(1, PackTextures.samplerKey(true, false, false, false), "blur is bit 0");
+        assertEquals(2, PackTextures.samplerKey(false, true, false, false), "clamp is bit 1");
+        assertEquals(4, PackTextures.samplerKey(false, false, true, false), "comparison is bit 2");
+        assertEquals(8, PackTextures.samplerKey(false, false, false, true), "mip chain is bit 3");
+        assertEquals(15, PackTextures.samplerKey(true, true, true, true));
+        for (int bits = 0; bits < 16; bits++) {
+            assertEquals(bits, PackTextures.samplerKey(
+                    (bits & 1) != 0, (bits & 2) != 0, (bits & 4) != 0, (bits & 8) != 0),
+                    "the key is the flags read as a 4-bit number");
+        }
+    }
+
+    @Test
+    @DisplayName("shouldResetWindowPool matches its three-condition oracle across the grid")
+    void windowPoolResetOracleSweep() {
+        for (long cachedGen : new long[]{0L, 5L}) {
+            for (long currentGen : new long[]{0L, 5L, 6L}) {
+                for (int capacity : new int[]{0, 64, 8192}) {
+                    for (int required : new int[]{0, 64, 8192, 16384}) {
+                        for (int cached : new int[]{0, 64, 7800}) {
+                            for (int demand : new int[]{-10, 0, 500, 9000}) {
+                                boolean expected = cachedGen != currentGen
+                                        || capacity < required
+                                        || (long) cached + Math.max(0, demand) > capacity;
+                                assertEquals(expected, PackDescriptorManager.shouldResetWindowPool(
+                                        cachedGen, currentGen, capacity, required, cached, demand),
+                                        "gen " + cachedGen + "->" + currentGen + " cap " + capacity
+                                                + " req " + required + " cached " + cached
+                                                + " demand " + demand);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("PingPongState bits are independent and reset keeps registrations")
+    void pingPongBitsIndependentAndResetKeepsRegistrations() {
+        PackAttachments.PingPongState state = new PackAttachments.PingPongState();
+        int[] bits = new int[130];
+        for (int i = 0; i < bits.length; i++) {
+            bits[i] = state.register();
+            assertEquals(i, bits[i], "registration hands out sequential bits");
+        }
+        long initial = state.stateHash();
+        // Each single flip changes the hash; flipping back restores it exactly,
+        // across the low word and both overflow words.
+        for (int bit : new int[]{0, 31, 63, 64, 95, 127, 128, 129}) {
+            state.toggle(bits[bit]);
+            assertNotEquals(initial, state.stateHash(), "bit " + bit + " moves the hash");
+            state.toggle(bits[bit]);
+            assertEquals(initial, state.stateHash(), "bit " + bit + " round-trips");
+        }
+        state.toggle(bits[129]);
+        state.reset();
+        assertEquals(initial, state.stateHash());
+        assertEquals(130, state.register(), "reset clears flips, not registrations");
+        state.toggle(-1);
+        state.toggle(Integer.MIN_VALUE);
+        assertEquals(initial, state.stateHash(), "negative sentinels are no-ops");
     }
 }

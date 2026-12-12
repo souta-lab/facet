@@ -228,6 +228,156 @@ class PackVertexStorageGateContractTest {
     }
 
     // ------------------------------------------------------------------
+    // (ii-b) Classifier edges and gate scope the first pass left open.
+
+    private static final int OP_TYPE_INT = 21;
+    private static final int OP_TYPE_SAMPLER = 26;
+    private static final int OP_TYPE_SAMPLED_IMAGE = 27;
+    private static final int OP_TYPE_ARRAY = 28;
+    private static final int OP_CONSTANT = 43;
+
+    private static int[] imageArrayModule(int sampledOperand, boolean nonWritable) {
+        Asm asm = new Asm();
+        asm.op(OP_CAPABILITY, CAPABILITY_SHADER);
+        asm.op(OP_MEMORY_MODEL, 0, 1);
+        asm.entryPoint(0, 4, 10);
+        asm.op(OP_DECORATE, 10, DECORATION_DESCRIPTOR_SET, 0);
+        asm.op(OP_DECORATE, 10, DECORATION_BINDING, 26);
+        if (nonWritable) {
+            asm.op(OP_DECORATE, 10, DECORATION_NON_WRITABLE);
+        }
+        asm.op(OP_TYPE_FLOAT, 20, 32);
+        asm.op(OP_TYPE_IMAGE, 30, 20, 2, 0, 0, 0, sampledOperand, 0);
+        asm.op(OP_TYPE_INT, 21, 32, 0);
+        asm.op(OP_CONSTANT, 21, 22, 4);
+        asm.op(OP_TYPE_ARRAY, 33, 30, 22);
+        asm.op(OP_TYPE_POINTER, 34, STORAGE_UNIFORM_CONSTANT, 33);
+        asm.op(OP_VARIABLE, 34, 10, STORAGE_UNIFORM_CONSTANT);
+        return asm.build();
+    }
+
+    @Test
+    void anArrayOfWritableStorageImagesIsDetected() {
+        assertTrue(SpirvReflection.declaresWritableStorage(imageArrayModule(2, false)),
+                "the array unwraps to its storage-image element");
+        assertFalse(SpirvReflection.declaresWritableStorage(imageArrayModule(2, true)),
+                "NonWritable on the array variable covers every element");
+        assertFalse(SpirvReflection.declaresWritableStorage(imageArrayModule(1, false)),
+                "an array of sampled images stays read-only");
+    }
+
+    private static int[] storageBlockModule(int structDecoration, int storageClass) {
+        Asm asm = new Asm();
+        asm.op(OP_CAPABILITY, CAPABILITY_SHADER);
+        asm.op(OP_MEMORY_MODEL, 0, 1);
+        asm.entryPoint(0, 4, 10);
+        asm.op(OP_DECORATE, 40, structDecoration);
+        asm.op(OP_DECORATE, 10, DECORATION_DESCRIPTOR_SET, 0);
+        asm.op(OP_DECORATE, 10, DECORATION_BINDING, 5);
+        asm.op(OP_TYPE_FLOAT, 20, 32);
+        asm.op(OP_TYPE_STRUCT, 40, 20);
+        asm.op(OP_TYPE_POINTER, 31, storageClass, 40);
+        asm.op(OP_VARIABLE, 31, 10, storageClass);
+        return asm.build();
+    }
+
+    @Test
+    void bothHistoricalStorageBufferFormsAreDetected() {
+        assertTrue(SpirvReflection.declaresWritableStorage(
+                storageBlockModule(DECORATION_BUFFER_BLOCK, STORAGE_UNIFORM)));
+        assertTrue(SpirvReflection.declaresWritableStorage(
+                storageBlockModule(DECORATION_BLOCK, STORAGE_STORAGE_BUFFER)));
+        assertFalse(SpirvReflection.declaresWritableStorage(
+                storageBlockModule(DECORATION_BLOCK, STORAGE_UNIFORM)));
+    }
+
+    private static int[] twoImageModule(boolean firstNonWritable, boolean secondNonWritable) {
+        Asm asm = new Asm();
+        asm.op(OP_CAPABILITY, CAPABILITY_SHADER);
+        asm.op(OP_MEMORY_MODEL, 0, 1);
+        asm.entryPoint(0, 4, 10, 11);
+        asm.op(OP_DECORATE, 10, DECORATION_DESCRIPTOR_SET, 0);
+        asm.op(OP_DECORATE, 10, DECORATION_BINDING, 26);
+        if (firstNonWritable) {
+            asm.op(OP_DECORATE, 10, DECORATION_NON_WRITABLE);
+        }
+        asm.op(OP_DECORATE, 11, DECORATION_DESCRIPTOR_SET, 0);
+        asm.op(OP_DECORATE, 11, DECORATION_BINDING, 27);
+        if (secondNonWritable) {
+            asm.op(OP_DECORATE, 11, DECORATION_NON_WRITABLE);
+        }
+        asm.op(OP_TYPE_FLOAT, 20, 32);
+        asm.op(OP_TYPE_IMAGE, 30, 20, 2, 0, 0, 0, 2, 0);
+        asm.op(OP_TYPE_POINTER, 31, STORAGE_UNIFORM_CONSTANT, 30);
+        asm.op(OP_VARIABLE, 31, 10, STORAGE_UNIFORM_CONSTANT);
+        asm.op(OP_VARIABLE, 31, 11, STORAGE_UNIFORM_CONSTANT);
+        return asm.build();
+    }
+
+    @Test
+    void nonWritableIsPerVariableNotPerModule() {
+        assertTrue(SpirvReflection.declaresWritableStorage(twoImageModule(true, false)));
+        assertTrue(SpirvReflection.declaresWritableStorage(twoImageModule(false, true)));
+        assertFalse(SpirvReflection.declaresWritableStorage(twoImageModule(true, true)));
+    }
+
+    private static int[] combinedSamplerModule() {
+        Asm asm = new Asm();
+        asm.op(OP_CAPABILITY, CAPABILITY_SHADER);
+        asm.op(OP_MEMORY_MODEL, 0, 1);
+        asm.entryPoint(0, 4, 10, 11);
+        asm.op(OP_DECORATE, 10, DECORATION_DESCRIPTOR_SET, 0);
+        asm.op(OP_DECORATE, 10, DECORATION_BINDING, 0);
+        asm.op(OP_DECORATE, 11, DECORATION_DESCRIPTOR_SET, 0);
+        asm.op(OP_DECORATE, 11, DECORATION_BINDING, 1);
+        asm.op(OP_TYPE_FLOAT, 20, 32);
+        asm.op(OP_TYPE_IMAGE, 30, 20, 2, 0, 0, 0, 1, 0);
+        asm.op(OP_TYPE_SAMPLER, 32);
+        asm.op(OP_TYPE_SAMPLED_IMAGE, 33, 30);
+        asm.op(OP_TYPE_POINTER, 34, STORAGE_UNIFORM_CONSTANT, 33);
+        asm.op(OP_TYPE_POINTER, 35, STORAGE_UNIFORM_CONSTANT, 32);
+        asm.op(OP_VARIABLE, 34, 10, STORAGE_UNIFORM_CONSTANT);
+        asm.op(OP_VARIABLE, 35, 11, STORAGE_UNIFORM_CONSTANT);
+        return asm.build();
+    }
+
+    @Test
+    void combinedImageSamplersAndSamplersAreNotWritableStorage() {
+        assertFalse(SpirvReflection.declaresWritableStorage(combinedSamplerModule()),
+                "the ordinary texture path must never trip the vertex-storage gate");
+    }
+
+    @Test
+    void fragmentStageWritableStorageIsNotGatedHere() {
+        var request = new PackPipelineFactory.GraphicsRequest(
+                "final@1280x720/1/0", plainModule(), imageModule(2, false), null, 0L,
+                List.of(), 0, null,
+                true, true, false, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
+                org.soutalab.facet.core.shader.DepthCompareOp.DEFAULT);
+        assertDoesNotThrow(() -> PackPipelineFactory.validateVertexStorageWrites(request, false));
+    }
+
+    @Test
+    void storageBuffersAreGatedInVertexAndGeometryStages() {
+        var geometry = request("shadow@2048x2048/1/126", plainModule(), blockModule(true, false));
+        IllegalStateException failure = assertThrows(IllegalStateException.class,
+                () -> PackPipelineFactory.validateVertexStorageWrites(geometry, false));
+        assertTrue(failure.getMessage().contains("shadow@2048x2048/1/126"));
+        assertTrue(failure.getMessage().contains("VUID 06341"));
+        assertThrows(IllegalStateException.class, () -> PackPipelineFactory
+                .validateVertexStorageWrites(
+                        request("shadow@2048x2048/1/126", blockModule(true, false), null), false));
+    }
+
+    @Test
+    void nonWritableAndEmptyGeometryModulesPassOnAFeaturelessDevice() {
+        assertDoesNotThrow(() -> PackPipelineFactory.validateVertexStorageWrites(
+                request("shadow@2048x2048/1/126", plainModule(), imageModule(2, true)), false));
+        assertDoesNotThrow(() -> PackPipelineFactory.validateVertexStorageWrites(
+                request("shadow@2048x2048/1/126", plainModule(), new int[0]), false));
+    }
+
+    // ------------------------------------------------------------------
     // (iii) Source-shape pins: the device wiring is single and named.
 
     private static String source(String relative) throws IOException {

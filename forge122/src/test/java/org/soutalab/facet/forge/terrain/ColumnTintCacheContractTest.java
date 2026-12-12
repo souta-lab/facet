@@ -12,12 +12,26 @@ import net.minecraftforge.registries.IRegistryDelegate;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
+import java.io.InputStream;
+import java.lang.classfile.Annotation;
+import java.lang.classfile.AnnotationElement;
+import java.lang.classfile.AnnotationValue;
+import java.lang.classfile.Attributes;
+import java.lang.classfile.ClassFile;
+import java.lang.classfile.ClassModel;
+import java.lang.classfile.MethodModel;
+import java.lang.classfile.constantpool.InterfaceMethodRefEntry;
+import java.lang.classfile.constantpool.MethodRefEntry;
+import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -43,6 +57,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * {@code BlockColors} and cannot be fabricated. The registry map is read by
  * reflection here because the mixin accessor is not applied in a unit test;
  * production reads the same field through Facet's own accessor.
+ * <p>
+ * Structural pin per AGENTS.md: one seat stays source-form, labelled below -
+ * the registration hook's try/finally ordering (the hook body only runs inside
+ * the game's mixin application). The hook's annotation seat and the scanner's
+ * refresh call resolve from the compiled classes, and the refresh decision
+ * itself executes against a real table.
  */
 class ColumnTintCacheContractTest {
 
@@ -143,25 +163,221 @@ class ColumnTintCacheContractTest {
         assertTrue(cacheable[stateId(Blocks.LEAVES)], "untouched leaves keep the cache");
     }
 
+    /**
+     * The refresh decision, executed: with size and registration both standing
+     * the classification is left alone; a registration (the hook's call, which
+     * is what a same-size handler replacement produces) forces a recompute
+     * even though the map size never moved. No client means the live handler
+     * map is unreadable here, so the recompute lands on the safe side -
+     * nothing column-cacheable - which is exactly the observable the epoch
+     * mechanism exists to produce.
+     */
     @Test
     void scannerRefreshUsesTheRegistrationHookEvenWhenMapSizeIsUnchanged() throws Exception {
+        ForgeBlockFaceData data = table(Blocks.GRASS.getDefaultState(),
+                Blocks.LEAVES.getDefaultState());
+        assertTrue(data.stateUsesColumnTintCache(0));
+        assertTrue(data.stateUsesColumnTintCache(1));
+        long epoch = data.columnTintCacheEpoch();
+
+        data.refreshColumnTintCacheable();
+        assertEquals(epoch, data.columnTintCacheEpoch(),
+                "nothing registered, map size standing: no recompute");
+        assertTrue(data.stateUsesColumnTintCache(0));
+
+        ForgeBlockFaceData.blockColorsRegistered();
+        data.refreshColumnTintCacheable();
+        assertTrue(data.columnTintCacheEpoch() != epoch,
+                "a registration moves the epoch even at unchanged map size");
+        assertFalse(data.stateUsesColumnTintCache(0),
+                "the classification was recomputed, not left stale");
+        assertFalse(data.stateUsesColumnTintCache(1));
+
+        long refreshedEpoch = data.columnTintCacheEpoch();
+        data.refreshColumnTintCacheable();
+        assertEquals(refreshedEpoch, data.columnTintCacheEpoch(),
+                "the refresh settles: a second call with nothing new is a no-op");
+    }
+
+    /** The hook and scanner seats, resolved from the compiled classes. */
+    @Test
+    void registrationHookAndScannerSeatsResolveFromBytecode() throws Exception {
+        ClassModel mixin = classModel(
+                "org/soutalab/facet/forge/mixin/terrain/BlockColorsRegistrationMixin.class");
+        Annotation mixinAnn = annotation(mixin, "Lorg/spongepowered/asm/mixin/Mixin;");
+        assertTrue(mixinAnn != null, "@Mixin on the registration hook");
+        assertEquals(List.of("Lnet/minecraft/client/renderer/color/BlockColors;"),
+                classArray(mixinAnn, "value"), "the hook hangs on BlockColors");
+
+        Annotation wrap = null;
+        for (MethodModel method : mixin.methods()) {
+            Annotation candidate = annotation(method,
+                    "Lcom/llamalad7/mixinextras/injector/wrapmethod/WrapMethod;");
+            if (candidate != null) {
+                wrap = candidate;
+            }
+        }
+        assertTrue(wrap != null, "@WrapMethod on the registration hook");
+        assertEquals(List.of("registerBlockColorHandler", "func_186722_a"),
+                stringArray(wrap, "method"),
+                "both the deobfuscated and obfuscated registration names are wrapped");
+        assertEquals(1, intElement(wrap, "require"),
+                "the wrap is required: losing it would silently stale the classification");
+        assertTrue(hasMethodRef(mixin, "blockColorsRegistered"),
+                "the hook calls ForgeBlockFaceData.blockColorsRegistered()");
+        // Operation is an interface, so the delegation is an
+        // InterfaceMethodRef, not a plain MethodRef.
+        assertTrue(hasInterfaceMethodRef(mixin,
+                        "com/llamalad7/mixinextras/injector/wrapoperation/Operation", "call"),
+                "the hook delegates to the original registration");
+
+        ClassModel scanner = classModel(
+                "org/soutalab/facet/forge/terrain/ForgeSectionScanner.class");
+        assertTrue(hasMethodRef(scanner, "refreshColumnTintCacheable"),
+                "the scanner refreshes the classification at its fill head");
+    }
+
+    /**
+     * Structural pin (game-bound seat): the hook's try/finally ordering, which
+     * only runs inside the game's mixin application - a registration that
+     * throws partway must still invalidate.
+     */
+    @Test
+    void registrationHookInvalidatesInFinally() throws Exception {
         Path root = Path.of("").toAbsolutePath();
         while (root != null && !Files.isDirectory(root.resolve("forge122/src/main"))) {
             root = root.getParent();
         }
         assertNotNull(root, "repository root");
-        Path source = root.resolve("forge122/src/main/java/org/soutalab/facet/forge");
-        String hook = Files.readString(source.resolve("mixin/terrain/BlockColorsRegistrationMixin.java"));
-        assertTrue(hook.contains("@WrapMethod(method = {\"registerBlockColorHandler\", \"func_186722_a\"}, require = 1)"));
-        assertTrue(hook.contains("original.call(handler, blocks);"));
-        assertTrue(hook.indexOf("finally {") > hook.indexOf("original.call(handler, blocks);"));
-        assertTrue(hook.contains("ForgeBlockFaceData.blockColorsRegistered();"));
+        String hook = Files.readString(root.resolve(
+                "forge122/src/main/java/org/soutalab/facet/forge/mixin/terrain/"
+                        + "BlockColorsRegistrationMixin.java"));
+        assertTrue(hook.indexOf("finally {") > hook.indexOf("original.call(handler, blocks);")
+                        && hook.indexOf("ForgeBlockFaceData.blockColorsRegistered();")
+                                > hook.indexOf("finally {"),
+                "invalidation runs in finally, after the original registration");
+    }
 
-        String scanner = Files.readString(source.resolve("terrain/ForgeSectionScanner.java"));
-        assertTrue(scanner.contains("table.refreshColumnTintCacheable();"));
-        String table = Files.readString(source.resolve("terrain/ForgeBlockFaceData.java"));
-        assertTrue(table.contains("size == blockColorMapSize && registration == blockColorRegistration"));
-        assertTrue(table.contains("BLOCK_COLOR_REGISTRATIONS.incrementAndGet();"));
+    // ------------------------------------------------------------------
+    // Table construction without a client, and class-file resolution.
+    // ------------------------------------------------------------------
+
+    /** A table whose classification starts cacheable, registered at the current epoch. */
+    private static ForgeBlockFaceData table(IBlockState... states) throws Exception {
+        Class<?> tablesClass = Class.forName(
+                "org.soutalab.facet.forge.terrain.ForgeBlockFaceData$Tables");
+        Constructor<?> tablesCtor = tablesClass.getDeclaredConstructor();
+        tablesCtor.setAccessible(true);
+        Object tables = tablesCtor.newInstance();
+        setField(tables, "size", states.length);
+        Method allocate = tablesClass.getDeclaredMethod("allocate");
+        allocate.setAccessible(true);
+        allocate.invoke(tables);
+        setField(tables, "statesList", List.of(states));
+        Map<IBlockState, Integer> ids = new IdentityHashMap<>();
+        for (int i = 0; i < states.length; i++) {
+            ids.put(states[i], i);
+        }
+        setField(tables, "stateIds", ids);
+        boolean[] cacheable = new boolean[states.length];
+        java.util.Arrays.fill(cacheable, true);
+        setField(tables, "columnTintCacheable", cacheable);
+        setField(tables, "blockColorMapSize", -1);
+        Field registrations = ForgeBlockFaceData.class
+                .getDeclaredField("BLOCK_COLOR_REGISTRATIONS");
+        registrations.setAccessible(true);
+        setField(tables, "blockColorRegistration",
+                ((AtomicLong) registrations.get(null)).get());
+
+        Constructor<ForgeBlockFaceData> ctor = ForgeBlockFaceData.class.getDeclaredConstructor(
+                AtlasSpriteIndex.class, tablesClass,
+                Class.forName("org.soutalab.facet.shader.block_rendering.BlockRenderingSettings"));
+        ctor.setAccessible(true);
+        return ctor.newInstance(new AtlasSpriteIndex(), tables, null);
+    }
+
+    private static void setField(Object target, String name, Object value) throws Exception {
+        Field field = target.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        field.set(target, value);
+    }
+
+    private static ClassModel classModel(String resource) throws Exception {
+        try (InputStream in = ColumnTintCacheContractTest.class.getClassLoader()
+                .getResourceAsStream(resource)) {
+            assertNotNull(in, "compiled class on the test classpath: " + resource);
+            return ClassFile.of().parse(in.readAllBytes());
+        }
+    }
+
+    private static Annotation annotation(java.lang.classfile.AttributedElement element,
+                                         String descriptor) {
+        List<Annotation> all = new ArrayList<>();
+        element.findAttribute(Attributes.runtimeVisibleAnnotations())
+                .ifPresent(attr -> all.addAll(attr.annotations()));
+        element.findAttribute(Attributes.runtimeInvisibleAnnotations())
+                .ifPresent(attr -> all.addAll(attr.annotations()));
+        for (Annotation annotation : all) {
+            if (annotation.className().stringValue().equals(descriptor)) {
+                return annotation;
+            }
+        }
+        return null;
+    }
+
+    private static AnnotationValue element(Annotation annotation, String name) {
+        for (AnnotationElement element : annotation.elements()) {
+            if (element.name().stringValue().equals(name)) {
+                return element.value();
+            }
+        }
+        return null;
+    }
+
+    private static List<String> stringArray(Annotation annotation, String name) {
+        List<String> out = new ArrayList<>();
+        if (element(annotation, name) instanceof AnnotationValue.OfArray array) {
+            for (AnnotationValue value : array.values()) {
+                out.add(((AnnotationValue.OfString) value).stringValue());
+            }
+        }
+        return out;
+    }
+
+    private static List<String> classArray(Annotation annotation, String name) {
+        List<String> out = new ArrayList<>();
+        if (element(annotation, name) instanceof AnnotationValue.OfArray array) {
+            for (AnnotationValue value : array.values()) {
+                out.add(((AnnotationValue.OfClass) value).className().stringValue());
+            }
+        }
+        return out;
+    }
+
+    private static int intElement(Annotation annotation, String name) {
+        return element(annotation, name) instanceof AnnotationValue.OfInt value
+                ? value.intValue() : Integer.MIN_VALUE;
+    }
+
+    private static boolean hasInterfaceMethodRef(ClassModel model, String owner, String name) {
+        for (var entry : model.constantPool()) {
+            if (entry instanceof InterfaceMethodRefEntry ref
+                    && ref.owner().asInternalName().equals(owner)
+                    && ref.name().stringValue().equals(name)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean hasMethodRef(ClassModel model, String name) {
+        for (var entry : model.constantPool()) {
+            if (entry instanceof MethodRefEntry ref
+                    && ref.name().stringValue().equals(name)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     @Test

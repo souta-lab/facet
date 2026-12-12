@@ -36,6 +36,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * and block registry), so - like the other forge wiring pins - their placement is
  * pinned by source shape, and the behavioural half proves what the re-arm buys:
  * once the count is back at -1, the same-size remap is pushed.
+ * <p>
+ * Structural pins (AGENTS.md: source-string grep only where the code's shape itself
+ * is the contract): the rebuild seat's re-arm placement inside the world-bound
+ * {@code ensureBuildSide}, {@code setWorld}'s re-arm text beside its behavioural
+ * half, and the post-drain gate call's placement/count inside
+ * {@code setupTerrain}. Everything else here executes the gate, {@code setWorld}
+ * and {@code reload} directly against a recording backend.
  */
 class TextureCellTableRearmContractTest {
 
@@ -175,9 +182,16 @@ class TextureCellTableRearmContractTest {
         pushGate(driver);
         assertEquals(2, backend.cellPushes.size(), "the push follows the re-arm");
 
-        String setWorld = methodBody(driverSource(), "public void setWorld(", 1600);
-        assertTrue(setWorld.contains("pushedTextureCellCount = -1;"),
+        // The window must reach past the whole state clear: at 1600 chars
+        // the re-arm (offset ~1542 in an LF checkout) fell off the end on
+        // CRLF checkouts, which is how this pin failed on Windows while
+        // the re-arm sat in setWorld all along (baseline failure too).
+        String setWorld = methodBody(driverSource(), "public void setWorld(", 2400);
+        int rearm = setWorld.indexOf("pushedTextureCellCount = -1;");
+        assertTrue(rearm >= 0,
                 "the re-arm is written in setWorld itself");
+        assertTrue(rearm < setWorld.indexOf("this.world = world;"),
+                "the re-arm lands before the new world is installed");
     }
 
     @Test
@@ -300,11 +314,14 @@ class TextureCellTableRearmContractTest {
     private static String driverSource() throws Exception {
         Path moduleRelative = Path.of("src/main/java",
                 "org/soutalab/facet/forge/terrain/FacetTerrainDriver.java");
-        if (Files.exists(moduleRelative)) {
-            return Files.readString(moduleRelative);
-        }
-        return Files.readString(Path.of("forge122/src/main/java",
-                "org/soutalab/facet/forge/terrain/FacetTerrainDriver.java"));
+        String source = Files.exists(moduleRelative)
+                ? Files.readString(moduleRelative)
+                : Files.readString(Path.of("forge122/src/main/java",
+                        "org/soutalab/facet/forge/terrain/FacetTerrainDriver.java"));
+        // Normalise line endings: the methodBody windows below are char
+        // offsets, and a CRLF checkout inflates every offset by the line
+        // count, pushing late seats out of their windows.
+        return source.replace("\r\n", "\n");
     }
 
     /** The method's source window starting at its declaration. */
@@ -321,4 +338,81 @@ class TextureCellTableRearmContractTest {
         }
         return count;
     }
+
+    @Test
+    void gateWithoutABackendDoesNotConsumeTheRearm() {
+        // The push must not be marked done when nobody received it: with no
+        // backend installed the count stays re-armed, so the first gate run
+        // after a backend appears still pushes the current numbering.
+        FacetTerrainDriver driver = new FacetTerrainDriver();
+        setField(driver, "spriteIndex", indexA());
+        FacetBackends.install(null);
+        pushGate(driver);
+        assertEquals(-1, intField(driver, "pushedTextureCellCount"),
+                "no backend: the re-arm survives for the backend that appears");
+        FacetBackends.install(backend);
+        pushGate(driver);
+        assertEquals(1, backend.cellPushes.size(),
+                "the first gate run with a backend pushes");
+    }
+
+    @Test
+    void gateWithoutASpriteIndexIsAQuietNoOp() {
+        FacetTerrainDriver driver = new FacetTerrainDriver();
+        pushGate(driver);
+        assertEquals(0, backend.cellPushes.size(), "no index: nothing to push");
+        assertEquals(0, backend.rectPushes.size());
+        assertEquals(-1, intField(driver, "pushedTextureCellCount"),
+                "the re-arm is not consumed by an index-less gate run");
+    }
+
+    @Test
+    void reloadDropsTheFaceTableButLeavesTheRearmToTheRebuild() throws Exception {
+        // reload() itself does not re-arm: the re-arm belongs to the rebuild
+        // seat reload provokes. What reload must do is drop faceData (so the
+        // rebuild runs) and re-dirty every resident section.
+        FacetTerrainDriver driver = new FacetTerrainDriver();
+        setField(driver, "spriteIndex", indexA());
+        pushGate(driver);
+        assertEquals(1, backend.cellPushes.size());
+        int pushed = intField(driver, "pushedTextureCellCount");
+        setField(driver, "faceData",
+                TestInstances.allocate(ForgeBlockFaceData.class));
+        it.unimi.dsi.fastutil.longs.LongOpenHashSet resident =
+                (it.unimi.dsi.fastutil.longs.LongOpenHashSet) fieldOf(driver, "resident");
+        resident.add(5L);
+        driver.reload();
+        assertTrue(fieldOf(driver, "faceData") == null,
+                "reload drops the face table, provoking the rebuild seat");
+        it.unimi.dsi.fastutil.longs.LongOpenHashSet dirty =
+                (it.unimi.dsi.fastutil.longs.LongOpenHashSet) fieldOf(driver, "dirty");
+        assertTrue(dirty.contains(5L), "residents are re-dirtied for the rebuild");
+        assertEquals(pushed, intField(driver, "pushedTextureCellCount"),
+                "reload alone does not re-arm; the rebuild seat does");
+    }
+
+    @Test
+    void growthPushCarriesTheGrownTables() {
+        FacetTerrainDriver driver = new FacetTerrainDriver();
+        AtlasSpriteIndex index = indexA();
+        setField(driver, "spriteIndex", index);
+        pushGate(driver);
+        int firstCells = backend.cellPushes.get(0).length;
+        index.indexFor(sprite("minecraft:blocks/late", 0.875f, 0.0f));
+        pushGate(driver);
+        assertEquals(2, backend.cellPushes.size());
+        assertEquals(firstCells + 1, backend.cellPushes.get(1).length,
+                "the grown push carries one more cell entry");
+        assertEquals((firstCells + 1) * 4, backend.rectPushes.get(1).length,
+                "and four more rect floats, in the same push");
+        assertArrayEquals(index.cellTable(), backend.cellPushes.get(1));
+        assertArrayEquals(index.rectTable(), backend.rectPushes.get(1));
+    }
+
+    private static Object fieldOf(Object target, String fieldName) throws Exception {
+        Field field = target.getClass().getDeclaredField(fieldName);
+        field.setAccessible(true);
+        return field.get(target);
+    }
+
 }

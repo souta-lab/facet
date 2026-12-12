@@ -268,6 +268,64 @@ class PackAttachmentReadbackContractTest {
         assertEquals(1, pair.eq());
     }
 
+    // ------------------------------------------------------- edge execution
+
+    @Test
+    void clampKeepsAnExactFitAndRejectsEdgeTouchingRegions() {
+        assertArrayEquals(new int[]{0, 0, 100, 100},
+                PackAttachments.clampRegion(100, 100, 0, 0, 100, 100),
+                "a region exactly covering the image is untouched");
+        assertNull(PackAttachments.clampRegion(100, 100, 100, 0, 10, 10),
+                "a region starting at the far edge intersects nothing");
+        assertNull(PackAttachments.clampRegion(100, 100, -10, 0, 10, 10),
+                "a region ending exactly at the near edge intersects nothing");
+        assertArrayEquals(new int[]{0, 0, 1, 100},
+                PackAttachments.clampRegion(100, 100, -9, 0, 10, 100),
+                "a one-texel sliver of overlap survives the clamp");
+    }
+
+    @Test
+    void configEmptyStringsFallBackLikeAbsentValues() {
+        PackAttachmentReadbackProbe.Config config =
+                PackAttachmentReadbackProbe.parseConfig("", "", "", 0, 4, 256);
+        assertEquals(List.of("depthtex0", "depthtex1", "depthtex2"), config.targets());
+        assertEquals(1, config.regions().size());
+        assertEquals(EnumSet.allOf(PackAttachmentReadbackProbe.Point.class), config.points());
+    }
+
+    @Test
+    void decodeHonoursTheByteOffset() {
+        byte[] bytes = new byte[16];
+        putFloat(bytes, 0, 0.125f);
+        putFloat(bytes, 8, 0.75f);
+        float[] values = PackAttachmentReadbackProbe.decode(
+                bytes, 8, VK10.VK_FORMAT_D32_SFLOAT, 1);
+        assertArrayEquals(new float[]{0.75f}, values, EPS,
+                "the offset selects the texel, not the buffer head");
+    }
+
+    @Test
+    void pairNeverCountsNaNAsEqualOrFlipped() {
+        PackAttachmentReadbackProbe.PairStats pair = PackAttachmentReadbackProbe.pair(
+                new float[]{Float.NaN, 0.5f}, new float[]{Float.NaN, 0.5f}, 1.0e-4f);
+        assertEquals(2, pair.n());
+        assertEquals(1, pair.eq(), "only the finite identical texel is equal");
+        assertEquals(1, pair.flipEq(),
+                "the finite texel at 0.5 is its own flip; NaN contributes neither");
+    }
+
+    @Test
+    void statsOfASingleTexelAreThatTexel() {
+        PackAttachmentReadbackProbe.Stats stats = PackAttachmentReadbackProbe.stats(
+                new float[]{0.375f}, 1, 1);
+        assertEquals(1, stats.n());
+        assertEquals(0.375f, stats.min(), EPS);
+        assertEquals(0.375f, stats.max(), EPS);
+        assertEquals(0.375, stats.mean(), EPS);
+        assertEquals(0.375f, stats.first(), EPS);
+        assertEquals(0.375f, stats.centre(), EPS);
+    }
+
     // ------------------------------------------------------------ wiring
 
     private static String source(String relative) throws IOException {

@@ -22,6 +22,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * pass by NEON-PORTAL-B2-RULING-2026-11-30 section 4.1: the tick block ran once per
  * render frame while the pass consumes once per client tick, so catch-up ticks
  * dropped whole sprites (seat 3A).
+ * <p>
+ * Structural pins (AGENTS.md: source-string grep only where the code's shape itself
+ * is the contract): the registration/removal/clear seats inside the world-bound
+ * drain, diff and rebuild, the upkeep's consumption-side placement in the atlas
+ * mixin (a game-bound seat), and the two quad paths' note calls. The execution
+ * tests drive the offline seats directly: the driver's registration filter and
+ * replace semantics over real {@link MeshBuffers} distinct records, the ledger's
+ * removal/clear through {@code setWorld}, and both quad paths feeding the record.
  */
 class PortalAnimationWiringTest {
 
@@ -148,4 +156,147 @@ class PortalAnimationWiringTest {
         assertTrue(reset.contains("distinctTextureCount = 0;"),
                 "a new build starts a fresh record");
     }
+
+    // ------------------------------------------------------------------
+    // Execution counterparts of the structural pins above (#451 conversion)
+
+    /** A sprite carrying (or not) animation metadata, recording activity marks. */
+    private static final class TestSprite
+            extends net.minecraft.client.renderer.texture.TextureAtlasSprite
+            implements org.soutalab.facet.impl.extensions.SpriteExtension {
+        private final boolean animated;
+        int marks;
+
+        TestSprite(String name, boolean animated) {
+            super(name);
+            this.animated = animated;
+        }
+
+        @Override
+        public boolean hasAnimationMetadata() {
+            return animated;
+        }
+
+        @Override
+        public void celeritas$markActive() {
+            marks++;
+        }
+
+        @Override
+        public boolean celeritas$shouldUpdate() {
+            return marks > 0;
+        }
+    }
+
+    private static MeshBuffers buffersSampling(int... textureIndices) {
+        MeshBuffers buffers = new MeshBuffers();
+        buffers.reset(false, false);
+        for (int textureIndex : textureIndices) {
+            buffers.addGeneralQuad(TerrainLayer.SOLID.ordinal(), new float[12],
+                    textureIndex, 0, 0, 0, new int[4], 255, 0, 0, 0.0f, 0.0f);
+        }
+        return buffers;
+    }
+
+    private static AnimatedTextureActivity ledger(FacetTerrainDriver driver)
+            throws Exception {
+        java.lang.reflect.Field field =
+                FacetTerrainDriver.class.getDeclaredField("animatedTextures");
+        field.setAccessible(true);
+        return (AnimatedTextureActivity) field.get(driver);
+    }
+
+    private static void setDriverField(FacetTerrainDriver driver, String name,
+                                       Object value) throws Exception {
+        java.lang.reflect.Field field = FacetTerrainDriver.class.getDeclaredField(name);
+        field.setAccessible(true);
+        field.set(driver, value);
+    }
+
+    private static void noteSection(FacetTerrainDriver driver, long key,
+                                    MeshBuffers buffers) throws Exception {
+        java.lang.reflect.Method note = FacetTerrainDriver.class.getDeclaredMethod(
+                "noteSectionAnimatedTextures", long.class, MeshBuffers.class);
+        note.setAccessible(true);
+        note.invoke(driver, key, buffers);
+    }
+
+    @Test
+    void registrationFiltersToAnimatedSpritesAndReplacesPerSection() throws Exception {
+        FacetTerrainDriver driver = new FacetTerrainDriver();
+        AtlasSpriteIndex index = new AtlasSpriteIndex();
+        int animated = index.indexFor(new TestSprite("test:portal", true));
+        int still = index.indexFor(new TestSprite("test:stone", false));
+        setDriverField(driver, "spriteIndex", index);
+
+        noteSection(driver, 11L, buffersSampling(animated, still, animated));
+        AnimatedTextureActivity ledger = ledger(driver);
+        assertTrue(ledger.isActive(animated),
+                "the animated sprite the section samples enters the ledger");
+        assertTrue(!ledger.isActive(still),
+                "a still sprite never enters the gate's population");
+        assertEqualsCount(1, ledger.activeCount());
+        assertEqualsCount(1, ledger.sectionCount());
+
+        // A rebuild of the same section replaces, never double-counts: the
+        // new build samples only the still sprite, so the section retires.
+        noteSection(driver, 11L, buffersSampling(still));
+        assertTrue(!ledger.isActive(animated),
+                "re-registration replaces the section's set");
+        assertEqualsCount(0, ledger.activeCount());
+        assertEqualsCount(0, ledger.sectionCount());
+    }
+
+    @Test
+    void registrationWithoutASpriteIndexRetiresTheSection() throws Exception {
+        FacetTerrainDriver driver = new FacetTerrainDriver();
+        AtlasSpriteIndex index = new AtlasSpriteIndex();
+        int animated = index.indexFor(new TestSprite("test:portal", true));
+        setDriverField(driver, "spriteIndex", index);
+        noteSection(driver, 12L, buffersSampling(animated));
+        assertTrue(ledger(driver).isActive(animated));
+        setDriverField(driver, "spriteIndex", null);
+        noteSection(driver, 12L, buffersSampling(animated));
+        assertTrue(!ledger(driver).isActive(animated),
+                "with no index to resolve through, the section's entry is dropped");
+    }
+
+    @Test
+    void worldChangeClearsTheLedger() throws Exception {
+        FacetTerrainDriver driver = new FacetTerrainDriver();
+        AtlasSpriteIndex index = new AtlasSpriteIndex();
+        int animated = index.indexFor(new TestSprite("test:portal", true));
+        setDriverField(driver, "spriteIndex", index);
+        noteSection(driver, 13L, buffersSampling(animated));
+        assertTrue(ledger(driver).isActive(animated));
+        driver.setWorld(org.soutalab.facet.vulkan.TestInstances.allocate(
+                net.minecraft.client.multiplayer.WorldClient.class));
+        assertEqualsCount(0, ledger(driver).activeCount());
+        assertEqualsCount(0, ledger(driver).sectionCount());
+    }
+
+    @Test
+    void bothQuadPathsFeedTheDistinctRecordAndResetClearsIt() {
+        MeshBuffers buffers = new MeshBuffers();
+        buffers.reset(false, false);
+        buffers.addAxisQuad(TerrainLayer.SOLID.ordinal(),
+                org.soutalab.facet.core.geometry.PackedAxisQuad.of(
+                        0, 0, 0, 0, false, 16, 16, 7, 0, 0, 15, 0,
+                        255, 255, 255, 255, 0),
+                (short) 0, 0, 0, 0.0f, 0.0f);
+        buffers.addGeneralQuad(TerrainLayer.SOLID.ordinal(), new float[12], 9,
+                0, 0, 0, new int[4], 255, 0, 0, 0.0f, 0.0f);
+        buffers.addGeneralQuad(TerrainLayer.SOLID.ordinal(), new float[12], 7,
+                0, 0, 0, new int[4], 255, 0, 0, 0.0f, 0.0f);
+        assertEqualsCount(2, buffers.distinctTextureCount());
+        assertEqualsCount(7, buffers.distinctTextureAt(0));
+        assertEqualsCount(9, buffers.distinctTextureAt(1));
+        buffers.reset(false, false);
+        assertEqualsCount(0, buffers.distinctTextureCount());
+    }
+
+    private static void assertEqualsCount(int expected, int actual) {
+        org.junit.jupiter.api.Assertions.assertEquals(expected, actual);
+    }
+
 }

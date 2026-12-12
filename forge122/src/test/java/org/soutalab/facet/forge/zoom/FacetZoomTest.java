@@ -13,6 +13,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Contract and state-machine tests for built-in OptiFine-style FOV zoom (R-92).
+ * Structural pin per AGENTS.md: the mixin call-order seat (zoom applied before
+ * the derived projection inside EntityRendererMixin) cannot execute without a
+ * live game frame, so that one assertion stays source-form; everything else
+ * here executes the zoom state machine and controller directly.
  */
 class FacetZoomTest {
 
@@ -100,6 +104,61 @@ class FacetZoomTest {
         assertEquals(4.0f, zoomedOut, 1e-5f);
         assertEquals(FacetZoomState.MAX_ZOOM_FACTOR, FacetZoomState.scrollZoom(16.0f, 120), 1e-5f);
         assertEquals(FacetZoomState.MIN_ZOOM_FACTOR, FacetZoomState.scrollZoom(1.0f, -120), 1e-5f);
+    }
+
+    @Test
+    void controllerEntryPointIsIdentityForHandPassAndByDefault() {
+        // Hand pass never zooms, whatever the config state.
+        assertEquals(70.0f, FacetZoom.applyZoomFov(70.0f, false), 1e-6f);
+        // No zoom is reported active by default. (The world-pass entry point
+        // itself touches Display/config and cannot run in this offline suite;
+        // its disabled/unbound identity is covered through the state machine.)
+        assertFalse(FacetZoom.isActivelyZooming());
+        assertEquals("key.facet.zoom", FacetZoom.KEY_DESCRIPTION);
+        assertEquals("key.categories.misc", FacetZoom.KEY_CATEGORY);
+    }
+
+    @Test
+    void resetAndSmoothReleaseReturnToNeutral() {
+        FacetZoomState state = new FacetZoomState();
+        state.update(true, true, true, false, true, 4.0f, false, 0.016f);
+        state.reset();
+        assertEquals(1.0f, state.currentZoom(), 1e-6f);
+        assertFalse(state.isActivelyZooming());
+        assertEquals(70.0f, state.applyFov(70.0f, true), 1e-6f);
+
+        // Smooth release decays monotonically back toward 1 without undershooting.
+        state.update(true, true, true, false, true, 4.0f, false, 0.016f);
+        float previous = state.currentZoom();
+        for (int i = 0; i < 60; i++) {
+            float next = state.update(true, true, false, false, true, 4.0f, true, 0.016f);
+            assertTrue(next <= previous && next >= 1.0f, "release step " + i + ": " + next);
+            previous = next;
+        }
+        assertEquals(1.0f, previous, 1e-3f);
+    }
+
+    @Test
+    void scrollAndClampEdgeCasesStayFiniteAndInRange() {
+        assertEquals(4.0f, FacetZoomState.scrollZoom(4.0f, 0), 1e-6f);
+        assertEquals(FacetZoomState.DEFAULT_ZOOM_FACTOR,
+                FacetZoomState.scrollZoom(Float.NaN, 0), 1e-6f);
+        // Non-finite factors fall back to the default, never to an extreme.
+        assertEquals(FacetZoomState.DEFAULT_ZOOM_FACTOR,
+                FacetZoomState.clampFactor(Float.POSITIVE_INFINITY), 1e-6f);
+        assertEquals(FacetZoomState.DEFAULT_ZOOM_FACTOR,
+                FacetZoomState.clampFactor(Float.NEGATIVE_INFINITY), 1e-6f);
+        // A full scroll round trip returns to the starting factor.
+        assertEquals(4.0f, FacetZoomState.scrollZoom(FacetZoomState.scrollZoom(4.0f, 120), -120), 1e-5f);
+    }
+
+    @Test
+    void applyFovNeverDropsBelowOneDegree() {
+        FacetZoomState state = new FacetZoomState();
+        state.update(true, true, true, false, true, 16.0f, false, 0.016f);
+        assertEquals(1.0f, state.applyFov(8.0f, true), 1e-6f);
+        assertEquals(10.0f, state.applyFov(160.0f, true), 1e-4f);
+        assertEquals(1.0f / 16.0f, state.sensitivityMultiplier(), 1e-6f);
     }
 
     @Test

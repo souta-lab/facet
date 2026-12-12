@@ -24,7 +24,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * consumption (a disabled input is consumed as skipped under
  * {@code DISABLED_BY_DIRECTIVE}, never drawn, never left unconsumed) is
  * pinned by source reading in the house style, beside the behavioural
- * predicate matrix.
+ * predicate matrix. Structural pin (AGENTS.md): the window/compiler/executor
+ * wiring seats below are device- and frame-bound, so their call-site shape
+ * is the contract; every gate decision and ledger consumption they drive is
+ * executed directly in this class.
  */
 class PackSkyWeatherWindowContractTest {
 
@@ -368,5 +371,90 @@ class PackSkyWeatherWindowContractTest {
                 "the patch must gate the rotation on the celestial bracket inputs");
         assertTrue(windows.contains("skyWeatherDirectives.sunPathRotationDegrees()"),
                 "the patch must read the pack's sunPathRotation");
+    }
+
+    @Test
+    void allDirectivesOffDisableEverySkyPartAndOnlyWeatherInTheTail() {
+        PackSkyWeatherDirectives allOff =
+                new PackSkyWeatherDirectives(false, false, false, false, false, false, 0.0f);
+        for (Lane2CaptureLedger.SkySubStage subStage
+                : Lane2CaptureLedger.SkySubStage.values()) {
+            assertTrue(PackLane2Windows.skyInputDisabled(allOff, sky(subStage)),
+                    "all-off must disable " + subStage);
+        }
+        for (Lane2CaptureLedger.InputKind kind : Lane2CaptureLedger.InputKind.values()) {
+            assertEquals(kind == Lane2CaptureLedger.InputKind.WEATHER,
+                    PackLane2Windows.tailInputDisabled(allOff, tail(kind)),
+                    "all-off tail gate for " + kind);
+        }
+    }
+
+    @Test
+    void disabledInputsConsumeExactlyOnceUnderTheDirectiveReason() {
+        Lane2CaptureLedger ledger = new Lane2CaptureLedger(8);
+        long sun = ledger.capture(Lane2CaptureLedger.InputKind.SKY, false, true,
+                0, 0, 0, 0, true, Lane2CaptureLedger.SkySubStage.SUN);
+        long weather = ledger.capture(Lane2CaptureLedger.InputKind.WEATHER, true, true,
+                0, 0, 0, 0, true, Lane2CaptureLedger.SkySubStage.NONE);
+        long particle = ledger.capture(Lane2CaptureLedger.InputKind.PARTICLE, true, true,
+                0, 0, 0, 0, true, Lane2CaptureLedger.SkySubStage.NONE);
+        ledger.seal();
+        PackSkyWeatherDirectives noSunNoWeather =
+                new PackSkyWeatherDirectives(false, true, true, true, false);
+        for (Lane2CaptureLedger.Input input : ledger.inputs()) {
+            boolean disabled = input.kind() == Lane2CaptureLedger.InputKind.SKY
+                    ? PackLane2Windows.skyInputDisabled(noSunNoWeather, input)
+                    : PackLane2Windows.tailInputDisabled(noSunNoWeather, input);
+            if (disabled) {
+                assertTrue(ledger.consumeSkippedMain(input.id(),
+                        Lane2CaptureLedger.SkipReason.DISABLED_BY_DIRECTIVE));
+            }
+        }
+        assertTrue(ledger.consumedMain(sun));
+        assertTrue(ledger.consumedMain(weather));
+        assertFalse(ledger.consumedMain(particle),
+                "the particle input is not the weather toggle's seat");
+        Lane2CaptureLedger.Counters counters = ledger.counters();
+        assertEquals(2L, counters.skippedMain().getOrDefault(
+                Lane2CaptureLedger.SkipReason.DISABLED_BY_DIRECTIVE, 0L));
+        assertEquals(1L, counters.unconsumedMain());
+        assertFalse(ledger.consumeSkippedMain(sun,
+                        Lane2CaptureLedger.SkipReason.DISABLED_BY_DIRECTIVE),
+                "a disabled input is consumed exactly once, never twice");
+        assertEquals(1L, ledger.counters().duplicateConsume());
+    }
+
+    @Test
+    void weatherParticlesToggleDoesNotGateTheTailWeatherInputs() {
+        // weatherParticles=false suppresses the host particle spawn (the
+        // mixin seat pinned below); it must not also kill the captured
+        // rain/snow streaks, which answer to the weather toggle alone.
+        PackSkyWeatherDirectives noWeatherParticles =
+                new PackSkyWeatherDirectives(true, true, true, true, true, false);
+        assertFalse(PackLane2Windows.tailInputDisabled(noWeatherParticles,
+                tail(Lane2CaptureLedger.InputKind.WEATHER)));
+        // The compatibility constructors default the later seats on/zero.
+        PackSkyWeatherDirectives fiveArg =
+                new PackSkyWeatherDirectives(true, true, true, true, true);
+        assertTrue(fiveArg.renderWeatherParticles());
+        assertEquals(0.0f, fiveArg.sunPathRotationDegrees());
+        PackSkyWeatherDirectives sixArg =
+                new PackSkyWeatherDirectives(true, true, true, true, true, false);
+        assertFalse(sixArg.renderWeatherParticles());
+        assertEquals(0.0f, sixArg.sunPathRotationDegrees());
+    }
+
+    @Test
+    void celestialBracketGateRequiresTheSkyKind() {
+        // A non-sky input carrying a celestial sub-stage value (stale or
+        // misclassified) must not take the sun-path rotation.
+        Lane2CaptureLedger.Input entitySun = new Lane2CaptureLedger.Input(1L,
+                Lane2CaptureLedger.InputKind.ENTITY, false, true, 0, 0, 0, 0, true,
+                Lane2CaptureLedger.SkySubStage.SUN, false);
+        assertFalse(PackLane2Windows.celestialBracketInput(entitySun));
+        Lane2CaptureLedger.Input weatherMoon = new Lane2CaptureLedger.Input(2L,
+                Lane2CaptureLedger.InputKind.WEATHER, true, true, 0, 0, 0, 0, true,
+                Lane2CaptureLedger.SkySubStage.MOON, false);
+        assertFalse(PackLane2Windows.celestialBracketInput(weatherMoon));
     }
 }

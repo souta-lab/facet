@@ -24,10 +24,22 @@ import org.junit.jupiter.api.Test;
 import team.chisel.ctm.client.model.CtmModelStub;
 
 import java.io.IOException;
+import java.io.InputStream;
+import java.lang.classfile.ClassFile;
+import java.lang.classfile.ClassModel;
+import java.lang.classfile.constantpool.MemberRefEntry;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -51,6 +63,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * conversion), and the snapshot store's round trip and per-fill reset. The wiring
  * (fillRow bypass, scanner capture, mesher emission) is pinned by source shape,
  * like the other forge wiring pins; the live proof rides the compat-ie leg.
+ * <p>
+ * Structural pin per AGENTS.md: one seat stays source-form, labelled below -
+ * the fillRow bypass ordering and its never-query-the-model discipline, which
+ * need a live baked model to observe. The scanner and mesher seats resolve
+ * from the compiled classes, and fillRow, the capture, and the dynamic flag
+ * execute directly.
  */
 class DynamicModelMeshContractTest {
 
@@ -550,9 +568,98 @@ class DynamicModelMeshContractTest {
     }
 
     // ---------------------------------------------------------------------------------------------
-    // Wiring pins (source shape, like the other forge wiring pins)
+    // Wiring: fillRow, capture and the flag executed; scanner/mesher seats
+    // resolved from bytecode; the bypass ordering structural (see header).
     // ---------------------------------------------------------------------------------------------
 
+    /**
+     * fillRow itself, executed on a dynamic state: the row is flagged dynamic
+     * and records no pooled geometry. (No client means the model lookup
+     * answers null and fillRow returns at its no-model seat, before the
+     * dynamic bypass, so this observes the flag, the empty pool, and the
+     * scalar shape row that seat leaves standing; that the bypass clears
+     * fullCube and never queries a present model is the structural pin
+     * below.)
+     */
+    @Test
+    void fillRowFlagsDynamicStateAndPoolsNoGeometry() throws Exception {
+        IBlockState state = extendedBlock(UNLISTED).getDefaultState();
+        Object tables = tables(state);
+        Records records = new Records();
+        Method fillRow = ForgeBlockFaceData.class.getDeclaredMethod("fillRow",
+                tables.getClass(), AtlasSpriteIndex.class, int.class, IBlockState.class,
+                it.unimi.dsi.fastutil.floats.FloatList.class,
+                it.unimi.dsi.fastutil.ints.IntList.class,
+                it.unimi.dsi.fastutil.ints.IntList.class,
+                it.unimi.dsi.fastutil.floats.FloatList.class,
+                it.unimi.dsi.fastutil.ints.IntList.class,
+                it.unimi.dsi.fastutil.bytes.ByteList.class,
+                it.unimi.dsi.fastutil.bytes.ByteList.class,
+                Class.forName("org.soutalab.facet.shader.block_rendering.BlockRenderingSettings"));
+        fillRow.setAccessible(true);
+        fillRow.invoke(null, tables, records.sprites, 0, state, records.positions,
+                records.meta, records.uvs, records.atlasUvs, records.needsCorrection,
+                records.cullFaces, records.layerFaces, null);
+
+        assertTrue(((boolean[]) field(tables, "dynamicModel"))[0],
+                "the row is flagged dynamic");
+        assertTrue(((boolean[]) field(tables, "fullCube"))[0],
+                "with no model, fillRow returns before the dynamic bypass and "
+                        + "the opaque-cube scalar shape stands; the bypass's "
+                        + "fullCube clearing is pinned structurally below");
+        assertEquals(0, ((int[]) field(tables, "generalCount"))[0],
+                "the pool range stays empty");
+        assertTrue(records.positions.isEmpty() && records.meta.isEmpty(),
+                "no geometry was recorded for the dynamic state");
+    }
+
+    /** The dynamic flag as the mesher reads it, bounds included. */
+    @Test
+    void dynamicFlagAnswersPerStateWithinBounds() throws Exception {
+        ForgeBlockFaceData data = table(net.minecraft.init.Blocks.STONE.getDefaultState(),
+                extendedBlock(UNLISTED).getDefaultState());
+        assertFalse(data.isDynamicModel(0));
+        assertTrue(data.isDynamicModel(1));
+        assertFalse(data.isDynamicModel(-1));
+        assertFalse(data.isDynamicModel(2));
+    }
+
+    /**
+     * The capture with no model to ask (no client): captures nothing, stores
+     * nothing, and a throwing extended-state assembly degrades the same way
+     * instead of breaking the scan.
+     */
+    @Test
+    void captureWithoutAModelCapturesNothingAndNeverThrows() throws Exception {
+        IBlockState dynamic = extendedBlock(UNLISTED).getDefaultState();
+        ForgeBlockFaceData data = table(dynamic);
+        WorldSectionSnapshot snapshot = new WorldSectionSnapshot();
+        snapshot.fill(0, 0, 0);
+        int cell = WorldSectionSnapshot.index(1, 2, 3);
+        assertDoesNotThrow(() -> data.captureDynamicCell(snapshot, cell, 0, dynamic,
+                null, net.minecraft.util.math.BlockPos.ORIGIN));
+        assertEquals(0, snapshot.dynamicQuadCount(cell),
+                "a missing model captures nothing");
+
+        Block throwing = new Block(Material.ROCK) {
+            @Override
+            public IBlockState getExtendedState(IBlockState state,
+                                                net.minecraft.world.IBlockAccess world,
+                                                net.minecraft.util.math.BlockPos pos) {
+                throw new IllegalStateException("extended state assembly blew up");
+            }
+        };
+        assertDoesNotThrow(() -> data.captureDynamicCell(snapshot, cell, 0,
+                throwing.getDefaultState(), null, net.minecraft.util.math.BlockPos.ORIGIN),
+                "a throwing extended-state assembly keeps the stored state");
+        assertEquals(0, snapshot.dynamicQuadCount(cell));
+    }
+
+
+    /**
+     * Structural pin (game-bound seat): the bypass ordering and its
+     * never-query-the-model discipline, observable only with a live model.
+     */
     @Test
     void fillRowBypassesThePoolForDynamicStatesBeforeAnyShapeRecording() throws IOException {
         String source = read("forge122/src/main/java/org/soutalab/facet/forge/terrain/ForgeBlockFaceData.java");
@@ -561,7 +668,7 @@ class DynamicModelMeshContractTest {
         int fullCube = source.indexOf("if (t.fullCube[id]) {", gate);
         assertTrue(gate >= 0, "fillRow consults recordsGeometry on the state's render type");
         assertTrue(bypass > gate, "the dynamic bypass follows the render-type gate");
-        assertTrue(fullCube > bypass, "the dynamic bypass precedes the full-cube shape recording");
+        assertTrue(fullCube > bypass, "the dynamic bypass precedes the full-cube axis branch");
         // The bypass must not query the model at all: a dynamic model may cache
         // its first-built list under a key blind to its per-cell inputs, so a
         // build-time call poisons the capture's later calls (the IE conveyor's
@@ -571,6 +678,9 @@ class DynamicModelMeshContractTest {
                 "the dynamic bypass never calls getQuads with the plain state");
         assertFalse(bypassBody.contains("appendQuad"),
                 "the dynamic bypass records no geometry");
+        assertTrue(bypassBody.contains("t.fullCube[id] = false;"),
+                "the dynamic bypass clears fullCube, so a dynamic state with a "
+                        + "model never joins the axis path");
     }
 
     @Test
@@ -588,16 +698,90 @@ class DynamicModelMeshContractTest {
                 "a capture that adds nothing new leaves the set untouched");
     }
 
+    /** The scanner capture and mesher emission seats, resolved from bytecode. */
     @Test
-    void scannerCapturesInnerDynamicCellsAndTheMesherEmitsTheCapturedRecords() throws IOException {
-        String scanner = read("forge122/src/main/java/org/soutalab/facet/forge/terrain/ForgeSectionScanner.java");
-        assertTrue(scanner.contains("table.captureDynamicCell(snapshot, index, id, state, world, pos)"),
+    void scannerCapturesInnerDynamicCellsAndTheMesherEmitsTheCapturedRecords() throws Exception {
+        ClassModel scanner = classModel(
+                "org/soutalab/facet/forge/terrain/ForgeSectionScanner.class");
+        assertTrue(hasMethodRef(scanner, "captureDynamicCell"),
                 "the scanner captures dynamic cells while it still has the world");
-        String mesher = read("forge122/src/main/java/org/soutalab/facet/forge/terrain/SectionMesher.java");
-        assertTrue(mesher.contains("snapshot.readDynamicQuad(i, q, quadView)"),
+        ClassModel mesher = classModel(
+                "org/soutalab/facet/forge/terrain/SectionMesher.class");
+        assertTrue(hasMethodRef(mesher, "readDynamicQuad"),
                 "the mesher emits the snapshot's captured records through emitGeneralCell");
-        assertTrue(mesher.contains("data.isDynamicModel(state)"),
+        assertTrue(hasMethodRef(mesher, "isDynamicModel"),
                 "the mesher gates the dynamic branch on the face table's flag");
+    }
+
+    // ------------------------------------------------------------------
+    // Table construction without a client, and class-file resolution.
+    // ------------------------------------------------------------------
+
+    private static Object tables(IBlockState... states) throws Exception {
+        Class<?> tablesClass = Class.forName(
+                "org.soutalab.facet.forge.terrain.ForgeBlockFaceData$Tables");
+        Constructor<?> tablesCtor = tablesClass.getDeclaredConstructor();
+        tablesCtor.setAccessible(true);
+        Object tables = tablesCtor.newInstance();
+        setField(tables, "size", states.length);
+        Method allocate = tablesClass.getDeclaredMethod("allocate");
+        allocate.setAccessible(true);
+        allocate.invoke(tables);
+        setField(tables, "statesList", List.of(states));
+        Map<IBlockState, Integer> ids = new IdentityHashMap<>();
+        for (int i = 0; i < states.length; i++) {
+            ids.put(states[i], i);
+        }
+        setField(tables, "stateIds", ids);
+        setField(tables, "columnTintCacheable", new boolean[states.length]);
+        setField(tables, "blockColorMapSize", -1);
+        boolean[] dynamic = (boolean[]) field(tables, "dynamicModel");
+        for (int i = 0; i < states.length; i++) {
+            dynamic[i] = ForgeBlockFaceData.isDynamicModelState(states[i], null);
+        }
+        return tables;
+    }
+
+    private static ForgeBlockFaceData table(IBlockState... states) throws Exception {
+        Object tables = tables(states);
+        Constructor<ForgeBlockFaceData> ctor = ForgeBlockFaceData.class.getDeclaredConstructor(
+                AtlasSpriteIndex.class, tables.getClass(),
+                Class.forName("org.soutalab.facet.shader.block_rendering.BlockRenderingSettings"));
+        ctor.setAccessible(true);
+        return ctor.newInstance(new AtlasSpriteIndex(), tables, null);
+    }
+
+    private static Object field(Object target, String name) throws Exception {
+        Field field = target.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(target);
+    }
+
+    private static void setField(Object target, String name, Object value) throws Exception {
+        Field field = target.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        field.set(target, value);
+    }
+
+    private static ClassModel classModel(String resource) throws Exception {
+        try (InputStream in = DynamicModelMeshContractTest.class.getClassLoader()
+                .getResourceAsStream(resource)) {
+            assertNotNull(in, "compiled class on the test classpath: " + resource);
+            return ClassFile.of().parse(in.readAllBytes());
+        }
+    }
+
+    private static boolean hasMethodRef(ClassModel model, String name) {
+        for (var entry : model.constantPool()) {
+            // MemberRefEntry covers both plain method refs and interface
+            // method refs: the mesher reads isDynamicModel through the
+            // BlockFaceData interface, so that seat is an InterfaceMethodRef.
+            if (entry instanceof MemberRefEntry ref
+                    && ref.name().stringValue().equals(name)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static String read(String repoRelative) throws IOException {

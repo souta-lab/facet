@@ -16,7 +16,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * tracks and Iris feeds {@code playerMood} from - one tick at a time. The
  * pure step is pinned behaviourally here; the feed seat (the assignment
  * inside the per-frame player block, from the tracker rather than the state
- * field's constant 0) is pinned at the source seam.
+ * field's constant 0) is pinned at the source seam. Structural pin per AGENTS.md:
+ * the assignment seat inside the per-frame player block cannot execute without a
+ * live Minecraft/World, so that one assertion stays source-form; everything else
+ * here executes {@code moodStep} directly.
  */
 class ShaderFrameStateFeederMoodTest {
 
@@ -54,6 +57,45 @@ class ShaderFrameStateFeederMoodTest {
     void theMoodNeverDropsBelowZero() {
         assertEquals(0.0f, ShaderFrameStateFeeder.moodStep(0.001f, 15, 15), EPS);
         assertEquals(0.0f, ShaderFrameStateFeeder.moodStep(0.0f, 15, 0), EPS);
+    }
+
+    @Test
+    void everyLightCombinationStaysInsideTheUnitRange() {
+        for (int sky = 0; sky <= 15; sky++) {
+            for (int block = 0; block <= 15; block++) {
+                for (float mood : new float[] {0.0f, 0.25f, 0.5f, 0.9999f}) {
+                    float next = ShaderFrameStateFeeder.moodStep(mood, sky, block);
+                    assertTrue(next >= 0.0f && next < 1.0f,
+                            "moodStep(" + mood + ", " + sky + ", " + block + ") = " + next);
+                }
+            }
+        }
+    }
+
+    @Test
+    void brighterLightNeverRaisesTheMoodAndDarkerNeverLowersItFaster() {
+        // Monotonic in both axes: more sky or more block light never yields a higher mood.
+        for (int sky = 0; sky < 15; sky++) {
+            assertTrue(ShaderFrameStateFeeder.moodStep(0.5f, sky + 1, 0)
+                    <= ShaderFrameStateFeeder.moodStep(0.5f, sky, 0));
+        }
+        for (int block = 0; block < 15; block++) {
+            assertTrue(ShaderFrameStateFeeder.moodStep(0.5f, 0, block + 1)
+                    <= ShaderFrameStateFeeder.moodStep(0.5f, 0, block));
+        }
+        // Only pitch darkness climbs; block light 1 is neutral and anything brighter falls.
+        assertTrue(ShaderFrameStateFeeder.moodStep(0.5f, 0, 0) > 0.5f);
+        assertTrue(ShaderFrameStateFeeder.moodStep(0.5f, 0, 2) < 0.5f);
+    }
+
+    @Test
+    void theWrapFiresExactlyAtTheTopAndOnlyFromDarkness() {
+        assertEquals(0.0f, ShaderFrameStateFeeder.moodStep(1.0f - 0.5f / 6000.0f, 0, 0), EPS);
+        // Just below the wrap threshold the climb continues instead of resetting.
+        float below = 1.0f - 2.0f / 6000.0f;
+        assertEquals(below + 1.0f / 6000.0f, ShaderFrameStateFeeder.moodStep(below, 0, 0), EPS);
+        // Light at the top pulls down; it never wraps.
+        assertTrue(ShaderFrameStateFeeder.moodStep(0.9999f, 15, 15) > 0.9f);
     }
 
     @Test

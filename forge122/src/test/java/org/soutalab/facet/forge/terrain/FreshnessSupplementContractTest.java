@@ -26,6 +26,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * {@link MeshBuffers} dropped with the refused completion - the scheduler now
  * guarantees the checkout on every completion path, and the driver's two discard
  * seats return an already-finished build's buffers synchronously.
+ * <p>
+ * Structural pins (AGENTS.md: source-string grep only where the code's shape itself
+ * is the contract): the sprite-index rebuild's re-arm placement inside the
+ * world-bound {@code ensureBuildSide}, the post-drain push's ordering inside
+ * {@code setupTerrain} (a live world/atlas seat), and the exactly-one-direct-cancel
+ * census over the driver. The execution tests drive the seats that can run
+ * offline: the scheduler/driver discard paths, {@code setWorld}'s discard and
+ * re-arm, {@code reload}'s dirtying, and {@code setupTerrain}'s no-world return.
  */
 class FreshnessSupplementContractTest {
 
@@ -366,4 +374,70 @@ class FreshnessSupplementContractTest {
         public void readGeneralQuad(int state, int quadIndex, ModelQuadView out) {
         }
     }
+
+    /** F-3/F-5 executed at the world seat: setWorld re-arms and discards pending. */
+    @Test
+    void setWorldDiscardsPendingBuildsAndRearmsThePush() throws Exception {
+        FacetTerrainDriver driver = new FacetTerrainDriver();
+        setFieldValue(driver, "pushedTextureCellCount", Integer.valueOf(9));
+        java.util.concurrent.CompletableFuture<MeshBuffers> inFlight =
+                new java.util.concurrent.CompletableFuture<>();
+        @SuppressWarnings("unchecked")
+        java.util.Map<Long, java.util.concurrent.CompletableFuture<?>> pending =
+                (java.util.Map<Long, java.util.concurrent.CompletableFuture<?>>)
+                        fieldValue(driver, "pending");
+        pending.put(42L, inFlight);
+        driver.setWorld(org.soutalab.facet.vulkan.TestInstances.allocate(
+                net.minecraft.client.multiplayer.WorldClient.class));
+        assertTrue(inFlight.isCancelled(),
+                "the world-switch discard goes through the buffer-returning helper");
+        assertTrue(pending.isEmpty(), "no pending build survives the world switch");
+        assertEquals(-1, intFieldValue(driver, "pushedTextureCellCount"),
+                "setWorld re-arms the texture-cell push for the new numbering");
+    }
+
+    /** F-3 executed at the reload seat: face table dropped, residents re-dirtied. */
+    @Test
+    void reloadDropsTheFaceTableAndRedirtiesResidents() throws Exception {
+        FacetTerrainDriver driver = new FacetTerrainDriver();
+        setFieldValue(driver, "faceData",
+                org.soutalab.facet.vulkan.TestInstances.allocate(ForgeBlockFaceData.class));
+        it.unimi.dsi.fastutil.longs.LongOpenHashSet resident =
+                (it.unimi.dsi.fastutil.longs.LongOpenHashSet) fieldValue(driver, "resident");
+        resident.add(7L);
+        resident.add(9L);
+        driver.reload();
+        assertTrue(fieldValue(driver, "faceData") == null,
+                "reload drops the face table so the rebuild (and its re-arm) runs");
+        it.unimi.dsi.fastutil.longs.LongOpenHashSet dirty =
+                (it.unimi.dsi.fastutil.longs.LongOpenHashSet) fieldValue(driver, "dirty");
+        assertTrue(dirty.contains(7L) && dirty.contains(9L),
+                "every resident section is re-dirtied for the renumbered rebuild");
+    }
+
+    /** F-5's frame seat without a world: setupTerrain returns before any push. */
+    @Test
+    void setupTerrainWithoutAWorldPushesAndSchedulesNothing() throws Exception {
+        FacetTerrainDriver driver = new FacetTerrainDriver();
+        setFieldValue(driver, "spriteIndex", new AtlasSpriteIndex());
+        setFieldValue(driver, "pushedTextureCellCount", Integer.valueOf(-1));
+        driver.setupTerrain(0.0, 64.0, 0.0);
+        assertEquals(-1, intFieldValue(driver, "pushedTextureCellCount"),
+                "no world: the gate never runs, so the re-arm is not consumed");
+        assertTrue(driver.censusLine().contains("terrainSetupCalls=1"),
+                driver.censusLine());
+    }
+
+    private static Object fieldValue(Object target, String name) throws Exception {
+        Field field = target.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(target);
+    }
+
+    private static int intFieldValue(Object target, String name) throws Exception {
+        Field field = target.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        return field.getInt(target);
+    }
+
 }

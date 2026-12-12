@@ -8,6 +8,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -22,6 +23,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * checkerboard). The built table's real rows need a live game, so - like the other
  * forge wiring pins - the fillRow wiring is pinned by source shape; the live proof
  * rides the post-landing XA reshoot leg (presentedGeneral must lose tex=29).
+ * <p>
+ * Structural pin per AGENTS.md: the fillRow gate placement is a code-shape
+ * contract inside a live-game build, so that assertion stays source-form;
+ * the gate predicate itself executes exhaustively below.
  */
 class ForgeBlockFaceDataRenderTypeTest {
 
@@ -43,6 +48,23 @@ class ForgeBlockFaceDataRenderTypeTest {
     @Test
     void invisibleStatesRecordNoGeometry() {
         assertFalse(ForgeBlockFaceData.recordsGeometry(EnumBlockRenderType.INVISIBLE));
+    }
+
+    @Test
+    void exactlyModelAndLiquidRecordGeometry() {
+        int recording = 0;
+        for (EnumBlockRenderType type : EnumBlockRenderType.values()) {
+            boolean expected = type == EnumBlockRenderType.MODEL
+                    || type == EnumBlockRenderType.LIQUID;
+            assertEquals(expected, ForgeBlockFaceData.recordsGeometry(type),
+                    "recordsGeometry(" + type + ")");
+            if (ForgeBlockFaceData.recordsGeometry(type)) {
+                recording++;
+            }
+        }
+        assertEquals(2, recording, "exactly two render types record geometry");
+        assertFalse(ForgeBlockFaceData.recordsGeometry(null),
+                "a missing render type records no geometry");
     }
 
     @Test

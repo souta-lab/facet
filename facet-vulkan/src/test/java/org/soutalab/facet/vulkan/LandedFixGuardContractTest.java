@@ -19,6 +19,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * removed or reverted, which is the regression this lane exists to catch (several of these fixes
  * are one-line guards a later refactor could silently undo - the region-eviction one already had
  * that shape once, in reverse).
+ *
+ * <p>Structural pins (AGENTS.md): the source-reading tests above are the
+ * code-shape contract for device-bound guards; the pure seats those guards
+ * delegate to (acquire-slot ownership, present disposition, retire-queue
+ * drop) are executed directly below.
  */
 class LandedFixGuardContractTest {
 
@@ -340,6 +345,69 @@ class LandedFixGuardContractTest {
         int present = body.indexOf("presentEngine().present(borrowed, renderFinished)");
         assertTrue(diagnostics >= 0 && guard > diagnostics && present > guard,
                 "the diagnostics stage is guarded and the present still runs after it");
+    }
+
+    @Test
+    void acquireSlotOwnershipPicksOnlyUnownedSlots() {
+        long[] owners = {0L, -1L, 2L, -1L};
+        assertEquals(1, VulkanSwapchain.freeAcquireSlot(owners, 0),
+                "the first unowned slot from the cursor wins");
+        assertEquals(3, VulkanSwapchain.freeAcquireSlot(owners, 2),
+                "the scan wraps past owned slots");
+        assertEquals(1, VulkanSwapchain.freeAcquireSlot(owners, 4),
+                "a cursor at the pool end wraps to the start");
+        long[] allOwned = {0L, 1L, 2L};
+        assertEquals(-1, VulkanSwapchain.freeAcquireSlot(allOwned, 0),
+                "a fully owned pool reports no free slot instead of reusing one");
+        // Reassigning an image frees the slot it held before, so one image
+        // never owns two acquire semaphores.
+        VulkanSwapchain.assignAcquireOwner(owners, 3, 0);
+        assertEquals(-1L, owners[0], "the image's previous slot is freed");
+        assertEquals(0L, owners[3], "the new slot records its owner");
+        assertEquals(2L, owners[2], "other images' slots are untouched");
+    }
+
+    @Test
+    void presentDispositionRetiresOnlyAcquiredUnpresentedImages() {
+        // Three-stage form: nothing acquired, nothing to retire.
+        assertEquals("present", VulkanSwapchain.presentStageDisposition(false, false, false));
+        assertEquals("present", VulkanSwapchain.presentStageDisposition(true, true, true));
+        assertEquals("retire", VulkanSwapchain.presentStageDisposition(true, false, false));
+        assertEquals("retire", VulkanSwapchain.presentStageDisposition(true, true, false));
+        assertEquals("retire", VulkanSwapchain.presentStageDisposition(true, false, true));
+        // Four-stage form: the lender-refusal seat - submitted but never
+        // presented retires, because the signalled semaphore would
+        // otherwise be signalled again.
+        assertEquals("retire",
+                VulkanSwapchain.presentStageDisposition(true, true, true, false));
+        assertEquals("present",
+                VulkanSwapchain.presentStageDisposition(true, true, true, true));
+        assertEquals("present",
+                VulkanSwapchain.presentStageDisposition(false, false, false, false));
+    }
+
+    @Test
+    void dropForDropsOnlyTheNamedDevicesRetirements() {
+        long deviceA = 0x1A2B3C01L;
+        long deviceB = 0x1A2B3C02L;
+        int beforeA = VulkanRetireQueue.pendingFor(deviceA);
+        int beforeB = VulkanRetireQueue.pendingFor(deviceB);
+        boolean[] ran = {false, false};
+        VulkanRetireQueue.retire(deviceA, () -> ran[0] = true);
+        VulkanRetireQueue.retire(deviceB, () -> ran[1] = true);
+        assertEquals(beforeA + 1, VulkanRetireQueue.pendingFor(deviceA));
+        assertEquals(beforeB + 1, VulkanRetireQueue.pendingFor(deviceB));
+
+        int dropped = VulkanRetireQueue.dropFor(deviceA);
+        assertTrue(dropped >= 1, "the device-lost exit drops its retirements");
+        assertEquals(beforeA, VulkanRetireQueue.pendingFor(deviceA),
+                "the dropped device's queue is empty");
+        assertEquals(beforeB + 1, VulkanRetireQueue.pendingFor(deviceB),
+                "another device's retirements survive the drop");
+        assertFalse(ran[0], "dropped destroyers never run against a lost device");
+        // Clean up the survivor so the shared queue carries no test residue.
+        VulkanRetireQueue.dropFor(deviceB);
+        assertFalse(ran[1]);
     }
 
     /** Test working directories differ between the module gate and a repo-root run; both shapes are tried. */

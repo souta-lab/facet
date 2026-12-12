@@ -2,13 +2,20 @@ package org.soutalab.facet.vulkan;
 
 import org.junit.jupiter.api.Test;
 
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
+
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -155,5 +162,107 @@ class Bh09LateScissorRemovalContractTest {
         String diagnostics = read(VULKAN + "BackendDiagnostics.java");
         assertTrue(diagnostics.contains("scissorLateCapturedGroups="),
                 "the summary line still carries the counter");
+    }
+
+    @Test
+    void anEnabledFlagWithoutAClipBoxStillReachesTheDrawUnclipped() {
+        assertArrayEquals(new int[] {0, 0, 854, 480, 0, 0, 854, 480},
+                Lane2ImmediateRecorder.facet$viewportScissorRect(
+                        new int[] {0, 0, 854, 480}, null, true, 854, 480));
+    }
+
+    @Test
+    void aDegenerateEnabledCaptureClipsEverythingRatherThanFallingBack() {
+        assertArrayEquals(new int[] {0, 0, 854, 480, 100, 100, 0, 0},
+                Lane2ImmediateRecorder.facet$viewportScissorRect(
+                        new int[] {0, 0, 854, 480}, new int[] {100, 100, 0, 50}, true, 854, 480));
+        assertArrayEquals(new int[] {0, 0, 854, 480, 100, 100, 0, 0},
+                Lane2ImmediateRecorder.facet$viewportScissorRect(
+                        new int[] {0, 0, 854, 480}, new int[] {100, 100, -10, 50}, true, 854, 480));
+    }
+
+    @Test
+    void aCaptureCoveringTheWholeViewportLeavesTheScissorOnTheViewport() {
+        assertArrayEquals(new int[] {100, 50, 400, 300, 100, 50, 400, 300},
+                Lane2ImmediateRecorder.facet$viewportScissorRect(
+                        new int[] {100, 50, 400, 300}, new int[] {-100, -100, 2000, 2000},
+                        true, 854, 480));
+    }
+
+    @Test
+    void theCaptureIntersectsTheDrawableClippedViewportNotTheRawOne() {
+        assertArrayEquals(new int[] {0, 0, 300, 250, 200, 200, 100, 50},
+                Lane2ImmediateRecorder.facet$viewportScissorRect(
+                        new int[] {-100, -50, 400, 300}, new int[] {200, 200, 400, 400},
+                        true, 854, 480));
+        assertArrayEquals(new int[] {0, 0, 760, 440, 700, 400, 60, 40},
+                Lane2ImmediateRecorder.facet$viewportScissorRect(
+                        new int[] {0, 0, 854, 480}, new int[] {700, 400, 100, 100},
+                        true, 760, 440));
+    }
+
+    @Test
+    void theRectangleRuleIsPureAndTheAllocatingFormReturnsAFreshArray() {
+        int[] viewport = {0, 0, 854, 480};
+        int[] clip = {10, 20, 100, 50};
+        int[] first = Lane2ImmediateRecorder.facet$viewportScissorRect(viewport, clip, true, 854, 480);
+        int[] second = Lane2ImmediateRecorder.facet$viewportScissorRect(viewport, clip, true, 854, 480);
+        assertArrayEquals(new int[] {0, 0, 854, 480, 10, 20, 100, 50}, first);
+        assertArrayEquals(first, second);
+        assertNotSame(first, second, "each call owns its rectangle");
+        assertArrayEquals(new int[] {0, 0, 854, 480}, viewport, "viewport input untouched");
+        assertArrayEquals(new int[] {10, 20, 100, 50}, clip, "captured box untouched");
+    }
+
+    @Test
+    void theReusedScratchCannotCarryOneGroupsClipIntoTheNext() {
+        int[] out = new int[8];
+        assertSame(out, Lane2ImmediateRecorder.facet$viewportScissorRectInto(
+                new int[] {0, 0, 854, 480}, new int[] {10, 20, 100, 50}, true, 854, 480, out));
+        assertArrayEquals(new int[] {0, 0, 854, 480, 10, 20, 100, 50}, out);
+        assertSame(out, Lane2ImmediateRecorder.facet$viewportScissorRectInto(
+                new int[] {0, 0, 854, 480}, new int[] {10, 20, 100, 50}, false, 854, 480, out));
+        assertArrayEquals(new int[] {0, 0, 854, 480, 0, 0, 854, 480}, out,
+                "a disabled capture overwrites every slot the enabled one narrowed");
+    }
+
+    @Test
+    void theLateCounterIsPerInstanceAndIndependentOfTheCapturedCounter() {
+        ImmediateStatistics statistics = new ImmediateStatistics();
+        ImmediateStatistics other = new ImmediateStatistics();
+        statistics.setScissorLateCapturedGroups(41);
+        statistics.noteScissorLateCapturedGroups();
+        assertEquals(42, statistics.scissorLateCapturedGroups());
+        assertEquals(0, other.scissorLateCapturedGroups());
+        assertEquals(0, statistics.scissorCapturedGroups());
+    }
+
+    @Test
+    void thePinnedSeatsKeepTheirShape() throws Exception {
+        Method rect = Lane2ImmediateRecorder.class.getDeclaredMethod(
+                "facet$viewportScissorRect", int[].class, int[].class, boolean.class,
+                int.class, int.class);
+        assertTrue(Modifier.isStatic(rect.getModifiers()));
+        assertFalse(Modifier.isPublic(rect.getModifiers()));
+        assertEquals(int[].class, rect.getReturnType());
+        Method into = Lane2ImmediateRecorder.class.getDeclaredMethod(
+                "facet$viewportScissorRectInto", int[].class, int[].class, boolean.class,
+                int.class, int.class, int[].class);
+        assertTrue(Modifier.isStatic(into.getModifiers()));
+        assertEquals(int[].class, into.getReturnType());
+        Field openBox = Lane2ImmediateRecorder.class.getDeclaredField("currentGroupScissor");
+        assertEquals(int[].class, openBox.getType());
+        assertFalse(Modifier.isStatic(openBox.getModifiers()));
+        assertEquals(boolean.class, Lane2ImmediateRecorder.class
+                .getDeclaredField("currentGroupScissorEnabled").getType());
+        assertEquals(int[].class, ImmediateGroup.class.getDeclaredField("scissorBox").getType());
+        assertEquals(boolean.class, ImmediateGroup.class.getDeclaredField("scissorEnabled").getType());
+        Method note = ImmediateStatistics.class.getDeclaredMethod("noteScissorLateCapturedGroups");
+        assertEquals(void.class, note.getReturnType());
+        assertFalse(Modifier.isStatic(note.getModifiers()));
+        assertEquals(long.class, ImmediateStatistics.class
+                .getDeclaredMethod("scissorLateCapturedGroups").getReturnType());
+        assertEquals(void.class, ImmediateStatistics.class
+                .getDeclaredMethod("setScissorLateCapturedGroups", long.class).getReturnType());
     }
 }

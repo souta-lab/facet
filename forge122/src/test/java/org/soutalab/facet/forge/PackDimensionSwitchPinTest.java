@@ -1,5 +1,10 @@
 package org.soutalab.facet.forge;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
@@ -21,7 +26,10 @@ import org.junit.jupiter.api.Test;
  * (BH13-1's seat contract - the dimension path was the one deactivation path
  * that did not come through the clear) and the failed-selection fingerprint
  * is recorded so the T1-5g fix-and-retry can release the failure when the
- * pack's files change on disk. The second pin covers the Q-3 remainder at
+ * pack's files change on disk. The head itself is game-bound, so that seat
+ * stays a structural pin (code shape is the contract, per AGENTS.md); the
+ * seats it drives - the terrain pack seats and the failed-selection
+ * fingerprint - are executed directly below. The second pin covers the Q-3 remainder at
  * the same seat: the smoothing half-life reader's failure fallback must be
  * logged with the dimension named, like its sibling readers, never swallowed.
  */
@@ -72,6 +80,56 @@ class PackDimensionSwitchPinTest {
                         + "the logged fallback its sibling readers carry");
         assertTrue(body.contains("dimensionName()"),
                 "the half-life reader's fallback warning does not name the dimension (Q-3)");
+    }
+
+
+    @Test
+    void clearingTheTerrainPackSeatsReturnsThemToTheNoPackForm() {
+        var settings = new org.soutalab.facet.shader.block_rendering.BlockRenderingSettings(
+                java.util.Map.of(), new it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap<>(),
+                java.util.Map.of(), new it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap<>(),
+                new it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap<>(),
+                1.0f, false, false, false);
+        var requirements = new org.soutalab.facet.core.shader.TerrainVertexRequirements(
+                true, true, false, false, false);
+        try {
+            org.soutalab.facet.forge.terrain.FacetTerrainDriver.setPackBlockSettings(settings);
+            org.soutalab.facet.forge.terrain.FacetTerrainDriver
+                    .setPackVertexRequirements(requirements);
+            assertSame(settings,
+                    org.soutalab.facet.forge.terrain.FacetTerrainDriver.packBlockSettings(),
+                    "the pushed block settings are the seat's live value");
+            // The exact clear the failed-dimension head performs.
+            org.soutalab.facet.forge.terrain.FacetTerrainDriver.setPackBlockSettings(null);
+            org.soutalab.facet.forge.terrain.FacetTerrainDriver.setPackVertexRequirements(null);
+            assertNull(org.soutalab.facet.forge.terrain.FacetTerrainDriver.packBlockSettings(),
+                    "after the clear the mc_Entity column is back to raw ids (no-pack form)");
+        } finally {
+            org.soutalab.facet.forge.terrain.FacetTerrainDriver.setPackBlockSettings(null);
+            org.soutalab.facet.forge.terrain.FacetTerrainDriver.setPackVertexRequirements(null);
+        }
+    }
+
+    @Test
+    void theFailedSelectionFingerprintMovesWhenANestedPackFileChanges() throws Exception {
+        Path root = Files.createTempDirectory("facet-dimension-fingerprint");
+        Path shaders = root.resolve("pack").resolve("shaders").resolve("world0");
+        Files.createDirectories(shaders);
+        Path program = shaders.resolve("composite.fsh");
+        Files.writeString(program, "void main() {}");
+        java.lang.reflect.Method fingerprint = org.soutalab.facet.forge.ui.ShaderPackAccess.class
+                .getDeclaredMethod("packFingerprint", Path.class, String.class);
+        fingerprint.setAccessible(true);
+        String before = (String) fingerprint.invoke(null, root, "pack");
+        assertNotNull(before, "a readable pack fingerprints");
+        assertEquals(before, fingerprint.invoke(null, root, "pack"),
+                "an unchanged pack keeps its fingerprint, so no retry fires");
+        Files.writeString(program, "void main() { /* fixed */ }");
+        assertNotEquals(before, fingerprint.invoke(null, root, "pack"),
+                "editing a dimension program moves the fingerprint (BH13-2), "
+                        + "releasing the T1-5g fix-and-retry");
+        assertNull(fingerprint.invoke(null, root, "missing-pack"),
+                "an unreadable pack never triggers a retry");
     }
 
     /** Test working directories differ between the module gate and a repo-root run; both shapes are tried. */

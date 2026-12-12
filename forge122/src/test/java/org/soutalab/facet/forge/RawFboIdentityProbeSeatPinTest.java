@@ -1,6 +1,8 @@
 package org.soutalab.facet.forge;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
@@ -23,7 +25,10 @@ import org.junit.jupiter.api.Test;
  * {@code Lane2ImmediateRecorder}, where they now live; the publication map is read off the
  * {@code PresentSwapchain} instance that owns it. These pins tie both halves - the probe's
  * reflective names and the production declarations they name - so the next dismantling move
- * fails here instead of silently killing the probe again. The probe's behaviour in a running
+ * fails here instead of silently killing the probe again. The reflective
+ * names are also resolved against the real classes below, so a rename fails
+ * at execution, not only at the source pin (the probe source itself stays a
+ * structural pin: its shape is the contract, per AGENTS.md). The probe's behaviour in a running
  * game is covered by the fixture legs that opt into it ({@code rawFboIdentityProbe}).
  */
 class RawFboIdentityProbeSeatPinTest {
@@ -115,6 +120,81 @@ class RawFboIdentityProbeSeatPinTest {
         String swapchain = Files.readString(findRepoFile(PRESENT_SWAPCHAIN, "../" + PRESENT_SWAPCHAIN));
         assertTrue(swapchain.contains("publishedFrameImages"),
                 "the present swapchain owns the published-frame-images map the probe inspects");
+    }
+
+
+    @Test
+    void theReflectiveSeatsResolveOnTheRealClasses() throws Exception {
+        // Resolve the probe's reflective names against the compiled classes
+        // themselves, read as class files: loading the adapter would drag in
+        // the Vulkan natives the offline suite does not have, but the names
+        // the probe resolves are right there in the bytecode.
+        java.util.Set<String> adapterFields =
+                classFileFieldNames("org/soutalab/facet/vulkan/VulkanBackendAdapter.class");
+        assertTrue(adapterFields.containsAll(java.util.Set.of(
+                "funnel", "presentSwapchain", "textureCopyService")),
+                "the adapter fields the probe resolves exist: " + adapterFields);
+        java.util.Set<String> adapterMethods =
+                classFileMethodNames("org/soutalab/facet/vulkan/VulkanBackendAdapter.class");
+        assertTrue(adapterMethods.containsAll(java.util.Set.of(
+                "bindFramebuffer", "facet$forgetDeletedFramebuffer")),
+                "the adapter calls the probe's cleanup uses exist");
+        java.util.Set<String> recorderFields =
+                classFileFieldNames("org/soutalab/facet/vulkan/Lane2ImmediateRecorder.class");
+        assertTrue(recorderFields.containsAll(java.util.Set.of(
+                "targetRegistry", "currentFramebufferIdentity")),
+                "the recorder fields the probe resolves through the funnel exist");
+        java.util.Set<String> recorderMethods =
+                classFileMethodNames("org/soutalab/facet/vulkan/Lane2ImmediateRecorder.class");
+        assertTrue(recorderMethods.containsAll(java.util.Set.of(
+                "offTargetTarget", "facet$adoptRawFramebufferColorTexture",
+                "facet$publishFramebufferColorTexture")),
+                "the recorder methods the probe resolves through the funnel exist");
+        assertTrue(classFileFieldNames("org/soutalab/facet/vulkan/PresentSwapchain.class")
+                        .contains("publishedFrameImages"),
+                "the publication map lives on the swapchain the probe reads it off");
+    }
+
+    private static java.lang.classfile.ClassModel classModel(String resource) throws Exception {
+        try (java.io.InputStream in =
+                RawFboIdentityProbeSeatPinTest.class.getClassLoader()
+                        .getResourceAsStream(resource)) {
+            assertTrue(in != null, "compiled class on the test classpath: " + resource);
+            return java.lang.classfile.ClassFile.of().parse(in.readAllBytes());
+        }
+    }
+
+    private static java.util.Set<String> classFileFieldNames(String resource) throws Exception {
+        java.util.Set<String> names = new java.util.HashSet<>();
+        for (java.lang.classfile.FieldModel field : classModel(resource).fields()) {
+            names.add(field.fieldName().stringValue());
+        }
+        return names;
+    }
+
+    private static java.util.Set<String> classFileMethodNames(String resource) throws Exception {
+        java.util.Set<String> names = new java.util.HashSet<>();
+        for (java.lang.classfile.MethodModel method : classModel(resource).methods()) {
+            names.add(method.methodName().stringValue());
+        }
+        return names;
+    }
+
+    @Test
+    void rawFramebufferIdentitiesAreDistinctAndZeroIsTheDefault() {
+        assertEquals(0L, org.soutalab.facet.vulkan.RenderTargetRegistry
+                .rawFramebufferIdentity(0), "framebuffer 0 is the default target, identity 0");
+        java.util.Set<Long> identities = new java.util.HashSet<>();
+        for (int framebuffer : new int[] {1, 2, 3, 17, 1024, Integer.MAX_VALUE, -1}) {
+            long identity = org.soutalab.facet.vulkan.RenderTargetRegistry
+                    .rawFramebufferIdentity(framebuffer);
+            assertNotEquals(0L, identity, "a real framebuffer never aliases the default");
+            assertTrue(identities.add(identity),
+                    "distinct framebuffers keep distinct identities: " + framebuffer);
+        }
+        assertEquals(org.soutalab.facet.vulkan.RenderTargetRegistry.rawFramebufferIdentity(7),
+                org.soutalab.facet.vulkan.RenderTargetRegistry.rawFramebufferIdentity(7),
+                "the derivation the probe calls is deterministic");
     }
 
     /** Test working directories differ between the module gate and a repo-root run; both shapes are tried. */

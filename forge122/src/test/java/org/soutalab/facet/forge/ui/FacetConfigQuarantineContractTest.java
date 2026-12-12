@@ -22,22 +22,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * session continues in the normal writable state. If the quarantine rename itself
  * fails, the original is never overwritten: no fresh file is created and every save
  * is rejected. Saves always go through a temp file replaced atomically.
+ *
+ * <p>Conversion (#451): every contract here is executed against the real
+ * filesystem seats. The one form that cannot be executed - the atomic-move
+ * request and its plain-replace fallback, which only a filesystem without
+ * atomic moves can trigger - is resolved from {@link FacetConfig}'s
+ * class-file constant pool instead of its source text, and labelled as
+ * such at the test.
  */
 class FacetConfigQuarantineContractTest {
-
-    /** Repo-root-relative source lookup, tolerant of a module-dir working directory. */
-    private static Path findRepoFile(String repoRelative) {
-        Path direct = Path.of(repoRelative);
-        if (Files.exists(direct)) {
-            return direct;
-        }
-        Path fromModule = Path.of("..").resolve(repoRelative);
-        if (Files.exists(fromModule)) {
-            return fromModule;
-        }
-        throw new IllegalStateException("cannot locate " + repoRelative + " from "
-                + Path.of("").toAbsolutePath());
-    }
 
     private static List<Path> quarantineFiles(Path dir) throws IOException {
         try (Stream<Path> entries = Files.list(dir)) {
@@ -155,16 +148,82 @@ class FacetConfigQuarantineContractTest {
         assertEquals(42, FacetConfig.load(path).debug.logLinesPerTag,
                 "the saved file parses back cleanly (no half-written JSON)");
 
-        // The write form itself is pinned in the source: temp sibling + atomic move
-        // with a plain-replace fallback for filesystems without atomic moves.
-        String source = Files.readString(findRepoFile(
-                "forge122/src/main/java/org/soutalab/facet/forge/ui/FacetConfig.java"),
-                StandardCharsets.UTF_8);
-        assertTrue(source.contains("target.getFileName() + \".tmp\""),
+        // The write form itself - atomic move with a plain-replace fallback
+        // for filesystems without atomic moves - cannot be triggered on a
+        // filesystem that supports atomic moves, so it is resolved from the
+        // class-file constant pool (bytecode, not source text): the move
+        // option, the fallback exception type and the .tmp sibling suffix
+        // must all be referenced by the shipped class.
+        String constantPool;
+        try (java.io.InputStream in =
+                     FacetConfig.class.getResourceAsStream("FacetConfig.class")) {
+            assertTrue(in != null, "FacetConfig class file is readable");
+            constantPool = new String(in.readAllBytes(), StandardCharsets.ISO_8859_1);
+        }
+        assertTrue(constantPool.contains(".tmp"),
                 "writes go to a .tmp sibling first");
-        assertTrue(source.contains("StandardCopyOption.ATOMIC_MOVE"),
+        assertTrue(constantPool.contains("ATOMIC_MOVE"),
                 "the temp file replaces the target atomically");
-        assertTrue(source.contains("AtomicMoveNotSupportedException"),
+        assertTrue(constantPool.contains("AtomicMoveNotSupportedException"),
                 "filesystems without atomic moves fall back to a plain replace");
+    }
+
+    @Test
+    void blockedTempSiblingFailsTheSaveAndLeavesTheOriginalIntact(@TempDir Path dir)
+            throws Exception {
+        // Behavioural proof of temp-then-replace: if the .tmp sibling cannot
+        // be written, the save fails before the target is ever touched - a
+        // direct write to the target would have succeeded (and truncated it).
+        Path path = dir.resolve(FacetConfig.DEFAULT_FILE_NAME);
+        FacetConfig config = FacetConfig.load(path);
+        config.debug.logLinesPerTag = 7;
+        config.save();
+        String before = Files.readString(path, StandardCharsets.UTF_8);
+
+        Path temp = path.resolveSibling(path.getFileName() + ".tmp");
+        Files.createDirectory(temp);
+        Files.writeString(temp.resolve("occupant"), "x", StandardCharsets.UTF_8);
+        config.debug.logLinesPerTag = 99;
+        assertThrows(RuntimeException.class, config::save,
+                "a save whose temp sibling is blocked must fail, not write direct");
+        assertEquals(before, Files.readString(path, StandardCharsets.UTF_8),
+                "the failed save left the original byte-identical");
+        // load() re-saves the sanitised config through the same temp
+        // sibling, so while the temp is blocked a load fails the same
+        // way - it throws, it does not return a failure value - and the
+        // original still is not touched. (On Windows the blocked temp
+        // directory surfaces as AccessDeniedException; the wrapped
+        // message is the stable part.)
+        RuntimeException loadFailure =
+                assertThrows(RuntimeException.class, () -> FacetConfig.load(path),
+                        "a load whose temp sibling is blocked must fail, not write direct");
+        assertTrue(loadFailure.getMessage().contains("Could not write Facet config"),
+                "the load failure names the write it could not do: " + loadFailure);
+        assertEquals(before, Files.readString(path, StandardCharsets.UTF_8),
+                "the failed load left the original byte-identical");
+
+        // Unblocked, the very next save lands normally and consumes the temp.
+        Files.delete(temp.resolve("occupant"));
+        Files.delete(temp);
+        config.save();
+        assertFalse(Files.exists(temp), "the temp file is moved onto the target");
+        assertEquals(99, FacetConfig.load(path).debug.logLinesPerTag);
+    }
+
+    @Test
+    void repeatedSavesEachReplaceWhollyAndLeaveNoTempBehind(@TempDir Path dir)
+            throws Exception {
+        Path path = dir.resolve(FacetConfig.DEFAULT_FILE_NAME);
+        FacetConfig config = FacetConfig.load(path);
+        Path temp = path.resolveSibling(path.getFileName() + ".tmp");
+        for (int value : new int[] {1, 200, 3}) {
+            config.debug.logLinesPerTag = value;
+            config.save();
+            assertFalse(Files.exists(temp), "no temp survives save of " + value);
+            assertEquals(value, FacetConfig.load(path).debug.logLinesPerTag,
+                    "each save is the complete new config, never a merge with the last");
+        }
+        assertEquals(0, quarantineFiles(dir).size(),
+                "healthy repeated saves never quarantine");
     }
 }

@@ -35,6 +35,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * canonical locations through {@code GLSMPrograms.glGetUniformLocation} itself, and the
  * fallback namespace dropping at the store - lives in facet-vulkan's
  * {@code DirectGlGllessHashLocationTest}, whose classpath can load it.
+ * Structural pin per AGENTS.md: the hint-composition assertion above stays
+ * source-form for that classpath reason; the hash, fallback namespace, and
+ * null-name seats below execute directly.
  */
 class FacetGllessUniformLocationContractTest {
 
@@ -83,6 +86,45 @@ class FacetGllessUniformLocationContractTest {
         // -1 exists only for a null name pointer, never for an unknown program or name -
         // the property vanilla's ShaderManager needs to keep the uniform at all.
         assertEquals(-1, FacetGllessHint.glUniformLocation(424242, 0L));
+    }
+
+    @Test
+    void hashStaysInsideTheThirtyBitRangeForEveryShapeOfName() {
+        assertEquals(0, GllessLocationHash.hash(""));
+        String[] names = {"a", "modelViewMatrix", "gbufferModelViewInverse",
+                "shadowtex0", "uniform.with.dots", "array[3]", "veryLongUniformName".repeat(40),
+                "caf\u00e9", "\u6a21\u578b"};
+        for (String name : names) {
+            int hash = GllessLocationHash.hash(name);
+            assertTrue(hash >= 0 && hash < 0x40000000,
+                    "hash of " + name + " must stay in [0, 2^30): " + hash);
+            assertEquals(hash, GllessLocationHash.hash(name), "hash is deterministic");
+        }
+    }
+
+    @Test
+    void fallbackNamespaceSitsAboveCanonicalAndHashRanges() {
+        // The fallback form the hint answers with: hash | bit 30. It must never
+        // collide with a canonical location or a bare hash, for any name.
+        for (String name : new String[] {"Aa", "BB", "modelViewMatrix", "", "x"}) {
+            int fallback = GllessLocationHash.hash(name) | 0x40000000;
+            assertTrue(fallback >= 0x40000000,
+                    "fallback for " + name + " sits in the bit-30 namespace: " + fallback);
+            assertTrue(fallback != GllessLocationHash.hash(name),
+                    "fallback never equals the bare hash");
+        }
+        // The colliding pair still collides in fallback form - which is exactly
+        // why the canonical-first route, not the fallback, carries the contract.
+        assertEquals(GllessLocationHash.hash("Aa") | 0x40000000,
+                GllessLocationHash.hash("BB") | 0x40000000);
+    }
+
+    @Test
+    void nullNameIsMinusOneForEveryProgram() {
+        for (int program : new int[] {0, 1, -1, Integer.MAX_VALUE, Integer.MIN_VALUE}) {
+            assertEquals(-1, FacetGllessHint.glUniformLocation(program, 0L),
+                    "null name pointer answers -1 for program " + program);
+        }
     }
 
     @Test

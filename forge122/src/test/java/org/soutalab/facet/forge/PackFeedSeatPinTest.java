@@ -1,5 +1,6 @@
 package org.soutalab.facet.forge;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -16,7 +17,9 @@ import org.junit.jupiter.api.Test;
  * armed by the head so it fires exactly once per pass. The behavioural half -
  * that the matrices sampled there are the frame's 3D perspective pair - is a
  * fixture-leg matter; what the offline suite pins is that the call sits at the
- * seat the diagnosis named and nowhere else.
+ * seat the diagnosis named and nowhere else (structural pin: the seat's shape
+ * is the contract, per AGENTS.md). The feeder's pure derivations the feed
+ * runs are executed directly below.
  */
 class PackFeedSeatPinTest {
 
@@ -75,6 +78,57 @@ class PackFeedSeatPinTest {
                 "the feed hook does not sit at the camera setup's return");
         assertTrue(hook.contains("onCameraSetupComplete"),
                 "the feed hook does not call the access seat's camera-setup hook");
+    }
+
+
+    @Test
+    void theFeedersAngleDerivationsFollowThePackConvention() {
+        // Noon/midnight anchors: game celestial 0/0.5 -> pack scalar 0.25/0.75.
+        assertEquals(0.25f, ShaderFrameStateFeeder.packScalarAngle(0.0f), 1e-6f);
+        assertEquals(0.75f, ShaderFrameStateFeeder.packScalarAngle(0.5f), 1e-6f);
+        assertEquals(0.0f, ShaderFrameStateFeeder.packScalarAngle(0.75f), 1e-6f,
+                "the scalar wraps into [0, 1)");
+        for (float celestial = -1.0f; celestial <= 2.0f; celestial += 0.05f) {
+            float scalar = ShaderFrameStateFeeder.packScalarAngle(celestial);
+            assertTrue(scalar >= 0.0f && scalar < 1.0f, "scalar in [0,1): " + scalar);
+            float shadow = ShaderFrameStateFeeder.packShadowAngle(scalar);
+            assertTrue(shadow >= 0.0f && shadow < 0.5f, "shadow angle in [0,0.5): " + shadow);
+        }
+        assertEquals(0.25f, ShaderFrameStateFeeder.packShadowAngle(0.25f), 1e-6f,
+                "by day the shadow body is the sun: scalar unchanged");
+        assertEquals(0.25f, ShaderFrameStateFeeder.packShadowAngle(0.75f), 1e-6f,
+                "by night the moon folds the second half cycle back");
+    }
+
+    @Test
+    void theFeedersSunDirectionIsAUnitVectorWithNoonAtTheZenith() {
+        org.joml.Vector3f noon = ShaderFrameStateFeeder.sunDirectionWorld(0.0f, 0.0f);
+        assertEquals(1.0f, noon.length(), 1e-5f);
+        assertEquals(1.0f, noon.y, 1e-5f, "celestial 0 is noon: sun at the zenith");
+        org.joml.Vector3f midnight = ShaderFrameStateFeeder.sunDirectionWorld(0.5f, 0.0f);
+        assertEquals(-1.0f, midnight.y, 1e-5f);
+        org.joml.Vector3f shadow = ShaderFrameStateFeeder.shadowLightDirectionWorld(0.5f, 0.0f);
+        assertTrue(shadow.y >= 0.0f, "the shadow body is always the one above the horizon");
+        for (float celestial = 0.0f; celestial < 1.0f; celestial += 0.05f) {
+            assertEquals(1.0f,
+                    ShaderFrameStateFeeder.sunDirectionWorld(celestial, 25.0f).length(), 1e-5f,
+                    "sun-path rotation keeps the direction a unit vector");
+        }
+    }
+
+    @Test
+    void theFeedersSmoothingHalvesTheGapEveryHalfLife() {
+        assertEquals(0.5f, ShaderFrameStateFeeder.smoothHalfLife(0.0f, 1.0f, 2.0f, 2.0f, 2.0f),
+                1e-6f, "one half-life of frame time closes half the gap");
+        assertEquals(0.75f, ShaderFrameStateFeeder.smoothHalfLife(0.0f, 1.0f, 4.0f, 2.0f, 2.0f),
+                1e-6f);
+        assertEquals(1.0f, ShaderFrameStateFeeder.smoothHalfLife(0.0f, 1.0f, 1.0f, 0.0f, 2.0f),
+                0.0f, "a non-positive half-life snaps to the target");
+        assertEquals(0.25f, ShaderFrameStateFeeder.smoothHalfLife(0.25f, 1.0f, 0.0f, 2.0f, 2.0f),
+                0.0f, "a non-positive frame time changes nothing");
+        assertEquals(0.25f,
+                ShaderFrameStateFeeder.smoothHalfLife(0.25f, Float.NaN, 1.0f, 2.0f, 2.0f), 0.0f,
+                "a non-finite target never poisons the smoothed value");
     }
 
     /** Test working directories differ between the module gate and a repo-root run; both shapes are tried. */

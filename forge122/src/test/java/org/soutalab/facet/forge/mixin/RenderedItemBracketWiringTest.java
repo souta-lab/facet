@@ -1,5 +1,6 @@
 package org.soutalab.facet.forge.mixin;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
@@ -21,6 +22,11 @@ import org.junit.jupiter.api.Test;
  * captured hand draw's payload carries the resolved id - is a fixture-leg
  * matter; what the offline suite pins is that the wiring sits at the seats
  * the fix named.
+ * <p>
+ * Structural pin per AGENTS.md: the HEAD/RETURN seat shape is game-bound and
+ * stays source-form, explicitly labelled as such; the id resolution the
+ * bracket pushes and the patch-group registration execute below against the
+ * production seats directly.
  */
 class RenderedItemBracketWiringTest {
 
@@ -86,5 +92,60 @@ class RenderedItemBracketWiringTest {
         assertTrue(groups.contains("\"core.ItemRendererRenderedItemIdMixin\""),
                 "the mixin is missing from the patch-group table:"
                         + " check_patch_groups would flag the discovered mixin as unlisted");
+    }
+
+    @Test
+    void theBracketResolvesTheRenderedStackThroughThePackItemMap() {
+        // Execution: the exact conversion the HEAD handler pushes - a mapped
+        // stack reads its item.properties id, an unmapped one and an empty
+        // stack read -1, and with no pack settings the raw registry id is
+        // the fallback the feeder documents.
+        it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap<
+                org.soutalab.facet.shader.shaderpack.materialmap.NamespacedId> itemIds =
+                new it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap<>();
+        itemIds.defaultReturnValue(
+                org.soutalab.facet.shader.block_rendering.BlockRenderingSettings.UNMAPPED_ID);
+        itemIds.put(new org.soutalab.facet.shader.shaderpack.materialmap.NamespacedId(
+                "minecraft", "diamond_sword"), 4242);
+        it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap<
+                org.soutalab.facet.shader.shaderpack.materialmap.NamespacedId> empty =
+                new it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap<>();
+        empty.defaultReturnValue(
+                org.soutalab.facet.shader.block_rendering.BlockRenderingSettings.UNMAPPED_ID);
+        var settings = new org.soutalab.facet.shader.block_rendering.BlockRenderingSettings(
+                java.util.Map.of(), empty, java.util.Map.of(), empty, itemIds,
+                1.0f, false, true, true);
+        net.minecraft.item.Item sword = new net.minecraft.item.Item();
+        sword.setRegistryName("minecraft", "diamond_sword");
+        net.minecraft.item.Item unmapped = new net.minecraft.item.Item();
+        unmapped.setRegistryName("minecraft", "stick");
+        assertEquals(4242, org.soutalab.facet.forge.ShaderFrameStateFeeder.heldItemId(
+                new net.minecraft.item.ItemStack(sword), settings),
+                "a mapped rendered stack pushes its item.properties id");
+        assertEquals(-1, org.soutalab.facet.forge.ShaderFrameStateFeeder.heldItemId(
+                new net.minecraft.item.ItemStack(unmapped), settings),
+                "an unmapped rendered stack pushes -1, never a neighbour's id");
+        assertEquals(-1, org.soutalab.facet.forge.ShaderFrameStateFeeder.heldItemId(
+                net.minecraft.item.ItemStack.EMPTY, settings),
+                "an empty hand pushes -1");
+        assertEquals(net.minecraft.item.Item.getIdFromItem(sword),
+                org.soutalab.facet.forge.ShaderFrameStateFeeder.heldItemId(
+                        new net.minecraft.item.ItemStack(sword), null),
+                "with no pack settings pushed, the raw registry id is the fallback");
+    }
+
+    @Test
+    void thePatchGroupTableResolvesTheMixinToTheEntitiesGroup() {
+        // Execution of the table the source pin above reads: the mixin
+        // resolves to its group by both name forms, and the group lists it.
+        assertEquals("entities", org.soutalab.facet.patch.PatchGroups
+                .of("core.ItemRendererRenderedItemIdMixin"));
+        assertEquals("entities", org.soutalab.facet.patch.PatchGroups.of(
+                "org.soutalab.facet.forge.mixin.core.ItemRendererRenderedItemIdMixin"));
+        assertTrue(org.soutalab.facet.patch.PatchGroups.get("entities").members()
+                        .contains("core.ItemRendererRenderedItemIdMixin"),
+                "the entities group carries the rendered-item bracket");
+        assertTrue(org.soutalab.facet.patch.PatchGroups.isEssential("entities"),
+                "the bracket's group is never quarantined away from its capture seats");
     }
 }

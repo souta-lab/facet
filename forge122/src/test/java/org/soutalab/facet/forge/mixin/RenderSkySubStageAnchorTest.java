@@ -7,6 +7,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -33,6 +34,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * A drift in any ordinal silently re-stages a neighbouring sub-draw (the
  * moon read as the sun), so the whole set is pinned here against the mixin
  * source, beside the count of brackets each sub-section opens.
+ * <p>
+ * Structural pin per AGENTS.md: the injection ordinals are game-bound shape
+ * (they count calls inside vanilla's renderSky body) and stay source-form,
+ * explicitly labelled as such; what the brackets open - the sub-stage the
+ * capture seat reads - and the celestial substitution's vanilla passthrough
+ * execute below against the production seats directly.
  */
 class RenderSkySubStageAnchorTest {
 
@@ -122,6 +129,70 @@ class RenderSkySubStageAnchorTest {
         assertEquals(2, occurrences(text, "FramePassTimings.end(\"skyStars\")"));
         assertEquals(3, occurrences(text, "FramePassTimings.begin(\"skyVoid\")"));
         assertEquals(3, occurrences(text, "FramePassTimings.end(\"skyVoid\")"));
+    }
+
+    @Test
+    void eachSubSectionBracketOpensItsOwnSubStage() {
+        // Execution: the names the anchors bracket are the names the capture
+        // seat reads back, one sub-stage per sub-draw, NONE outside all.
+        assertEquals(org.soutalab.facet.core.shader.Lane2CaptureLedger.SkySubStage.NONE,
+                org.soutalab.facet.vulkan.FramePassTimings.skySubStage());
+        String[][] sections = {
+                {"skySunset", "SUNSET"}, {"skySun", "SUN"}, {"skyMoon", "MOON"},
+                {"skyStars", "STARS"}, {"skyVoid", "VOID"},
+        };
+        for (String[] section : sections) {
+            org.soutalab.facet.vulkan.FramePassTimings.begin(section[0]);
+            try {
+                assertEquals(
+                        org.soutalab.facet.core.shader.Lane2CaptureLedger.SkySubStage
+                                .valueOf(section[1]),
+                        org.soutalab.facet.vulkan.FramePassTimings.skySubStage(),
+                        section[0] + " opens the " + section[1] + " sub-stage");
+            } finally {
+                org.soutalab.facet.vulkan.FramePassTimings.end(section[0]);
+            }
+        }
+        assertEquals(org.soutalab.facet.core.shader.Lane2CaptureLedger.SkySubStage.NONE,
+                org.soutalab.facet.vulkan.FramePassTimings.skySubStage(),
+                "every bracket closed again: no sub-stage leaks into the next draw");
+    }
+
+    @Test
+    void celestialSubstitutionPassesVanillaThroughWithoutAWorld() {
+        // Execution: with no world to key a pack override on, both wraps bind
+        // exactly the vanilla texture they were handed.
+        net.minecraft.util.ResourceLocation sun =
+                new net.minecraft.util.ResourceLocation("minecraft", "textures/environment/sun.png");
+        net.minecraft.util.ResourceLocation moon = new net.minecraft.util.ResourceLocation(
+                "minecraft", "textures/environment/moon_phases.png");
+        assertSame(sun, org.soutalab.facet.forge.mcpatcher.FacetCustomSky
+                .sunTexture((net.minecraft.world.World) null, sun));
+        assertSame(moon, org.soutalab.facet.forge.mcpatcher.FacetCustomSky
+                .moonTexture((net.minecraft.world.World) null, moon));
+    }
+
+    @Test
+    void exactlyTwoWrapOperationsRideRenderSky() throws Exception {
+        // Reflection over the loaded (not game-applied) mixin, beside the
+        // source pins: the sun/moon substitution is the only wrap on
+        // renderSky, so no third bind is silently substituted.
+        Class<?> mixin = Class.forName(
+                "org.soutalab.facet.forge.mixin.core.terrain.RenderGlobalAnchorMixin",
+                false, RenderSkySubStageAnchorTest.class.getClassLoader());
+        int wraps = 0;
+        for (java.lang.reflect.Method method : mixin.getDeclaredMethods()) {
+            var wrap = method.getAnnotation(
+                    com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation.class);
+            if (wrap != null && java.util.Arrays.asList(wrap.method())
+                    .contains("func_174976_a(FI)V")) {
+                wraps++;
+                assertEquals(1, wrap.at().length);
+                assertEquals(BIND_TEXTURE, wrap.at()[0].target(),
+                        "every renderSky wrap rides a celestial bind");
+            }
+        }
+        assertEquals(2, wraps, "the sun and moon wraps, and no other");
     }
 
     private static void assertAnchor(String text, String target, int ordinal,

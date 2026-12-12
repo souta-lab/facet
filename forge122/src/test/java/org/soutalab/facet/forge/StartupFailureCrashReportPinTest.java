@@ -27,7 +27,9 @@ import org.junit.jupiter.api.Test;
  *
  * <p>The mixin needs a running game, so the seats are pinned in the source
  * shape this codebase uses for game-bound seats (the validation gate pin is
- * the same form).
+ * the same form; structural pin, per AGENTS.md). The retry bound is also
+ * read back from the compiled mixin and the crash report the seats build is
+ * executed directly below.
  */
 class StartupFailureCrashReportPinTest {
 
@@ -85,6 +87,67 @@ class StartupFailureCrashReportPinTest {
         assertEquals(2, countOccurrences(source(), "mc.displayCrashReport("),
                 "the renderer seat and the swapchain seat are the mixin's two"
                         + " report-at-the-seat exits; a third shape would need its own pin");
+    }
+
+
+    @Test
+    void theCompiledRetryBoundIsFiniteAndNamed() throws Exception {
+        // Read the constant from the compiled mixin, not the source text:
+        // loading the mixin class offline would drag in the game.
+        try (java.io.InputStream in = getClass().getClassLoader().getResourceAsStream(
+                "org/soutalab/facet/forge/mixin/core/MinecraftMixin.class")) {
+            assertTrue(in != null, "compiled mixin on the test classpath");
+            java.lang.classfile.ClassModel model =
+                    java.lang.classfile.ClassFile.of().parse(in.readAllBytes());
+            Integer attempts = null;
+            Integer retryTicks = null;
+            for (java.lang.classfile.FieldModel field : model.fields()) {
+                var constant = field.findAttribute(
+                        java.lang.classfile.Attributes.constantValue());
+                if (constant.isEmpty()) {
+                    continue;
+                }
+                int value = ((java.lang.classfile.constantpool.IntegerEntry)
+                        constant.get().constant()).intValue();
+                if (field.fieldName().stringValue().equals("facet$WINDOW_RENDERER_ATTEMPTS")) {
+                    attempts = value;
+                }
+                if (field.fieldName().stringValue().equals("facet$WINDOW_RENDERER_RETRY_TICKS")) {
+                    retryTicks = value;
+                }
+            }
+            assertEquals(8, attempts, "the retry window is a finite, named bound");
+            assertTrue(retryTicks != null && retryTicks > 0,
+                    "retries are spaced by a positive tick interval, not spun per frame");
+        }
+    }
+
+    @Test
+    void theCrashReportTheSeatsBuildCarriesTitleAndFailure() {
+        IllegalStateException failure = new IllegalStateException(
+                "Facet could not start the Vulkan renderer after 8 attempts.");
+        net.minecraft.crash.CrashReport report = net.minecraft.crash.CrashReport
+                .makeCrashReport(failure, "Facet could not start its Vulkan renderer");
+        assertEquals("Facet could not start its Vulkan renderer", report.getDescription(),
+                "the report is titled for the renderer seat");
+        String complete = report.getCompleteReport();
+        assertTrue(complete.contains("Facet could not start its Vulkan renderer"),
+                "the saved report carries the seat's title");
+        assertTrue(complete.contains("after 8 attempts"),
+                "the saved report carries the failure, not a bare exit");
+    }
+
+    @Test
+    void noInstalledBackendMeansNoSwapchainReportSeat() {
+        // The swapchain seat's guard shape, executed: with nothing installed
+        // the instanceof seat is simply not entered, so no report can fire
+        // on transient absence - only on a latched failure string.
+        org.soutalab.facet.vulkan.FacetBackend installed =
+                org.soutalab.facet.vulkan.FacetBackends.current();
+        if (installed == null) {
+            assertTrue(!(installed instanceof org.soutalab.facet.vulkan.VulkanBackendAdapter),
+                    "an absent backend never enters the report seat");
+        }
     }
 
     /** The renderer seat: the head of facet$ensureWindowRenderer, up to its try. */

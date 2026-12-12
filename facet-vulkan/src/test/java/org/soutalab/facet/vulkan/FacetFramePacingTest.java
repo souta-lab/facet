@@ -35,6 +35,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *   decided at the frame head, before the recording opens - so at the pacing call, which runs
  *   after the present in the game loop, the live borrow count is 0 by construction.</li>
  * </ol>
+ * The device-bound shape pins below are structural (the code shape itself is the
+ * contract for those seats, per AGENTS.md); every seat that can run headless -
+ * the cap boundary, the recheck cadences, the sliced park, the idle-cap status -
+ * is executed directly.
  * The behavioural tests use the class's own test seam to start from a clean schedule with the
  * refresh interval pinned to the 60 Hz default; the waits they measure are tens of milliseconds
  * with bounds set well inside them.
@@ -257,5 +261,70 @@ class FacetFramePacingTest {
             return fromModule;
         }
         throw new IllegalStateException("cannot locate " + repoRelative + " from " + Paths.get("").toAbsolutePath());
+    }
+
+    @Test
+    void fifoCapBoundaryMatchesIntervalArithmeticAcrossRates() {
+        for (long refreshHz : new long[]{24, 30, 50, 60, 75, 120, 144, 240}) {
+            long refreshInterval = 1_000_000_000L / refreshHz;
+            for (int cap = -5; cap <= 300; cap++) {
+                boolean expected = cap > 0 && 1_000_000_000L / cap > refreshInterval;
+                assertEquals(expected, FacetFramePacing.facet$capBindsUnderFifo(cap, refreshInterval),
+                        "cap " + cap + " on a " + refreshHz + " Hz display");
+            }
+        }
+        // A zero-length refresh interval is delivered by any positive cap interval.
+        assertTrue(FacetFramePacing.facet$capBindsUnderFifo(1000, 0L));
+        assertFalse(FacetFramePacing.facet$capBindsUnderFifo(0, 0L));
+        assertFalse(FacetFramePacing.facet$capBindsUnderFifo(-30, REFRESH_60HZ_NANOS),
+                "a negative cap is no cap");
+    }
+
+    @Test
+    void recheckCadencesAreDueFirstThenOncePerSecond() {
+        long t0 = 5_000_000_000L;
+        for (long[] boundary : new long[][]{
+                {0L, 0L}, {999_999_999L, 0L}, {1_000_000_000L, 1L}, {2_000_000_000L, 1L}}) {
+            boolean expected = boundary[1] == 1L;
+            assertEquals(expected,
+                    FacetFramePacing.facet$switchRecheckDue(t0, t0 + boundary[0]),
+                    "switch recheck at +" + boundary[0] + " ns");
+            assertEquals(expected,
+                    FacetFramePacing.facet$refreshRecheckDue(t0, t0 + boundary[0]),
+                    "refresh recheck at +" + boundary[0] + " ns");
+        }
+        assertTrue(FacetFramePacing.facet$switchRecheckDue(0L, t0),
+                "the first switch resolution is always due");
+        assertTrue(FacetFramePacing.facet$refreshRecheckDue(0L, t0),
+                "the first refresh query is always due");
+        assertEquals(1_000_000_000L, FacetFramePacing.SWITCH_RECHECK_NANOS);
+        assertEquals(1_000_000_000L, FacetFramePacing.REFRESH_RECHECK_NANOS);
+    }
+
+    @Test
+    void slicedParkWithNoWaitReturnsAtOnceWithoutSamplingTheProbe() {
+        AtomicInteger checks = new AtomicInteger();
+        for (long wait : new long[]{0L, -1L, -1_000_000_000L}) {
+            long start = System.nanoTime();
+            boolean woke = FacetFramePacing.facet$parkSliced(wait,
+                    () -> {
+                        checks.incrementAndGet();
+                        return true;
+                    });
+            assertFalse(woke, "a non-positive wait never reports a wake");
+            assertTrue(System.nanoTime() - start < 15_000_000L,
+                    "a non-positive wait does not park");
+        }
+        assertEquals(0, checks.get(), "the probe is sampled only between slices");
+    }
+
+    @Test
+    void disabledIdleCapReportsDisabledRegardlessOfPushedValues() {
+        FacetFramePacing.facet$resetForTest();
+        assertEquals("disabled", FacetFramePacing.idleCapStatus());
+        FacetFramePacing.setIdleCapConfig(false, 10, 5, 30);
+        assertEquals("disabled", FacetFramePacing.idleCapStatus(),
+                "pushed values do not engage a disabled cap");
+        FacetFramePacing.facet$resetForTest();
     }
 }

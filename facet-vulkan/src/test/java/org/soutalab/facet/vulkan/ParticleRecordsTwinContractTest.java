@@ -2,6 +2,7 @@ package org.soutalab.facet.vulkan;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.lwjgl.vulkan.VK10;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -12,6 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -262,6 +264,137 @@ class ParticleRecordsTwinContractTest {
                 "depth test on, depth writes off, no culling: the family's asserted constants");
         assertTrue(host.contains("b.drawRecords.descriptorSetLayout(), colorAttachments);"),
                 "the twin is built against the record store's layout with the pass's colour count");
+    }
+
+    // ---- (vi) execution pins for the seats the sections above read as source ----
+
+    @Test
+    @DisplayName("a particle layout at the wrong width is not repacked and keeps its arrival stride")
+    void mismatchedParticleShapesAreNotRepacked() {
+        assertNull(VulkanImmediateFormats.particleRepack(null, 28));
+        assertNull(VulkanImmediateFormats.particleRepack(VulkanImmediateFormats.LAYOUT_PARTICLE, 31));
+        assertNull(VulkanImmediateFormats.particleRepack(VulkanImmediateFormats.LAYOUT_PARTICLE_NORMAL, 32));
+        assertNull(VulkanImmediateFormats.particleRepack(VulkanImmediateFormats.LAYOUT_PARTICLE_NORMAL_PAD, 31));
+        assertNull(VulkanImmediateFormats.particleRepack(VulkanImmediateFormats.LAYOUT_PARTICLE_LMAP_COLOR, 32));
+        assertNull(VulkanImmediateFormats.particleRepack(VulkanImmediateFormats.LAYOUT_BLOCK, 28),
+                "BLOCK shares the width, not the element order");
+        assertEquals(32, VulkanImmediateFormats.compactedStride(VulkanImmediateFormats.LAYOUT_PARTICLE_NORMAL, 32));
+        assertEquals(31, VulkanImmediateFormats.compactedStride(VulkanImmediateFormats.LAYOUT_PARTICLE_NORMAL_PAD, 31));
+        assertEquals(28, VulkanImmediateFormats.compactedStride(null, 28));
+    }
+
+    @Test
+    @DisplayName("layout identity is the element order and count, not the 28-byte width alone")
+    void layoutIdentityIsNotWidthAlone() {
+        assertEquals(VulkanImmediateFormats.BLOCK,
+                VulkanImmediateFormats.layout(VulkanImmediateFormats.LAYOUT_BLOCK, 28, 4));
+        assertEquals(0, VulkanImmediateFormats.layout(VulkanImmediateFormats.LAYOUT_PARTICLE, 28, 5));
+        assertEquals(0, VulkanImmediateFormats.layout(VulkanImmediateFormats.LAYOUT_PARTICLE_LMAP_COLOR, 28, 3));
+        assertEquals(0, VulkanImmediateFormats.layout(null, 28, 4));
+    }
+
+    @Test
+    @DisplayName("missing or truncated captured state is ordered; any nonzero depth flags are on")
+    void orderFreeNeedsACompleteCapturedState() {
+        assertFalse(Lane2ImmediateRecorder.facet$batchOrderFree(new ImmediateGroup(
+                null, null, null, VulkanImmediateFormats.PARTICLE, 0, 0L, null, 1L)));
+        assertFalse(Lane2ImmediateRecorder.facet$batchOrderFree(new ImmediateGroup(
+                null, null, null, VulkanImmediateFormats.PARTICLE, 0, 0L,
+                new int[] {0, 0, 0, 1}, 1L)));
+        assertTrue(Lane2ImmediateRecorder.facet$batchOrderFree(new ImmediateGroup(
+                null, null, null, VulkanImmediateFormats.PARTICLE, 0, 0L,
+                new int[] {0, 0, 0, 1, 1}, 1L)));
+        assertTrue(Lane2ImmediateRecorder.facet$batchOrderFree(groupWithState(0, -1, 2)));
+        assertFalse(Lane2ImmediateRecorder.facet$batchOrderFree(groupWithState(-1, 1, 1)));
+    }
+
+    @Test
+    @DisplayName("the blend state handed to the twin carries the captured alpha pair, ops and mask (BH-07)")
+    void blendStateCarriesTheCapturedState() {
+        int[] state = new int[16];
+        state[0] = 1;
+        state[1] = VK10.VK_BLEND_FACTOR_SRC_ALPHA;
+        state[2] = VK10.VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+        state[9] = VK10.VK_BLEND_FACTOR_ZERO;
+        state[10] = VK10.VK_BLEND_FACTOR_ONE;
+        state[11] = VK10.VK_COLOR_COMPONENT_R_BIT | VK10.VK_COLOR_COMPONENT_A_BIT;
+        state[12] = VK10.VK_BLEND_OP_SUBTRACT;
+        state[13] = VK10.VK_BLEND_OP_REVERSE_SUBTRACT;
+        VulkanColorBlendState blend = Lane2ImmediateRecorder.facet$blendState(state);
+        assertTrue(blend.blend());
+        assertTrue(blend.facet$blends());
+        assertEquals(VK10.VK_BLEND_FACTOR_SRC_ALPHA, blend.srcColor());
+        assertEquals(VK10.VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, blend.dstColor());
+        assertEquals(VK10.VK_BLEND_FACTOR_ZERO, blend.srcAlpha());
+        assertEquals(VK10.VK_BLEND_FACTOR_ONE, blend.dstAlpha());
+        assertEquals(VK10.VK_BLEND_OP_SUBTRACT, blend.colorOp());
+        assertEquals(VK10.VK_BLEND_OP_REVERSE_SUBTRACT, blend.alphaOp());
+        assertEquals(VK10.VK_COLOR_COMPONENT_R_BIT | VK10.VK_COLOR_COMPONENT_A_BIT, blend.writeMask());
+        int[] opaque = state.clone();
+        opaque[0] = 0;
+        VulkanColorBlendState unblended = Lane2ImmediateRecorder.facet$blendState(opaque);
+        assertFalse(unblended.blend());
+        assertEquals(VK10.VK_BLEND_FACTOR_SRC_ALPHA, unblended.srcColor());
+    }
+
+    @Test
+    @DisplayName("a short captured state defaults the alpha pair, both ops and the write mask")
+    void blendStateDefaultsForShortState() {
+        VulkanColorBlendState legacy = Lane2ImmediateRecorder.facet$blendState(new int[] {
+                1, VK10.VK_BLEND_FACTOR_SRC_ALPHA, VK10.VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA});
+        assertEquals(VK10.VK_BLEND_FACTOR_ONE, legacy.srcAlpha());
+        assertEquals(VK10.VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, legacy.dstAlpha());
+        assertEquals(VK10.VK_BLEND_OP_ADD, legacy.colorOp());
+        assertEquals(VK10.VK_BLEND_OP_ADD, legacy.alphaOp());
+        assertEquals(VulkanColorBlendState.allChannels(), legacy.writeMask());
+        VulkanColorBlendState partial = Lane2ImmediateRecorder.facet$blendState(new int[] {
+                1, VK10.VK_BLEND_FACTOR_SRC_ALPHA, VK10.VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+                1, 0, 0, 0, 515, 0, VK10.VK_BLEND_FACTOR_ZERO});
+        assertEquals(VK10.VK_BLEND_FACTOR_ZERO, partial.srcAlpha());
+        assertEquals(VK10.VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, partial.dstAlpha());
+        assertEquals(VulkanColorBlendState.allChannels(), partial.writeMask());
+    }
+
+    @Test
+    @DisplayName("every GL depth function maps to its Vulkan compare op, unknown ones to LESS_OR_EQUAL")
+    void depthCompareOpMapping() {
+        int[] expected = {
+                VK10.VK_COMPARE_OP_NEVER, VK10.VK_COMPARE_OP_LESS, VK10.VK_COMPARE_OP_EQUAL,
+                VK10.VK_COMPARE_OP_LESS_OR_EQUAL, VK10.VK_COMPARE_OP_GREATER,
+                VK10.VK_COMPARE_OP_NOT_EQUAL, VK10.VK_COMPARE_OP_GREATER_OR_EQUAL,
+                VK10.VK_COMPARE_OP_ALWAYS};
+        for (int i = 0; i < expected.length; i++) {
+            assertEquals(expected[i], Lane2ImmediateRecorder.facet$vkCompareOp(512 + i),
+                    "GL depth function " + (512 + i));
+        }
+        assertEquals(VK10.VK_COMPARE_OP_LESS_OR_EQUAL, Lane2ImmediateRecorder.facet$vkCompareOp(0));
+        assertEquals(VK10.VK_COMPARE_OP_LESS_OR_EQUAL, Lane2ImmediateRecorder.facet$vkCompareOp(520));
+    }
+
+    @Test
+    @DisplayName("the twin factory refuses a missing context or source pipeline before touching a device")
+    void twinFactoryGuardsRunBeforeDeviceWork() {
+        IllegalArgumentException noContext = assertThrows(IllegalArgumentException.class,
+                () -> VulkanImmediateParticleRecordsPipeline.create(null, 44, 126,
+                        VulkanColorBlendState.legacy(), true, false, VulkanCullState.NONE,
+                        VK10.VK_COMPARE_OP_LESS_OR_EQUAL, 1L));
+        assertEquals("context and color format must be set", noContext.getMessage());
+        IllegalArgumentException noSource = assertThrows(IllegalArgumentException.class,
+                () -> VulkanImmediateParticleRecordsPipeline.createArrayLike(null, 1L));
+        assertEquals("like and arraySetLayout must be set", noSource.getMessage());
+    }
+
+    @Test
+    @DisplayName("the target key the accessor decodes round-trips format, colour count and depth format")
+    void targetKeyRoundTrips() {
+        long multiTarget = Lane2ImmediateRecorder.facet$immediateTargetKey(44, 8, 126);
+        assertEquals(44, Lane2ImmediateRecorder.facet$targetColorFormat(multiTarget));
+        assertEquals(8, Lane2ImmediateRecorder.facet$targetColorCount(multiTarget));
+        assertEquals(126, Lane2ImmediateRecorder.facet$targetDepthFormat(multiTarget));
+        long singleTarget = Lane2ImmediateRecorder.facet$immediateTargetKey(37, 1, 124);
+        assertEquals(37, Lane2ImmediateRecorder.facet$targetColorFormat(singleTarget));
+        assertEquals(1, Lane2ImmediateRecorder.facet$targetColorCount(singleTarget));
+        assertEquals(124, Lane2ImmediateRecorder.facet$targetDepthFormat(singleTarget));
     }
 
     private static String read(String repoRelative) throws IOException {

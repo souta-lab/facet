@@ -6,6 +6,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -14,6 +15,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * the latch read at the per-frame fog latch, and the five values reach both the FACET_FOG_STATE trace
  * and the FACET_VERIFY summary. Which of the three seats a running game lands on is the confirmation
  * leg's business; what must not silently regress is the wiring.
+ * <p>
+ * Structural-pin label (AGENTS.md): the seat-placement checks below are
+ * source-shape pins, allowed because where the census notes sit is the
+ * contract and the seats only fire inside the game / on the device frame
+ * path. The census state itself - {@code ImmediateFogState}'s feed, latch
+ * and applied records - is driven directly by the execution tests at the
+ * end of this class (deltas, because the state is the process singleton).
  */
 class FogFeedWiringTest {
 
@@ -108,5 +116,69 @@ class FogFeedWiringTest {
                         && diagnostics.contains("fogAppliedStart=") && diagnostics.contains("fogAppliedEnd=")
                         && diagnostics.contains("fogAppliedDensity=") && diagnostics.contains("fogAppliedColour="),
                 "the FACET_VERIFY summary carries the applied fog tuple");
+    }
+
+
+    // ---- execution: the census state the wiring feeds -----------------------
+
+    @Test
+    void feedAndLatchCountersAdvanceIndependently() {
+        org.soutalab.facet.vulkan.ImmediateFogState fog =
+                org.soutalab.facet.vulkan.ImmediateFogState.current();
+        int feedEnable = fog.feedEnableCount();
+        int feedDisable = fog.feedDisableCount();
+        int latchEnabled = fog.latchEnabledCount();
+        int latchDisabled = fog.latchDisabledCount();
+
+        fog.noteFeedEnable();
+        fog.noteFeedEnable();
+        fog.noteFeedDisable();
+        fog.noteLatchRead(true);
+        fog.noteLatchRead(false);
+        fog.noteLatchRead(false);
+
+        assertEquals(feedEnable + 2, fog.feedEnableCount(),
+                "each mixin-fed enable advances only the feed-enable count");
+        assertEquals(feedDisable + 1, fog.feedDisableCount(),
+                "a mixin-fed disable is counted apart from the enables it interrupts");
+        assertEquals(latchEnabled + 1, fog.latchEnabledCount(),
+                "the latch records the value it actually read");
+        assertEquals(latchDisabled + 2, fog.latchDisabledCount(),
+                "a latch reading disabled is its own census cell, not a missing note");
+    }
+
+    @Test
+    void theAppliedRecordKeepsTheLatestTupleWhole() {
+        org.soutalab.facet.vulkan.ImmediateFogState fog =
+                org.soutalab.facet.vulkan.ImmediateFogState.current();
+        int applied = fog.appliedCount();
+
+        fog.noteApplied(2, 10.0f, 90.0f, 0.02f, 0.1f, 0.2f, 0.3f);
+        assertEquals(applied + 1, fog.appliedCount());
+        assertEquals(2, fog.appliedMode());
+        assertEquals(10.0f, fog.appliedStart(), 0.0f);
+        assertEquals(90.0f, fog.appliedEnd(), 0.0f);
+        assertEquals(0.02f, fog.appliedDensity(), 0.0f);
+        assertEquals(0.1f, fog.appliedRed(), 0.0f);
+        assertEquals(0.2f, fog.appliedGreen(), 0.0f);
+        assertEquals(0.3f, fog.appliedBlue(), 0.0f);
+
+        fog.noteApplied(1, 0.0f, 144.0f, 0.0f, 0.75f, 0.85f, 1.0f);
+        assertEquals(applied + 2, fog.appliedCount(),
+                "every prepared frame notes its tuple");
+        assertEquals(1, fog.appliedMode(), "the record is the latest frame's tuple");
+        assertEquals(144.0f, fog.appliedEnd(), 0.0f);
+        assertEquals(1.0f, fog.appliedBlue(), 0.0f);
+    }
+
+    @Test
+    void theCensusInstanceIdentityIsStable() {
+        org.soutalab.facet.vulkan.ImmediateFogState fog =
+                org.soutalab.facet.vulkan.ImmediateFogState.current();
+        assertEquals(System.identityHashCode(fog), fog.stateId(),
+                "stateId names the instance, so feed and latch lines can be compared");
+        assertEquals(fog.stateId(),
+                org.soutalab.facet.vulkan.ImmediateFogState.current().stateId(),
+                "the mixin and the backend resolve the same census instance");
     }
 }

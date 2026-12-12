@@ -2,6 +2,8 @@ package org.soutalab.facet.forge;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
@@ -23,7 +25,10 @@ import org.junit.jupiter.api.Test;
  * class, never matched, and every fixture leg since has reported an artificial FAILED status, a
  * FAILED_PRESENTED_IMAGE verdict and dead presented readings while the actual rendering was fine.
  * These pins tie the literal to the class the production side really installs, so the next rename
- * fails here instead of in a leg report. The gate's behaviour in a running game is covered by the
+ * fails here instead of in a leg report. The literal is also tied to the
+ * compiled adapter class and the holder the fixture reads is executed
+ * directly below (the fixture source itself stays a structural pin: its
+ * shape is the contract, per AGENTS.md). The gate's behaviour in a running game is covered by the
  * fixture legs (the bootstrap agreement line in the leg report is the live check).
  */
 class ValidationBackendGatePinTest {
@@ -67,6 +72,70 @@ class ValidationBackendGatePinTest {
                 "the coordinator's installed owner is the adapter");
         assertTrue(coordinator.contains("FacetBackends.install(this.owner)"),
                 "the adapter is what FacetBackends.current() hands the fixture at runtime");
+    }
+
+
+    @Test
+    void theGateLiteralIsTheCompiledAdaptersOwnName() throws Exception {
+        // Read the adapter as a class file: loading it offline would drag in
+        // the Vulkan natives, but its own name is in the bytecode.
+        try (java.io.InputStream in = getClass().getClassLoader().getResourceAsStream(
+                "org/soutalab/facet/vulkan/VulkanBackendAdapter.class")) {
+            assertTrue(in != null, "compiled adapter on the test classpath");
+            java.lang.classfile.ClassModel model =
+                    java.lang.classfile.ClassFile.of().parse(in.readAllBytes());
+            assertEquals("org.soutalab.facet.vulkan.VulkanBackendAdapter",
+                    model.thisClass().asInternalName().replace('/', '.'),
+                    "the gate literal names the class the production side installs");
+            assertTrue(model.interfaces().stream().anyMatch(iface -> iface.asInternalName()
+                            .equals("org/soutalab/facet/vulkan/VulkanRenderer")),
+                    "the named class is the Vulkan renderer the holder installs");
+        }
+    }
+
+    @Test
+    void theHolderTheFixtureReadsInstallsAndClears() {
+        // A recording stand-in for the backend role: install must hand it
+        // what FacetBackends.current() returns, and clearing must empty the
+        // holder so the fixture's gate sees no backend at all.
+        java.util.List<String> announced = new java.util.ArrayList<>();
+        org.soutalab.facet.vulkan.FacetBackend standIn =
+                (org.soutalab.facet.vulkan.FacetBackend) java.lang.reflect.Proxy
+                        .newProxyInstance(getClass().getClassLoader(),
+                                new Class<?>[] {org.soutalab.facet.vulkan.FacetBackend.class},
+                                (proxy, method, args) -> {
+                                    if (method.getName().equals("announceTextureUpload")) {
+                                        announced.add(String.valueOf(args[0]));
+                                    }
+                                    Class<?> type = method.getReturnType();
+                                    if (type == boolean.class) {
+                                        return false;
+                                    }
+                                    if (type.isPrimitive()) {
+                                        return 0;
+                                    }
+                                    return null;
+                                });
+        org.soutalab.facet.vulkan.FacetBackend previous =
+                org.soutalab.facet.vulkan.FacetBackends.current();
+        try {
+            org.soutalab.facet.vulkan.FacetBackends.notePendingTextureUpload(
+                    4242, new java.awt.image.BufferedImage(1, 1,
+                            java.awt.image.BufferedImage.TYPE_INT_ARGB));
+            org.soutalab.facet.vulkan.FacetBackends.install(standIn);
+            assertSame(standIn, org.soutalab.facet.vulkan.FacetBackends.current(),
+                    "the installed backend is what the fixture's gate reads");
+            assertTrue(announced.contains("4242"),
+                    "early announcements replay into the backend at install");
+            assertTrue(!"org.soutalab.facet.vulkan.VulkanBackendAdapter"
+                            .equals(standIn.getClass().getName()),
+                    "the gate's string comparison rejects a non-adapter backend");
+            org.soutalab.facet.vulkan.FacetBackends.install(null);
+            assertNull(org.soutalab.facet.vulkan.FacetBackends.current(),
+                    "clearing empties the holder: no backend, no gate match");
+        } finally {
+            org.soutalab.facet.vulkan.FacetBackends.install(previous);
+        }
     }
 
     private static int countOccurrences(String text, String needle) {

@@ -38,6 +38,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * declares the shared low priority and still carries its six {@code @Overwrite}
  * methods (the global census itself is pinned by {@link OverwritePriorityContractTest}).</li>
  * </ul>
+ * <p>
+ * Structural-pin label (AGENTS.md): the source checks below are shape pins,
+ * allowed because the priority table itself is the contract. The same
+ * contract is also resolved from the compiled classes' annotation bytes
+ * by the execution tests at the end of this class - the bytes Mixin reads,
+ * without loading classes that drag the game types they target.
  */
 class InjectorPriorityContractTest {
 
@@ -161,5 +167,228 @@ class InjectorPriorityContractTest {
             }
         }
         return candidates[0];
+    }
+
+    // ---- execution: the same contract resolved from the compiled classes ----
+    // Loading a mixin class would drag the game types it targets, so the
+    // annotations Mixin itself reads are resolved from the class-file bytes
+    // (RuntimeVisible/InvisibleAnnotations) instead of the source text.
+
+    private static final String[] RAISED_CLASS_RESOURCES = {
+            "/org/soutalab/facet/forge/mixin/core/EntityRendererMixin.class",
+            "/org/soutalab/facet/forge/mixin/core/TextureMapParallelMixin.class",
+            "/org/soutalab/facet/forge/mixin/core/model/ModelLoaderPhaseMixin.class",
+            "/org/soutalab/facet/forge/mixin/core/FontRendererMixin.class",
+            "/org/soutalab/facet/forge/mixin/core/terrain/RenderGlobalAnchorMixin.class",
+    };
+
+    private static final String RENDER_GLOBAL_RESOURCE =
+            "/org/soutalab/facet/forge/mixin/core/terrain/RenderGlobalMixin.class";
+
+    @Test
+    void raisedInjectorClassesCarryTheHighPriorityInTheirClassFiles() throws Exception {
+        for (String resource : RAISED_CLASS_RESOURCES) {
+            Ann mixin = classAnnotation(resource, "Lorg/spongepowered/asm/mixin/Mixin;");
+            assertTrue(mixin != null, resource + " carries no @Mixin in its class file");
+            assertEquals(RAISED_PRIORITY, mixin.elements().get("priority"),
+                    resource + " must merge at the shared raised priority");
+        }
+    }
+
+    @Test
+    void renderGlobalClassFileKeepsNoBodyAnchors() throws Exception {
+        java.util.Set<String> bodyPoints =
+                java.util.Set.of("INVOKE", "FIELD", "NEW", "JUMP", "CONSTANT");
+        for (Ann ann : allMethodAnnotations(RENDER_GLOBAL_RESOURCE)) {
+            assertFalse(ann.type().equals(
+                            "Lorg/spongepowered/asm/mixin/injection/Redirect;"),
+                    "RenderGlobalMixin carries an @Redirect in its class file");
+            if (ann.type().equals("Lorg/spongepowered/asm/mixin/injection/At;")) {
+                assertFalse(bodyPoints.contains(ann.elements().get("value")),
+                        "RenderGlobalMixin carries a body-anchor @At in its class file: "
+                                + ann.elements().get("value"));
+            }
+        }
+    }
+
+    @Test
+    void renderGlobalClassFileKeepsTheLowPriorityAndItsOverwrites() throws Exception {
+        Ann mixin = classAnnotation(RENDER_GLOBAL_RESOURCE,
+                "Lorg/spongepowered/asm/mixin/Mixin;");
+        assertTrue(mixin != null, "RenderGlobalMixin carries no @Mixin in its class file");
+        assertEquals(OVERWRITE_PRIORITY, mixin.elements().get("priority"),
+                "RenderGlobalMixin must stay at the shared overwriting priority");
+        int overwrites = 0;
+        for (Ann ann : methodAnnotations(RENDER_GLOBAL_RESOURCE)) {
+            if (ann.type().equals("Lorg/spongepowered/asm/mixin/Overwrite;")) {
+                overwrites++;
+            }
+        }
+        assertEquals(RENDER_GLOBAL_OVERWRITES, overwrites,
+                "the compiled RenderGlobalMixin carries its six @Overwrite methods");
+    }
+
+    // -- minimal class-file annotation reader (no class loading) -------------
+
+    private record Ann(String type, java.util.Map<String, Object> elements) {
+    }
+
+    private record ParsedClass(java.util.List<Ann> classAnnotations,
+                               java.util.List<Ann> methodAnnotations) {
+    }
+
+    private static Ann classAnnotation(String resource, String type) throws Exception {
+        for (Ann ann : parse(resource).classAnnotations()) {
+            if (ann.type().equals(type)) {
+                return ann;
+            }
+        }
+        return null;
+    }
+
+    private static java.util.List<Ann> methodAnnotations(String resource) throws Exception {
+        return parse(resource).methodAnnotations();
+    }
+
+    /** Method annotations flattened through nested annotation values (@At inside @Inject). */
+    private static java.util.List<Ann> allMethodAnnotations(String resource) throws Exception {
+        java.util.List<Ann> flat = new java.util.ArrayList<>();
+        for (Ann ann : methodAnnotations(resource)) {
+            flatten(ann, flat);
+        }
+        return flat;
+    }
+
+    private static void flatten(Object value, java.util.List<Ann> out) {
+        if (value instanceof Ann ann) {
+            out.add(ann);
+            ann.elements().values().forEach(v -> flatten(v, out));
+        } else if (value instanceof java.util.List<?> list) {
+            list.forEach(v -> flatten(v, out));
+        }
+    }
+
+    private static ParsedClass parse(String resource) throws Exception {
+        try (java.io.InputStream in =
+                     InjectorPriorityContractTest.class.getResourceAsStream(resource)) {
+            assertTrue(in != null, "compiled class not on the test classpath: " + resource);
+            java.io.DataInputStream data =
+                    new java.io.DataInputStream(new java.io.ByteArrayInputStream(in.readAllBytes()));
+            assertEquals(0xCAFEBABE, data.readInt(), resource + " is not a class file");
+            data.readUnsignedShort();
+            data.readUnsignedShort();
+            Object[] pool = readConstantPool(data);
+            data.readUnsignedShort();
+            data.readUnsignedShort();
+            data.readUnsignedShort();
+            int interfaces = data.readUnsignedShort();
+            data.skipBytes(interfaces * 2);
+            skipMembers(data, pool);
+            java.util.List<Ann> methods = readMembers(data, pool);
+            java.util.List<Ann> clazz = readAttributes(data, pool);
+            return new ParsedClass(clazz, methods);
+        }
+    }
+
+    private static Object[] readConstantPool(java.io.DataInputStream data) throws Exception {
+        int count = data.readUnsignedShort();
+        Object[] pool = new Object[count];
+        for (int i = 1; i < count; i++) {
+            int tag = data.readUnsignedByte();
+            switch (tag) {
+                case 1 -> pool[i] = data.readUTF();
+                case 3 -> pool[i] = data.readInt();
+                case 4 -> pool[i] = data.readFloat();
+                case 5 -> {
+                    pool[i] = data.readLong();
+                    i++;
+                }
+                case 6 -> {
+                    pool[i] = data.readDouble();
+                    i++;
+                }
+                case 7, 8, 16, 19, 20 -> pool[i] = data.readUnsignedShort();
+                case 9, 10, 11, 12, 17, 18 -> data.skipBytes(4);
+                case 15 -> data.skipBytes(3);
+                default -> throw new IllegalStateException("unknown constant pool tag " + tag);
+            }
+        }
+        return pool;
+    }
+
+    private static void skipMembers(java.io.DataInputStream data, Object[] pool)
+            throws Exception {
+        readMembers(data, pool);
+    }
+
+    private static java.util.List<Ann> readMembers(java.io.DataInputStream data, Object[] pool)
+            throws Exception {
+        java.util.List<Ann> annotations = new java.util.ArrayList<>();
+        int members = data.readUnsignedShort();
+        for (int i = 0; i < members; i++) {
+            data.readUnsignedShort();
+            data.readUnsignedShort();
+            data.readUnsignedShort();
+            annotations.addAll(readAttributes(data, pool));
+        }
+        return annotations;
+    }
+
+    private static java.util.List<Ann> readAttributes(java.io.DataInputStream data,
+                                                      Object[] pool) throws Exception {
+        java.util.List<Ann> annotations = new java.util.ArrayList<>();
+        int attributes = data.readUnsignedShort();
+        for (int i = 0; i < attributes; i++) {
+            String name = (String) pool[data.readUnsignedShort()];
+            int length = data.readInt();
+            if (name.equals("RuntimeVisibleAnnotations")
+                    || name.equals("RuntimeInvisibleAnnotations")) {
+                int count = data.readUnsignedShort();
+                for (int a = 0; a < count; a++) {
+                    annotations.add(readAnnotation(data, pool));
+                }
+            } else {
+                data.skipBytes(length);
+            }
+        }
+        return annotations;
+    }
+
+    private static Ann readAnnotation(java.io.DataInputStream data, Object[] pool)
+            throws Exception {
+        String type = (String) pool[data.readUnsignedShort()];
+        java.util.Map<String, Object> elements = new java.util.LinkedHashMap<>();
+        int pairs = data.readUnsignedShort();
+        for (int i = 0; i < pairs; i++) {
+            String element = (String) pool[data.readUnsignedShort()];
+            elements.put(element, readElementValue(data, pool));
+        }
+        return new Ann(type, elements);
+    }
+
+    private static Object readElementValue(java.io.DataInputStream data, Object[] pool)
+            throws Exception {
+        char tag = (char) data.readUnsignedByte();
+        switch (tag) {
+            case 'B', 'C', 'D', 'F', 'I', 'J', 'S', 'Z', 's', 'c' -> {
+                return pool[data.readUnsignedShort()];
+            }
+            case 'e' -> {
+                data.readUnsignedShort();
+                return pool[data.readUnsignedShort()];
+            }
+            case '@' -> {
+                return readAnnotation(data, pool);
+            }
+            case '[' -> {
+                int values = data.readUnsignedShort();
+                java.util.List<Object> list = new java.util.ArrayList<>(values);
+                for (int i = 0; i < values; i++) {
+                    list.add(readElementValue(data, pool));
+                }
+                return list;
+            }
+            default -> throw new IllegalStateException("unknown element tag " + tag);
+        }
     }
 }

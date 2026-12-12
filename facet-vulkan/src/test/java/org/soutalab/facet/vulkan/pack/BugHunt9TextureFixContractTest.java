@@ -4,9 +4,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -20,6 +22,7 @@ import org.soutalab.facet.shader.model.PixelType;
 import org.soutalab.facet.shader.model.TextureDefinition;
 import org.soutalab.facet.shader.model.TextureType;
 import org.soutalab.facet.shader.model.Tri;
+import org.soutalab.facet.shader.shaderpack.ShaderPack;
 import org.soutalab.facet.shader.shaderpack.ShaderProperties;
 import org.soutalab.facet.shader.shaderpack.include.IncludeGraph;
 import org.soutalab.facet.shader.shaderpack.option.ShaderPackOptions;
@@ -42,6 +45,11 @@ import com.google.common.collect.ImmutableList;
  * texture directive (unknown or lowercase format token, non-numeric size, a
  * segment-less key, a trailing-colon resource value) drops only its own line
  * with a log record; the pack as a whole still loads.
+ *
+ * <p>Structural pins (AGENTS.md): the two source-reading tests below pin
+ * wiring that needs a live device / full pack load to execute (uploadRaw's
+ * call order into the GPU upload, and the guard seats inside directive
+ * parsing); every seat reachable without a device is executed directly.
  */
 class BugHunt9TextureFixContractTest {
 
@@ -268,6 +276,66 @@ class BugHunt9TextureFixContractTest {
         int colonGuard = pack.indexOf("resourceParts.length < 2", readTexture);
         assertTrue(readTexture >= 0 && colonGuard > readTexture,
                 "readTexture guards the trailing-colon split before indexing parts[1]");
+    }
+
+    @Test
+    void refusalReasonNamesTheFirstFailingGate() throws Exception {
+        Method reason = PackTextures.class.getDeclaredMethod("rawRefusalReason",
+                CustomTextureData.RawData.class, PackTextures.RawShape.class);
+        reason.setAccessible(true);
+
+        CustomTextureData.RawData2D swapped = raw2d(4, 4, 4 * 4 * 4,
+                InternalTextureFormat.RGBA8, PixelFormat.BGRA, PixelType.UNSIGNED_BYTE);
+        String swappedReason = (String) reason.invoke(null, swapped,
+                PackTextures.rawShape(swapped));
+        assertTrue(swappedReason.contains("BGRA") && swappedReason.contains("RGBA"),
+                "component-order refusal names both formats: " + swappedReason);
+
+        CustomTextureData.RawData2D zeroWidth = raw2d(0, 64, 0,
+                InternalTextureFormat.RGBA8, PixelFormat.RGBA, PixelType.UNSIGNED_BYTE);
+        String zeroReason = (String) reason.invoke(null, zeroWidth,
+                PackTextures.rawShape(zeroWidth));
+        assertTrue(zeroReason.contains("positive") && zeroReason.contains("0x64x1"),
+                "dimension refusal names the shape: " + zeroReason);
+
+        CustomTextureData.RawData2D shortContent = raw2d(64, 64, 100,
+                InternalTextureFormat.RGBA8, PixelFormat.RGBA, PixelType.UNSIGNED_BYTE);
+        String shortReason = (String) reason.invoke(null, shortContent,
+                PackTextures.rawShape(shortContent));
+        assertTrue(shortReason.contains("100 bytes") && shortReason.contains("64x64x1"),
+                "length refusal names content and shape: " + shortReason);
+
+        // Gate order: a swapped format with also-short content reports the
+        // format gate first, matching rawUploadBytes' check order.
+        CustomTextureData.RawData2D both = raw2d(64, 64, 100,
+                InternalTextureFormat.RGBA8, PixelFormat.BGRA, PixelType.UNSIGNED_BYTE);
+        String bothReason = (String) reason.invoke(null, both, PackTextures.rawShape(both));
+        assertTrue(bothReason.contains("BGRA"),
+                "the first failing gate wins: " + bothReason);
+    }
+
+    @Test
+    void trailingColonResourceValueFailsAsOrdinaryMissingFile(@TempDir Path tempDir)
+            throws IOException {
+        Path shaders = tempDir.resolve("shaders");
+        Files.createDirectories(shaders);
+        ShaderPack pack = new ShaderPack(shaders, Map.of(), List.of());
+        // "minecraft:" splits to one part; the guard treats it as a plain
+        // pack path, so the read fails as an ordinary missing-file
+        // IOException callers skip per-texture - never the
+        // ArrayIndexOutOfBoundsException that killed the whole pack load.
+        // On Windows the colon also makes the plain path itself invalid;
+        // either failure is a per-texture read failure, not the indexing
+        // crash. (InvalidPathException is a RuntimeException, so callers
+        // catching only IOException would still see it on Windows.)
+        Exception failure = assertThrows(Exception.class,
+                () -> pack.readTexture(tempDir, "minecraft:"));
+        assertFalse(failure instanceof ArrayIndexOutOfBoundsException,
+                "the trailing colon must not index past the split: " + failure);
+        // A well-formed resource location still resolves to its marker.
+        CustomTextureData marker = pack.readTexture(tempDir, "minecraft:dynamic/lightmap_1");
+        assertTrue(marker instanceof CustomTextureData.LightmapMarker,
+                "the lightmap resource location keeps its marker seat");
     }
 
     private static String source(String relative) throws IOException {

@@ -21,6 +21,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * capped, the pane sits right of a fixed-width sidebar, the panel's height follows the
  * active section's content (the dead-space rule), and the description field's timing
  * line follows the entry's flags.
+ *
+ * <p>Conversion (#451): the layout geometry and timing seats are executed
+ * directly. Structural pin (AGENTS.md): only the two draw-seat shapes stay
+ * source-pinned - description/pack lines never drawn unwrapped, and the
+ * sidebar drawn after the pane scissor is disabled - because both are call
+ * order / call choice inside game-bound draw methods (live GuiScreen, font
+ * renderer, GL scissor state) that no unit test can stand up, and that
+ * shape is itself the contract. Those pins are labelled at their tests.
  */
 class FacetVideoSettingsScreenLayoutTest {
 
@@ -292,6 +300,10 @@ class FacetVideoSettingsScreenLayoutTest {
         assertTrue(!FacetVideoSettingsScreen.rowFullyVisible(200, 22, 100, 200));
     }
 
+    // Structural pin (AGENTS.md): drawDescription/drawPackPage are
+    // game-bound draw seats (font renderer, I18n, pack runtime), so the
+    // never-drawn-unwrapped rule is pinned on which calls they make. The
+    // wrap width they wrap to is executed above (textWrapWidth).
     /**
      * No line may enter the description field unwrapped, and the pack status
      * text may not be drawn raw: an unwrapped line runs past the field's (or
@@ -328,6 +340,10 @@ class FacetVideoSettingsScreenLayoutTest {
         return Files.readString(Path.of("forge122").resolve(direct));
     }
 
+    // Structural pin (AGENTS.md): drawScreen's scissor bracket is GL/game
+    // state, so sidebar-after-disable is pinned on the source call order,
+    // which is itself the contract. The sidebar geometry it draws is
+    // executed above.
     /**
      * The sidebar's text must be offered in the scissor-off part of the frame.
      * The immediate recorder's late scissor capture (BH-09) gives a group that
@@ -363,5 +379,88 @@ class FacetVideoSettingsScreenLayoutTest {
         assertEquals("facet.options.timing.restart", FacetVideoSettingsScreen.timingKey(restart));
         assertEquals("facet.options.timing.renderer_reload", FacetVideoSettingsScreen.timingKey(reload));
         assertEquals("facet.options.timing.immediate", FacetVideoSettingsScreen.timingKey(immediate));
+    }
+
+    @Test
+    void timingLineCoversEveryFlagAndTheStrongestRequirementWins() {
+        AtomicBoolean backing = new AtomicBoolean();
+        java.util.function.Function<EnumSet<OptionFlag>, ToggleOption> entry =
+                flags -> new ToggleOption("test.x", "test.tooltip", ConfigTarget.FACET,
+                        flags, backing::get, backing::set);
+        assertEquals("facet.options.timing.asset_reload",
+                FacetVideoSettingsScreen.timingKey(
+                        entry.apply(EnumSet.of(OptionFlag.REQUIRES_ASSET_RELOAD))));
+        assertEquals("facet.options.timing.renderer_update",
+                FacetVideoSettingsScreen.timingKey(
+                        entry.apply(EnumSet.of(OptionFlag.REQUIRES_RENDERER_UPDATE))));
+        // A flag with no timing line of its own reads as immediate.
+        assertEquals("facet.options.timing.immediate",
+                FacetVideoSettingsScreen.timingKey(
+                        entry.apply(EnumSet.of(OptionFlag.REQUIRES_MESH_THREADS_UPDATE))));
+        // Combined flags report the strongest requirement, in seat order:
+        // restart over asset reload over renderer reload over update.
+        assertEquals("facet.options.timing.restart",
+                FacetVideoSettingsScreen.timingKey(entry.apply(EnumSet.of(
+                        OptionFlag.REQUIRES_RENDERER_UPDATE,
+                        OptionFlag.REQUIRES_ASSET_RELOAD,
+                        OptionFlag.REQUIRES_RESTART))));
+        assertEquals("facet.options.timing.asset_reload",
+                FacetVideoSettingsScreen.timingKey(entry.apply(EnumSet.of(
+                        OptionFlag.REQUIRES_RENDERER_RELOAD,
+                        OptionFlag.REQUIRES_ASSET_RELOAD))));
+        assertEquals("facet.options.timing.renderer_reload",
+                FacetVideoSettingsScreen.timingKey(entry.apply(EnumSet.of(
+                        OptionFlag.REQUIRES_RENDERER_UPDATE,
+                        OptionFlag.REQUIRES_RENDERER_RELOAD))));
+    }
+
+    @Test
+    void panelGeometryHoldsAcrossScreenWidths() {
+        for (int screenWidth : new int[] {240, 320, 400, 616, 854, 1280, 1920}) {
+            int panelW = FacetVideoSettingsScreen.panelWidth(screenWidth);
+            int left = FacetVideoSettingsScreen.panelLeft(screenWidth);
+            assertTrue(panelW <= 600, "screen " + screenWidth + ": panel capped");
+            assertTrue(panelW >= 240, "screen " + screenWidth + ": panel floor");
+            assertEquals(screenWidth, left * 2 + panelW
+                            + ((screenWidth - panelW) % 2),
+                    "screen " + screenWidth + ": panel centred (within the odd pixel)");
+            assertEquals(left + 132, FacetVideoSettingsScreen.paneLeft(screenWidth),
+                    "screen " + screenWidth + ": pane right of the fixed sidebar");
+            assertEquals(panelW - 132, FacetVideoSettingsScreen.paneWidth(screenWidth));
+            assertEquals(FacetVideoSettingsScreen.paneWidth(screenWidth) - 12,
+                    FacetVideoSettingsScreen.textWrapWidth(
+                            FacetVideoSettingsScreen.paneWidth(screenWidth)),
+                    "screen " + screenWidth + ": wrap width leaves the container padding");
+        }
+        // Below the floor the panel keeps its minimum width rather than
+        // collapsing with the screen.
+        assertEquals(240, FacetVideoSettingsScreen.panelWidth(200));
+    }
+
+    @Test
+    void contentAndPackHeightsGrowMonotonicallyWithTheirInputs() {
+        int previous = -1;
+        for (int rows = 0; rows <= 12; rows++) {
+            int height = FacetVideoSettingsScreen.contentHeight(pageWithRows(rows));
+            assertTrue(height > previous, "more rows, more content height");
+            if (rows > 0) {
+                assertEquals(24, height - previous, "each row costs exactly one row pitch");
+            }
+            previous = height;
+        }
+        previous = -1;
+        for (int packs = 0; packs <= 8; packs++) {
+            int height = FacetVideoSettingsScreen.packContentHeight(packs);
+            assertTrue(height > previous, "more packs, more pack content height");
+            previous = height;
+        }
+        // Wrapped status/help lines below the two-line floor add nothing;
+        // above it each line costs one text line.
+        assertEquals(FacetVideoSettingsScreen.packContentHeight(3, 2),
+                FacetVideoSettingsScreen.packContentHeight(3, 0));
+        assertEquals(FacetVideoSettingsScreen.packContentHeight(3, 2),
+                FacetVideoSettingsScreen.packContentHeight(3, 1));
+        assertEquals(10, FacetVideoSettingsScreen.packContentHeight(3, 3)
+                - FacetVideoSettingsScreen.packContentHeight(3, 2));
     }
 }

@@ -7,7 +7,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -44,6 +46,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *   <li>Lane 3 overlays - {@code VulkanDirectGlSink.submitDraw}'s main-target branch
  *       counts and passes.</li>
  * </ul>
+ *
+ * Structural pin (AGENTS.md): the seat list itself is a call-site census -
+ * its shape is the contract, because a seat added without a gate is exactly
+ * what must fail here. The gate, hold-queue and settle behaviour those seats
+ * consult is executed directly at the end of this class.
  *
  * Not frame-target seats, deliberately ungated: the pair-image clears inside
  * {@code GllessFrameTarget} (they write off-target pair images, not the frame image)
@@ -304,5 +311,123 @@ class PackWindowWiringCensusTest {
                 "the verification line carries the post-final clear count");
         assertTrue(diagnostics.contains("packPromotionMismatch="),
                 "the verification line carries the promotion mismatch count");
+    }
+
+    // ------------------------------------------------------------------
+    // Execution: the capture hold queue and settle the census seats feed.
+
+    private static FrameCoordinator.HeldEntry held(FrameCoordinator.HeldKind kind,
+                                                   java.util.List<String> log) {
+        return new FrameCoordinator.HeldEntry() {
+            @Override
+            public FrameCoordinator.HeldKind kind() {
+                return kind;
+            }
+
+            @Override
+            public void onPackSuccess() {
+                log.add(kind + ":success");
+            }
+
+            @Override
+            public void onPackFailure() {
+                log.add(kind + ":failure");
+            }
+        };
+    }
+
+    private static FrameCoordinator coordinatorAtFrame(long frameId) {
+        FrameCoordinator coordinator = new FrameCoordinator(null, null);
+        coordinator.frameId = frameId;
+        return coordinator;
+    }
+
+    @Test
+    void successfulSettleDropsHeldWorkInOrderAndLane3Emits() {
+        FrameCoordinator coordinator = coordinatorAtFrame(5L);
+        assertFalse(FrameCoordinator.captureActiveAny());
+        assertFalse(FrameCoordinator.holdEntryAny(
+                        held(FrameCoordinator.HeldKind.CLEAR, new java.util.ArrayList<>())),
+                "no capture open: the far hold seat refuses");
+        coordinator.beginCapture(5L);
+        assertTrue(FrameCoordinator.captureActiveAny());
+        java.util.List<String> log = new java.util.ArrayList<>();
+        for (FrameCoordinator.HeldKind kind : FrameCoordinator.HeldKind.values()) {
+            assertTrue(FrameCoordinator.holdEntryAny(held(kind, log)));
+        }
+        coordinator.settleCapture(5L, true);
+        assertEquals(java.util.List.of("CLEAR:success", "LANE1:success",
+                "LANE2:success", "LANE3:success"), log);
+        assertEquals(1L, coordinator.heldClearsDropped());
+        assertEquals(1L, coordinator.heldLane1Dropped());
+        assertEquals(1L, coordinator.heldLane2Dropped());
+        assertEquals(1L, coordinator.lane3HeldDraws(),
+                "the Lane 3 entry emitted as an overlay, counted as held not dropped");
+        assertEquals(0L, coordinator.heldEntriesReplayed());
+        assertEquals(1L, coordinator.lane2CapturesSettledSuccess());
+        assertFalse(FrameCoordinator.captureActiveAny());
+    }
+
+    @Test
+    void failedSettleReplaysEveryHeldEntryOnceInOrder() {
+        FrameCoordinator coordinator = coordinatorAtFrame(6L);
+        coordinator.beginCapture(6L);
+        java.util.List<String> log = new java.util.ArrayList<>();
+        for (FrameCoordinator.HeldKind kind : FrameCoordinator.HeldKind.values()) {
+            assertTrue(FrameCoordinator.holdEntryAny(held(kind, log)));
+        }
+        coordinator.settleCapture(6L, false);
+        assertEquals(java.util.List.of("CLEAR:failure", "LANE1:failure",
+                "LANE2:failure", "LANE3:failure"), log);
+        assertEquals(4L, coordinator.heldEntriesReplayed());
+        assertEquals(0L, coordinator.heldClearsDropped());
+        assertEquals(1L, coordinator.lane2CapturesSettledFailure());
+        assertFalse(FrameCoordinator.captureActiveAny());
+    }
+
+    @Test
+    void mismatchedBeginAndSettleAreRefusedAndCounted() {
+        FrameCoordinator coordinator = coordinatorAtFrame(7L);
+        assertNull(coordinator.beginCapture(8L),
+                "a capture for another frame never opens");
+        assertFalse(FrameCoordinator.captureActiveAny());
+        coordinator.beginCapture(7L);
+        coordinator.settleCapture(8L, true);
+        assertTrue(FrameCoordinator.captureActiveAny(),
+                "a mismatched settle leaves the open capture untouched");
+        assertEquals(2L, coordinator.lane2CaptureSettleMismatch());
+        coordinator.settleCapture(7L, true);
+        assertFalse(FrameCoordinator.captureActiveAny());
+    }
+
+    @Test
+    void unsettledCaptureIsSettledFailedBeforeTheNextOpens() {
+        FrameCoordinator coordinator = coordinatorAtFrame(1L);
+        coordinator.beginCapture(1L);
+        java.util.List<String> log = new java.util.ArrayList<>();
+        assertTrue(FrameCoordinator.holdEntryAny(
+                held(FrameCoordinator.HeldKind.LANE1, log)));
+        coordinator.frameId = 2L;
+        coordinator.beginCapture(2L);
+        assertEquals(java.util.List.of("LANE1:failure"), log,
+                "the carried-over capture replays through the fixed path");
+        assertEquals(1L, coordinator.lane2CaptureCarriedOver());
+        assertEquals(1L, coordinator.lane2CapturesSettledFailure());
+        assertTrue(FrameCoordinator.captureActiveAny());
+        coordinator.settleCapture(2L, true);
+    }
+
+    @Test
+    void lane3SideFboCensusCountsOnlyDuringACapture() {
+        FrameCoordinator coordinator = coordinatorAtFrame(9L);
+        FrameCoordinator.noteLane3SideFboDuringCaptureAny();
+        assertEquals(0L, coordinator.lane3SideFboDuringCapture());
+        coordinator.beginCapture(9L);
+        FrameCoordinator.noteLane3SideFboDuringCaptureAny();
+        FrameCoordinator.noteLane3SideFboDuringCaptureAny();
+        assertEquals(2L, coordinator.lane3SideFboDuringCapture());
+        coordinator.settleCapture(9L, true);
+        FrameCoordinator.noteLane3SideFboDuringCaptureAny();
+        assertEquals(2L, coordinator.lane3SideFboDuringCapture());
     }
 }

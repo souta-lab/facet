@@ -20,6 +20,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Wiring and runtime-state contract tests for {@link FacetCustomSky} (issue #429 §7 / D5).
+ * <p>
+ * Structural-pin label (AGENTS.md, issue #451): the CtmAtlas reload seat is game-bound
+ * (a resource reload stitching the atlas), so its clear-then-install wiring stays pinned
+ * at the source seam, explicitly. The mixin seats are resolved by reflection annotation
+ * below, and every runtime-state seat of {@link FacetCustomSky} itself is executed.
  */
 class FacetCustomSkyWiringTest {
 
@@ -128,5 +133,95 @@ class FacetCustomSkyWiringTest {
             }
         }
         throw new IllegalStateException("source file not found: " + relPath);
+    }
+
+    // ---- Execution tests (issue #451) ----
+
+    @Test
+    void nullSeatsClearAndPassThroughInsteadOfFaulting() {
+        ResourceLocation vanillaSun =
+                new ResourceLocation("minecraft", "textures/environment/sun.png");
+        FacetCustomSky.installResult(new SkyPackScanner.Result(
+                Map.of(),
+                Map.of(0, new SkyPackScanner.CelestialOverride(0,
+                        "assets/minecraft/mcpatcher/sky/world0/sun.properties",
+                        "assets/minecraft/mcpatcher/sky/world0/sun.png")),
+                Map.of(), java.util.List.of()));
+        assertFalse(vanillaSun.equals(FacetCustomSky.sunTexture(0, vanillaSun)));
+
+        // A null pack / null result is the reload-with-nothing state: it clears.
+        FacetCustomSky.install(null);
+        assertEquals(vanillaSun, FacetCustomSky.sunTexture(0, vanillaSun));
+        assertTrue(FacetCustomSky.currentResult().isEmpty());
+        FacetCustomSky.installResult(null);
+        assertTrue(FacetCustomSky.currentResult().isEmpty());
+
+        // No world (menu, dimension switch): every world-keyed seat passes through.
+        assertFalse(FacetCustomSky.hasSkyLayers((net.minecraft.world.World) null));
+        assertEquals(vanillaSun,
+                FacetCustomSky.sunTexture((net.minecraft.world.World) null, vanillaSun));
+        assertEquals(vanillaSun,
+                FacetCustomSky.moonTexture((net.minecraft.world.World) null, vanillaSun));
+        FacetCustomSky.renderSky(null, null, 0.0f);
+    }
+
+    @Test
+    void resolveCelestialFallsBackToVanillaOnUnconvertibleOverride() {
+        ResourceLocation vanilla =
+                new ResourceLocation("minecraft", "textures/environment/sun.png");
+        assertEquals(vanilla, FacetCustomSky.resolveCelestial(null, vanilla));
+        // An assets path with no namespace segment cannot convert: vanilla stands.
+        assertEquals(vanilla, FacetCustomSky.resolveCelestial(
+                new SkyPackScanner.CelestialOverride(0, "sun.properties", "assets/sun.png"),
+                vanilla));
+        assertEquals(new ResourceLocation("minecraft", "mcpatcher/sky/world0/sun.png"),
+                FacetCustomSky.resolveCelestial(
+                        new SkyPackScanner.CelestialOverride(0, "sun.properties",
+                                "assets/minecraft/mcpatcher/sky/world0/sun.png"),
+                        vanilla));
+        // A bare pack-relative path lands in the minecraft namespace, backslashes normalized.
+        assertEquals(new ResourceLocation("minecraft", "sky/world0/sky1.png"),
+                FacetCustomSky.toResourceLocation("sky\\world0\\sky1.png"));
+        assertNull(FacetCustomSky.toResourceLocation("assets/minecraft/"),
+                "an assets path with no file segment does not convert");
+    }
+
+    @Test
+    void anchorMixinSeatsResolveByReflectionAnnotation() throws Exception {
+        Class<?> anchor = Class.forName(
+                "org.soutalab.facet.forge.mixin.core.terrain.RenderGlobalAnchorMixin",
+                false, getClass().getClassLoader());
+        java.lang.reflect.Method render = anchor.getDeclaredMethod(
+                "facet$renderCustomSky", float.class, int.class,
+                org.spongepowered.asm.mixin.injection.callback.CallbackInfo.class);
+        org.spongepowered.asm.mixin.injection.Inject inject =
+                render.getAnnotation(org.spongepowered.asm.mixin.injection.Inject.class);
+        assertNotNull(inject, "facet$renderCustomSky must carry its @Inject");
+        assertEquals(java.util.List.of("func_174976_a(FI)V"), java.util.Arrays.asList(inject.method()),
+                "custom sky draws inside RenderGlobal.renderSky");
+        assertEquals(1, inject.at().length);
+        assertEquals("INVOKE", inject.at()[0].value());
+        assertEquals("Lnet/minecraft/client/renderer/GlStateManager;func_179114_b(FFFF)V",
+                inject.at()[0].target());
+        assertEquals(3, inject.at()[0].ordinal(),
+                "after the -90 Y rotation (ordinal 3), before the celestial rotation");
+        assertEquals(org.spongepowered.asm.mixin.injection.At.Shift.AFTER, inject.at()[0].shift());
+
+        java.lang.reflect.Method suppress = null;
+        for (java.lang.reflect.Method method : anchor.getDeclaredMethods()) {
+            if (method.getName().equals("facet$suppressStarsWhenCustomSkyActive")) {
+                suppress = method;
+            }
+        }
+        assertNotNull(suppress, "the star-suppression handler must exist");
+        org.spongepowered.asm.mixin.injection.Redirect redirect =
+                suppress.getAnnotation(org.spongepowered.asm.mixin.injection.Redirect.class);
+        assertNotNull(redirect, "star suppression must be a @Redirect of the brightness read");
+        assertEquals(java.util.List.of("func_174976_a(FI)V"),
+                java.util.Arrays.asList(redirect.method()));
+        assertEquals("Lnet/minecraft/client/multiplayer/WorldClient;func_72880_h(F)F",
+                redirect.at().target(),
+                "star suppression targets WorldClient.getStarBrightness");
+        assertEquals(float.class, suppress.getReturnType());
     }
 }

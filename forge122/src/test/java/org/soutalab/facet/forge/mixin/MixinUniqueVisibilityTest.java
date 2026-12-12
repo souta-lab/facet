@@ -1,6 +1,9 @@
 package org.soutalab.facet.forge.mixin;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.objectweb.asm.tree.AnnotationNode;
+import org.objectweb.asm.tree.ClassNode;
 
 import java.io.ByteArrayInputStream;
 import java.io.DataInputStream;
@@ -18,6 +21,8 @@ import java.util.List;
 import java.util.Set;
 import java.util.stream.Stream;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -39,8 +44,14 @@ import static org.junit.jupiter.api.Assertions.fail;
  * directly, with no ASM: the test runtime classpath also carries launchwrapper's ASM 5.2
  * (asm-debug-all), whose ClassReader rejects this project's release-21 class files outright, so
  * an ASM-based guard would fail - or, worse, be ordered away - for a reason that has nothing to
- * do with the shape it guards. The floors below keep the walk honest: if discovery ever breaks
+ * shape it guards. The floors below keep the walk honest: if discovery ever breaks
  * and finds almost nothing, the test fails instead of passing over an empty set.
+ *
+ * <p>STRUCTURAL PIN (explicit, per AGENTS.md): member visibility in the compiled class
+ * files is the shape Mixin's prepare phase judges, and the refusal only happens inside
+ * a live launch, so the census stays a class-file pin (it already reads bytecode, not
+ * source). The production discovery seat that decides which classes the census covers -
+ * {@link MixinClassValidator} - is executed directly below.
  */
 class MixinUniqueVisibilityTest {
 
@@ -58,6 +69,8 @@ class MixinUniqueVisibilityTest {
         List<String> violations = new ArrayList<>();
         int mixinClasses = 0;
         int uniqueMembers = 0;
+        int uniqueFields = 0;
+        int uniqueMethods = 0;
 
         for (Path classFile : mixinPackageClassFiles()) {
             ParsedClass parsed;
@@ -77,6 +90,11 @@ class MixinUniqueVisibilityTest {
                     continue;
                 }
                 uniqueMembers++;
+                if (member.method) {
+                    uniqueMethods++;
+                } else {
+                    uniqueFields++;
+                }
                 if ((member.access & ACC_PRIVATE) == 0) {
                     violations.add(parsed.internalName.replace('/', '.') + "#" + member.name
                             + (member.method ? " (method)" : " (field)")
@@ -95,6 +113,37 @@ class MixinUniqueVisibilityTest {
         assertTrue(uniqueMembers >= MIN_UNIQUE_MEMBERS,
                 "only " + uniqueMembers + " @Unique members found across " + mixinClasses
                         + " mixins; the walk is broken, not the tree");
+        assertTrue(uniqueFields > 0,
+                "no @Unique field found across " + mixinClasses + " mixins; the walk is broken");
+        assertTrue(uniqueMethods > 0,
+                "no @Unique method found across " + mixinClasses + " mixins; the walk is broken");
+    }
+
+    @Test
+    void productionDiscoveryAcceptsExactlyTheMixinAnnotatedClasses() {
+        ClassNode mixin = new ClassNode();
+        mixin.invisibleAnnotations = new ArrayList<AnnotationNode>(List.of(
+                new AnnotationNode(MIXIN_ANNOTATION)));
+        assertTrue(MixinClassValidator.isMixinClass(mixin),
+                "the plugin registers the classes this predicate accepts, and those are "
+                        + "the classes whose @Unique members the census above judges");
+        ClassNode uniqueOnly = new ClassNode();
+        uniqueOnly.invisibleAnnotations = new ArrayList<AnnotationNode>(List.of(
+                new AnnotationNode(UNIQUE_ANNOTATION)));
+        assertFalse(MixinClassValidator.isMixinClass(uniqueOnly),
+                "a plain resident carrying @Unique is not thereby a mixin");
+        assertFalse(MixinClassValidator.isMixinClass(new ClassNode()));
+    }
+
+    @Test
+    void productionFolderScanReturnsNoMixinsForAClasslessTree(@TempDir Path dir)
+            throws Exception {
+        assertEquals(List.of(), MixinClassValidator.scanMixinFolder(dir));
+        Files.writeString(dir.resolve("MixinLookalike.java"),
+                "@Mixin class MixinLookalike {}");
+        assertEquals(List.of(), MixinClassValidator.scanMixinFolder(dir),
+                "discovery reads compiled classes, never source lookalikes");
+        assertFalse(MixinClassValidator.isMixinClass(dir.resolve("missing.class")));
     }
 
     /** Every {@code .class} file under the mixin package, across every classpath root that has it. */

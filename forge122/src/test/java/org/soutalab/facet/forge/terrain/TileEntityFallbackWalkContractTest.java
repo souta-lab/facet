@@ -23,6 +23,13 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
  * snapshot iteration; this contract pins the fallback to the same discipline:
  * the walk visits the population as of walk start, in list order, and a mutation
  * of the live list mid-walk neither throws nor changes the visited set.
+ *
+ * <p>Conversion (#451): the snapshot walk itself is executed directly below.
+ * Structural pin (AGENTS.md): only the fallback branch's routing inside
+ * {@code renderBlockEntities} stays source-pinned - that seat needs a live
+ * world, camera and tile-entity renderer dispatcher, and the shape of the
+ * call (snapshot helper, never a direct live-list loop) is itself the
+ * contract. It is labelled as such at the test.
  */
 class TileEntityFallbackWalkContractTest {
 
@@ -71,6 +78,59 @@ class TileEntityFallbackWalkContractTest {
         assertEquals(live, visited, "no mutation: the walk is exactly the live list, in order");
     }
 
+    @Test
+    void walkSurvivesClearingTheLiveListAndVisitsEmptyAndSingletonPopulations() {
+        // Clearing is the extreme unload: every entity goes mid-walk, yet the
+        // walk-start population is still visited whole.
+        List<TileEntity> live = population(3);
+        List<TileEntity> walkStart = List.copyOf(live);
+        List<TileEntity> visited = new ArrayList<>();
+        assertDoesNotThrow(() -> FacetTerrainDriver.walkLoadedTileEntities(live, te -> {
+            visited.add(te);
+            live.clear();
+        }));
+        assertEquals(walkStart, visited, "clearing the live list does not truncate the walk");
+        assertEquals(List.of(), live, "the clear really happened during the walk");
+
+        List<TileEntity> emptyVisited = new ArrayList<>();
+        FacetTerrainDriver.walkLoadedTileEntities(new ArrayList<>(), emptyVisited::add);
+        assertEquals(List.of(), emptyVisited, "an empty population visits nothing");
+
+        TileEntity only = tileEntity();
+        List<TileEntity> singleton = new ArrayList<>(List.of(only));
+        List<TileEntity> singletonVisited = new ArrayList<>();
+        FacetTerrainDriver.walkLoadedTileEntities(singleton, te -> {
+            singletonVisited.add(te);
+            singleton.add(tileEntity());
+        });
+        assertEquals(List.of(only), singletonVisited,
+                "an entity loaded during a singleton walk waits for the next frame");
+    }
+
+    @Test
+    void throwingActionPropagatesAndStopsTheWalkAtTheThrower() {
+        // The snapshot guards against mutation, not against a renderer that
+        // throws: the failure surfaces to the caller and later entities are
+        // not visited behind its back.
+        List<TileEntity> live = population(4);
+        List<TileEntity> visited = new ArrayList<>();
+        IllegalStateException boom = new IllegalStateException("renderer blew up");
+        IllegalStateException thrown = assertThrows(IllegalStateException.class, () ->
+                FacetTerrainDriver.walkLoadedTileEntities(live, te -> {
+                    visited.add(te);
+                    if (visited.size() == 2) {
+                        throw boom;
+                    }
+                }));
+        assertEquals(boom, thrown, "the action's own exception propagates unwrapped");
+        assertEquals(live.subList(0, 2), visited,
+                "the walk stops at the thrower; the tail is not visited");
+    }
+
+    // Structural pin (AGENTS.md): renderBlockEntities is game-bound (live
+    // world, camera, renderer dispatcher), so its fallback routing - snapshot
+    // helper, no direct live-list iteration - is pinned on the source shape,
+    // which is itself the contract. The helper it routes to is executed above.
     @Test
     void fallbackBranchRoutesThroughTheSnapshotWalk() throws Exception {
         String source = readMainSource(

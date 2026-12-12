@@ -39,6 +39,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * defined before its transformer registers keeps its pruned field set (and a direct
  * {@code getfield} consumer dies exactly as lwjgly did), while a class defined after
  * registration is completed and the same consumer reads {@code false}.
+ * Structural pin per AGENTS.md: which plugin method hosts the install call
+ * is a code-shape contract (FML's call order cannot execute offline), so
+ * that one assertion stays source-form; the loader semantics and plugin
+ * surface below execute directly.
  */
 class FacetLoadingPluginCapsInstallOrderTest {
 
@@ -95,6 +99,50 @@ class FacetLoadingPluginCapsInstallOrderTest {
         Method readAux = loader.loadClass(READER).getMethod("readAux", caps);
         assertEquals(Boolean.FALSE, readAux.invoke(null, instance),
                 "the completed field reads false - the GL-less surface does not serve it");
+    }
+
+    @Test
+    void pluginSurfaceAnswersTheFmlContract() {
+        FacetLoadingPlugin plugin = new FacetLoadingPlugin();
+        assertEquals(null, plugin.getModContainerClass());
+        assertEquals(null, plugin.getSetupClass());
+        assertEquals(null, plugin.getAccessTransformerClass());
+        assertTrue(plugin instanceof net.minecraftforge.fml.relauncher.IFMLLoadingPlugin,
+                "the plugin presents as an FML loading plugin");
+    }
+
+    @Test
+    void capsTransformerPassesUnrelatedClassesThroughByteIdentical() {
+        FacetGllessCapsFieldsTransformer transformer = new FacetGllessCapsFieldsTransformer();
+        byte[] unrelated = syntheticReader();
+        byte[] result = transformer.transform("org.soutalab.facet.core.CapsFieldReader",
+                "org.soutalab.facet.core.CapsFieldReader", unrelated);
+        org.junit.jupiter.api.Assertions.assertSame(unrelated, result,
+                "a non-GLCapabilities class is not rewritten");
+        // Garbage bytes for the target name fail open to the original bytes,
+        // never breaking class definition at launch.
+        byte[] garbage = new byte[] {1, 2, 3};
+        org.junit.jupiter.api.Assertions.assertSame(garbage,
+                transformer.transform(CAPS, CAPS, garbage));
+    }
+
+    @Test
+    void completedCapsKeepTheirDeclaredFieldsAndDefaults() throws Exception {
+        OrderLoader loader = new OrderLoader();
+        loader.register(new FacetGllessCapsFieldsTransformer());
+        Class<?> caps = loader.loadClass(CAPS);
+        Object instance = caps.getDeclaredConstructor().newInstance();
+        // Fields the pruned build already declared survive completion, false.
+        assertEquals(Boolean.FALSE, caps.getField("OpenGL33").get(instance));
+        assertEquals(Boolean.FALSE, caps.getField("forwardCompatible").get(instance));
+        // Completion is additive only: every added capability field is boolean.
+        long capabilityFields = java.util.Arrays.stream(caps.getFields())
+                .filter(f -> f.getName().startsWith("GL_") || f.getName().startsWith("OpenGL"))
+                .peek(f -> assertEquals(boolean.class, f.getType(),
+                        "capability field " + f.getName() + " is boolean"))
+                .count();
+        assertTrue(capabilityFields > 100,
+                "the completed set is the full capability table, got " + capabilityFields);
     }
 
     /** The segment of {@code source} from the named method's signature to the next method. */

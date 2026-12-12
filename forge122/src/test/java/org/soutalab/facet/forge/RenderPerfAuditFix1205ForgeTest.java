@@ -18,6 +18,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * Contract tests for forge122 rendering and performance fixes:
  * LodTileMesher water depth under overhangs/bridges, LodColumnIngester section-boundary lighting,
  * ShaderFrameStateFeeder weatherEffects lightning scan, and SectionMesher fluidlogged alpha.
+ * <p>
+ * Structural-pin label (AGENTS.md, issue #451): three seats below are game-bound - the
+ * lightning scan needs a live {@code World}, the section-boundary light sampling a loaded
+ * {@code Chunk}, and {@code emitFluids} a meshing section - so their wiring stays pinned at
+ * the source seam, explicitly. Everything reachable device-free is executed instead: the
+ * water-depth mesh, the bolt position math the scan feeds, the dense-grid light ingestion,
+ * and the fluid-alpha default the mesher reads.
  */
 final class RenderPerfAuditFix1205ForgeTest {
 
@@ -102,5 +109,77 @@ final class RenderPerfAuditFix1205ForgeTest {
         String body = src.substring(idx, src.indexOf("private void writeFluidFace(", idx));
         assertTrue(body.contains("data.fluidAlpha(fluid)"),
                 "emitFluids must pass data.fluidAlpha(fluid) into addGeneralQuad");
+    }
+
+    // ---- Execution tests (issue #451): the device-free seats behind the structural pins ----
+
+    @Test
+    void lightningBoltPositionIsCameraRelativeWithTheRenderingFlag() {
+        org.joml.Vector4f bolt = ShaderFrameStateFeeder.lightningBoltPositionOf(
+                110.5, 70.0, -40.25, new org.joml.Vector3d(100.0, 64.0, -50.0));
+        assertEquals(10.5f, bolt.x, 0.0f);
+        assertEquals(6.0f, bolt.y, 0.0f);
+        assertEquals(9.75f, bolt.z, 0.0f);
+        assertEquals(1.0f, bolt.w, 0.0f, "w is the rendering flag packs test, not a coordinate");
+        org.joml.Vector4f atCamera = ShaderFrameStateFeeder.lightningBoltPositionOf(
+                100.0, 64.0, -50.0, new org.joml.Vector3d(100.0, 64.0, -50.0));
+        assertEquals(0.0f, atCamera.x, 0.0f);
+        assertEquals(1.0f, atCamera.w, 0.0f,
+                "a bolt at the camera still renders: position zero is not the no-bolt state");
+    }
+
+    @Test
+    void denseGridIngestCarriesPerCellLightIntoSpansAndSplitsOnLightChange() {
+        LodPalette palette = new LodPalette();
+        int stoneId = palette.registerSynthetic(0x808080, LodQuad.MAX_ALPHA_6, 0,
+                LodQuad.MATERIAL_SAND_STONE, false);
+        int w = 2;
+        int h = 2;
+        int[] mats = new int[w * h * w];
+        int[] sky = new int[w * h * w];
+        int[] block = new int[w * h * w];
+        // Column (0,0): stone at y=0 under dim sky with torch light, stone at y=1 in full sky.
+        mats[(0 * w + 0) * w + 0] = stoneId;
+        sky[(0 * w + 0) * w + 0] = 3;
+        block[(0 * w + 0) * w + 0] = 5;
+        mats[(1 * w + 0) * w + 0] = stoneId;
+        sky[(1 * w + 0) * w + 0] = 15;
+        block[(1 * w + 0) * w + 0] = 0;
+        ColumnarSpan.ColumnGrid grid =
+                LodColumnIngester.ingestDenseGrid(w, h, mats, sky, block, null, palette);
+        assertEquals(2, grid.lengths[0],
+                "a light change splits the run: the dim cell must not merge into the lit one");
+        long dim = grid.spans[grid.offsets[0]];
+        long lit = grid.spans[grid.offsets[0] + 1];
+        assertEquals(3, ColumnarSpan.skyLight(dim));
+        assertEquals(5, ColumnarSpan.blockLight(dim));
+        assertEquals(15, ColumnarSpan.skyLight(lit));
+        assertEquals(0, ColumnarSpan.blockLight(lit));
+        assertEquals(0, ColumnarSpan.yMin(dim));
+        assertEquals(1, ColumnarSpan.yMax(lit));
+        assertEquals(0, grid.lengths[1], "an all-air column ingests to no spans");
+    }
+
+    @Test
+    void fluidAlphaDefaultIsOpaqueForVanillaLiquids() throws Exception {
+        // The seat emitFluids reads: BlockFaceData's default is the vanilla-liquid answer,
+        // executed through a proxy so the interface default itself runs.
+        assertTrue(org.soutalab.facet.forge.terrain.BlockFaceData.class
+                        .getMethod("fluidAlpha", int.class).isDefault(),
+                "fluidAlpha stays a default seat, not an abstract burden on every table");
+        Object data = java.lang.reflect.Proxy.newProxyInstance(
+                getClass().getClassLoader(),
+                new Class<?>[] {org.soutalab.facet.forge.terrain.BlockFaceData.class},
+                (proxy, method, args) -> {
+                    if (method.isDefault()) {
+                        return java.lang.reflect.InvocationHandler.invokeDefault(proxy, method, args);
+                    }
+                    throw new UnsupportedOperationException(method.getName());
+                });
+        org.soutalab.facet.forge.terrain.BlockFaceData faceData =
+                (org.soutalab.facet.forge.terrain.BlockFaceData) data;
+        assertEquals(255, faceData.fluidAlpha(0));
+        assertEquals(255, faceData.fluidAlpha(12345),
+                "an unrecorded fluid state is opaque, never invisible");
     }
 }

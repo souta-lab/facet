@@ -4,12 +4,15 @@ import org.junit.jupiter.api.Test;
 import org.lwjgl.vulkan.VK10;
 
 import java.io.IOException;
+import java.util.EnumSet;
+import java.util.Set;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -186,4 +189,166 @@ class DeviceLostRobustnessTest {
         assertEquals(NativeDrawRefusal.Outcome.REFUSED_SKIP,
                 NativeDrawRefusal.decide(false, false, DrawProvenance.VANILLA, false));
     }
+    @Test
+    void theSettleOutcomeIsExhaustiveOverEveryNamedResultCode() {
+        int[] named = {
+                VK10.VK_SUCCESS, VK10.VK_NOT_READY, VK10.VK_TIMEOUT, VK10.VK_EVENT_SET,
+                VK10.VK_EVENT_RESET, VK10.VK_INCOMPLETE,
+                VK10.VK_ERROR_OUT_OF_HOST_MEMORY, VK10.VK_ERROR_OUT_OF_DEVICE_MEMORY,
+                VK10.VK_ERROR_INITIALIZATION_FAILED, VK10.VK_ERROR_DEVICE_LOST,
+                VK10.VK_ERROR_MEMORY_MAP_FAILED, VK10.VK_ERROR_LAYER_NOT_PRESENT,
+                VK10.VK_ERROR_EXTENSION_NOT_PRESENT, VK10.VK_ERROR_FEATURE_NOT_PRESENT,
+                VK10.VK_ERROR_INCOMPATIBLE_DRIVER, VK10.VK_ERROR_TOO_MANY_OBJECTS,
+                VK10.VK_ERROR_FORMAT_NOT_SUPPORTED, VK10.VK_ERROR_FRAGMENTED_POOL,
+                VK10.VK_ERROR_UNKNOWN, VK10.VK_ERROR_VALIDATION_FAILED,
+                1000001003, -1000001004, -1000069000, -1000161000, -1000257000, -1000072003,
+        };
+        int proceed = 0, absorb = 0, throwCount = 0;
+        for (int result : named) {
+            FrameCoordinator.facet$SettleWaitOutcome outcome =
+                    FrameCoordinator.facet$settleWaitOutcome(result);
+            assertNotNull(outcome, "outcome for result " + result);
+            assertEquals(result == VK10.VK_ERROR_DEVICE_LOST,
+                    FrameCoordinator.facet$settleReportsDeviceLoss(result));
+            assertEquals(FrameCoordinator.facet$settleReportsDeviceLoss(result),
+                    outcome == FrameCoordinator.facet$SettleWaitOutcome.ABSORB_DEVICE_LOSS);
+            switch (outcome) {
+                case PROCEED -> proceed++;
+                case ABSORB_DEVICE_LOSS -> absorb++;
+                case THROW -> throwCount++;
+            }
+        }
+        assertEquals(1, proceed);
+        assertEquals(1, absorb);
+        assertEquals(named.length - 2, throwCount);
+    }
+
+    @Test
+    void theSettleOutcomeSweepsTheWholeResultSpace() {
+        int proceed = 0, absorb = 0;
+        for (int result = -1000; result <= 1000; result++) {
+            FrameCoordinator.facet$SettleWaitOutcome expected =
+                    result == VK10.VK_SUCCESS ? FrameCoordinator.facet$SettleWaitOutcome.PROCEED
+                            : result == VK10.VK_ERROR_DEVICE_LOST
+                                    ? FrameCoordinator.facet$SettleWaitOutcome.ABSORB_DEVICE_LOSS
+                                    : FrameCoordinator.facet$SettleWaitOutcome.THROW;
+            assertEquals(expected, FrameCoordinator.facet$settleWaitOutcome(result), "result " + result);
+            if (expected == FrameCoordinator.facet$SettleWaitOutcome.PROCEED) proceed++;
+            else if (expected == FrameCoordinator.facet$SettleWaitOutcome.ABSORB_DEVICE_LOSS) absorb++;
+        }
+        assertEquals(1, proceed);
+        assertEquals(1, absorb);
+        for (int result : new int[] {Integer.MIN_VALUE, Integer.MIN_VALUE + 1, -1000011001,
+                -1000001004, 1000001003, Integer.MAX_VALUE - 1, Integer.MAX_VALUE}) {
+            assertEquals(FrameCoordinator.facet$SettleWaitOutcome.THROW,
+                    FrameCoordinator.facet$settleWaitOutcome(result));
+            assertFalse(FrameCoordinator.facet$settleReportsDeviceLoss(result));
+        }
+    }
+
+    @Test
+    void theNativeDrawRefusalDecisionIsExhaustiveOverItsTruthTable() {
+        int stalled = 0, excursion = 0, refused = 0;
+        for (boolean gpuStalled : new boolean[] {false, true}) {
+            for (boolean customProgramRefusal : new boolean[] {false, true}) {
+                for (DrawProvenance provenance : DrawProvenance.values()) {
+                    for (boolean frameBound : new boolean[] {false, true}) {
+                        NativeDrawRefusal.Outcome outcome = NativeDrawRefusal.decide(
+                                gpuStalled, customProgramRefusal, provenance, frameBound);
+                        assertNotNull(outcome);
+                        NativeDrawRefusal.Outcome expected = gpuStalled
+                                ? NativeDrawRefusal.Outcome.STALLED_SKIP
+                                : customProgramRefusal && provenance == DrawProvenance.MOD && frameBound
+                                        ? NativeDrawRefusal.Outcome.EXCURSION
+                                        : NativeDrawRefusal.Outcome.REFUSED_SKIP;
+                        assertEquals(expected, outcome);
+                        switch (outcome) {
+                            case STALLED_SKIP -> stalled++;
+                            case EXCURSION -> excursion++;
+                            case REFUSED_SKIP -> refused++;
+                        }
+                    }
+                }
+            }
+        }
+        assertEquals(12, stalled);
+        assertEquals(1, excursion);
+        assertEquals(11, refused);
+    }
+
+    @Test
+    void everyTermOfTheExcursionIsLoadBearing() {
+        assertEquals(NativeDrawRefusal.Outcome.EXCURSION,
+                NativeDrawRefusal.decide(false, true, DrawProvenance.MOD, true));
+        assertEquals(NativeDrawRefusal.Outcome.STALLED_SKIP,
+                NativeDrawRefusal.decide(true, true, DrawProvenance.MOD, true));
+        assertEquals(NativeDrawRefusal.Outcome.REFUSED_SKIP,
+                NativeDrawRefusal.decide(false, false, DrawProvenance.MOD, true));
+        assertEquals(NativeDrawRefusal.Outcome.REFUSED_SKIP,
+                NativeDrawRefusal.decide(false, true, DrawProvenance.VANILLA, true));
+        assertEquals(NativeDrawRefusal.Outcome.REFUSED_SKIP,
+                NativeDrawRefusal.decide(false, true, DrawProvenance.UNKNOWN, true));
+        assertEquals(NativeDrawRefusal.Outcome.REFUSED_SKIP,
+                NativeDrawRefusal.decide(false, true, DrawProvenance.MOD, false));
+    }
+
+    @Test
+    void aNullProvenanceCannotReachTheExcursion() {
+        assertEquals(NativeDrawRefusal.Outcome.REFUSED_SKIP,
+                NativeDrawRefusal.decide(false, true, null, true));
+        assertEquals(NativeDrawRefusal.Outcome.STALLED_SKIP,
+                NativeDrawRefusal.decide(true, true, null, true));
+        assertEquals(NativeDrawRefusal.Outcome.REFUSED_SKIP,
+                NativeDrawRefusal.decide(false, false, null, false));
+    }
+
+    @Test
+    void eachCensusPopulationMovesOnlyItsOwnCounter() {
+        long stalled = NativeDrawSkipCensus.stalledSkips();
+        long refused = NativeDrawSkipCensus.refusedSkips();
+        long excursions = NativeDrawSkipCensus.excursions();
+        long noBackend = NativeDrawSkipCensus.noBackendSkips();
+        NativeDrawSkipCensus.noteStalledSkip();
+        NativeDrawSkipCensus.noteRefusedSkip();
+        NativeDrawSkipCensus.noteExcursion();
+        NativeDrawSkipCensus.noteNoBackendSkip();
+        assertEquals(stalled + 1, NativeDrawSkipCensus.stalledSkips());
+        assertEquals(refused + 1, NativeDrawSkipCensus.refusedSkips());
+        assertEquals(excursions + 1, NativeDrawSkipCensus.excursions());
+        assertEquals(noBackend + 1, NativeDrawSkipCensus.noBackendSkips());
+        assertEquals("stalled=" + (stalled + 1) + " refused=" + (refused + 1)
+                        + " excursions=" + (excursions + 1) + " noBackend=" + (noBackend + 1),
+                NativeDrawSkipCensus.summary());
+    }
+
+    @Test
+    void theOutcomeVocabulariesAreClosed() {
+        assertEquals(Set.of(FrameCoordinator.facet$SettleWaitOutcome.PROCEED,
+                        FrameCoordinator.facet$SettleWaitOutcome.ABSORB_DEVICE_LOSS,
+                        FrameCoordinator.facet$SettleWaitOutcome.THROW),
+                EnumSet.allOf(FrameCoordinator.facet$SettleWaitOutcome.class));
+        assertEquals(Set.of(NativeDrawRefusal.Outcome.STALLED_SKIP,
+                        NativeDrawRefusal.Outcome.EXCURSION,
+                        NativeDrawRefusal.Outcome.REFUSED_SKIP),
+                EnumSet.allOf(NativeDrawRefusal.Outcome.class));
+        assertEquals(Set.of(DrawProvenance.VANILLA, DrawProvenance.MOD, DrawProvenance.UNKNOWN),
+                EnumSet.allOf(DrawProvenance.class));
+    }
+
+    @Test
+    void neitherDecisionCarriesStateBetweenCalls() {
+        assertEquals(FrameCoordinator.facet$SettleWaitOutcome.ABSORB_DEVICE_LOSS,
+                FrameCoordinator.facet$settleWaitOutcome(VK10.VK_ERROR_DEVICE_LOST));
+        assertEquals(FrameCoordinator.facet$SettleWaitOutcome.PROCEED,
+                FrameCoordinator.facet$settleWaitOutcome(VK10.VK_SUCCESS));
+        assertEquals(FrameCoordinator.facet$SettleWaitOutcome.THROW,
+                FrameCoordinator.facet$settleWaitOutcome(VK10.VK_ERROR_OUT_OF_DEVICE_MEMORY));
+        assertEquals(NativeDrawRefusal.Outcome.STALLED_SKIP,
+                NativeDrawRefusal.decide(true, true, DrawProvenance.MOD, true));
+        assertEquals(NativeDrawRefusal.Outcome.EXCURSION,
+                NativeDrawRefusal.decide(false, true, DrawProvenance.MOD, true));
+        assertEquals(NativeDrawRefusal.Outcome.REFUSED_SKIP,
+                NativeDrawRefusal.decide(false, false, DrawProvenance.VANILLA, false));
+    }
+
 }

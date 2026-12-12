@@ -1,6 +1,9 @@
 package org.soutalab.facet.forge.mixin;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.objectweb.asm.tree.AnnotationNode;
+import org.objectweb.asm.tree.ClassNode;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -9,6 +12,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Stream;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -44,6 +50,15 @@ import static org.junit.jupiter.api.Assertions.fail;
  * cannot silently reintroduce it: in a {@code @Mixin} class, either assign instance
  * state from a {@code <init>} injection, or keep the last initializer-bearing field an
  * instance field.
+ *
+ * <p>STRUCTURAL PIN (explicit, per AGENTS.md): the census below is a source-shape
+ * contract - the declaration order itself is what Mixin's line-range extraction reads,
+ * and the merge that would drop an initializer only happens inside a live game launch,
+ * so no device-free execution can judge it. The seats that can execute do: the
+ * production discovery predicate ({@link MixinClassValidator#isMixinClass(ClassNode)})
+ * that decides which classes are mixins at all, its folder scan, and the compiled
+ * constant pool of the regression instance ({@code RenderGlobalMixin}'s
+ * {@code <init>}-injection assignment).
  */
 class MixinInitialiserShapeContractTest {
 
@@ -83,6 +98,98 @@ class MixinInitialiserShapeContractTest {
         if (!violations.isEmpty()) {
             fail(String.join("\n", violations));
         }
+    }
+
+    @Test
+    void mixinDiscoveryPredicateRecognisesOnlyTheMixinAnnotation() {
+        ClassNode bare = new ClassNode();
+        assertFalse(MixinClassValidator.isMixinClass(bare),
+                "a class node with no annotations is not a mixin");
+        ClassNode empty = new ClassNode();
+        empty.invisibleAnnotations = new ArrayList<>();
+        assertFalse(MixinClassValidator.isMixinClass(empty));
+        ClassNode other = new ClassNode();
+        other.invisibleAnnotations = new ArrayList<AnnotationNode>(List.of(
+                new AnnotationNode("Lorg/spongepowered/asm/mixin/Unique;")));
+        assertFalse(MixinClassValidator.isMixinClass(other),
+                "@Unique alone does not make a class a mixin");
+        ClassNode visibleOnly = new ClassNode();
+        visibleOnly.visibleAnnotations = new ArrayList<AnnotationNode>(List.of(
+                new AnnotationNode("Lorg/spongepowered/asm/mixin/Mixin;")));
+        assertFalse(MixinClassValidator.isMixinClass(visibleOnly),
+                "discovery reads the invisible (CLASS-retention) annotations Mixin writes; "
+                        + "a visible-only @Mixin is not what the plugin registers");
+        ClassNode mixin = new ClassNode();
+        mixin.invisibleAnnotations = new ArrayList<AnnotationNode>(List.of(
+                new AnnotationNode("Lorg/spongepowered/asm/mixin/Unique;"),
+                new AnnotationNode("Lorg/spongepowered/asm/mixin/Mixin;")));
+        assertTrue(MixinClassValidator.isMixinClass(mixin),
+                "the census scope is exactly the classes this predicate accepts");
+    }
+
+    @Test
+    void mixinFolderScanFindsNothingInAnEmptyOrClasslessTree(@TempDir Path dir) throws Exception {
+        assertEquals(List.of(), MixinClassValidator.scanMixinFolder(dir));
+        Files.writeString(dir.resolve("NotAClass.java"), "class NotAClass {}");
+        Files.createDirectories(dir.resolve("nested"));
+        Files.writeString(dir.resolve("nested").resolve("notes.txt"), "no mixins here");
+        assertEquals(List.of(), MixinClassValidator.scanMixinFolder(dir),
+                "the scan only ever returns compiled @Mixin classes");
+        assertFalse(MixinClassValidator.isMixinClass(dir.resolve("missing.class")),
+                "an unreadable class file is refused, not treated as a mixin");
+    }
+
+    @Test
+    void theRegressionInstanceAssignsItsSetFromTheInitInjection() throws Exception {
+        // Bytecode resolution of the BLOCKLAYER-NPE regression seat: the field exists,
+        // the <init> injection target is named, and the LinkedHashSet construction the
+        // injection performs is in the compiled class Mixin merges.
+        java.util.Set<String> utf8 = constantPoolUtf8(readClassBytes(
+                "/org/soutalab/facet/forge/mixin/core/terrain/RenderGlobalMixin.class"));
+        assertTrue(utf8.contains("facet$blockLayersSeen"),
+                "RenderGlobalMixin must still carry the field that was left null");
+        assertTrue(utf8.contains("<init>"),
+                "the assignment seat is the <init> injection, not a field initializer");
+        assertTrue(utf8.contains("java/util/LinkedHashSet"),
+                "the <init> injection constructs the set the field initializer used to");
+        assertTrue(utf8.contains("facet$markSections"),
+                "the later static initializer that caused the collapse is still present, "
+                        + "so the shape hazard this census guards is still live in this class");
+    }
+
+    private static byte[] readClassBytes(String resource) throws Exception {
+        try (java.io.InputStream in = MixinInitialiserShapeContractTest.class
+                .getResourceAsStream(resource)) {
+            assertNotNull(in, "compiled class not on the test classpath: " + resource);
+            return in.readAllBytes();
+        }
+    }
+
+    /** Every CONSTANT_Utf8 entry of the class file's constant pool. */
+    private static java.util.Set<String> constantPoolUtf8(byte[] bytes) throws Exception {
+        java.util.Set<String> out = new java.util.HashSet<>();
+        java.io.DataInputStream in = new java.io.DataInputStream(
+                new java.io.ByteArrayInputStream(bytes));
+        in.readInt(); // magic
+        in.readUnsignedShort(); // minor
+        in.readUnsignedShort(); // major
+        int count = in.readUnsignedShort();
+        for (int i = 1; i < count; i++) {
+            int tag = in.readUnsignedByte();
+            switch (tag) {
+                case 1 -> out.add(in.readUTF());
+                case 3, 4 -> in.skipBytes(4);
+                case 5, 6 -> {
+                    in.skipBytes(8);
+                    i++; // long/double take two slots
+                }
+                case 7, 8, 16, 19, 20 -> in.skipBytes(2);
+                case 9, 10, 11, 12, 17, 18 -> in.skipBytes(4);
+                case 15 -> in.skipBytes(3);
+                default -> throw new java.io.IOException("unknown constant pool tag " + tag);
+            }
+        }
+        return out;
     }
 
     /** A top-level class in the mixin package carrying @Mixin (the plugin registers only those). */

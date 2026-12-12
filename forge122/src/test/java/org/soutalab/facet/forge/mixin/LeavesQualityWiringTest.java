@@ -2,17 +2,21 @@ package org.soutalab.facet.forge.mixin;
 
 import org.soutalab.facet.forge.ui.FacetConfig;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.DataInputStream;
 import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.file.Path;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -27,6 +31,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * inject in loadRenderers rewriting the flag via {@code setGraphicsLevel} (pinned by the
  * handler name and the {@code setGraphicsLevel}/{@code leavesQuality} references in its
  * constant pool, read from the compiled class bytes the way Mixin reads them).
+ *
+ * <p>STRUCTURAL PIN (explicit, per AGENTS.md): the {@code RenderGlobalMixin} inject seat
+ * and the video-settings GUI binding are game-bound (a live {@code RenderGlobal} /
+ * {@code Minecraft} and the options screen), so those two seats stay pinned by class-file
+ * constant-pool resolution below. Everything device-free - the option's resolution rule,
+ * its default, its translation keys, and its save/load round trip through
+ * {@link FacetConfig} - is executed directly.
  */
 class LeavesQualityWiringTest {
 
@@ -58,6 +69,12 @@ class LeavesQualityWiringTest {
                 "the inject must drive BlockLeaves.setGraphicsLevel, the flag the mesher reads");
         assertTrue(utf8.contains("leavesQuality"),
                 "the inject must read the leavesQuality option");
+        assertTrue(utf8.contains("LEAVES") && utf8.contains("LEAVES2"),
+                "the inject must rewrite both vanilla leaf blocks, not only one");
+        assertTrue(utf8.contains("fancyGraphics"),
+                "the inject must resolve the option against the vanilla graphics mode");
+        assertTrue(utf8.contains("loadRenderers"),
+                "the inject must also name the MCP alias of loadRenderers");
     }
 
     @Test
@@ -68,6 +85,62 @@ class LeavesQualityWiringTest {
                 "FacetVideoSettingsPages must bind the leavesQuality field");
         assertTrue(utf8.contains("facet.options.leaves_quality.name"),
                 "the binding must use the leaves quality lang keys");
+    }
+
+    @Test
+    void graphicsQualityNamesAndTranslationKeysAreTheGuiVocabulary() {
+        assertEquals(List.of("DEFAULT", "FANCY", "FAST"),
+                java.util.Arrays.stream(FacetConfig.GraphicsQuality.values())
+                        .map(Enum::name).toList(),
+                "the cycle option in the GUI walks GraphicsQuality.values() in this order");
+        assertEquals("facet.options.quality.default",
+                FacetConfig.GraphicsQuality.DEFAULT.translationKey());
+        assertEquals("options.clouds.fancy",
+                FacetConfig.GraphicsQuality.FANCY.translationKey());
+        assertEquals("options.clouds.fast",
+                FacetConfig.GraphicsQuality.FAST.translationKey());
+        for (FacetConfig.GraphicsQuality quality : FacetConfig.GraphicsQuality.values()) {
+            assertEquals(quality, FacetConfig.GraphicsQuality.valueOf(quality.name()),
+                    "the persisted name must round-trip through valueOf: " + quality);
+        }
+    }
+
+    @Test
+    void configInstancesDoNotShareTheQualitySection() {
+        FacetConfig first = new FacetConfig();
+        FacetConfig second = new FacetConfig();
+        assertNotSame(first.quality, second.quality);
+        first.quality.leavesQuality = FacetConfig.GraphicsQuality.FAST;
+        assertEquals(FacetConfig.GraphicsQuality.DEFAULT, second.quality.leavesQuality,
+                "mutating one config's leaves quality must not leak into another config");
+        assertFalse(first.quality.leavesQuality.isFancy(true));
+        assertTrue(second.quality.leavesQuality.isFancy(true));
+    }
+
+    @Test
+    void leavesQualitySurvivesASaveLoadRoundTrip(@TempDir Path dir) {
+        Path file = dir.resolve("facet-options.json");
+        FacetConfig config = FacetConfig.load(file);
+        assertEquals(FacetConfig.GraphicsQuality.DEFAULT, config.quality.leavesQuality,
+                "a fresh config file starts at the vanilla-behaviour default");
+        config.quality.leavesQuality = FacetConfig.GraphicsQuality.FANCY;
+        config.save();
+        FacetConfig reloaded = FacetConfig.load(file);
+        assertEquals(FacetConfig.GraphicsQuality.FANCY, reloaded.quality.leavesQuality);
+        assertTrue(reloaded.quality.leavesQuality.isFancy(false),
+                "the reloaded FANCY setting pins fancy leaves even in fast vanilla mode");
+    }
+
+    @Test
+    void aNullLeavesQualityHealsToTheDefaultOnLoad(@TempDir Path dir) {
+        Path file = dir.resolve("facet-options.json");
+        FacetConfig config = FacetConfig.load(file);
+        config.quality.leavesQuality = null;
+        config.save();
+        FacetConfig reloaded = FacetConfig.load(file);
+        assertEquals(FacetConfig.GraphicsQuality.DEFAULT, reloaded.quality.leavesQuality,
+                "a missing/null leavesQuality in the file must heal to DEFAULT, "
+                        + "never reach the RenderGlobal inject as null");
     }
 
     private static byte[] readClassBytes(String resource) throws IOException {

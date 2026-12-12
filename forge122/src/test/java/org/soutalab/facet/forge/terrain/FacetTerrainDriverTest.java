@@ -28,6 +28,16 @@ import static org.junit.jupiter.api.Assumptions.assumeFalse;
  * the tick gate's state machine (the diff and the light sweep are due only when the world
  * time advances) and the word-parallel light fingerprint's contract (same bytes, same value;
  * a changed byte changes the value - it is an internal change detector, nothing more).
+ * <p>
+ * Structural pins (AGENTS.md: source-string grep only where the code's shape itself
+ * is the contract): the LittleTiles census fragment's splice into the census line,
+ * the drain/debug-string wiring text, the generation stamp's issue/drain/reset
+ * seats, the vanilla-notification cut in the mixin and settings screen (game-bound
+ * seats with no offline runtime), the scheduleBuilds in-flight refusal text, and
+ * the diff's loaded-column gate on the vanish fan-out. Each of those contracts also
+ * has an execution test below driving the production seat directly (drain, picker,
+ * setWorld, reflection over the driver class); the grep pins remain only for the
+ * seat placement that execution cannot observe.
  */
 class FacetTerrainDriverTest {
 
@@ -1272,4 +1282,107 @@ class FacetTerrainDriverTest {
         }
         return data;
     }
+
+    // ------------------------------------------------------------------
+    // Execution counterparts of the structural pins above (#451 conversion)
+
+    @Test
+    void drainSurfacesAnExceptionalBuildAndCountsIt() throws Exception {
+        // The drain seat itself, not its source text: an exception-completed
+        // pending build is removed, counted exceptional, and its own error
+        // reaches the failure surface the census/debug strings read.
+        FacetTerrainDriver driver = new FacetTerrainDriver();
+        TerrainBuildScheduler scheduler = new TerrainBuildScheduler(2);
+        org.soutalab.facet.vulkan.FacetBackend previous =
+                org.soutalab.facet.vulkan.FacetBackends.current();
+        org.soutalab.facet.vulkan.FacetBackends.install(new DrainBackend());
+        try {
+            setFieldValue(driver, "scheduler", scheduler);
+            @SuppressWarnings("unchecked")
+            Map<Long, CompletableFuture<?>> pending =
+                    (Map<Long, CompletableFuture<?>>) field(driver, "pending");
+            CompletableFuture<MeshBuffers> failed = new CompletableFuture<>();
+            failed.completeExceptionally(new IllegalStateException("mesh blew up"));
+            pending.put(key(2, 0, 2), failed);
+            Method drain = FacetTerrainDriver.class.getDeclaredMethod("drainFinishedBuilds");
+            drain.setAccessible(true);
+            drain.invoke(driver);
+            assertTrue(pending.isEmpty(), "the exceptional build drained");
+            String line = driver.censusLine();
+            assertTrue(line.contains("buildFailuresExceptional=1"), line);
+            assertTrue(line.contains("buildFailureTypes=1"), line);
+            assertTrue(line.contains(
+                    "buildFailureTop=java.lang.IllegalStateException:1"), line);
+            BuildFailureSurface surface =
+                    (BuildFailureSurface) field(driver, "buildFailureSurface");
+            assertTrue(surface.detailLines().stream()
+                            .anyMatch(l -> l.contains("IllegalStateException")),
+                    "the detail lines carry the dropped build's own error: "
+                            + surface.detailLines());
+        } finally {
+            org.soutalab.facet.vulkan.FacetBackends.install(previous);
+            scheduler.close();
+        }
+    }
+
+    @Test
+    void scheduleBuildsLeavesAnInFlightSectionQueuedAndUntouched() throws Exception {
+        // R2-7 executed: a re-dirtied section whose build is still in flight
+        // is not issued a second build; it stays dirty and the in-flight
+        // future keeps its pending seat.
+        FacetTerrainDriver driver = driverWithPresentShell();
+        long k = key(0, 0, 0);
+        CompletableFuture<MeshBuffers> inFlight = new CompletableFuture<>();
+        @SuppressWarnings("unchecked")
+        Map<Long, CompletableFuture<?>> pending =
+                (Map<Long, CompletableFuture<?>>) field(driver, "pending");
+        pending.put(k, inFlight);
+        longSet(driver, "dirty").add(k);
+        Method schedule = FacetTerrainDriver.class.getDeclaredMethod(
+                "scheduleBuilds", double.class, double.class, double.class);
+        schedule.setAccessible(true);
+        schedule.invoke(driver, 8.0, 8.0, 8.0);
+        assertSame(inFlight, pending.get(k),
+                "the in-flight future was not overwritten by a second issue");
+        assertTrue(longSet(driver, "dirty").contains(k),
+                "the section stays dirty for the frame after the drain");
+    }
+
+    @Test
+    void setWorldCancelsPendingBuildsAndClearsTheirGenerationStamps() throws Exception {
+        // The world-reset half of the generation-stamp wiring, executed:
+        // pending builds are discarded (cancelled) and their stamps go with
+        // them, so no old-world build can drain into the new world.
+        FacetTerrainDriver driver = new FacetTerrainDriver();
+        long k = key(1, 0, 1);
+        CompletableFuture<MeshBuffers> inFlight = new CompletableFuture<>();
+        @SuppressWarnings("unchecked")
+        Map<Long, CompletableFuture<?>> pending =
+                (Map<Long, CompletableFuture<?>>) field(driver, "pending");
+        pending.put(k, inFlight);
+        it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap generations =
+                (it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap)
+                        field(driver, "pendingBuildGenerations");
+        generations.put(k, 3);
+        driver.setWorld(org.soutalab.facet.vulkan.TestInstances.allocate(
+                net.minecraft.client.multiplayer.WorldClient.class));
+        assertTrue(inFlight.isCancelled(), "setWorld discards the pending build");
+        assertTrue(pending.isEmpty(), "pending is cleared with the world");
+        assertTrue(generations.isEmpty(), "the generation stamps are cleared too");
+    }
+
+    @Test
+    void driverClassOffersNoVanillaNotificationEntryPoint() {
+        // P0-1 by class resolution rather than source text: no method on the
+        // driver answers to the old all-sections notification name, while
+        // reload() - the one remaining all-sections trigger - exists.
+        boolean reloadPresent = false;
+        for (Method method : FacetTerrainDriver.class.getDeclaredMethods()) {
+            assertFalse(method.getName().equals("scheduleTerrainUpdate"),
+                    "the notification entry point itself is gone");
+            reloadPresent |= method.getName().equals("reload");
+        }
+        assertTrue(reloadPresent, "reload() remains the explicit all-sections seat");
+    }
+
 }

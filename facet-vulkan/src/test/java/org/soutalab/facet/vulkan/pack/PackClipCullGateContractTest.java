@@ -29,6 +29,10 @@ import static org.lwjgl.vulkan.VK10.VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
  * corruption for BSL - with VUID 08740 (capability against a disabled
  * feature) and VUID 00710 (clip 8 + cull 1 past the combined limit of 8) in
  * the same generation window.
+ *
+ * <p>Structural pins (AGENTS.md): section (iii) pins the device-creation
+ * wiring by source shape because it needs a physical device to execute;
+ * the reflection and gate seats are executed directly.
  */
 class PackClipCullGateContractTest {
 
@@ -307,6 +311,53 @@ class PackClipCullGateContractTest {
         var inRange = request("shadow@2048x2048/1/126", plainModule(), perVertexModule(2, 1));
         assertDoesNotThrow(() -> PackPipelineFactory.validateClipCullUsage(
                 inRange, true, true, 8, 8, 8));
+    }
+
+    @Test
+    void declarationsExactlyAtEveryLimitPass() {
+        // Boundary: clip 4 + cull 4 = combined 8, each side at its own cap.
+        assertDoesNotThrow(() -> PackPipelineFactory.validateClipCullUsage(
+                request("gbuffers@1280x720/1/44", perVertexModule(4, 4), null),
+                true, true, 4, 4, 8));
+        // One past the combined cap with both sides still in range refuses.
+        assertThrows(IllegalStateException.class, () ->
+                PackPipelineFactory.validateClipCullUsage(
+                        request("gbuffers@1280x720/1/44", perVertexModule(4, 4), null),
+                        true, true, 4, 4, 7));
+    }
+
+    @Test
+    void asymmetricDeclarationsReadBackAsDeclared() {
+        SpirvReflection.ClipCullUsage clipHeavy =
+                SpirvReflection.clipCullUsage(perVertexModule(7, 1));
+        assertEquals(7, clipHeavy.clipDistances());
+        assertEquals(1, clipHeavy.cullDistances());
+        SpirvReflection.ClipCullUsage cullHeavy =
+                SpirvReflection.clipCullUsage(standaloneModule(1, 7));
+        assertEquals(1, cullHeavy.clipDistances());
+        assertEquals(7, cullHeavy.cullDistances());
+    }
+
+    @Test
+    void anEmptyModuleReadsAsNoUsage() {
+        SpirvReflection.ClipCullUsage usage = SpirvReflection.clipCullUsage(new int[0]);
+        assertFalse(usage.clipDistanceCapability());
+        assertFalse(usage.cullDistanceCapability());
+        assertEquals(0, usage.clipDistances());
+        assertEquals(0, usage.cullDistances());
+        assertFalse(usage.usesClipDistance());
+        assertFalse(usage.usesCullDistance());
+    }
+
+    @Test
+    void aZeroLimitDeviceRefusesAnyDeclarationButServesPlainModules() {
+        assertThrows(IllegalStateException.class, () ->
+                PackPipelineFactory.validateClipCullUsage(
+                        request("shadow@2048x2048/1/126", perVertexModule(1, 0), null),
+                        true, true, 0, 0, 0));
+        assertDoesNotThrow(() -> PackPipelineFactory.validateClipCullUsage(
+                request("final@1280x720/1/0", plainModule(), null),
+                true, true, 0, 0, 0));
     }
 
     // ------------------------------------------------------------------

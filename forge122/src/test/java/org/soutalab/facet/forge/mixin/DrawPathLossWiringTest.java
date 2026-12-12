@@ -6,6 +6,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -15,6 +16,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * that needs a running game (the counters moving in a leg, the stall-injection positive control) is
  * covered by the confirmation legs; what must not silently regress is the wiring - an unconditional
  * count at each seat, and the censuses' presence in the verification summary.
+ * <p>
+ * Structural-pin label (AGENTS.md, issue #451): the mixin/recorder seats above are
+ * game/device-bound (a live backend, a frame recording, vanilla draw bodies), so their
+ * wiring stays pinned at the source seam, explicitly. The decision and counting seats
+ * behind them - {@code NativeDrawRefusal.decide}, the three censuses, and the no-backend
+ * entry - are executed directly below.
  */
 class DrawPathLossWiringTest {
 
@@ -224,5 +231,115 @@ class DrawPathLossWiringTest {
                 "forge122/src/main/java/org/soutalab/facet/forge/mixin/core/GuiIngameForgeNoPlayerGuardMixin.java",
                 "src/main/java/org/soutalab/facet/forge/mixin/core/GuiIngameForgeNoPlayerGuardMixin.java");
         assertTrue(hud.contains("NoCameraSkipCensus.noteHudSkip()"), "HUD skips are counted");
+    }
+
+    // ---- Execution tests (issue #451): the pure decision and counting seats ----
+
+    @Test
+    void nativeDrawRefusalDecisionOverItsWholeInputSpace() {
+        // Stall decides first, whatever else is true.
+        for (boolean custom : new boolean[] {false, true}) {
+            for (org.soutalab.facet.vulkan.DrawProvenance provenance
+                    : org.soutalab.facet.vulkan.DrawProvenance.values()) {
+                for (boolean frame : new boolean[] {false, true}) {
+                    assertEquals(org.soutalab.facet.vulkan.NativeDrawRefusal.Outcome.STALLED_SKIP,
+                            org.soutalab.facet.vulkan.NativeDrawRefusal.decide(
+                                    true, custom, provenance, frame),
+                            "a stalled backend never offers the excursion");
+                }
+            }
+        }
+        // The excursion is exactly: shutter refusal + owner's own buffer + frame open.
+        assertEquals(org.soutalab.facet.vulkan.NativeDrawRefusal.Outcome.EXCURSION,
+                org.soutalab.facet.vulkan.NativeDrawRefusal.decide(
+                        false, true, org.soutalab.facet.vulkan.DrawProvenance.MOD, true));
+        for (org.soutalab.facet.vulkan.DrawProvenance provenance
+                : org.soutalab.facet.vulkan.DrawProvenance.values()) {
+            if (provenance != org.soutalab.facet.vulkan.DrawProvenance.MOD) {
+                assertEquals(org.soutalab.facet.vulkan.NativeDrawRefusal.Outcome.REFUSED_SKIP,
+                        org.soutalab.facet.vulkan.NativeDrawRefusal.decide(
+                                false, true, provenance, true),
+                        "a " + provenance + " buffer is never converted or skipped for a guest program");
+            }
+        }
+        assertEquals(org.soutalab.facet.vulkan.NativeDrawRefusal.Outcome.REFUSED_SKIP,
+                org.soutalab.facet.vulkan.NativeDrawRefusal.decide(
+                        false, true, org.soutalab.facet.vulkan.DrawProvenance.MOD, false),
+                "no frame open: the owner's shutter refusal stays the counted skip");
+        assertEquals(org.soutalab.facet.vulkan.NativeDrawRefusal.Outcome.REFUSED_SKIP,
+                org.soutalab.facet.vulkan.NativeDrawRefusal.decide(
+                        false, false, org.soutalab.facet.vulkan.DrawProvenance.MOD, true),
+                "a plain refusal is never an excursion");
+    }
+
+    @Test
+    void censusesCountEachPopulationApartAndSummarize() {
+        long swallowed = org.soutalab.facet.vulkan.OfferFunnelCensus.swallowed();
+        long noData = org.soutalab.facet.vulkan.OfferFunnelCensus.noData();
+        long noAddress = org.soutalab.facet.vulkan.OfferFunnelCensus.noAddress();
+        org.soutalab.facet.vulkan.OfferFunnelCensus.noteSwallowed();
+        org.soutalab.facet.vulkan.OfferFunnelCensus.noteSwallowed();
+        org.soutalab.facet.vulkan.OfferFunnelCensus.noteNoData();
+        org.soutalab.facet.vulkan.OfferFunnelCensus.noteNoAddress();
+        assertEquals(swallowed + 2, org.soutalab.facet.vulkan.OfferFunnelCensus.swallowed(),
+                "the swallowed count never stops at the print budget of three");
+        assertEquals(noData + 1, org.soutalab.facet.vulkan.OfferFunnelCensus.noData());
+        assertEquals(noAddress + 1, org.soutalab.facet.vulkan.OfferFunnelCensus.noAddress());
+        String offer = org.soutalab.facet.vulkan.OfferFunnelCensus.summary();
+        assertTrue(offer.contains("swallowed=" + (swallowed + 2)), offer);
+        assertTrue(offer.contains("noData=" + (noData + 1)), offer);
+        assertTrue(offer.contains("noAddress=" + (noAddress + 1)), offer);
+
+        long stalled = org.soutalab.facet.vulkan.NativeDrawSkipCensus.stalledSkips();
+        long refused = org.soutalab.facet.vulkan.NativeDrawSkipCensus.refusedSkips();
+        long excursions = org.soutalab.facet.vulkan.NativeDrawSkipCensus.excursions();
+        long noBackend = org.soutalab.facet.vulkan.NativeDrawSkipCensus.noBackendSkips();
+        org.soutalab.facet.vulkan.NativeDrawSkipCensus.noteStalledSkip();
+        org.soutalab.facet.vulkan.NativeDrawSkipCensus.noteRefusedSkip();
+        org.soutalab.facet.vulkan.NativeDrawSkipCensus.noteExcursion();
+        org.soutalab.facet.vulkan.NativeDrawSkipCensus.noteNoBackendSkip();
+        assertEquals(stalled + 1, org.soutalab.facet.vulkan.NativeDrawSkipCensus.stalledSkips());
+        assertEquals(refused + 1, org.soutalab.facet.vulkan.NativeDrawSkipCensus.refusedSkips());
+        assertEquals(excursions + 1, org.soutalab.facet.vulkan.NativeDrawSkipCensus.excursions(),
+                "an excursion is counted apart from the skips it was indistinguishable from");
+        assertEquals(noBackend + 1, org.soutalab.facet.vulkan.NativeDrawSkipCensus.noBackendSkips());
+        String draw = org.soutalab.facet.vulkan.NativeDrawSkipCensus.summary();
+        assertTrue(draw.contains("excursions=" + (excursions + 1)), draw);
+        assertTrue(draw.contains("noBackend=" + (noBackend + 1)), draw);
+    }
+
+    @Test
+    void noCameraCensusTracksTheConsecutiveRun() {
+        long flag = org.soutalab.facet.vulkan.NoCameraSkipCensus.flagTrueFrames();
+        long world = org.soutalab.facet.vulkan.NoCameraSkipCensus.worldSkips();
+        long hud = org.soutalab.facet.vulkan.NoCameraSkipCensus.hudSkips();
+        long maxBefore = org.soutalab.facet.vulkan.NoCameraSkipCensus.maxConsecutiveWorldSkips();
+        org.soutalab.facet.vulkan.NoCameraSkipCensus.noteWorldRendered();
+        org.soutalab.facet.vulkan.NoCameraSkipCensus.noteFlagTrue();
+        org.soutalab.facet.vulkan.NoCameraSkipCensus.noteWorldSkip();
+        org.soutalab.facet.vulkan.NoCameraSkipCensus.noteWorldSkip();
+        org.soutalab.facet.vulkan.NoCameraSkipCensus.noteHudSkip();
+        assertEquals(flag + 1, org.soutalab.facet.vulkan.NoCameraSkipCensus.flagTrueFrames());
+        assertEquals(world + 2, org.soutalab.facet.vulkan.NoCameraSkipCensus.worldSkips());
+        assertEquals(hud + 1, org.soutalab.facet.vulkan.NoCameraSkipCensus.hudSkips());
+        assertTrue(org.soutalab.facet.vulkan.NoCameraSkipCensus.maxConsecutiveWorldSkips()
+                        >= Math.max(maxBefore, 2),
+                "two consecutive skips raise the run maximum to at least two");
+        org.soutalab.facet.vulkan.NoCameraSkipCensus.noteWorldRendered();
+        String summary = org.soutalab.facet.vulkan.NoCameraSkipCensus.summary();
+        assertTrue(summary.contains("worldSkips=" + (world + 2)), summary);
+        assertTrue(summary.contains("hudSkips=" + (hud + 1)), summary);
+    }
+
+    @Test
+    void noBackendDrawDegradesToTheCountedSkip() {
+        if (org.soutalab.facet.vulkan.FacetBackends.current() != null) {
+            return; // a backend is installed in this JVM: the seat is device-bound here
+        }
+        long before = org.soutalab.facet.vulkan.NativeDrawSkipCensus.noBackendSkips();
+        assertTrue(org.soutalab.facet.core.FacetNativeDraw.vertexBuffer(null, 4),
+                "backend absence is handled (counted skip), never thrown into the caller");
+        assertEquals(before + 1, org.soutalab.facet.vulkan.NativeDrawSkipCensus.noBackendSkips(),
+                "the no-backend draw lands in its own population");
     }
 }

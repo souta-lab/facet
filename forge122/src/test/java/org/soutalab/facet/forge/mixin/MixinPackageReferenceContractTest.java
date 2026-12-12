@@ -1,6 +1,11 @@
 package org.soutalab.facet.forge.mixin;
 
 import org.junit.jupiter.api.Test;
+import org.objectweb.asm.tree.AnnotationNode;
+import org.objectweb.asm.tree.ClassNode;
+import org.soutalab.facet.forge.terrain.RenderGlobalDriverHolder;
+import org.soutalab.facet.forge.util.CloudCellIndex;
+import org.soutalab.facet.forge.util.ResourcePackSelectionNames;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -15,8 +20,10 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -65,6 +72,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * alone: any further plain type fails this test, and giving an existing one a supertype
  * or an outside reference fails the pins above.</li>
  * </ul>
+ *
+ * <p>STRUCTURAL PIN (explicit, per AGENTS.md): the census pins above are package-shape
+ * contracts - which package a type is declared in, and who may name it, is the contract,
+ * and the {@code IllegalClassLoadError} they prevent only fires when Mixin defines a
+ * merged class in a live launch. The relocated types themselves are device-free and are
+ * executed directly below, as are the two legal residents' production seats (the plugin
+ * and its validator), proving the outside-package homes are loadable, working code and
+ * not merely files in the right directory.
  */
 class MixinPackageReferenceContractTest {
 
@@ -217,6 +232,72 @@ class MixinPackageReferenceContractTest {
                         + "type in a defined mixin package cannot be referenced directly by "
                         + "ordinary classes; the allowed residents are named in this test with "
                         + "their evidence, so a new one needs its case made here, not silence");
+    }
+
+    @Test
+    void theRelocatedTypesLoadAndRunOutsideTheMixinPackage() {
+        assertFalse(RenderGlobalDriverHolder.class.getPackageName()
+                        .startsWith("org.soutalab.facet.forge.mixin"),
+                "the hand-off interface must load from outside the mixin package");
+        assertTrue(RenderGlobalDriverHolder.class.isInterface());
+        RenderGlobalDriverHolder holder = () -> null;
+        assertNull(holder.facet$terrainDriver(),
+                "the hand-off seat is a plain interface ordinary code can implement");
+
+        assertEquals("org.soutalab.facet.forge.util",
+                CloudCellIndex.class.getPackageName());
+        assertArrayEquals(new int[]{3, 4, 0, 1, 2}, CloudCellIndex.axisIndices(3, 0, 5, 5));
+        assertArrayEquals(new int[]{4, 0, 1}, CloudCellIndex.axisIndices(0, -1, 3, 5),
+                "negative positions wrap by floorMod, the neighbour-overhang case");
+        boolean[] mask = {true, false, false, true};
+        // extent 1: the axis arrays hold 2 * extent + 2 entries, covering the
+        // one-step neighbour overhang on both sides, so grid position (i, j)
+        // reads element i + extent + 1 / j + extent + 1 of each array.
+        int[] columns = CloudCellIndex.axisIndices(0, -2, 4, 2);
+        int[] rows = CloudCellIndex.axisIndices(0, -2, 4, 2);
+        int[] rowBases = {rows[0] * 2, rows[1] * 2, rows[2] * 2, rows[3] * 2};
+        assertTrue(CloudCellIndex.occupied(mask, columns, rowBases, 1, 1, 1));
+        assertTrue(CloudCellIndex.occupied(mask, columns, rowBases, 1, 0, 0));
+        assertFalse(CloudCellIndex.occupied(mask, columns, rowBases, 1, 1, 0));
+        assertEquals(0.0f, CloudCellIndex.textureOffsetCorrection(0, 16, 16), 0.0f);
+
+        assertEquals("org.soutalab.facet.forge.util",
+                ResourcePackSelectionNames.class.getPackageName());
+        assertEquals("pack.zip", ResourcePackSelectionNames.normalizeName("file/pack.zip"));
+        assertEquals("pack.zip", ResourcePackSelectionNames.normalizeName("pack.zip"));
+        assertEquals("file/", ResourcePackSelectionNames.normalizeName("file/"),
+                "a bare prefix with no name after it is left untouched");
+        assertNull(ResourcePackSelectionNames.normalizeName(null));
+        assertEquals(List.of("a", "b"),
+                ResourcePackSelectionNames.normalize(
+                        java.util.Arrays.asList("file/a", "a", "file/b", null)),
+                "canonicalisation collapses the duplicates the strip creates, in order");
+        assertEquals(List.of(), ResourcePackSelectionNames.normalize(null));
+    }
+
+    @Test
+    void theLegalResidentsExecuteTheirProductionSeats() {
+        // FacetMixinPlugin is framework-loaded, so ordinary code may name it; its
+        // load-bearing answers are executed, not merely located in the package.
+        FacetMixinPlugin plugin = new FacetMixinPlugin();
+        assertEquals("", plugin.getRefMapperConfig());
+        assertFalse(plugin.shouldApplyMixin(
+                        "net.minecraft.client.renderer.RenderGlobal",
+                        "org.soutalab.facet.forge.mixin.core.terrain.RenderGlobalMixin"),
+                "shouldApplyMixin=false is load-bearing: it shadows the two JSON client "
+                        + "entries while getMixins registers the companion list");
+        assertFalse(plugin.shouldApplyMixin("any.Target", "any.Mixin"));
+        plugin.acceptTargets(Set.of(), Set.of());
+        plugin.preApply("any.Target", null, "any.Mixin", null);
+        plugin.postApply("any.Target", null, "any.Mixin", null);
+
+        // MixinClassValidator, the one allowed plain resident, is referenced only by
+        // the plugin; its discovery predicate executes on constructed class nodes.
+        ClassNode mixin = new ClassNode();
+        mixin.invisibleAnnotations = new ArrayList<AnnotationNode>(List.of(
+                new AnnotationNode("Lorg/spongepowered/asm/mixin/Mixin;")));
+        assertTrue(MixinClassValidator.isMixinClass(mixin));
+        assertFalse(MixinClassValidator.isMixinClass(new ClassNode()));
     }
 
     /** Every top-level type declared under the mixin package, mapped to whether it carries @Mixin. */

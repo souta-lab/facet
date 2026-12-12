@@ -2,6 +2,8 @@ package org.soutalab.facet.impl.compat.littletiles;
 
 import org.junit.jupiter.api.Test;
 
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
@@ -19,6 +21,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * The third pin is the census wiring: the adapter's counters must ride the terrain
  * driver's census line (the validation fixture's renderer-debug seat) with no
  * probe flag involved, and must leave that line byte-identical without the mod.
+ * <p>
+ * Executed here: the arming parse, the latched probe flag's value against that
+ * parse, the per-layer first-consumption tracking state, and the census seats
+ * in the no-LittleTiles environment. Structural pins (AGENTS.md): the two CACHE
+ * print seats inside {@code appendTo}/{@code pollDirty} and the census fragment's
+ * seat on the driver's census line - both need a live world with LittleTiles
+ * tile entities, which no unit test can stand up - and the banned
+ * {@code Boolean.getBoolean} identifier, whose return the latched-flag check
+ * alone cannot distinguish while the property is unset.
  */
 class LittleTilesTerrainAdapterTest {
 
@@ -37,21 +48,61 @@ class LittleTilesTerrainAdapterTest {
     }
 
     @Test
-    void probeFlagIsReadThroughTheParser() throws Exception {
+    void latchedProbeFlagIsTheParserAppliedToTheProperty() throws Exception {
+        assertEquals("facet.debug.ltCacheProbe", LittleTilesTerrainAdapter.PROBE_PROPERTY);
+        Field probe = LittleTilesTerrainAdapter.class.getDeclaredField("PROBE");
+        probe.setAccessible(true);
+        assertEquals(
+                LittleTilesTerrainAdapter.parseProbe(
+                        System.getProperty(LittleTilesTerrainAdapter.PROBE_PROPERTY)),
+                probe.getBoolean(null),
+                "the latched probe flag is the arming parser applied to the property, "
+                        + "so a leg's =1 arms it");
+    }
+
+    @Test
+    void booleanGetBooleanStaysBannedFromTheAdapter() throws Exception {
+        // Structural pin (banned identifier): with the property unset, a
+        // Boolean.getBoolean latch and the parser latch agree, so only the
+        // identifier's absence keeps the =1 misparse from returning silently.
         String adapter = readMainSource(
                 "org/soutalab/facet/impl/compat/littletiles/LittleTilesTerrainAdapter.java");
-        assertTrue(adapter.contains("parseProbe(System.getProperty(PROBE_PROPERTY))"),
-                "the probe flag is read through the arming parser");
         assertFalse(adapter.contains("Boolean.getBoolean("),
                 "Boolean.getBoolean reads the leg's =1 as false and must not return");
     }
 
     @Test
+    void firstConsumptionTrackingStartsUnreportedPerLayer() throws Exception {
+        // The state the first-consumption CACHE seat stands on: one stamp slot
+        // and one reported flag per LT layer (4), all unreported at tracking
+        // start, so the first filled consumption of each layer prints once.
+        Class<?> trackedClass = Class.forName(
+                "org.soutalab.facet.impl.compat.littletiles.LittleTilesTerrainAdapter$Tracked");
+        Constructor<?> constructor = trackedClass.getDeclaredConstructor(
+                net.minecraft.tileentity.TileEntity.class);
+        constructor.setAccessible(true);
+        Object tracked = constructor.newInstance(new Object[] {null});
+
+        Field cacheReported = trackedClass.getDeclaredField("cacheReported");
+        cacheReported.setAccessible(true);
+        boolean[] reported = (boolean[]) cacheReported.get(tracked);
+        assertEquals(4, reported.length, "one first-consumption flag per LT layer");
+        for (boolean layerReported : reported) {
+            assertFalse(layerReported, "no layer starts out reported");
+        }
+        Field stamps = trackedClass.getDeclaredField("stamps");
+        stamps.setAccessible(true);
+        assertEquals(4, ((Object[]) stamps.get(tracked)).length,
+                "one cache-entry stamp per LT layer for the poll seat's identity check");
+    }
+
+    @Test
     void cacheLineHasAFirstConsumptionSeat() throws Exception {
-        // The registered discriminator reading ("a filled cache was consumed",
-        // FACET_LT_CACHE with len > 0 and verts > 0) must be reachable on a
-        // build-once run: one print seat at first consumption in appendTo, in
-        // addition to the poll seat's identity-change print.
+        // Structural pin (world/LittleTiles-bound seats): the registered
+        // discriminator reading ("a filled cache was consumed", FACET_LT_CACHE
+        // with len > 0 and verts > 0) must be reachable on a build-once run:
+        // one print seat at first consumption in appendTo, in addition to the
+        // poll seat's identity-change print.
         String adapter = readMainSource(
                 "org/soutalab/facet/impl/compat/littletiles/LittleTilesTerrainAdapter.java");
         assertTrue(adapter.contains("cacheReported[layer]"),
@@ -72,7 +123,28 @@ class LittleTilesTerrainAdapterTest {
         // the driver's census line stays byte-identical without the mod, and the
         // seat must stay defensive (a census must never break the line it rides).
         LittleTilesTerrainAdapter adapter = new LittleTilesTerrainAdapter();
+        assertFalse(LittleTilesTerrainAdapter.present(),
+                "the test environment has no LittleTiles: present() must say so");
         assertEquals("", adapter.censusFragment());
+    }
+
+    @Test
+    void resetReturnsTheCensusToZero() {
+        LittleTilesTerrainAdapter adapter = new LittleTilesTerrainAdapter();
+        adapter.reset();
+        assertEquals("ltTracked=0 ltQuads=0 ltSpriteMisses=0", adapter.census());
+        assertEquals("", adapter.censusFragment());
+    }
+
+    @Test
+    void censusFragmentRidesTheDriverCensusLine() throws Exception {
+        // Structural pin (world-bound driver seat): the fragment only counts as
+        // observability if the driver's census line actually carries it, with
+        // no probe flag involved in the seat.
+        String driver = readMainSource(
+                "org/soutalab/facet/forge/terrain/FacetTerrainDriver.java");
+        assertTrue(driver.contains("littleTiles.censusFragment()"),
+                "the terrain driver's census line carries the adapter's fragment");
     }
 
     private static String readMainSource(String relative) throws Exception {

@@ -7,7 +7,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -21,6 +23,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * later refactor cannot quietly move the sweep somewhere its captures would
  * land in the wrong window, re-introduce the view-entity exclusion, or let
  * the sweep feed the main pass' outline bookkeeping.
+ * <p>
+ * Structural pin per AGENTS.md: the mixin seat ordering and the sweep
+ * verdict's differences above are game-bound shape and stay source-form,
+ * explicitly labelled as such; the driver's driven-set/sweep discipline and
+ * the entity gate's unfed refusal execute below against the production
+ * seats directly.
  */
 class R176Slice3SeatContractTest {
 
@@ -130,5 +138,81 @@ class R176Slice3SeatContractTest {
         assertTrue(pending > seat && directive > pending && camera > directive,
                 "the gate refuses an unfed state, then requires a shadow pass asking"
                         + " for entity casters, then builds the camera over the fed state");
+    }
+
+    /** Allocated without a constructor: the sweep touches identity only. */
+    private static final class StubEntity extends net.minecraft.entity.Entity {
+        boolean accepted;
+
+        private StubEntity() {
+            super(null);
+        }
+
+        @Override
+        protected void entityInit() {
+        }
+
+        @Override
+        protected void readEntityFromNBT(net.minecraft.nbt.NBTTagCompound compound) {
+        }
+
+        @Override
+        protected void writeEntityToNBT(net.minecraft.nbt.NBTTagCompound compound) {
+        }
+    }
+
+    private static StubEntity stub(boolean accepted) throws Exception {
+        StubEntity entity = org.soutalab.facet.vulkan.TestInstances.allocate(StubEntity.class);
+        entity.accepted = accepted;
+        return entity;
+    }
+
+    @Test
+    void driverSweepDrivesOnlyWhatTheMainPassMissedExactlyOnce() throws Exception {
+        // Execution through the driver's public seats: the main pass records
+        // its drive, the sweep drives the missed caster once even when
+        // supplied twice, a rejected candidate is neither hit nor driven,
+        // and clearing at the next pass head re-arms the set.
+        org.soutalab.facet.forge.terrain.FacetTerrainDriver driver =
+                new org.soutalab.facet.forge.terrain.FacetTerrainDriver();
+        StubEntity mainDriven = stub(true);
+        StubEntity missed = stub(true);
+        StubEntity rejected = stub(false);
+        driver.clearMainDrivenEntities();
+        driver.noteMainPassEntityDriven(mainDriven);
+        java.util.List<net.minecraft.entity.Entity> drives = new java.util.ArrayList<>();
+        var outcome = driver.renderShadowSupplyEntities(
+                java.util.List.of(mainDriven, missed, missed, rejected), null,
+                entity -> ((StubEntity) entity).accepted, drives::add);
+        assertEquals(3L, outcome.frustumHits());
+        assertEquals(2L, outcome.mainDriven(),
+                "the main pass' drive and the duplicate supply both count as already driven");
+        assertEquals(1L, outcome.driven());
+        assertEquals(0L, outcome.failures());
+        assertEquals(java.util.List.of(missed), drives,
+                "only the missed caster is driven, exactly once");
+        driver.clearMainDrivenEntities();
+        var nextPass = driver.renderShadowSupplyEntities(
+                java.util.List.of(mainDriven), null,
+                entity -> ((StubEntity) entity).accepted, drives::add);
+        assertEquals(1L, nextPass.driven(),
+                "the pass-head clear re-arms the set: last pass' drive does not suppress this one");
+        assertEquals(java.util.List.of(missed, mainDriven), drives);
+    }
+
+    @Test
+    void entityGateRefusesAnUnfedPassBeforeTouchingThePack() throws Exception {
+        java.lang.reflect.Field pending = org.soutalab.facet.forge.ui.ShaderPackAccess.class
+                .getDeclaredField("passFeedPending");
+        pending.setAccessible(true);
+        boolean original = pending.getBoolean(null);
+        try {
+            pending.setBoolean(null, true);
+            assertNull(org.soutalab.facet.forge.ui.ShaderPackAccess
+                            .shadowEntitySupplyCameraOrNull(),
+                    "an unfed pass earns no entity sweep camera");
+        } finally {
+            pending.setBoolean(null, original);
+        }
     }
 }

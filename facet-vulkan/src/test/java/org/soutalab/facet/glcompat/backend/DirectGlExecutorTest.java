@@ -40,6 +40,10 @@ import org.soutalab.facet.vulkan.lane2.Lane2StateMirror;
  * state assembly, the register sync exchange, and - when the shader compiler is available in
  * the test JVM - full draw assembly into a recording fake sink. The fake sink is the test's
  * own; the production sink is {@code VulkanDirectGlSink}.
+ *
+ * <p>Structural pin (AGENTS.md): the Lane-2 banned-identifier test at the
+ * bottom is a code-shape contract (interface-3 clause 2) and is the only
+ * source-reading test; everything else executes the executor directly.
  */
 final class DirectGlExecutorTest {
 
@@ -869,6 +873,42 @@ final class DirectGlExecutorTest {
         executor.drawArrays(GL_TRIANGLES, 0, 3);
         assertEquals(0, sink.draws.size());
         assertEquals(1, executor.droppedDraws());
+    }
+
+    @Test
+    void everyDrawEntryWithoutProgramIsDroppedAndCounted() {
+        FakeSink sink = new FakeSink();
+        DirectGlExecutor executor = executorWith(sink);
+        executor.drawArrays(GL_TRIANGLES, 0, 3);
+        executor.drawElements(GL_TRIANGLES, 3, GL_UNSIGNED_SHORT, 0L);
+        executor.drawArraysInstanced(GL_TRIANGLES, 0, 3, 2);
+        executor.drawElementsInstanced(GL_TRIANGLES, 3, GL_UNSIGNED_SHORT, 0L, 2);
+        executor.drawElementsBaseVertex(GL_TRIANGLES, 3, GL_UNSIGNED_SHORT, 0L, 0);
+        assertEquals(0, sink.draws.size(), "no program, no sink draws");
+        assertEquals(5, executor.droppedDraws(),
+                "each refused draw entry advances the census exactly once");
+    }
+
+    @Test
+    void generatedNamesAreNonZeroAndDistinctWithinTheirKind() {
+        FakeSink sink = new FakeSink();
+        DirectGlExecutor executor = executorWith(sink);
+        int bufferA = executor.genBuffers();
+        int bufferB = executor.genBuffers();
+        int textureA = executor.genTextures();
+        int textureB = executor.genTextures();
+        assertTrue(bufferA != 0 && bufferB != 0 && textureA != 0 && textureB != 0,
+                "generated names are never the reserved zero name");
+        assertNotEquals(bufferA, bufferB, "live buffer names are distinct");
+        assertNotEquals(textureA, textureB, "live texture names are distinct");
+        // Deleting one live name does not disturb the other kind's records:
+        // the surviving texture still binds and answers its level query.
+        executor.deleteBuffers(bufferA);
+        executor.bindTexture(GL_TEXTURE_2D, textureB);
+        ByteBuffer pixels = ByteBuffer.allocateDirect(2 * 2 * 4);
+        executor.texImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 2, 2, 0, GL_RGBA,
+                GL_UNSIGNED_BYTE, pixels);
+        assertEquals(2, executor.getTexLevelParameteri(GL_TEXTURE_2D, 0, 0x1000));
     }
 
     /**

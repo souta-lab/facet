@@ -50,6 +50,13 @@ import org.soutalab.facet.forge.VanillaOrientCameraFixture;
  * translation, and a derivation certified against that form was certified
  * for an input that never occurs - the exact blind spot the CS-1 family
  * lived in.
+ * <p>
+ * Structural pins (AGENTS.md: source-string grep only where the code's shape itself
+ * is the contract): the mixin's feet-fallback hand-off, the driver's composition
+ * text, and the backend's translation-stripping premise - all game/device-bound
+ * seats. The execution tests drive the derivation (both forms, degenerate and
+ * non-finite inputs), the draw seat's layer/backend gates, and resolve the banned
+ * reconstruction helpers by reflection over the driver class.
  */
 class TerrainDrawCameraEyeContractTest {
 
@@ -170,4 +177,114 @@ class TerrainDrawCameraEyeContractTest {
         throw new IllegalStateException("cannot locate " + repoRelative + " from "
                 + Paths.get("").toAbsolutePath());
     }
+
+    // ------------------------------------------------------------------
+    // Execution counterparts of the structural pins above (#451 conversion)
+
+    @Test
+    void theOutArrayFormLeavesTheFallbackUntouchedOnDegenerateInput() {
+        // drawChunkLayer's seat form: a false return must not scribble over
+        // the caller's scratch, or the fallback pose would be half-derived.
+        double[] out = {1.0, 2.0, 3.0};
+        assertFalse(FacetTerrainDriver.viewpointFromModelView(new float[16], out),
+                "an unwritten matrix yields no viewpoint");
+        assertEquals(1.0, out[0], 0.0);
+        assertEquals(2.0, out[1], 0.0);
+        assertEquals(3.0, out[2], 0.0);
+        float[] scaled = VanillaOrientCameraFixture
+                .modelView(VanillaOrientCameraFixture.standardCases().get(0))
+                .get(new float[16]);
+        scaled[0] *= 4.0f;
+        scaled[1] *= 4.0f;
+        scaled[2] *= 4.0f;
+        assertFalse(FacetTerrainDriver.viewpointFromModelView(scaled, out),
+                "a non-rigid first column is rejected, not derived from");
+        float[] infinite = VanillaOrientCameraFixture
+                .modelView(VanillaOrientCameraFixture.standardCases().get(0))
+                .get(new float[16]);
+        infinite[13] = Float.POSITIVE_INFINITY;
+        assertNull(FacetTerrainDriver.viewpointFromModelView(infinite),
+                "a non-finite translation yields no viewpoint");
+    }
+
+    @Test
+    void theOutArrayFormAgreesWithTheAllocatingForm() {
+        for (VanillaOrientCameraFixture.Case camera
+                : VanillaOrientCameraFixture.standardCases()) {
+            float[] mv = VanillaOrientCameraFixture.modelView(camera).get(new float[16]);
+            double[] allocated = FacetTerrainDriver.viewpointFromModelView(mv);
+            double[] out = new double[3];
+            assertTrue(FacetTerrainDriver.viewpointFromModelView(mv, out), camera.name());
+            assertEquals(allocated[0], out[0], 0.0, camera.name() + " x");
+            assertEquals(allocated[1], out[1], 0.0, camera.name() + " y");
+            assertEquals(allocated[2], out[2], 0.0, camera.name() + " z");
+        }
+    }
+
+    @Test
+    void cutoutAndBackendlessDrawsIssueNothing() {
+        // The draw seat's gates, executed: CUTOUT is the duplicate vanilla
+        // call and must not draw even with a backend installed, and a mapped
+        // layer with no backend is a silent no-op (vanilla keeps drawing).
+        java.util.List<Integer> draws = new java.util.ArrayList<>();
+        org.soutalab.facet.vulkan.FacetBackend recording =
+                new org.soutalab.facet.vulkan.FacetBackend() {
+                    @Override
+                    public String getName() {
+                        return "camera-eye-recording";
+                    }
+
+                    @Override
+                    public void updateTimings() {
+                    }
+
+                    @Override
+                    public String getTransferQueueDebugString() {
+                        return "";
+                    }
+
+                    @Override
+                    public void delete() {
+                    }
+
+                    @Override
+                    public void facet$lane1DrawLayer(int layerOrdinal, float[] projection,
+                            float[] modelView, double cameraX, double cameraY,
+                            double cameraZ) {
+                        draws.add(layerOrdinal);
+                    }
+                };
+        org.soutalab.facet.vulkan.FacetBackend previous =
+                org.soutalab.facet.vulkan.FacetBackends.current();
+        FacetTerrainDriver driver = new FacetTerrainDriver();
+        try {
+            org.soutalab.facet.vulkan.FacetBackends.install(recording);
+            driver.drawChunkLayer(net.minecraft.util.BlockRenderLayer.CUTOUT,
+                    100.5, 64.0, -200.5);
+            assertTrue(draws.isEmpty(),
+                    "the CUTOUT call maps to no layer: cutout draws on CUTOUT_MIPPED only");
+            org.soutalab.facet.vulkan.FacetBackends.install(null);
+            driver.drawChunkLayer(net.minecraft.util.BlockRenderLayer.SOLID,
+                    100.5, 64.0, -200.5);
+            driver.drawChunkLayer(net.minecraft.util.BlockRenderLayer.TRANSLUCENT,
+                    100.5, 64.0, -200.5);
+            assertTrue(draws.isEmpty(), "no backend: nothing is issued");
+        } finally {
+            org.soutalab.facet.vulkan.FacetBackends.install(previous);
+        }
+    }
+
+    @Test
+    void theReconstructionHelpersAreGoneFromTheDriverClass() {
+        // By class resolution, not source text: keeping either helper would
+        // count its term twice against the matrix derivation.
+        for (java.lang.reflect.Method method
+                : FacetTerrainDriver.class.getDeclaredMethods()) {
+            assertFalse(method.getName().equals("effectiveCameraOrigin"),
+                    "the manual nudge advance is removed");
+            assertFalse(method.getName().equals("interpolatedEyeY"),
+                    "the manual eye-height addition is removed");
+        }
+    }
+
 }

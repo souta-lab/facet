@@ -6,18 +6,27 @@ import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import net.minecraft.util.math.ChunkPos;
 import org.junit.jupiter.api.Test;
 
+import java.io.InputStream;
+import java.lang.classfile.Annotation;
+import java.lang.classfile.AnnotationElement;
+import java.lang.classfile.AnnotationValue;
+import java.lang.classfile.Attributes;
+import java.lang.classfile.ClassFile;
+import java.lang.classfile.ClassModel;
+import java.lang.classfile.MethodModel;
+import java.lang.classfile.constantpool.MethodRefEntry;
+import java.lang.classfile.constantpool.StringEntry;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
-import java.nio.file.Files;
-import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 /**
  * The event-driven residency transitions (redesign PR-1) at the key level: the load /
@@ -25,6 +34,11 @@ import static org.junit.jupiter.api.Assumptions.assumeFalse;
  * without a world through the same set-level seams the diff's own tests use. The
  * world-reading halves (which storage a chunk carries, which chunk a column maps to)
  * stay thin adapters over these.
+ * <p>
+ * No structural source pins remain: the mixin seats resolve from the compiled
+ * mixin's annotations, the driver's probe and routing seats from its constant
+ * pool, and every transition executes. The world-reading seats execute their
+ * no-world arm here; their filled-chunk arm is the key-level transitions above.
  */
 class FacetTerrainDriverEventResidencyTest {
 
@@ -139,49 +153,109 @@ class FacetTerrainDriverEventResidencyTest {
     }
 
     @Test
-    void entryPointsAreInertWhileTheProbeIsOff() {
-        // The probe is a launch argument read once at class load; the test JVM does
-        // not set it, so the public seats must be exact no-ops here. If a run ever
-        // sets the probe, this test skips instead of asserting the wrong contract.
-        assumeFalse(FacetTerrainDriver.EVENT_RESIDENCY, "probe on: inertness does not apply");
+    void columnLoadedTogglesLightPopulationAndQueuesLodOnce() {
+        FacetTerrainDriver driver = new FacetTerrainDriver();
+        long colKey = ChunkPos.asLong(3, 4);
+
+        driver.applyColumnLoaded(colKey, true);
+        assertTrue(longSet(driver, "loadedChunkColumns").contains(colKey));
+        assertTrue(longSet(driver, "populatedChunks").contains(colKey),
+                "a light-populated arrival registers as populated");
+
+        driver.applyColumnLoaded(colKey, false);
+        assertTrue(longSet(driver, "loadedChunkColumns").contains(colKey),
+                "a re-send keeps the column loaded");
+        assertFalse(longSet(driver, "populatedChunks").contains(colKey),
+                "a re-send that lost light population leaves populatedChunks");
+
+        driver.applyColumnLoaded(colKey, true);
+        assertTrue(longSet(driver, "populatedChunks").contains(colKey));
+    }
+
+    @Test
+    void eventResidencyIsOnByDefaultAndEntryPointsAreInertWithoutAWorld() throws Exception {
+        // The reworked seat was verified by the ffresidency-verify-1208 leg, so
+        // the default is on - a constant, not a launch probe.
+        assertTrue(FacetTerrainDriver.EVENT_RESIDENCY,
+                "event residency is on by default since the seat was verified");
+        Field lightSweep = FacetTerrainDriver.class.getDeclaredField("EVENT_LIGHT_SWEEP");
+        lightSweep.setAccessible(true);
+        assertTrue(lightSweep.getBoolean(null),
+                "the light sweep's kill switch defaults on");
+
+        // With no world bound, every world-reading entry point is an exact
+        // no-op: chunk events can fire before the first setupTerrain.
         FacetTerrainDriver driver = new FacetTerrainDriver();
         longSet(driver, "present").add(key(0, 0, 0));
         longSet(driver, "resident").add(key(0, 0, 0));
         driver.onChunkUnloaded(0, 0);
         driver.onChunkLoaded(null);
+        driver.reconcileArrivedColumn(0, 0);
+        assertFalse(driver.reconcileSectionEmptiness(0, 0, 0),
+                "no world: the section reconcile queues nothing");
         assertTrue(longSet(driver, "present").contains(key(0, 0, 0)));
         assertTrue(longSet(driver, "resident").contains(key(0, 0, 0)));
+        assertTrue(longSet(driver, "dirty").isEmpty());
     }
 
+    /** The mixin seats, resolved from the compiled mixin's annotations. */
     @Test
-    void residencyMixinAndDriverWiringArePinnedAtTheSource() throws Exception {
-        String mixin = readMainSource(
-                "org/soutalab/facet/forge/mixin/core/terrain/ChunkProviderClientResidencyMixin.java");
-        assertTrue(mixin.contains("@Mixin(ChunkProviderClient.class)"),
+    void residencyMixinSeatsResolveFromBytecode() throws Exception {
+        ClassModel mixin = classModel("org/soutalab/facet/forge/mixin/core/terrain/"
+                + "ChunkProviderClientResidencyMixin.class");
+        Annotation mixinAnn = annotation(mixin, "Lorg/spongepowered/asm/mixin/Mixin;");
+        assertNotNull(mixinAnn, "@Mixin on the residency seats");
+        assertEquals(List.of("Lnet/minecraft/client/multiplayer/ChunkProviderClient;"),
+                classArray(mixinAnn, "value"),
                 "the seats hang on the client chunk provider");
-        assertTrue(mixin.contains("method = \"loadChunk\""), "the load seat exists");
-        assertTrue(mixin.contains("method = \"unloadChunk\""), "the unload seat exists");
-        assertTrue(mixin.contains("require = 0"),
-                "a differently shaped tree loses the events, not the game");
-        assertTrue(mixin.contains("FacetTerrainDriver.EVENT_RESIDENCY"),
-                "the probe gate is at the hooks' head");
 
-        String driver = readMainSource(
-                "org/soutalab/facet/forge/terrain/FacetTerrainDriver.java");
-        assertFalse(driver.contains("probeBool(\"facet.terrain.eventResidency\")"),
-                "the residency probe is read by the driver, default on since the ffresidency-verify-1208 leg verified the reworked seat");
-        assertFalse(driver.contains("probeBool(\"facet.terrain.eventResidencyParity\")"),
-                "the parity audit is its own opt-in probe");
-        assertTrue(driver.contains("\"facet.terrain.lightFingerprintSweep\""),
+        List<String> injectTargets = new ArrayList<>();
+        for (MethodModel method : mixin.methods()) {
+            Annotation inject = annotation(method,
+                    "Lorg/spongepowered/asm/mixin/injection/Inject;");
+            if (inject == null) {
+                continue;
+            }
+            injectTargets.addAll(stringArray(inject, "method"));
+            assertEquals(0, intElement(inject, "require"),
+                    "a differently shaped tree loses the events, not the game");
+            assertEquals(List.of("RETURN"), atValues(inject),
+                    "both hooks sit at RETURN, against the provider map's transitions");
+        }
+        assertEquals(List.of("loadChunk", "unloadChunk"), injectTargets.stream().sorted().toList(),
+                "the load and unload seats both exist");
+        // EVENT_RESIDENCY is a compile-time constant (true, default on since
+        // the seat was verified), so javac inlines it at the hooks and no
+        // field read survives in the mixin's constant pool; the hooks run
+        // unconditionally and route straight to the driver.
+        assertFalse(hasFieldRef(mixin, "EVENT_RESIDENCY"),
+                "the residency gate is a compile-time constant, inlined at the hooks");
+        assertTrue(hasMethodRef(mixin, "instanceNullable"),
+                "the hooks resolve the live driver");
+        assertTrue(hasMethodRef(mixin, "onChunkLoaded"),
+                "the load hook routes to the driver's load seat");
+        assertTrue(hasMethodRef(mixin, "onChunkUnloaded"),
+                "the unload hook routes to the driver's unload seat");
+    }
+
+    /** The driver's probe and routing seats, resolved from its constant pool. */
+    @Test
+    void driverProbeAndRoutingSeatsResolveFromBytecode() throws Exception {
+        ClassModel driver = classModel(
+                "org/soutalab/facet/forge/terrain/FacetTerrainDriver.class");
+        assertFalse(hasString(driver, "facet.terrain.eventResidency"),
+                "the residency probe is not read by the driver: default on since the "
+                        + "ffresidency-verify-1208 leg verified the reworked seat");
+        assertFalse(hasString(driver, "facet.terrain.eventResidencyParity"),
+                "the parity audit is not a driver probe string");
+        assertTrue(hasString(driver, "facet.terrain.lightFingerprintSweep"),
                 "the light sweep's kill switch is a probe, not a deletion");
-        assertTrue(driver.contains("tickEventResidency();"),
-                "the tick routes to the event bookkeeping while the probe is on");
-        assertTrue(driver.contains("void reconcileArrivedColumn(int cx, int cz)"),
-                "the arrived-column reconcile exists (the post-fill seat)");
-        assertTrue(driver.contains("reconcileArrivedColumn(colX, colZ);"),
-                "the full-column arrival mark drives the arrived-column reconcile");
-        assertTrue(driver.contains("reconcileArrivedColumn(x, z);"),
-                "the section reconcile routes an unregistered column through the arrival reconcile");
+        assertTrue(hasMethodRef(driver, "tickEventResidency"),
+                "the tick routes to the event bookkeeping");
+        assertTrue(hasMethodRef(driver, "reconcileArrivedColumn"),
+                "the arrival seats drive the arrived-column reconcile");
+        assertTrue(hasMethodRef(driver, "reconcileSectionEmptiness"),
+                "the rebuild box reconciles section emptiness in event mode");
     }
 
     // ------------------------------------------------------------------
@@ -260,11 +334,104 @@ class FacetTerrainDriverEventResidencyTest {
         }
     }
 
-    private static String readMainSource(String relative) throws Exception {
-        Path moduleRelative = Path.of("src/main/java", relative);
-        if (Files.exists(moduleRelative)) {
-            return Files.readString(moduleRelative);
+    private static ClassModel classModel(String resource) throws Exception {
+        try (InputStream in = FacetTerrainDriverEventResidencyTest.class.getClassLoader()
+                .getResourceAsStream(resource)) {
+            assertNotNull(in, "compiled class on the test classpath: " + resource);
+            return ClassFile.of().parse(in.readAllBytes());
         }
-        return Files.readString(Path.of("forge122/src/main/java", relative));
+    }
+
+    private static Annotation annotation(java.lang.classfile.AttributedElement element,
+                                         String descriptor) {
+        List<Annotation> all = new ArrayList<>();
+        element.findAttribute(Attributes.runtimeVisibleAnnotations())
+                .ifPresent(attr -> all.addAll(attr.annotations()));
+        element.findAttribute(Attributes.runtimeInvisibleAnnotations())
+                .ifPresent(attr -> all.addAll(attr.annotations()));
+        for (Annotation annotation : all) {
+            if (annotation.className().stringValue().equals(descriptor)) {
+                return annotation;
+            }
+        }
+        return null;
+    }
+
+    private static AnnotationValue element(Annotation annotation, String name) {
+        for (AnnotationElement element : annotation.elements()) {
+            if (element.name().stringValue().equals(name)) {
+                return element.value();
+            }
+        }
+        return null;
+    }
+
+    private static List<String> stringArray(Annotation annotation, String name) {
+        List<String> out = new ArrayList<>();
+        if (element(annotation, name) instanceof AnnotationValue.OfArray array) {
+            for (AnnotationValue value : array.values()) {
+                out.add(((AnnotationValue.OfString) value).stringValue());
+            }
+        }
+        return out;
+    }
+
+    private static List<String> classArray(Annotation annotation, String name) {
+        List<String> out = new ArrayList<>();
+        if (element(annotation, name) instanceof AnnotationValue.OfArray array) {
+            for (AnnotationValue value : array.values()) {
+                out.add(((AnnotationValue.OfClass) value).className().stringValue());
+            }
+        }
+        return out;
+    }
+
+    /** The {@code value} of each nested {@code @At} in an {@code @Inject}. */
+    private static List<String> atValues(Annotation inject) {
+        List<String> out = new ArrayList<>();
+        if (element(inject, "at") instanceof AnnotationValue.OfArray array) {
+            for (AnnotationValue value : array.values()) {
+                if (value instanceof AnnotationValue.OfAnnotation at
+                        && element(at.annotation(), "value")
+                                instanceof AnnotationValue.OfString atValue) {
+                    out.add(atValue.stringValue());
+                }
+            }
+        }
+        return out;
+    }
+
+    private static int intElement(Annotation annotation, String name) {
+        return element(annotation, name) instanceof AnnotationValue.OfInt value
+                ? value.intValue() : Integer.MIN_VALUE;
+    }
+
+    private static boolean hasMethodRef(ClassModel model, String name) {
+        for (var entry : model.constantPool()) {
+            if (entry instanceof MethodRefEntry ref
+                    && ref.name().stringValue().equals(name)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean hasFieldRef(ClassModel model, String name) {
+        for (var entry : model.constantPool()) {
+            if (entry instanceof java.lang.classfile.constantpool.FieldRefEntry ref
+                    && ref.name().stringValue().equals(name)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean hasString(ClassModel model, String value) {
+        for (var entry : model.constantPool()) {
+            if (entry instanceof StringEntry string && string.equalsString(value)) {
+                return true;
+            }
+        }
+        return false;
     }
 }

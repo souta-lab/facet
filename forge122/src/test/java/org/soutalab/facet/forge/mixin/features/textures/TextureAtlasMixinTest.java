@@ -36,6 +36,12 @@ import static org.junit.jupiter.api.Assertions.*;
  * closed and every later patch stayed deferred until the staging ring wrapped (R-125
  * audit, §7-1). The gate therefore closes the bracket itself at the end of its own pass,
  * through the same close the RETURN handler delegates to.
+ * <p>
+ * Structural pin per AGENTS.md: the gate's HEAD shape and the bracket-close
+ * ordering are game-bound (a foreign @Overwrite decides what survives) and
+ * stay reflection/source-form, explicitly labelled as such; the animation
+ * count discipline and the shared batch close execute below against the
+ * production seats directly.
  */
 class TextureAtlasMixinTest {
 
@@ -156,6 +162,90 @@ class TextureAtlasMixinTest {
         assertTrue(close.contains("FramePassTimings.end(\"anim\")"),
                 "the shared close ends the anim span the HEAD begin opened, after the "
                         + "batch's submission");
+    }
+
+    private static java.lang.reflect.Field animField(String name) throws Exception {
+        java.lang.reflect.Field field = mixinClass().getDeclaredField(name);
+        field.setAccessible(true);
+        return field;
+    }
+
+    private static void animHelper(String name, Class<?>... params) throws Exception {
+        java.lang.reflect.Method method = mixinClass().getDeclaredMethod(name, params);
+        method.setAccessible(true);
+        if (params.length == 0) {
+            method.invoke(null);
+        }
+    }
+
+    private static void beginCount(boolean gated) throws Exception {
+        java.lang.reflect.Method method = mixinClass()
+                .getDeclaredMethod("facet$beginAnimationCount", boolean.class);
+        method.setAccessible(true);
+        method.invoke(null, gated);
+    }
+
+    private static void finishCount(boolean gated) throws Exception {
+        java.lang.reflect.Method method = mixinClass()
+                .getDeclaredMethod("facet$finishAnimationCount", boolean.class);
+        method.setAccessible(true);
+        method.invoke(null, gated);
+    }
+
+    @Test
+    void animationCountResetsOnlyWhenTheGateFlips() throws Exception {
+        // Execution of the count discipline the gate and the RETURN counter
+        // share: same-mode begins keep accumulating, a gate flip starts a
+        // fresh window, and the window's end publishes and resets.
+        boolean originalGated = animField("facet$animCountGated").getBoolean(null);
+        try {
+            animHelper("facet$resetAnimationCount");
+            animField("facet$animCountGated").setBoolean(null, false);
+            beginCount(false);
+            animField("facet$animTotal").setLong(null, 10L);
+            animField("facet$animTicked").setLong(null, 10L);
+            beginCount(false);
+            assertEquals(10L, animField("facet$animTotal").getLong(null),
+                    "a same-mode begin does not reset the window");
+            beginCount(true);
+            assertEquals(0L, animField("facet$animTotal").getLong(null),
+                    "flipping to the gated pass starts a fresh count");
+            assertTrue(animField("facet$animCountGated").getBoolean(null));
+            animField("facet$animTotal").setLong(null, 7L);
+            animField("facet$animCalls").setLong(null, 199L);
+            finishCount(true);
+            assertEquals(0L, animField("facet$animCalls").getLong(null),
+                    "the 200-call window publishes and resets");
+            assertEquals(0L, animField("facet$animTotal").getLong(null));
+            finishCount(true);
+            assertEquals(1L, animField("facet$animCalls").getLong(null),
+                    "the next window counts from zero");
+        } finally {
+            animHelper("facet$resetAnimationCount");
+            animField("facet$animCountGated").setBoolean(null, originalGated);
+        }
+    }
+
+    @Test
+    void sharedBatchCloseRunsWithoutABackendOrAnOpenBracket() throws Exception {
+        // Execution: the close both the gate and the RETURN handler delegate
+        // to is safe when nothing is open - no backend registered in the
+        // unit environment, and the anim span's end is a no-op unopened -
+        // so a gate pass can always close what its cancel skipped.
+        Object mixin = org.soutalab.facet.vulkan.TestInstances.allocate(mixinClass());
+        java.lang.reflect.Method close = mixinClass()
+                .getDeclaredMethod("facet$closeAnimationUploads");
+        close.setAccessible(true);
+        assertDoesNotThrow(() -> close.invoke(mixin));
+        java.lang.reflect.Method end = mixinClass().getDeclaredMethod(
+                "facet$endAnimationUploads",
+                org.spongepowered.asm.mixin.injection.callback.CallbackInfo.class);
+        end.setAccessible(true);
+        assertDoesNotThrow(() -> end.invoke(mixin,
+                new org.spongepowered.asm.mixin.injection.callback.CallbackInfo("updateAnimations", false)));
+        // And with the anim bracket open, the same close ends it cleanly.
+        org.soutalab.facet.vulkan.FramePassTimings.begin("anim");
+        assertDoesNotThrow(() -> close.invoke(mixin));
     }
 
     private static String mixinSource() throws Exception {

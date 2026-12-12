@@ -1,11 +1,28 @@
 package org.soutalab.facet.forge.terrain;
 
+import it.unimi.dsi.fastutil.ints.IntLinkedOpenHashSet;
+import net.minecraft.block.state.IBlockState;
+import net.minecraft.init.Blocks;
+import net.minecraft.init.Bootstrap;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicIntegerArray;
+import java.util.concurrent.atomic.AtomicReferenceArray;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -20,9 +37,24 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * counts only on its first population: eviction clears {@code rowPopulated} and
  * a later re-population must not double-count the same state's quads, or the
  * census total would drift above the number of distinct quads that exist.
+ * <p>
+ * Structural pins per AGENTS.md: the accumulation seat itself is game-bound -
+ * a state's quad and duplicate counts come from its live baked model, which a
+ * unit test has no client to supply - so the build()/populateStateRow wiring
+ * (accumulate after markDuplicateQuads, guarded by bakeCensusCounted, printed
+ * through bakeCensusLine) stays source-form, labelled below. Everything
+ * reachable without a model executes: the census line and accessors over
+ * accumulated totals, the once-per-state guard and the reprint cadence through
+ * real row population, and eviction leaving the census untouched.
  */
 class BakeCensusAccumulationContractTest {
 
+    @BeforeAll
+    static void bootstrap() {
+        Bootstrap.register();
+    }
+
+    /** Structural pin (game-bound seat): build() prints the accumulated line, not zero literals. */
     @Test
     void buildPassesAccumulatedTotalsNotZeroLiterals() throws Exception {
         String text = read(faceDataSource());
@@ -39,17 +71,13 @@ class BakeCensusAccumulationContractTest {
                         + "feeds the accumulated populateStateRow totals to ModelBakePolicy.censusLine");
     }
 
+    /**
+     * Structural pin (game-bound seat): the accumulation wiring inside
+     * populateStateRow, whose quad counts need live baked models.
+     */
     @Test
     void populateStateRowAccumulatesMarkDuplicateQuadsResultOncePerState() throws Exception {
         String text = read(faceDataSource());
-
-        assertTrue(text.contains("private long bakeCensusTotalQuads;"),
-                "ForgeBlockFaceData must declare the cumulative bakeCensusTotalQuads counter");
-        assertTrue(text.contains("private long bakeCensusDuplicateQuads;"),
-                "ForgeBlockFaceData must declare the cumulative bakeCensusDuplicateQuads counter");
-        assertTrue(text.contains("private final boolean[] bakeCensusCounted;"),
-                "ForgeBlockFaceData must declare the per-state bakeCensusCounted guard "
-                        + "that keeps an evicted-then-repopulated state from counting twice");
 
         int populate = text.indexOf("private synchronized void populateStateRow");
         assertTrue(populate >= 0, "populateStateRow is missing");
@@ -70,36 +98,167 @@ class BakeCensusAccumulationContractTest {
                         + "first population counts toward the census");
         assertTrue(text.indexOf("bakeCensusCounted[id] = true;", populate) >= 0,
                 "the guard must be set when the state is counted");
-    }
-
-    @Test
-    void evictionDoesNotResetTheCensusCountedGuard() throws Exception {
-        String text = read(faceDataSource());
-
-        int evict = text.indexOf("private void evictColdQuadRowsLocked");
-        assertTrue(evict >= 0, "evictColdQuadRowsLocked is missing");
-        int end = text.indexOf("\n    }", evict);
-        String evictBody = text.substring(evict, end);
-        assertFalse(evictBody.contains("bakeCensus"),
-                "eviction must not touch the census counters or the counted guard: "
-                        + "a re-populated state would otherwise be counted a second time");
-    }
-
-    @Test
-    void censusLineReprintsAsLazyPopulationGrows() throws Exception {
-        String text = read(faceDataSource());
-
-        assertTrue(text.contains("BAKE_CENSUS_REPRINT_ROWS"),
-                "a reprint cadence constant must bound how often populateStateRow "
-                        + "re-prints the census line as lazy population grows past build()");
         assertTrue(text.contains("System.out.println(bakeCensusLine());"),
                 "populateStateRow must re-print the accumulated census line on the "
                         + "cadence, or a leg log would only ever carry the build-time "
                         + "probe states and never the real totals");
-        assertTrue(text.contains("public long bakeCensusTotalQuads()"),
-                "the accumulated total must be readable through bakeCensusTotalQuads()");
-        assertTrue(text.contains("public long bakeCensusDuplicateQuads()"),
-                "the accumulated duplicate count must be readable through bakeCensusDuplicateQuads()");
+    }
+
+    /** The census line and accessors over accumulated totals, executed. */
+    @Test
+    void censusLineAndAccessorsCarryTheAccumulatedTotals() throws Exception {
+        ForgeBlockFaceData data = table(Blocks.STONE.getDefaultState());
+        setLong(data, "bakeCensusTotalQuads", 1234L);
+        setLong(data, "bakeCensusDuplicateQuads", 56L);
+
+        assertEquals(1234L, data.bakeCensusTotalQuads());
+        assertEquals(56L, data.bakeCensusDuplicateQuads());
+        String line = data.bakeCensusLine();
+        assertTrue(line.contains("FACET_BAKE_CENSUS totalQuads=1234 duplicateQuads=56"),
+                "the line carries the accumulated totals, not zero literals: " + line);
+        assertTrue(ForgeBlockFaceData.BAKE_CENSUS_REPRINT_ROWS > 0,
+                "the reprint cadence is a positive bound");
+    }
+
+    /**
+     * Real row population, executed: the first population sets the counted
+     * guard, crossing the reprint cadence prints the accumulated line, and a
+     * re-population after the row is cleared counts nothing a second time.
+     * (No client means no baked model, so this state's quad count is zero and
+     * the totals stand - the guard and cadence are what execute here; the
+     * nonzero accumulation seat is the structural pin above.)
+     */
+    @Test
+    void populationSetsTheGuardOnceAndReprintsOnCadence() throws Exception {
+        ForgeBlockFaceData data = table(Blocks.STONE.getDefaultState());
+        setLong(data, "bakeCensusTotalQuads", 1234L);
+        setLong(data, "bakeCensusDuplicateQuads", 56L);
+        setLong(data, "populatedRowsCount", ForgeBlockFaceData.BAKE_CENSUS_REPRINT_ROWS - 1);
+        boolean[] counted = (boolean[]) field(data, "bakeCensusCounted");
+        assertFalse(counted[0]);
+
+        String printed = captureStdout(() -> data.populateRow(0));
+
+        assertTrue(counted[0], "first population marks the state counted");
+        assertTrue(data.isRowPopulated(0));
+        assertEquals(ForgeBlockFaceData.BAKE_CENSUS_REPRINT_ROWS, data.populatedRowsCount());
+        assertTrue(printed.contains("FACET_BAKE_CENSUS totalQuads=1234 duplicateQuads=56"),
+                "crossing the cadence re-prints the accumulated line: " + printed);
+        assertEquals(1234L, data.bakeCensusTotalQuads());
+        assertEquals(56L, data.bakeCensusDuplicateQuads());
+
+        // Eviction's shape: the row clears, the state re-populates, the census
+        // must not count it again.
+        ((AtomicIntegerArray) field(data, "rowPopulated")).set(0, 0);
+        captureStdout(() -> data.populateRow(0));
+        assertTrue(data.isRowPopulated(0), "the cleared row re-populates");
+        assertEquals(1234L, data.bakeCensusTotalQuads(),
+                "re-population does not double-count the state");
+        assertEquals(56L, data.bakeCensusDuplicateQuads());
+    }
+
+    /** Eviction, executed: the cold row goes, the census and its guard stand. */
+    @Test
+    @SuppressWarnings("unchecked")
+    void evictionDoesNotResetTheCensusCountedGuard() throws Exception {
+        ForgeBlockFaceData data = table(Blocks.STONE.getDefaultState(),
+                Blocks.GLASS.getDefaultState());
+        setLong(data, "bakeCensusTotalQuads", 1234L);
+        setLong(data, "bakeCensusDuplicateQuads", 56L);
+        boolean[] counted = (boolean[]) field(data, "bakeCensusCounted");
+        counted[0] = true;
+        ((AtomicIntegerArray) field(data, "rowPopulated")).set(0, 1);
+        AtomicReferenceArray<Object> stateQuads =
+                (AtomicReferenceArray<Object>) field(data, "stateQuads");
+        stateQuads.set(0, newStateQuads());
+        ((IntLinkedOpenHashSet) field(data, "quadLru")).add(0);
+        setLong(data, "residentQuadBytes", ForgeBlockFaceData.MAX_RESIDENT_QUAD_BYTES + 1);
+
+        Method evict = ForgeBlockFaceData.class.getDeclaredMethod(
+                "evictColdQuadRowsLocked", int.class, long.class);
+        evict.setAccessible(true);
+        evict.invoke(data, 1, ForgeBlockFaceData.EVICT_EPOCH_GRACE + 1);
+
+        assertEquals(1L, data.evictedQuadRowsCount(), "the cold row was evicted");
+        assertFalse(data.isRowPopulated(0), "eviction clears the row");
+        assertTrue(counted[0],
+                "eviction must not reset the counted guard: a re-populated state "
+                        + "would otherwise be counted a second time");
+        assertEquals(1234L, data.bakeCensusTotalQuads(),
+                "eviction does not touch the census totals");
+        assertEquals(56L, data.bakeCensusDuplicateQuads());
+    }
+
+    // ------------------------------------------------------------------
+    // Table construction without a client: the private Tables + constructor
+    // seats, with only the fields the constructor and population read.
+    // ------------------------------------------------------------------
+
+    private static ForgeBlockFaceData table(IBlockState... states) throws Exception {
+        Class<?> tablesClass = Class.forName(
+                "org.soutalab.facet.forge.terrain.ForgeBlockFaceData$Tables");
+        Constructor<?> tablesCtor = tablesClass.getDeclaredConstructor();
+        tablesCtor.setAccessible(true);
+        Object tables = tablesCtor.newInstance();
+        setField(tables, "size", states.length);
+        Method allocate = tablesClass.getDeclaredMethod("allocate");
+        allocate.setAccessible(true);
+        allocate.invoke(tables);
+        List<IBlockState> stateList = List.of(states);
+        setField(tables, "statesList", stateList);
+        Map<IBlockState, Integer> ids = new IdentityHashMap<>();
+        for (int i = 0; i < states.length; i++) {
+            ids.put(states[i], i);
+        }
+        setField(tables, "stateIds", ids);
+        setField(tables, "columnTintCacheable", new boolean[states.length]);
+        setField(tables, "blockColorMapSize", -1);
+
+        Constructor<ForgeBlockFaceData> ctor = ForgeBlockFaceData.class.getDeclaredConstructor(
+                AtlasSpriteIndex.class, tablesClass,
+                Class.forName("org.soutalab.facet.shader.block_rendering.BlockRenderingSettings"));
+        ctor.setAccessible(true);
+        return ctor.newInstance(new AtlasSpriteIndex(), tables, null);
+    }
+
+    private static Object newStateQuads() throws Exception {
+        Class<?> quadsClass = Class.forName(
+                "org.soutalab.facet.forge.terrain.ForgeBlockFaceData$StateQuads");
+        Constructor<?> ctor = quadsClass.getDeclaredConstructor(float[].class, int[].class,
+                int[].class, byte[].class, byte[].class, byte[].class, int.class, long.class);
+        ctor.setAccessible(true);
+        return ctor.newInstance(new float[12], new int[4], new int[4],
+                new byte[1], new byte[1], new byte[1], 1, 0L);
+    }
+
+    private static String captureStdout(Runnable action) {
+        PrintStream original = System.out;
+        ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+        System.setOut(new PrintStream(buffer, true, StandardCharsets.UTF_8));
+        try {
+            action.run();
+        } finally {
+            System.setOut(original);
+        }
+        return buffer.toString(StandardCharsets.UTF_8);
+    }
+
+    private static Object field(Object target, String name) throws Exception {
+        Field field = target.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(target);
+    }
+
+    private static void setField(Object target, String name, Object value) throws Exception {
+        Field field = target.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        field.set(target, value);
+    }
+
+    private static void setLong(Object target, String name, long value) throws Exception {
+        Field field = target.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        field.setLong(target, value);
     }
 
     private static String read(Path source) throws Exception {

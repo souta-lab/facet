@@ -26,6 +26,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *   <li>Pre-setupFog {@code fillFog} suppression after {@code onFogSetupComplete} is observed;</li>
  *   <li>Shadow reuse sweep-skip gate in {@code ShaderPackAccess.shadowSupplyCameraOrNull}.</li>
  * </ul>
+ * Structural pin per AGENTS.md: the shadow-reuse sweep-skip gate inside
+ * {@code ShaderPackAccess.shadowSupplyCameraOrNull} needs a live render
+ * runtime to execute, so that one assertion stays source-form; everything
+ * else here executes the feeder seats directly.
  */
 class ShaderFrameStateFeederTrack3Test {
 
@@ -99,6 +103,82 @@ class ShaderFrameStateFeederTrack3Test {
             assertFalse(ShaderFrameStateFeeder.isFogSetupObservedForTest());
             ShaderFrameStateFeeder.noteFogSetupObserved();
             assertTrue(ShaderFrameStateFeeder.isFogSetupObservedForTest());
+        } finally {
+            ShaderFrameStateFeeder.resetFogSetupObservedForTest();
+        }
+    }
+
+    @Test
+    void everyShadowMathInputInvalidatesTheCache() {
+        ShaderFrameState state = new ShaderFrameState();
+        state.celestialAngle = 0.15f;
+        state.sunPathRotation = -40.0f;
+        state.shadowDistance = 192.0f;
+        state.shadowIntervalSize = 2.0f;
+        state.cameraPosition.set(10.0, 64.0, -20.0);
+        ShaderFrameStateFeeder.fillCelestialAndShadow(state, state.celestialAngle);
+        assertTrue(ShaderFrameStateFeeder.ensureCachedShadowMath(state));
+
+        state.sunPathRotation = -39.0f;
+        assertFalse(ShaderFrameStateFeeder.ensureCachedShadowMath(state),
+                "sunPathRotation change must miss");
+        assertTrue(ShaderFrameStateFeeder.ensureCachedShadowMath(state));
+
+        state.cameraPosition.y += 0.5;
+        assertFalse(ShaderFrameStateFeeder.ensureCachedShadowMath(state),
+                "camera Y change must miss");
+        state.cameraPosition.z -= 0.5;
+        assertFalse(ShaderFrameStateFeeder.ensureCachedShadowMath(state),
+                "camera Z change must miss");
+        assertTrue(ShaderFrameStateFeeder.ensureCachedShadowMath(state));
+
+        // A different state object with identical values is still a miss:
+        // the cache is keyed on the state instance as well as its inputs.
+        ShaderFrameState other = new ShaderFrameState();
+        other.celestialAngle = state.celestialAngle;
+        other.sunPathRotation = state.sunPathRotation;
+        other.shadowIntervalSize = state.shadowIntervalSize;
+        other.cameraPosition.set(state.cameraPosition);
+        assertFalse(ShaderFrameStateFeeder.ensureCachedShadowMath(other),
+                "a different state instance must miss");
+        assertTrue(ShaderFrameStateFeeder.ensureCachedShadowMath(other));
+    }
+
+    @Test
+    void mutableEnvironmentClearsStaleTexturesAndAnswersUnknownNamesEmpty() {
+        ShaderFrameStateFeeder.MutablePackFrameEnvironment env =
+                new ShaderFrameStateFeeder.MutablePackFrameEnvironment();
+        CameraPose cam = new CameraPose(1.0, 2.0, 3.0, 0.0f, 0.0f);
+        FrustumPlanes frustum = FrustumPlanes.of(new float[FrustumPlanes.FLOAT_COUNT]);
+        PackWeatherFeed.WeatherState weather = new PackWeatherFeed.WeatherState(
+                0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0L, 0L, 0f, 0f, 0f);
+        PackFrameEnvironment.ResolvedTexture specular =
+                new PackFrameEnvironment.ResolvedTexture(41L, 42L);
+        env.update(cam, frustum, cam, frustum, 128.0f, null, weather,
+                PackFrameEnvironment.Lane2Windows.NONE, null, null, null, specular);
+        assertEquals(specular, env.texture("specular").orElseThrow());
+        assertTrue(env.texture("no-such-texture").isEmpty());
+        assertSame(weather, env.weather());
+        assertSame(PackFrameEnvironment.Lane2Windows.NONE, env.lane2());
+        assertEquals(null, env.swapchainTargets());
+
+        // The next frame's update must not leak the previous frame's textures.
+        env.update(cam, frustum, cam, frustum, 64.0f, null, weather,
+                PackFrameEnvironment.Lane2Windows.NONE, null, null, null, null);
+        assertTrue(env.texture("specular").isEmpty(),
+                "a null specular seat clears the previous frame's texture");
+        assertEquals(64.0f, env.shadowDistance());
+    }
+
+    @Test
+    void fogSetupObservedIsIdempotentAndResettable() {
+        ShaderFrameStateFeeder.resetFogSetupObservedForTest();
+        try {
+            ShaderFrameStateFeeder.noteFogSetupObserved();
+            ShaderFrameStateFeeder.noteFogSetupObserved();
+            assertTrue(ShaderFrameStateFeeder.isFogSetupObservedForTest());
+            ShaderFrameStateFeeder.resetFogSetupObservedForTest();
+            assertFalse(ShaderFrameStateFeeder.isFogSetupObservedForTest());
         } finally {
             ShaderFrameStateFeeder.resetFogSetupObservedForTest();
         }

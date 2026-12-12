@@ -21,6 +21,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * shared Hi-Z pyramid barrier narrowing, CULL_COMPUTE Hi-Z + visibility bitset,
  * OCCLUSION_BOX_COMPUTE batch Lane 2 AABB culling, and OcclusionCullManager
  * zero-stall hysteresis / velocity padding / exemptions / guard reset.
+ *
+ * <p>Structural pins (AGENTS.md): the source-reading tests pin cross-module
+ * wiring (forge122 mixin/driver seats, descriptor-bank indexing, barrier
+ * masks in the recording path) that needs a live device and the Minecraft
+ * runtime to execute; the manager and shader seats are executed directly.
  */
 class EverythingCullingContractTest {
 
@@ -505,5 +510,52 @@ class EverythingCullingContractTest {
                 Math.min(frontend.length(), packStart + 900));
         assertTrue(packBody.contains("frameSlot, true"),
                 "recordPackHiZBuild must select the pack bank");
+    }
+
+    @Test
+    void sectionKeysAreDistinctAcrossCoordinatesAndSigns() {
+        long base = OcclusionCullManager.sectionKey(10, 4, 0);
+        assertTrue(base != OcclusionCullManager.sectionKey(11, 4, 0), "x moves the key");
+        assertTrue(base != OcclusionCullManager.sectionKey(10, 5, 0), "y moves the key");
+        assertTrue(base != OcclusionCullManager.sectionKey(10, 4, 1), "z moves the key");
+        assertTrue(OcclusionCullManager.sectionKey(-10, 4, 0)
+                        != OcclusionCullManager.sectionKey(10, 4, 0),
+                "negative coordinates do not alias positive ones");
+        assertEquals(base, OcclusionCullManager.sectionKey(10, 4, 0),
+                "the key is a pure function of the coordinates");
+    }
+
+    @Test
+    void clearWorldResetsOcclusionStateAndInactiveManagerNeverCulls() {
+        OcclusionCullManager mgr = new OcclusionCullManager();
+        // Before any active frame the manager must not cull anything.
+        assertFalse(mgr.isOcclusionActive());
+        assertTrue(mgr.isSectionVisible(10, 4, 0));
+        assertTrue(mgr.queryBoxVisible(7L, 20.0, 64.0, 0.0, 21.0, 66.0, 1.0, 0.0, 0.0, 0.0));
+
+        mgr.onFrameBegin(1L, true, false, 0.0, 64.0, 0.0);
+        long[] secKeys = new long[] { OcclusionCullManager.sectionKey(10, 4, 0) };
+        MemorySegment zeroBits = directSegment(16);
+        mgr.drainSectionVisibility(zeroBits, secKeys, 1);
+        mgr.drainSectionVisibility(zeroBits, secKeys, 1);
+        assertFalse(mgr.isSectionVisible(10, 4, 0), "two occluded verdicts cull");
+
+        // The pack main cull path's reset seat: a world switch must not leak
+        // the previous world's occlusion verdicts into the next.
+        mgr.clearWorld();
+        assertTrue(mgr.isSectionVisible(10, 4, 0),
+                "clearWorld drops every section verdict");
+        assertEquals(0, mgr.pendingBoxCount(), "clearWorld drops pending box queries");
+    }
+
+    @Test
+    void cullShaderClearsOnlyOccludedBitsInTheVisibleBitset() {
+        // Executed against the production shader string itself (the same
+        // constant the compile test feeds the compiler), not the source file.
+        assertTrue(Lane1Shaders.CULL_COMPUTE.contains(
+                        "atomicAnd(visibleBits[slot >> 5u], ~(1u << (slot & 31u)));"),
+                "only Hi-Z-occluded sections clear their bit in pre-filled visibleBits");
+        assertFalse(Lane1Shaders.CULL_COMPUTE.contains("atomicOr(visibleBits"),
+                "the cull pass never sets visibility bits back");
     }
 }

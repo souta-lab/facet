@@ -11,7 +11,10 @@ import java.util.Set;
 import java.util.TreeSet;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Pins the SRG targets of {@code ChunkEntityMembershipMixin}'s injections to the membership boundary
@@ -26,6 +29,11 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
  * {@code onLoad} hook covered the load boundary the design also wants. The names below are the
  * intended set: addEntity, removeEntity, removeEntityAtIndex, onLoad (load boundary), onUnload.
  *
+ * <p>Structural-pin label (AGENTS.md, issue #451): the SRG target list is a patch/route
+ * table - its shape is the contract - so it is pinned from the compiled class bytes, and
+ * the handler binding is resolved by reflection annotation below. The cache seats that run
+ * without a live {@code Chunk} are executed directly; the membership recompute itself is
+ * game-bound (it casts to {@code Chunk} and walks its entity lists).
  * <p>The class file is parsed directly, with no ASM, for the same reason as
  * {@link MixinUniqueVisibilityTest}: the test classpath's ASM 5.2 cannot read this project's
  * class files.
@@ -90,5 +98,69 @@ class ChunkEntityMembershipTargetsTest {
             throw new IOException("truncated class file", e);
         }
         return out;
+    }
+
+    // ---- Execution tests (issue #451) ----
+
+    @Test
+    void handlersBindExactlyTheStatedBoundaryAtReturn() throws Exception {
+        Class<?> mixin = Class.forName(
+                "org.soutalab.facet.forge.mixin.core.terrain.ChunkEntityMembershipMixin",
+                false, getClass().getClassLoader());
+        assertTrue(java.lang.reflect.Modifier.isAbstract(mixin.getModifiers()),
+                "the mixin stays abstract: Mixin merges it into Chunk, nothing instantiates it");
+        java.util.Map<String, java.util.Set<String>> byHandler = new java.util.TreeMap<>();
+        for (java.lang.reflect.Method method : mixin.getDeclaredMethods()) {
+            org.spongepowered.asm.mixin.injection.Inject inject =
+                    method.getAnnotation(org.spongepowered.asm.mixin.injection.Inject.class);
+            if (inject == null) {
+                continue;
+            }
+            assertEquals(1, inject.at().length, method.getName() + " carries one injection point");
+            assertEquals("RETURN", inject.at()[0].value(),
+                    method.getName() + " runs after the membership change, never before it");
+            assertFalse(inject.cancellable(),
+                    method.getName() + " observes membership; it must not cancel the original");
+            byHandler.put(method.getName(),
+                    new TreeSet<>(java.util.Arrays.asList(inject.method())));
+        }
+        assertEquals(Set.of("facet$entityMembershipChanged", "facet$entityMembershipUnloaded"),
+                byHandler.keySet(), "exactly two membership handlers");
+        assertEquals(new TreeSet<>(Set.of("func_76612_a", "func_76622_b", "func_76608_a", "func_76631_c")),
+                byHandler.get("facet$entityMembershipChanged"),
+                "add/remove/removeAtIndex/onLoad share the recompute handler");
+        assertEquals(Set.of("func_76623_d"), byHandler.get("facet$entityMembershipUnloaded"),
+                "onUnload leaves the index unconditionally, through its own handler");
+        java.util.Set<String> all = new TreeSet<>();
+        byHandler.values().forEach(all::addAll);
+        assertEquals(new TreeSet<>(EXPECTED_TARGETS), all,
+                "the annotation binding and the bytecode census name the same boundary");
+    }
+
+    @Test
+    void gatheredCacheSeatsAnswerFromTheCacheWhenValid() throws Exception {
+        // A bare subclass instance: the cache-valid branch and the count seat never cast
+        // to Chunk, so they execute device-free; the rebuild branch is the game-bound seat.
+        org.soutalab.facet.forge.mixin.core.terrain.ChunkEntityMembershipMixin cache =
+                new org.soutalab.facet.forge.mixin.core.terrain.ChunkEntityMembershipMixin() { };
+        assertEquals(0, cache.facet$gatheredCount(),
+                "a fresh cache has gathered nothing");
+        net.minecraft.entity.Entity[] held = new net.minecraft.entity.Entity[4];
+        java.lang.reflect.Field entities = cache.getClass().getSuperclass()
+                .getDeclaredField("facet$cachedEntities");
+        entities.setAccessible(true);
+        entities.set(cache, held);
+        java.lang.reflect.Field count = cache.getClass().getSuperclass()
+                .getDeclaredField("facet$cachedCount");
+        count.setAccessible(true);
+        count.setInt(cache, 2);
+        java.lang.reflect.Field valid = cache.getClass().getSuperclass()
+                .getDeclaredField("facet$cacheValid");
+        valid.setAccessible(true);
+        valid.setBoolean(cache, true);
+        assertSame(held, cache.facet$gatheredEntities(),
+                "a valid cache answers the held array itself, no rebuild walk");
+        assertEquals(2, cache.facet$gatheredCount(),
+                "the count seat reports the gathered prefix length");
     }
 }

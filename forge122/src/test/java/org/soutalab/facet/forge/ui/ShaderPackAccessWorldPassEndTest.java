@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
@@ -17,6 +18,9 @@ import static org.junit.jupiter.api.Assertions.fail;
  * verify summary can read - and the readable getter delegates to the same
  * registry, so the logged running count, this getter and the verify line can
  * never diverge. The seat keeps no counter of its own.
+ * <p>
+ * Structural pin per AGENTS.md: the no-own-counter shape stays source-form;
+ * the seat/getter/registry agreement executes below.
  */
 class ShaderPackAccessWorldPassEndTest {
 
@@ -34,6 +38,21 @@ class ShaderPackAccessWorldPassEndTest {
     private static String accessSource() throws IOException {
         return Files.readString(repoRoot().resolve(
                 "forge122/src/main/java/org/soutalab/facet/forge/ui/ShaderPackAccess.java"));
+    }
+
+    @Test
+    void notingAdvancesGetterAndRegistryTogether() {
+        long before = ShaderPackAccess.worldPassEndFailures();
+        assertEquals(before, org.soutalab.facet.core.shader.WorldPassEndFailures.count(),
+                "getter and registry agree before noting");
+        ShaderPackAccess.noteWorldPassEndFailure(new RuntimeException("probe"));
+        assertEquals(before + 1, ShaderPackAccess.worldPassEndFailures(),
+                "one noted failure advances the getter by one");
+        assertEquals(before + 1, org.soutalab.facet.core.shader.WorldPassEndFailures.count(),
+                "the same note is the registry's count");
+        ShaderPackAccess.noteWorldPassEndFailure(new IllegalStateException("probe"));
+        assertEquals(before + 2, ShaderPackAccess.worldPassEndFailures(),
+                "each swallowed failure counts exactly once");
     }
 
     @Test

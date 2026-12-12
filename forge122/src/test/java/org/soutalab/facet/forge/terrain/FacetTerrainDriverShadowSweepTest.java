@@ -8,8 +8,6 @@ import net.minecraftforge.fml.client.registry.ClientRegistry;
 import org.junit.jupiter.api.Test;
 import org.soutalab.facet.vulkan.pack.Lane2CaptureSession;
 
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
@@ -37,8 +35,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * list, RenderGlobal's {@code setTileEntities}) and the walk calls arbitrary
  * mod code, which may load or unload tile entities mid-walk - the R-122
  * defect, observed on this sweep with a pack active (leg-r121-calib,
- * 2026-12-02). The last two tests pin that discipline, and a source pin
- * holds the seat's shape.
+ * 2026-12-02). The walked tests pin that discipline by execution - no
+ * structural source pins remain in this class.
  */
 class FacetTerrainDriverShadowSweepTest {
 
@@ -329,26 +327,62 @@ class FacetTerrainDriverShadowSweepTest {
                 "the mutation really happened during the walk");
     }
 
+    /**
+     * The walked path's renderer discipline, executed against the indexed
+     * path's: a walked candidate with no registered renderer is not a hit at
+     * all (the walk supplies foreign collections, so renderer-less entries
+     * must be filtered here), while the same candidate supplied through the
+     * indexed path - whose buckets only ever hold renderer-bearing entries -
+     * is driven. This is the requireRenderer seat the snapshot tests ride on.
+     */
     @Test
-    void walkedPathSnapshotsBeforeConsidering() throws Exception {
-        String source = readMainSource(
-                "org/soutalab/facet/forge/terrain/FacetTerrainDriver.java");
-        int seat = source.indexOf("void considerWalked(");
-        assertTrue(seat >= 0, "the walked entry point was not found");
-        String body = source.substring(seat, source.indexOf("\n        }", seat));
-        int snapshot = body.indexOf("snapshot.add(te)");
-        int consider = body.indexOf("consider(te, true)");
-        assertTrue(snapshot >= 0 && consider > snapshot,
-                "considerWalked builds the walk-start snapshot before considering any candidate");
-        assertEquals(-1, body.indexOf("for (TileEntity te : candidates) {\n                consider"),
-                "no direct live-source iteration into consider remains");
+    void walkedPathRequiresARendererWhereTheIndexedPathDoesNot() {
+        StubTileEntity unregistered = new StubTileEntity(INSIDE, true);
+        List<TileEntity> drives = new ArrayList<>();
+        FacetTerrainDriver.ShadowSweep walked = new FacetTerrainDriver.ShadowSweep(
+                new RegionCamera(SHADOW_REGION), 0, drivenSet(), null, box -> true,
+                drives::add);
+        walked.considerWalked(List.of(unregistered));
+        assertEquals(FacetTerrainDriver.ShadowSweepOutcome.ZERO, walked.outcome(),
+                "a walked candidate without a renderer is never considered");
+        assertTrue(drives.isEmpty());
+
+        FacetTerrainDriver.ShadowSweep indexed = new FacetTerrainDriver.ShadowSweep(
+                new RegionCamera(SHADOW_REGION), 0, drivenSet(), null, box -> true,
+                drives::add);
+        indexed.considerIndexed(List.of(unregistered));
+        assertEquals(1L, indexed.outcome().driven(),
+                "the indexed path trusts its buckets and drives the same candidate");
+        assertEquals(List.of(unregistered), drives);
     }
 
-    private static String readMainSource(String relative) throws Exception {
-        Path moduleRelative = Path.of("src/main/java", relative);
-        if (Files.exists(moduleRelative)) {
-            return Files.readString(moduleRelative);
-        }
-        return Files.readString(Path.of("forge122/src/main/java", relative));
+    /** Walked duplicates and the empty walk: one drive, then pure no-op. */
+    @Test
+    void walkedDuplicatesDriveOnceAndTheEmptyWalkIsANoop() {
+        ClientRegistry.bindTileEntitySpecialRenderer(RegisteredStubTileEntity.class,
+                new TileEntitySpecialRenderer<TileEntity>() {
+                    @Override
+                    public void render(TileEntity te, double x, double y, double z,
+                                       float partialTicks, int destroyStage, float alpha) {
+                    }
+                });
+        RegisteredStubTileEntity te = new RegisteredStubTileEntity();
+        List<TileEntity> drives = new ArrayList<>();
+        FacetTerrainDriver.ShadowSweep sweep = new FacetTerrainDriver.ShadowSweep(
+                new RegionCamera(SHADOW_REGION), 0, drivenSet(), null, box -> true,
+                drives::add);
+
+        sweep.considerWalked(List.of());
+        assertEquals(FacetTerrainDriver.ShadowSweepOutcome.ZERO, sweep.outcome(),
+                "the empty walk is pure no-op");
+
+        sweep.considerWalked(List.of(te, te));
+        assertEquals(List.of(te), drives,
+                "the same candidate twice in one walk is driven exactly once");
+        FacetTerrainDriver.ShadowSweepOutcome outcome = sweep.outcome();
+        assertEquals(2L, outcome.frustumHits());
+        assertEquals(1L, outcome.driven());
+        assertEquals(1L, outcome.mainDriven(),
+                "the second supply is attributed to the driven side");
     }
 }

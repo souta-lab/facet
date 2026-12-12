@@ -1,5 +1,7 @@
 package org.soutalab.facet.forge;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
@@ -95,5 +97,74 @@ class PackFogSeatPinTest {
                 "the fog-setup seat does not call the re-sample hook");
         assertTrue(seat.contains("noteFogFeedFailure"),
                 "the fog-setup seat does not count its failures");
+    }
+
+    @Test
+    void freshFrameStateFogDefaultsAreTheHonestPreFeedValues() {
+        org.soutalab.facet.shader.uniforms.ShaderFrameState state =
+                new org.soutalab.facet.shader.uniforms.ShaderFrameState();
+        assertEquals(org.lwjgl.opengl.GL11.GL_EXP, state.fogMode,
+                "GL_EXP is GL's own initial fog mode, before any feeder read");
+        assertEquals(0.0f, state.fogDensity, 0.0f);
+        assertTrue(state.fogStart < state.fogEnd,
+                "the default fog span is a real span, not a degenerate one");
+        assertEquals(1.0f, state.fogColorAlpha, 0.0f,
+                "opaque until the feeder reads a frame's fog colour alpha");
+        assertEquals(0.75f, state.fogColor.x, 0.0f);
+        assertEquals(0.85f, state.fogColor.y, 0.0f);
+        assertEquals(1.0f, state.fogColor.z, 0.0f);
+    }
+
+    @Test
+    void fogFieldsAreIndependentSeats() {
+        org.soutalab.facet.shader.uniforms.ShaderFrameState state =
+                new org.soutalab.facet.shader.uniforms.ShaderFrameState();
+        state.fogMode = org.lwjgl.opengl.GL11.GL_LINEAR;
+        state.fogStart = 10.0f;
+        state.fogEnd = 90.0f;
+        state.fogDensity = 0.02f;
+        state.fogColor.set(0.1f, 0.2f, 0.3f);
+        state.fogColorAlpha = 0.5f;
+        assertEquals(org.lwjgl.opengl.GL11.GL_LINEAR, state.fogMode);
+        assertEquals(10.0f, state.fogStart, 0.0f);
+        assertEquals(90.0f, state.fogEnd, 0.0f);
+        assertEquals(0.02f, state.fogDensity, 0.0f);
+        assertEquals(0.5f, state.fogColorAlpha, 0.0f);
+        // A second state is unaffected: fog is per-frame state, not a global.
+        org.soutalab.facet.shader.uniforms.ShaderFrameState other =
+                new org.soutalab.facet.shader.uniforms.ShaderFrameState();
+        assertEquals(org.lwjgl.opengl.GL11.GL_EXP, other.fogMode);
+        assertEquals(144.0f, other.fogStart, 0.0f);
+    }
+
+    @Test
+    void fogSetupObservedLatchSetsAndResets() {
+        ShaderFrameStateFeeder.resetFogSetupObservedForTest();
+        try {
+            assertFalse(ShaderFrameStateFeeder.isFogSetupObservedForTest());
+            ShaderFrameStateFeeder.noteFogSetupObserved();
+            assertTrue(ShaderFrameStateFeeder.isFogSetupObservedForTest(),
+                    "the setupFog return hook marks the fog as this frame's");
+            ShaderFrameStateFeeder.noteFogSetupObserved();
+            assertTrue(ShaderFrameStateFeeder.isFogSetupObservedForTest(),
+                    "noting twice is idempotent");
+        } finally {
+            ShaderFrameStateFeeder.resetFogSetupObservedForTest();
+        }
+        assertFalse(ShaderFrameStateFeeder.isFogSetupObservedForTest());
+    }
+
+    @Test
+    void fogSamplerQueryNamesAreDistinct() {
+        int[] names = {org.lwjgl.opengl.GL11.GL_FOG_COLOR,
+                org.lwjgl.opengl.GL11.GL_FOG_DENSITY,
+                org.lwjgl.opengl.GL11.GL_FOG_START,
+                org.lwjgl.opengl.GL11.GL_FOG_END,
+                org.lwjgl.opengl.GL11.GL_FOG_MODE};
+        java.util.Set<Integer> seen = new java.util.HashSet<>();
+        for (int name : names) {
+            assertTrue(seen.add(name),
+                    "each fog fact is read through its own GL query name");
+        }
     }
 }

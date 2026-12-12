@@ -25,6 +25,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * world-bound driver methods (the fill seat in {@code scheduleBuilds} and the
  * vanish/appear branches of {@code diffLoadedSections}): both need a live
  * {@code World} and chunk provider, which no test here can stand up.
+ * Structural pin (AGENTS.md): those two call-site shapes are the contract;
+ * every recovery funnel they delegate to is executed directly below.
  */
 class BugHunt7FixContractTest {
 
@@ -221,5 +223,64 @@ class BugHunt7FixContractTest {
                 "appearances deliberately get no neighbour fan-out (the asymmetry is the scope)");
         assertFalse(branch.contains("for (int dx"),
                 "appearances deliberately get no neighbour scan");
+    }
+
+    @Test
+    void vanishFanOutRequeuesAllSixFaceNeighbours() throws Exception {
+        FacetTerrainDriver driver = new FacetTerrainDriver();
+        it.unimi.dsi.fastutil.longs.LongOpenHashSet present = longSet(driver, "present");
+        it.unimi.dsi.fastutil.longs.LongOpenHashSet resident = longSet(driver, "resident");
+        int[][] faces = {{6, 5, 5}, {4, 5, 5}, {5, 6, 5}, {5, 4, 5}, {5, 5, 6}, {5, 5, 4}};
+        for (int[] face : faces) {
+            long k = key(face[0], face[1], face[2]);
+            present.add(k);
+            resident.add(k);
+        }
+        assertEquals(6, driver.requeueFaceNeighbours(5, 5, 5),
+                "every loaded face neighbour re-queues exactly once");
+        assertEquals(0, driver.requeueFaceNeighbours(5, 5, 5),
+                "already-dirty neighbours are not re-counted");
+    }
+
+    @Test
+    void vanishFanOutStaysBelowTheTopSection() throws Exception {
+        FacetTerrainDriver driver = new FacetTerrainDriver();
+        it.unimi.dsi.fastutil.longs.LongOpenHashSet present = longSet(driver, "present");
+        it.unimi.dsi.fastutil.longs.LongOpenHashSet resident = longSet(driver, "resident");
+        long aboveTop = key(5, 16, 5);
+        present.add(aboveTop);
+        resident.add(aboveTop);
+        long below = key(5, 14, 5);
+        present.add(below);
+        resident.add(below);
+        assertEquals(1, driver.requeueFaceNeighbours(5, 15, 5),
+                "the neighbour above the top section does not exist; only the one below re-queues");
+    }
+
+    @Test
+    void sectionKeysRoundTripNegativeCoordinates() throws Exception {
+        java.lang.reflect.Method keyX =
+                FacetTerrainDriver.class.getDeclaredMethod("keyX", long.class);
+        java.lang.reflect.Method keyZ =
+                FacetTerrainDriver.class.getDeclaredMethod("keyZ", long.class);
+        keyX.setAccessible(true);
+        keyZ.setAccessible(true);
+        int[][] coords = {{0, 0, 0}, {-1, 5, -1}, {-100, 15, 200}, {300, 0, -400}};
+        java.util.Set<Long> seen = new java.util.HashSet<>();
+        for (int[] c : coords) {
+            long k = key(c[0], c[1], c[2]);
+            assertTrue(seen.add(k), "distinct sections must not share a key");
+            assertEquals(c[0], keyX.invoke(null, k));
+            assertEquals(c[2], keyZ.invoke(null, k));
+        }
+    }
+
+    @Test
+    void censusLineStartsWithZeroFillFailures() {
+        FacetTerrainDriver driver = new FacetTerrainDriver();
+        assertTrue(driver.censusLine().contains(" fillFailures=0"),
+                "a fresh driver reports no fill failures");
+        assertTrue(driver.censusLine().contains("driver resident=0 present=0"),
+                "a fresh driver census reads empty");
     }
 }

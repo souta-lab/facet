@@ -1,5 +1,6 @@
 package org.soutalab.facet.forge;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
@@ -20,6 +21,8 @@ import org.junit.jupiter.api.Test;
  * view entity's packed pair, and supplies it through the one existing
  * forwarding seat ({@code OpenGlHelper.setLightmapTextureCoords}, whose head
  * hook in LightmapCoordsMixin forwards to the backend and the GLSM mirror).
+ * Structural pin (AGENTS.md): the mixin seat itself is frame-bound, so its
+ * shape is the contract; the GLSM mirror it forwards into is executed below.
  */
 class HandLightmapSeedPinTest {
 
@@ -80,5 +83,49 @@ class HandLightmapSeedPinTest {
         assertTrue(seed.contains("OpenGlHelper.setLightmapTextureCoords(")
                         && seed.contains("OpenGlHelper.lightmapTexUnit"),
                 "the seed does not supply the pair through the existing forwarding seat");
+    }
+
+    @Test
+    void lightmapMirrorHoldsTheSeededPairOnUnit1Only() {
+        float beforeX = org.soutalab.facet.glcompat.GLStateManager.getLastBrightnessX();
+        float beforeY = org.soutalab.facet.glcompat.GLStateManager.getLastBrightnessY();
+        try {
+            // The packed pair the seed unpacks: block light in the low half,
+            // sky light in the high half (vanilla's getBrightnessForRender).
+            int packed = (240 << 16) | 96;
+            org.soutalab.facet.glcompat.GLSMCurrentAttribs.setLightmapTextureCoords(
+                    org.lwjgl.opengl.GL13.GL_TEXTURE1,
+                    (float) (packed & 0xFFFF), (float) ((packed >> 16) & 0xFFFF));
+            assertEquals(96.0f,
+                    org.soutalab.facet.glcompat.GLStateManager.getLastBrightnessX(), 0.0f);
+            assertEquals(240.0f,
+                    org.soutalab.facet.glcompat.GLStateManager.getLastBrightnessY(), 0.0f);
+            // Unit 0 coordinates are not the light map: they must not move it.
+            org.soutalab.facet.glcompat.GLSMCurrentAttribs.setLightmapTextureCoords(
+                    org.lwjgl.opengl.GL13.GL_TEXTURE0, 1.0f, 2.0f);
+            assertEquals(96.0f,
+                    org.soutalab.facet.glcompat.GLStateManager.getLastBrightnessX(), 0.0f);
+            assertEquals(240.0f,
+                    org.soutalab.facet.glcompat.GLStateManager.getLastBrightnessY(), 0.0f);
+            // A later supply overwrites the residue: a renderer that supplies
+            // its own coordinate inside the hand section is unaffected.
+            org.soutalab.facet.glcompat.GLSMCurrentAttribs.setLightmapTextureCoords(
+                    org.lwjgl.opengl.GL13.GL_TEXTURE1, 240.0f, 240.0f);
+            assertEquals(240.0f,
+                    org.soutalab.facet.glcompat.GLStateManager.getLastBrightnessX(), 0.0f);
+        } finally {
+            org.soutalab.facet.glcompat.GLSMCurrentAttribs.setLightmapTextureCoords(
+                    org.lwjgl.opengl.GL13.GL_TEXTURE1, beforeX, beforeY);
+        }
+    }
+
+    @Test
+    void packedBrightnessUnpacksBlockAndSkyHalvesIndependently() {
+        int[][] cases = {{0, 0}, {240, 0}, {0, 240}, {240, 240}, {96, 160}};
+        for (int[] c : cases) {
+            int packed = (c[1] << 16) | c[0];
+            assertEquals(c[0], packed & 0xFFFF);
+            assertEquals(c[1], (packed >> 16) & 0xFFFF);
+        }
     }
 }

@@ -27,6 +27,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * routes retire what was registered, and the deliberately unregistered forms
  * (the plain array form, and the single-name generator the display-list path
  * uses) stay unregistered.
+ * Structural pin per AGENTS.md: the program-family registration seats cannot
+ * execute without the program machine, so that one assertion stays
+ * source-form; everything else here executes generation/ledger seats directly.
  */
 class FacetGllessHintGenLedgerTest {
 
@@ -105,6 +108,77 @@ class FacetGllessHintGenLedgerTest {
             assertFalse(ledger.isLive(single),
                     "the single-name generator stays out of the ledger: the display-list"
                             + " path calls it, and list names live in the GLSM allocator's space");
+        } finally {
+            MemoryUtil.memFree(out);
+        }
+    }
+
+    @Test
+    void everyKindConstantRoundTripsThroughGeneration() {
+        int[] kinds = {FacetGllessHint.KIND_TEXTURE, FacetGllessHint.KIND_BUFFER,
+                FacetGllessHint.KIND_FRAMEBUFFER, FacetGllessHint.KIND_RENDERBUFFER,
+                FacetGllessHint.KIND_VERTEX_ARRAY, FacetGllessHint.KIND_SHADER,
+                FacetGllessHint.KIND_PROGRAM, FacetGllessHint.KIND_QUERY,
+                FacetGllessHint.KIND_SAMPLER, FacetGllessHint.KIND_PROGRAM_PIPELINE,
+                FacetGllessHint.KIND_TRANSFORM_FEEDBACK};
+        assertEquals(kinds.length, java.util.Arrays.stream(kinds).distinct().count(),
+                "kind constants are distinct");
+        GlsmNameLedger ledger = GlsmNameLedger.current();
+        IntBuffer out = MemoryUtil.memAllocInt(1);
+        List<Integer> names = new ArrayList<>();
+        try {
+            long address = MemoryUtil.memAddress(out);
+            for (int kind : kinds) {
+                FacetGllessHint.glGenNames(1, address, kind);
+                int name = MemoryUtil.memGetInt(address);
+                names.add(name);
+                assertEquals(GlsmNameLedger.NameKind.values()[kind], ledger.kindOf(name),
+                        "kind constant " + kind + " tags the ledger with its enum kind");
+                assertTrue(FacetGllessHint.glIsObjectOfKind(kind, name));
+            }
+            assertEquals(kinds.length, names.stream().distinct().count(),
+                    "names across kinds are distinct");
+        } finally {
+            names.forEach(ledger::removeName);
+            MemoryUtil.memFree(out);
+        }
+    }
+
+    @Test
+    void zeroAndNegativeCountsAndNullBuffersAreNoOps() {
+        IntBuffer out = MemoryUtil.memAllocInt(1);
+        try {
+            long address = MemoryUtil.memAddress(out);
+            MemoryUtil.memPutInt(address, 0x5eed);
+            FacetGllessHint.glGenNames(0, address, FacetGllessHint.KIND_TEXTURE);
+            FacetGllessHint.glGenNames(-3, address, FacetGllessHint.KIND_TEXTURE);
+            FacetGllessHint.glGenNames(0, address);
+            assertEquals(0x5eed, MemoryUtil.memGetInt(address),
+                    "non-positive counts write nothing");
+            // Null output buffer must not throw for either form.
+            FacetGllessHint.glGenNames(2, 0L, FacetGllessHint.KIND_TEXTURE);
+            FacetGllessHint.glGenNames(2, 0L);
+        } finally {
+            MemoryUtil.memFree(out);
+        }
+    }
+
+    @Test
+    void deletingUnknownAndZeroNamesIsHarmlessAndZeroNeverAnswersLive() {
+        assertFalse(FacetGllessHint.glIsObject(0));
+        assertFalse(FacetGllessHint.glIsObjectOfKind(FacetGllessHint.KIND_TEXTURE, 0));
+        FacetGllessHint.glDeleteObject("glDeleteTextures", 0);
+        assertFalse(FacetGllessHint.glIsObject(0));
+        // Double-delete of a real name: the second retirement is a no-op.
+        GlsmNameLedger ledger = GlsmNameLedger.current();
+        IntBuffer out = MemoryUtil.memAllocInt(1);
+        try {
+            long address = MemoryUtil.memAddress(out);
+            FacetGllessHint.glGenNames(1, address, FacetGllessHint.KIND_TEXTURE);
+            int name = MemoryUtil.memGetInt(address);
+            FacetGllessHint.glDeleteObject("glDeleteTextures", name);
+            FacetGllessHint.glDeleteObject("glDeleteTextures", name);
+            assertFalse(ledger.isLive(name));
         } finally {
             MemoryUtil.memFree(out);
         }
