@@ -187,6 +187,7 @@ public final class PatchGroups {
               "core.EntityRendererCameraTransformGuardMixin",
               "core.EntityRendererSkipWorldWithoutCameraMixin",
               "core.EntityRendererMixin",
+              "core.frustum.ClippingHelperMixin",
               "core.terrain.RenderGlobalMixin",
               "core.terrain.RenderGlobalAnchorMixin",
               "core.terrain.ActiveRenderInfoAccessor",
@@ -195,6 +196,7 @@ public final class PatchGroups {
               "core.terrain.ChunkProviderClientAccessor",
               "core.terrain.ChunkProviderClientResidencyMixin",
               "core.terrain.ChunkEntityMembershipMixin",
+              "core.terrain.BiomeColorHelperMixin",
               "core.BufferBuilderAccessor",
               "core.EntityRendererLightmapAccessor",
               "core.collections.ClassInheritanceMultiMapMixin"

@@ -93,7 +93,11 @@ final class SectionVisibilityBaker {
         }
 
         // Pad tight Y bounds by 1 block above/below to conservatively cover overhanging models.
-        int yBoundsBits = (maxNonAirY >= 0)
+        // Kill switch (-Dfacet.debug.probes=facet.lane1.noTightYBounds=true): leave the bounds
+        // unbaked so every consumer (GPU cull/draw shaders and the CPU frustum path, all of which
+        // read the bounds through SectionDesc) falls back to the full [0, 16] section height.
+        int yBoundsBits = (maxNonAirY >= 0
+                && !org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.lane1.noTightYBounds"))
                 ? SectionDesc.packYBounds(Math.max(0, minNonAirY - 1), Math.min(15, maxNonAirY + 1))
                 : 0;
         return visMask

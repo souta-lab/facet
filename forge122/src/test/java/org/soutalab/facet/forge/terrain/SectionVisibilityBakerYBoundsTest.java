@@ -46,6 +46,23 @@ class SectionVisibilityBakerYBoundsTest {
     }
 
     @Test
+    void killSwitchLeavesYBoundsUnbaked() {
+        WorldSectionSnapshot snap = emptySnapshot();
+        snap.states()[WorldSectionSnapshot.index(8, 1, 8)] = 1; // y=0
+        long[][] occl = new long[6][(WorldSectionSnapshot.VOLUME + 63) / 64];
+
+        System.setProperty("facet.debug.probes", "facet.lane1.noTightYBounds=true");
+        try {
+            int flags = new SectionVisibilityBaker().bake(snap, occl);
+            assertFalse((flags & SectionDesc.FLAG_Y_BOUNDS_BAKED) != 0);
+            assertEquals(0, SectionDesc.tightMinY(flags));
+            assertEquals(16, SectionDesc.tightMaxY(flags));
+        } finally {
+            System.clearProperty("facet.debug.probes");
+        }
+    }
+
+    @Test
     void emptyAirSectionFallsBackConservativelyToFullHeight() {
         WorldSectionSnapshot snap = emptySnapshot();
         long[][] occl = new long[6][(WorldSectionSnapshot.VOLUME + 63) / 64];
