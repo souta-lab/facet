@@ -2796,6 +2796,27 @@ public void setLastFrameReachedQueue(boolean reached) {
     boolean vanillaHiZBuiltThisFrame;
 
     /**
+     * #1121 R1: the world-end build was attempted this frame but a guard skipped it.
+     * The frame-end seat must not fall back to rebuilding from post-GUI depth on such
+     * frames; it invalidates the pyramid instead (frustum-only cull for one frame).
+     */
+    boolean worldEndHiZSkippedThisFrame;
+
+    // #1121 R1 permanent counters (read via BackendDiagnostics verificationSummary).
+    long worldEndHiZSkips;
+    long worldEndHiZSkipNullCommandBuffer;
+    long worldEndHiZSkipNullFrameTarget;
+    long worldEndHiZSkipGpuStalled;
+    long worldEndHiZSkipNullLane1;
+    long worldEndHiZSkipNotRecording;
+    long worldEndHiZSkipInRenderPass;
+    long worldEndHiZSkipNullSeat;
+    /** Frame-end rebuilds suppressed because the world-end build was skipped (R1). */
+    long worldEndHiZFrameEndSuppressions;
+    /** World-end spans that recorded nothing (Lane1 returned no reduction, R2). */
+    long worldEndHiZNullBuilds;
+
+    /**
      * The host seat for the fixed template's S3 stage (FrameCoordinator calls this at its
      * HIZ_BUILD mark, buffer still recording, no pass open): brackets the frontend's Hi-Z
      * pyramid build with the stage's G0 timestamp pair. A missing target or buffer leaves the
@@ -2807,6 +2828,18 @@ public void setLastFrameReachedQueue(boolean reached) {
         // draw ortho quads (z=0.50, depthWrite=true). Keep the world-end hiZReduction
         // intact and skip rebuilding here so post-GUI depth cannot overwrite the pyramid.
         if (this.vanillaHiZBuiltThisFrame) {
+            return;
+        }
+        // #1121 R1: the world-end build was attempted but guard-skipped this frame.
+        // Rebuilding here would seed the pyramid from post-GUI depth (GUI quads at
+        // z=0.50) - the exact seat #1576 closed. Suppress the rebuild and invalidate
+        // the pyramid so the next frame culls frustum-only instead of against a
+        // post-GUI pyramid (extra draws are safe; missing terrain is not).
+        if (this.worldEndHiZSkippedThisFrame) {
+            this.worldEndHiZFrameEndSuppressions++;
+            if (this.owner != null && this.owner.lane1 != null) {
+                this.owner.lane1.invalidateHiZPyramid();
+            }
             return;
         }
         this.hiZReduction = null;
@@ -2850,10 +2883,34 @@ public void setLastFrameReachedQueue(boolean reached) {
         if (this.vanillaHiZBuiltThisFrame || this.frameTemplate == FrameTemplate.PACK_EXECUTOR) {
             return;
         }
-        if (this.commandBuffer == null || this.funnel == null || this.funnel.frameTarget == null
-                || this.gpuStalled || this.owner == null || this.owner.lane1 == null
-                || this.commandState == null || !this.commandState.recording()
-                || this.commandState.inRenderPass()) {
+        // #1121 R1: every guard skip is counted with its reason. A silent skip used
+        // to leave the frame-end seat free to rebuild from post-GUI depth.
+        if (this.commandBuffer == null) {
+            facet$noteWorldEndHiZSkip(0);
+            return;
+        }
+        if (this.funnel == null || this.owner == null || this.commandState == null) {
+            facet$noteWorldEndHiZSkip(6);
+            return;
+        }
+        if (this.funnel.frameTarget == null) {
+            facet$noteWorldEndHiZSkip(1);
+            return;
+        }
+        if (this.gpuStalled) {
+            facet$noteWorldEndHiZSkip(2);
+            return;
+        }
+        if (this.owner.lane1 == null) {
+            facet$noteWorldEndHiZSkip(3);
+            return;
+        }
+        if (!this.commandState.recording()) {
+            facet$noteWorldEndHiZSkip(4);
+            return;
+        }
+        if (this.commandState.inRenderPass()) {
+            facet$noteWorldEndHiZSkip(5);
             return;
         }
         // Discharge any deferred window release barrier so the depth attachment is ready
@@ -2862,11 +2919,37 @@ public void setLastFrameReachedQueue(boolean reached) {
             gllessTarget.dischargeDeferredRelease(this.commandBuffer);
         }
         markStage(Stage.HIZ_BUILD);
-        facet$recordHiZSpan();
-        this.vanillaHiZBuiltThisFrame = true;
+        // #1121 R2: only a span that actually recorded a build suppresses the
+        // frame-end seat. A null build (Hi-Z off / cannot cull / non-Glless target)
+        // leaves the flag clear so the frame-end seat may retry - except when the
+        // adaptive gate already invalidated the pyramid (backoff), where the
+        // frustum-only fall is already in effect and suppression stays correct.
+        if (facet$recordHiZSpan()) {
+            this.vanillaHiZBuiltThisFrame = true;
+        } else {
+            this.worldEndHiZNullBuilds++;
+            if (!this.owner.lane1.hiZValid()) {
+                this.vanillaHiZBuiltThisFrame = true;
+            }
+        }
     }
 
-    private void facet$recordHiZSpan() {
+    /** #1121 R1: counts one world-end Hi-Z guard skip and marks this frame skipped. */
+    private void facet$noteWorldEndHiZSkip(int reason) {
+        this.worldEndHiZSkips++;
+        switch (reason) {
+            case 0 -> this.worldEndHiZSkipNullCommandBuffer++;
+            case 1 -> this.worldEndHiZSkipNullFrameTarget++;
+            case 2 -> this.worldEndHiZSkipGpuStalled++;
+            case 3 -> this.worldEndHiZSkipNullLane1++;
+            case 4 -> this.worldEndHiZSkipNotRecording++;
+            case 5 -> this.worldEndHiZSkipInRenderPass++;
+            default -> this.worldEndHiZSkipNullSeat++;
+        }
+        this.worldEndHiZSkippedThisFrame = true;
+    }
+
+    private boolean facet$recordHiZSpan() {
         // K3's term (G2-31, D11-a shape): the HiZ build files as its own non-overlapping
         // span, the cull seat's twin; the pre-D11-a outer lane1_barriers nest around both
         // seats is gone (no barrier-bearing Lane 1 recording exists outside the two spans).
@@ -2876,6 +2959,7 @@ public void setLastFrameReachedQueue(boolean reached) {
         } finally {
             this.funnel.facet$closeNamedPassTimestamp(slot, "S3_hiz");
         }
+        return this.hiZReduction != null;
     }
 
     /** Hash of the current frame's batch traffic, and the previous frame's, to count identical frames. */
@@ -3965,6 +4049,7 @@ public void setLastFrameReachedQueue(boolean reached) {
         java.util.Arrays.fill(this.stageEntered, false);
         this.lastStage = null;
         this.vanillaHiZBuiltThisFrame = false;
+        this.worldEndHiZSkippedThisFrame = false;
     }
 
     /** Whether a stack-frame class is one of the three seats the monolith split into (E7): the

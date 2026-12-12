@@ -375,6 +375,16 @@ final class BackendDiagnostics {
                         + ",hiz:" + funnel.tsClosedCloseHizAttempts
                 + " cullClosedAttempts=" + funnel.cullClosedAttempts
                 + " hizClosedAttempts=" + funnel.hizClosedAttempts
+                + " worldEndHiZSkips=" + frame.worldEndHiZSkips
+                + " worldEndHiZSkipByReason=nullBuffer:" + frame.worldEndHiZSkipNullCommandBuffer
+                        + ",nullTarget:" + frame.worldEndHiZSkipNullFrameTarget
+                        + ",stalled:" + frame.worldEndHiZSkipGpuStalled
+                        + ",nullLane1:" + frame.worldEndHiZSkipNullLane1
+                        + ",notRecording:" + frame.worldEndHiZSkipNotRecording
+                        + ",inRenderPass:" + frame.worldEndHiZSkipInRenderPass
+                        + ",nullSeat:" + frame.worldEndHiZSkipNullSeat
+                + " worldEndHiZFrameEndSuppressions=" + frame.worldEndHiZFrameEndSuppressions
+                + " worldEndHiZNullBuilds=" + frame.worldEndHiZNullBuilds
                 + " timestampClosedAttempts=" + funnel.timestampClosedAttempts
                 + " tsClosedLast=" + (funnel.tsClosedLastSite == null ? "none"
                         : funnel.tsClosedLastFrame + ":" + funnel.tsClosedLastSlot + ":"

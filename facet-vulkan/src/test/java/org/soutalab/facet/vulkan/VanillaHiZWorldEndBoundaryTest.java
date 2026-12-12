@@ -8,6 +8,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -75,6 +76,53 @@ class VanillaHiZWorldEndBoundaryTest {
         coordinator.commandState.beginPass(1L);
         assertNull(coordinator.facet$openFrameCommandBuffer(),
                 "transfer preludes and texture batches must never record into an active render pass");
+    }
+
+    @Test
+    void worldEndSkipInRenderPassIsCountedAndSuppressesFrameEndRebuild() throws Exception {
+        FrameCoordinator coordinator = new FrameCoordinator(null, null);
+        Lane2ImmediateRecorder funnel = TestInstances.allocate(Lane2ImmediateRecorder.class);
+        funnel.frameTarget = TestInstances.allocate(FrameImageTarget.class);
+        VulkanBackendAdapter owner = TestInstances.allocate(VulkanBackendAdapter.class);
+        org.soutalab.facet.vulkan.terrain.lane1.Lane1TerrainFrontend lane1 =
+                TestInstances.allocate(org.soutalab.facet.vulkan.terrain.lane1.Lane1TerrainFrontend.class);
+        java.lang.reflect.Field valid = lane1.getClass().getDeclaredField("hiZValid");
+        valid.setAccessible(true);
+        valid.setBoolean(lane1, true);
+        owner.lane1 = lane1;
+        coordinator.funnel = funnel;
+        coordinator.owner = owner;
+        coordinator.commandBuffer = TestInstances.allocate(org.lwjgl.vulkan.VkCommandBuffer.class);
+        coordinator.commandState = new VulkanCommandBufferState(1L);
+        coordinator.commandState.begin();
+        coordinator.commandState.beginPass(1L);
+
+        coordinator.facet$recordWorldPassHiZBuild();
+
+        assertEquals(1L, coordinator.worldEndHiZSkips, "world-end skip must be counted");
+        assertEquals(1L, coordinator.worldEndHiZSkipInRenderPass,
+                "skip reason must be filed as inRenderPass");
+        assertTrue(coordinator.worldEndHiZSkippedThisFrame);
+        assertFalse(coordinator.vanillaHiZBuiltThisFrame);
+
+        coordinator.facet$recordHiZBuild();
+
+        assertEquals(1L, coordinator.worldEndHiZFrameEndSuppressions,
+                "frame-end must suppress the post-GUI rebuild on a world-end-skipped frame");
+        assertFalse(lane1.hiZValid(),
+                "frame-end suppression must invalidate the pyramid (frustum-only next frame)");
+    }
+
+    @Test
+    void worldEndSkipNullCommandBufferIsCountedAndResetPerFrame() {
+        FrameCoordinator coordinator = new FrameCoordinator(null, null);
+        coordinator.facet$recordWorldPassHiZBuild();
+        assertEquals(1L, coordinator.worldEndHiZSkips);
+        assertEquals(1L, coordinator.worldEndHiZSkipNullCommandBuffer);
+        assertTrue(coordinator.worldEndHiZSkippedThisFrame);
+        coordinator.pickFrameTemplate(false);
+        assertFalse(coordinator.worldEndHiZSkippedThisFrame,
+                "pickFrameTemplate() must reset worldEndHiZSkippedThisFrame each frame");
     }
 
     private static String read(String repoRelative) throws IOException {
