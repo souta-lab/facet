@@ -1,7 +1,11 @@
 package org.soutalab.facet.vulkan.terrain.lane1;
 
 import org.junit.jupiter.api.Test;
+import org.soutalab.facet.core.shader.DescriptorBindingPlan;
+import org.soutalab.facet.core.shader.ShaderStage;
 import org.soutalab.facet.vulkan.shader.ModShaderCompiler;
+
+import java.util.EnumSet;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -19,8 +23,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * pre-registered triple (cell, returned texel, computed LOD) through binding 10 before
  * the alpha discard, and the frontend / store / census seats the spec names are the
  * ones wired. The device-bound halves cannot run in a unit test, so - like the other
- * R-125 wiring tests - these pins are by source shape, with the pure halves covered by
- * {@link SampledTexelCaptureTest} and {@link PresentedGeneralSlabStoreTest}.
+ * R-125 wiring tests - these pins are by source shape (structural: the code shape
+ * itself is the contract for the device-bound seats, per AGENTS.md), with the pure
+ * halves covered by {@link SampledTexelCaptureTest} and
+ * {@link PresentedGeneralSlabStoreTest} and the binding-plan / geometry / SPIR-V
+ * decoration seats executed directly below.
  */
 class SampledTexelCaptureWiringTest {
 
@@ -208,5 +215,85 @@ class SampledTexelCaptureWiringTest {
         assertTrue(census.contains("\"presentedGeneral\""), "the summary prints the general re-read");
         assertTrue(census.contains("gens=[slab="), "the summary prints the generation correspondence");
         assertTrue(census.contains("store=[refusedAxis="), "the summary tail carries the store state");
+    }
+
+    @Test
+    void productionBindingPlanExcludesCaptureBindingAndCapturePlanAddsOnlyIt() {
+        DescriptorBindingPlan production = Lane1TerrainFrontend.bindingPlan();
+        assertTrue(production.find(SampledTexelCapture.CAPTURE_BINDING).isEmpty(),
+                "the default-OFF plan carries no capture binding");
+        DescriptorBindingPlan capture = Lane1TerrainFrontend.captureBindingPlan();
+        assertEquals(production.bindings().size() + 1, capture.bindings().size(),
+                "arming adds exactly one binding");
+        assertEquals(production.bindings(),
+                capture.bindings().subList(0, production.bindings().size()),
+                "every production binding is unchanged and in order");
+        DescriptorBindingPlan.Binding added = capture.find(SampledTexelCapture.CAPTURE_BINDING)
+                .orElseThrow();
+        assertEquals(DescriptorBindingPlan.Kind.STORAGE_BUFFER, added.kind());
+        assertEquals(EnumSet.of(ShaderStage.FRAGMENT), added.stages(),
+                "only the fragment stage writes the capture buffer");
+        assertEquals(1, added.descriptorCount());
+        // Binding numbers in each plan are unique, so no seat aliases another.
+        assertEquals(production.bindings().size(),
+                production.bindings().stream().mapToInt(DescriptorBindingPlan.Binding::binding)
+                        .distinct().count());
+        assertEquals(capture.bindings().size(),
+                capture.bindings().stream().mapToInt(DescriptorBindingPlan.Binding::binding)
+                        .distinct().count());
+    }
+
+    @Test
+    void captureGeometryIsOneUvec4PerPixelOfTheWindow() {
+        assertEquals(2048, SampledTexelCapture.STRIDE);
+        assertEquals(2048, SampledTexelCapture.ROWS);
+        assertEquals(16, SampledTexelCapture.ENTRY_BYTES);
+        assertEquals((long) SampledTexelCapture.STRIDE * SampledTexelCapture.ROWS
+                * SampledTexelCapture.ENTRY_BYTES, SampledTexelCapture.BUFFER_BYTES);
+        assertEquals(1, SampledTexelCapture.STREAM_AXIS);
+        assertEquals(2, SampledTexelCapture.STREAM_GENERAL);
+        assertEquals("axis", SampledTexelCapture.streamName(SampledTexelCapture.STREAM_AXIS));
+        assertEquals("general", SampledTexelCapture.streamName(SampledTexelCapture.STREAM_GENERAL));
+        assertEquals("stream0", SampledTexelCapture.streamName(0),
+                "the unwritten marker names no stream");
+    }
+
+    @Test
+    void compiledCaptureVariantsDecorateBinding10AndProductionDoesNot() {
+        assertTrue(ModShaderCompiler.available(),
+                "shaderc must be available in test runtime: " + ModShaderCompiler.unavailableReason());
+        for (String variant : new String[]{
+                Lane1Shaders.TERRAIN_FRAGMENT_CAPTURE, Lane1Shaders.GENERAL_FRAGMENT_CAPTURE}) {
+            assertTrue(decoratesBinding(ModShaderCompiler.compile(variant, false),
+                    SampledTexelCapture.CAPTURE_BINDING),
+                    "the compiled capture variant decorates binding 10");
+        }
+        for (String production : new String[]{
+                Lane1Shaders.TERRAIN_FRAGMENT, Lane1Shaders.GENERAL_FRAGMENT}) {
+            assertFalse(decoratesBinding(ModShaderCompiler.compile(production, false),
+                    SampledTexelCapture.CAPTURE_BINDING),
+                    "the compiled production stage has no binding 10");
+        }
+    }
+
+    /** Whether the SPIR-V carries an OpDecorate ... Binding <binding> decoration. */
+    private static boolean decoratesBinding(byte[] spirv, int binding) {
+        java.nio.IntBuffer words = java.nio.ByteBuffer.wrap(spirv)
+                .order(java.nio.ByteOrder.LITTLE_ENDIAN).asIntBuffer();
+        for (int i = 5; i < words.remaining(); ) {
+            int word = words.get(i);
+            int opcode = word & 0xFFFF;
+            int length = word >>> 16;
+            if (length == 0) {
+                break;
+            }
+            // OpDecorate = 71, Decoration Binding = 33: words are target, decoration, value.
+            if (opcode == 71 && length >= 4 && words.get(i + 2) == 33
+                    && words.get(i + 3) == binding) {
+                return true;
+            }
+            i += length;
+        }
+        return false;
     }
 }
