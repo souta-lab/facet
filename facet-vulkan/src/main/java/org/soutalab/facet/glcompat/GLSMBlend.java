@@ -84,7 +84,8 @@ public final class GLSMBlend {
         final boolean snapshotted = snapshotVanillaBlendFunc();
         final DeferredBlendHandler bh = GLSMHooks.blendHandler;
         if (bh != null && bh.isBlendLocked()) {
-            ctx().blendState.beforeModify();
+            final BlendStateStack blend = ctx().blendState;
+            blend.beforeModify();
             bh.deferBlendFunc(srcFactor, dstFactor, srcFactor, dstFactor);
             postVanillaBlendChangeIfMoved(snapshotted);
             return;
@@ -152,7 +153,8 @@ public final class GLSMBlend {
         }
         final DeferredDepthColorHandler dch = GLSMHooks.depthColorHandler;
         if (dch != null && dch.isDepthColorLocked()) {
-            ctx().colorMask.beforeModify();
+            final ColorMaskStack mask = ctx().colorMask;
+            mask.beforeModify();
             dch.deferColorMask(red, green, blue, alpha);
             return;
         }
@@ -203,8 +205,9 @@ public final class GLSMBlend {
         if (compileOnly(() -> DisplayListManager.recordLogicOp(opcode))) {
             return;
         }
-        if (!isCachingEnabled() || ctx().logicOpMode.getValue() != opcode) beforeUncapturedStateChange();
-        if (isCachingEnabled()) mod(ctx().logicOpMode).setValue(opcode);
+        final boolean caching = isCachingEnabled();
+        if (!caching || ctx().logicOpMode.getValue() != opcode) beforeUncapturedStateChange();
+        if (caching) mod(ctx().logicOpMode).setValue(opcode);
         EXECUTOR.logicOp(opcode);
     }
 
@@ -250,12 +253,12 @@ public final class GLSMBlend {
         return ctx().blendMode.isEffectivelyEnabled();
     }
 
-    public static BlendState getEffectiveBlendState(BlendState out) {
-        return ctx().blendState.readEffective(out);
-    }
-
     public static ColorMask getEffectiveColorMask(ColorMask out) {
         return ctx().colorMask.readEffective(out);
+    }
+
+    public static BlendState getEffectiveBlendState(BlendState out) {
+        return ctx().blendState.readEffective(out);
     }
 
     public static void glBlendFuncSeparatei(int buf, int srcRGB, int dstRGB, int srcAlpha, int dstAlpha) {
@@ -276,9 +279,10 @@ public final class GLSMBlend {
     }
 
     public static void setHudCacheOverride(boolean enabled) {
-        if (GLSMConfig.hudCacheOverride == enabled) return;
-        GLSMConfig.hudCacheOverride = enabled;
-        reissueBlendFunc();
+        if (GLSMConfig.hudCacheOverride != enabled) {
+            GLSMConfig.hudCacheOverride = enabled;
+            reissueBlendFunc();
+        }
     }
 
     /** Controls alpha coverage accumulation for the current context's translucency layer. */
@@ -299,12 +303,12 @@ public final class GLSMBlend {
     private static void reissueBlendFunc() {
         final BlendStateStack blend = ctx().blendState;
         final DeferredBlendHandler bh = GLSMHooks.blendHandler;
-        if (bh != null && bh.isOverrideHeld()) {
+        if (bh == null || !bh.isOverrideHeld()) {
+            issueBlendFunc(blend);
+            blend.clearFuncUnknownState();
+        } else {
             blend.setFuncUnknownState();
-            return;
         }
-        issueBlendFunc(blend);
-        blend.clearFuncUnknownState();
     }
 
     public static void glBlendEquation(int mode) {
@@ -321,7 +325,7 @@ public final class GLSMBlend {
         final boolean snapshotted = snapshotVanillaBlendFunc();
         final DeferredBlendHandler bh = GLSMHooks.blendHandler;
         if (bh != null && bh.isBlendLocked()) {
-            ctx().blendState.beforeModify();
+            glCtx.blendState.beforeModify();
             bh.deferBlendFunc(srcRgb, dstRgb, srcAlpha, dstAlpha);
             postVanillaBlendChangeIfMoved(snapshotted);
             return;
@@ -349,16 +353,20 @@ public final class GLSMBlend {
         return ctx().blendState;
     }
 
+    public static ColorMaskStack getColorMask() {
+        return ctx().colorMask;
+    }
+
     public static BooleanStateStack getBlendMode() {
         return ctx().blendMode;
     }
 
-    public static Color4Stack getClearColor() {
-        return ctx().clearColor;
+    public static BooleanStateStack getIndexLogicOpState() {
+        return ctx().indexLogicOpState;
     }
 
-    public static ColorMaskStack getColorMask() {
-        return ctx().colorMask;
+    public static Color4Stack getClearColor() {
+        return ctx().clearColor;
     }
 
     public static IntegerStateStack getLogicOpMode() {
@@ -367,9 +375,5 @@ public final class GLSMBlend {
 
     public static BooleanStateStack getColorLogicOpState() {
         return ctx().colorLogicOpState;
-    }
-
-    public static BooleanStateStack getIndexLogicOpState() {
-        return ctx().indexLogicOpState;
     }
 }
