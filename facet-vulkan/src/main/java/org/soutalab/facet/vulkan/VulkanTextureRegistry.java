@@ -507,6 +507,34 @@ public final class VulkanTextureRegistry {
         }
     }
 
+    /**
+     * Files a mirror under its GL name and registers it: the one door every entry creation goes
+     * through (creation, adoption, materialize, announcement), so the handle-replacement hook is
+     * installed exactly where the entry is. The hook is what makes re-registration a property of
+     * recreation rather than of each seat that can trigger one: when the mirror replaces its
+     * view or sampler in place - a resize, a re-upload at a new extent, a sampler rebuild - the
+     * recreation itself calls back here and the slot is rewritten with the current handles
+     * before the recreating call returns. A seat that recreates a mirror therefore cannot leave
+     * stale handles in the slot by forgetting a re-registration of its own.
+     * <p>
+     * The callback re-checks that this entry is still the name's entry before writing: a retired
+     * mirror kept for adoption still carries the hook of its old name until adoption re-files it
+     * (which replaces the hook), and a superseded mirror's late recreation must not overwrite
+     * the slot of the mirror that replaced it.
+     */
+    private Entry facet$installEntry(int glTextureId, int width, int height, VulkanGlTexture texture) {
+        Entry entry = new Entry(glTextureId, width, height, texture);
+        this.entries.put((int) glTextureId, entry);
+        texture.facet$setHandlesChangedHook(() -> {
+            Entry current = this.entries.get((int) glTextureId);
+            if (current != null && current.texture == texture) {
+                facet$bindlessRegister(glTextureId, texture);
+            }
+        });
+        facet$bindlessRegister(glTextureId, texture);
+        return entry;
+    }
+
     /** Ends one owned texture's bindless registration, when a binding is installed. */
     private void facet$bindlessRelease(int glTextureId) {
         if (this.bindlessBinding != null) {
@@ -1155,11 +1183,10 @@ public final class VulkanTextureRegistry {
             texture = VulkanGlTexture.create(this.context, width, height, nearestFilter);
         }
         AtlasWriteJournal.watch(texture, glTextureId);
-        this.entries.put((int) (glTextureId), new Entry(glTextureId, width, height, texture));
+        facet$installEntry(glTextureId, width, height, texture);
         this.mutations++;
         facet$dropMemoFor(glTextureId);
         this.mirrorCount++;
-        facet$bindlessRegister(glTextureId, texture);
         return texture;
     }
 
@@ -1293,11 +1320,10 @@ public final class VulkanTextureRegistry {
             texture.delete();
             throw failure;
         }
-        this.entries.put((int) (id), new Entry(id, width, height, texture));
+        facet$installEntry(id, width, height, texture);
         this.mutations++;
         facet$dropMemoFor(id);
         this.mirrorCount++;
-        facet$bindlessRegister(id, texture);
         recordApplication(id, true);
         return id;
     }
@@ -1351,12 +1377,10 @@ public final class VulkanTextureRegistry {
             this.lastFailure = "materializing GL texture " + glTextureId + ": " + error;
             return null;
         }
-        Entry entry = new Entry(glTextureId, width, height, texture);
-        this.entries.put((int) glTextureId, entry);
+        Entry entry = facet$installEntry(glTextureId, width, height, texture);
         this.mutations++;
         facet$dropMemoFor(glTextureId);
         this.mirrorCount++;
-        facet$bindlessRegister(glTextureId, texture);
         java.nio.ByteBuffer zeros = org.lwjgl.system.MemoryUtil.memCalloc(width * height, 4);
         AtlasWriteJournal.watch(texture, glTextureId);
         try {
@@ -1822,12 +1846,10 @@ public final class VulkanTextureRegistry {
                 VulkanGlTexture texture = VulkanGlTexture.create(this.context, extent[0], extent[1], nearestFilter,
                         wrapRepeats(glTextureId, org.lwjgl.opengl.GL11.GL_TEXTURE_WRAP_S),
                         wrapRepeats(glTextureId, org.lwjgl.opengl.GL11.GL_TEXTURE_WRAP_T));
-                entry = new Entry(glTextureId, extent[0], extent[1], texture);
-                this.entries.put((int) (id), entry);
+                entry = facet$installEntry(glTextureId, extent[0], extent[1], texture);
                 this.mutations++;
         facet$dropMemoFor(glTextureId);
                 this.mirrorCount++;
-                facet$bindlessRegister(glTextureId, texture);
             }
             // The R-125 write journal arms here, before the fill, as it does at every door
             // that creates or fills a mirror. It used to arm only in imageFor and in the
@@ -1853,9 +1875,8 @@ public final class VulkanTextureRegistry {
             this.imageUploads++;
             entry.width = extent[0];
             entry.height = extent[1];
-            // A resize recreates the image and its view, so the bindless slot is rewritten with
-            // the current handles (a same-size upload makes this a rewrite of the same values).
-            facet$bindlessRegister(glTextureId, entry.texture);
+            // No bindless re-registration here: if the upload resized the image, the recreation
+            // rewrote the slot itself through the handle-replacement hook (see facet$installEntry).
             // The whole level-0 surface arrived from a CPU-side producer, so this is an initialization: the generation a
             // skipped readback reads is bumped and the registry records the image as established, exactly as a
             // whole-texture announcement does.
@@ -1891,12 +1912,10 @@ public final class VulkanTextureRegistry {
                 boolean wrapS = wrapRepeats(glTextureId, org.lwjgl.opengl.GL11.GL_TEXTURE_WRAP_S);
                 boolean wrapT = wrapRepeats(glTextureId, org.lwjgl.opengl.GL11.GL_TEXTURE_WRAP_T);
                 texture = VulkanGlTexture.create(this.context, width, height, nearestFilter, wrapS, wrapT);
-                entry = new Entry(glTextureId, width, height, texture);
-                this.entries.put((int) (glTextureId), entry);
+                entry = facet$installEntry(glTextureId, width, height, texture);
                 this.mutations++;
         facet$dropMemoFor(glTextureId);
                 this.mirrorCount++;
-                facet$bindlessRegister(glTextureId, texture);
             }
             if (ANNOUNCE_EXTENT_LOGS < 32) {
                 ANNOUNCE_EXTENT_LOGS++;
@@ -1920,8 +1939,8 @@ public final class VulkanTextureRegistry {
                 // partial patch is refused as "before initialization" - which is exactly where the atlas's animated
                 // sprite writes were landing and being read back instead.
                 markFullyInitialized(glTextureId);
-                // The upload may have resized (recreated) the image; refresh the bindless slot.
-                facet$bindlessRegister(glTextureId, texture);
+                // No bindless re-registration here: if the upload resized the image, the
+                // recreation rewrote the slot itself through the handle-replacement hook.
             } else {
                 this.imageUploadsSkipped++;
             }
@@ -2094,13 +2113,11 @@ public final class VulkanTextureRegistry {
             try {
                 VulkanGlTexture created = VulkanGlTexture.create(this.context, textureWidth, textureHeight,
                         nearestFilterFor(glTextureId, x, y, width, height), wrapS, wrapT);
-                entry = new Entry(glTextureId, textureWidth, textureHeight, created);
-                this.entries.put((int) (glTextureId), entry);
+                entry = facet$installEntry(glTextureId, textureWidth, textureHeight, created);
                 this.mutations++;
         facet$dropMemoFor(glTextureId);
                 this.mirrorCount++;
                 this.createdByAnnouncement++;
-                facet$bindlessRegister(glTextureId, created);
             } catch (RuntimeException | LinkageError error) {
                 this.failureCount++;
                 this.lastFailure = "mirror for GL texture " + glTextureId + " from an announcement: " + error;

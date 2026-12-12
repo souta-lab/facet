@@ -139,6 +139,29 @@ public final class VulkanGlTexture {
      * does not.
      */
     private long generation;
+    /**
+     * Called inline, before the recreating call returns, whenever this mirror's view or sampler
+     * handle is replaced in place - an image recreation, a sampler rebuild - so the owner of any
+     * slot naming those handles (the registry's bindless array) rewrites it as part of the
+     * recreation itself rather than at a seat a future recreation path could forget to call.
+     * Installed by the registry when the mirror is filed under a GL name; {@code null} for a
+     * mirror no registry owns (a published wrapper, a not-yet-filed creation), whose handles no
+     * slot names. Render thread only, like every handle mutation here.
+     */
+    private Runnable facet$handlesChanged;
+
+    /** Installs (or replaces, on adoption under a new name) the handle-replacement hook. */
+    void facet$setHandlesChangedHook(Runnable hook) {
+        this.facet$handlesChanged = hook;
+    }
+
+    /** Fires the handle-replacement hook; every seat that replaces the view or sampler calls this. */
+    void facet$noteHandlesChanged() {
+        Runnable hook = this.facet$handlesChanged;
+        if (hook != null) {
+            hook.run();
+        }
+    }
     /** GL's row order is bottom-up and Vulkan's is top-down, so the mirror has to flip. */
     private static final boolean FLIP_ROWS = false;
     private static final boolean SAMPLER_DIAGNOSTICS =
@@ -3503,6 +3526,7 @@ public final class VulkanGlTexture {
             }
         }
         this.generation++;
+        facet$noteHandlesChanged();
         System.out.println("[Facet] FACET_SAMPLER_FILTER glTexture=" + glTextureId + " repeatU=" + repeatU
                 + " repeatV=" + repeatV + " mag=" + (this.nearestFilter ? "NEAREST" : "LINEAR")
                 + " min=" + (this.nearestMinFilter ? "NEAREST" : "LINEAR")
@@ -3593,6 +3617,7 @@ public final class VulkanGlTexture {
         // destroyed, which validation reports and sampling reads as undefined. Bumped after the new sampler exists,
         // so a reader that sees the new key also sees a live handle.
         this.generation++;
+        facet$noteHandlesChanged();
         System.out.println("[Facet] FACET_SAMPLER_REACH glTextureReach=" + wanted + " imageLevels=" + this.mipLevels
                 + " (the mirror holds the game's own levels 0.." + wanted + "; a generated chain keeps the default "
                 + SAMPLER_MAX_LOD_DEFAULT + ")");
@@ -3621,6 +3646,7 @@ public final class VulkanGlTexture {
             this.sampler = createdSampler;
         }
         this.generation++;
+        facet$noteHandlesChanged();
         System.out.println("[Facet] FACET_SAMPLER_REACH glTextureReach=0 (patch-only supply: no"
                 + " generated chain and no producer levels above 0, so the default reach would"
                 + " sample an undefined level)");
@@ -3897,6 +3923,13 @@ public final class VulkanGlTexture {
         // Make the resting layout true for a brand new image too, so a descriptor bound before the first upload is
         // already valid. The contents stay undefined until the first upload, which is correct for a fresh mirror.
         transitionToShaderRead();
+        // The view (and image) behind this mirror just changed: any slot naming the old handles is
+        // rewritten here, inside the recreation, before this call returns to whichever seat asked
+        // for it - a resize, a re-upload at a new extent, an eviction materialize. No seat has to
+        // remember a re-registration of its own, so none can forget one. On the initial creation
+        // no hook is installed yet (the registry files the mirror after create returns and
+        // registers it then), so this is a no-op there.
+        facet$noteHandlesChanged();
     }
 
     private void createSampler() {
