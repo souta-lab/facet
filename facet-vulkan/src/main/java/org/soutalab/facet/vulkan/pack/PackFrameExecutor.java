@@ -541,6 +541,7 @@ public final class PackFrameExecutor implements AutoCloseable {
     /** The bucket of the frame in flight, captured at {@link #executeFrame} entry. */
     private int currentFrameBucket;
     private final PackBilateralUpsampler bilateralUpsampler;
+    private final PackMainDepthSeed mainDepthSeed;
     private final boolean halfResCompositeEnabled;
     private final boolean halfResTier2Enabled;
     // C-4 (CPU-LEVER-SCAN-PACKRECORD-2026-12-07): probe flags that used to be
@@ -697,6 +698,7 @@ public final class PackFrameExecutor implements AutoCloseable {
         this.centerDepthSampler = builtCenterDepthSampler;
         this.attachmentReadback = builtAttachmentReadback;
         this.bilateralUpsampler = builtBilateralUpsampler;
+        this.mainDepthSeed = new PackMainDepthSeed(context);
         try {
             registerPrograms();
             for (ProgramInfo info : programs.values()) {
@@ -1974,6 +1976,13 @@ public final class PackFrameExecutor implements AutoCloseable {
         }
         cachedEnvTextureOwner = null;
         if (finalDrawn) {
+            // #1542: When held Lane 3 DirectGL draws (e.g. GVCR2 / Flan's Mod vehicles)
+            // will settle onto the main target right after recordFrame() returns, seed
+            // the main depth buffer from the pack's hand-free opaque world depth so
+            // vehicles depth-test against foreground leaves/terrain instead of depth=1.0.
+            if (FrameCoordinator.hasHeldLane3EntriesAny()) {
+                recordPackDepthSeedToMainTarget(cmd, slot);
+            }
             // The final poison (B4 diagnostic control): overwrite the swapchain
             // image with the named colour, in this same command buffer, only on a
             // frame whose final stage actually drew - so the poison reaching the
@@ -4770,23 +4779,56 @@ public final class PackFrameExecutor implements AutoCloseable {
      * debt exists only on allocation frames (the first frame, a resize, an
      * undeclared index's scratch), so the steady-state frame records none.
      */
+    private String selectPackWorldDepthTarget() {
+        return PackMainDepthSeed.selectWorldDepthTarget(
+                attachments.hasDistinctDepthtex2(),
+                attachments.readImage("depthtex2"), attachments.readLayout("depthtex2"),
+                attachments.readImage("depthtex1"), attachments.readLayout("depthtex1"),
+                attachments.readImage("depthtex0"), attachments.readLayout("depthtex0"));
+    }
+
     private void recordPackHiZFromDepth(VkCommandBuffer cmd, int slot) {
-        long depthImg = attachments.readImage("depthtex0");
+        // #1542: Prefer hand-free opaque world depth (depthtex2, or depthtex1 when
+        // HandPass does not echo into it) over depthtex0 so close-up first-person hand
+        // depth never pollutes the Hi-Z pyramid and culls world entities/terrain.
+        String depthTarget = selectPackWorldDepthTarget();
+        if (depthTarget == null) {
+            return;
+        }
+        long depthImg = attachments.readImage(depthTarget);
         if (depthImg != VK_NULL_HANDLE) {
-            int w = attachments.widthOf("depthtex0");
-            int h = attachments.heightOf("depthtex0");
-            int fmt = attachments.formatOf("depthtex0");
-            int layout = attachments.readLayout("depthtex0");
+            int w = attachments.widthOf(depthTarget);
+            int h = attachments.heightOf(depthTarget);
+            int fmt = attachments.formatOf(depthTarget);
+            int layout = attachments.readLayout(depthTarget);
             if (w > 0 && h > 0 && fmt != 0 && layout != VK_IMAGE_LAYOUT_UNDEFINED
                     && terrainDriver.recordPackHiZBuild(cmd.address(), depthImg, w, h, fmt, layout, slot)) {
-                // C-2a: the Hi-Z build leaves depthtex0 in SHADER_READ_ONLY_OPTIMAL
+                // C-2a: the Hi-Z build leaves the depth target in SHADER_READ_ONLY_OPTIMAL
                 // (it only samples it), never in GENERAL - the round trip to a
                 // storage layout is what forced Gen9.5 to decompress and resync
                 // the Hi-Z/CCS state every frame. Publishing the layout here keeps
                 // the tracker's next boundary a no-op.
-                attachments.noteReadLayout("depthtex0", VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                attachments.noteReadLayout(depthTarget, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
             }
         }
+    }
+
+    private void recordPackDepthSeedToMainTarget(VkCommandBuffer cmd, int slot) {
+        String depthTarget = selectPackWorldDepthTarget();
+        if (depthTarget == null) {
+            return;
+        }
+        long srcDepthView = attachments.readView(depthTarget);
+        if (srcDepthView == VK_NULL_HANDLE) {
+            return;
+        }
+        attachments.transitionReadToSampled(cmd, depthTarget);
+        attachments.flushBarriers(cmd);
+        boolean borrowed = FrameCoordinator.mainTargetBorrowedAny();
+        mainDepthSeed.record(cmd, slot, srcDepthView,
+                org.soutalab.facet.vulkan.DirectGlFrameBridge.mainTargets(),
+                org.soutalab.facet.vulkan.DirectGlFrameBridge.mainImages(),
+                borrowed);
     }
 
     private void recordArenaZeroFills(VkCommandBuffer cmd) {
@@ -6755,6 +6797,7 @@ public final class PackFrameExecutor implements AutoCloseable {
         }
         descriptors.close();
         pipelines.close();
+        mainDepthSeed.close();
         bilateralUpsampler.close();
         centerDepthSampler.close();
         if (attachmentReadback != null) {

@@ -703,6 +703,31 @@ public final class FrameCoordinator implements org.soutalab.facet.vulkan.pack.Pa
         }
     }
 
+    /**
+     * #1542: Returns whether the active pack capture zone currently holds at least one
+     * Lane 3 main-target draw entry that will settle as an overlay after {@code FinalPass}.
+     */
+    public static boolean hasHeldLane3EntriesAny() {
+        FrameCoordinator authority = packWindowAuthority;
+        return authority != null && authority.hasHeldLane3Entries();
+    }
+
+    boolean isPackExecutorFrame() {
+        return this.frameTemplate == FrameTemplate.PACK_EXECUTOR;
+    }
+
+    boolean hasHeldLane3Entries() {
+        if (!captureActive() || this.heldEntries.isEmpty()) {
+            return false;
+        }
+        for (int i = 0; i < this.heldEntries.size(); i++) {
+            if (this.heldEntries.get(i).kind() == HeldKind.LANE3) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** The far seats' hold: a no-op when no capture is open (counted as a settle miss). */
     public static boolean holdEntryAny(HeldEntry entry) {
         FrameCoordinator authority = packWindowAuthority;
@@ -3008,6 +3033,10 @@ public void setLastFrameReachedQueue(boolean reached) {
             if (facet$hiZSpanWasInlineBuild(spanRecorded, hiZInlineBuildsBefore,
                     this.owner.lane1.hiZInlineBuildCount())) {
                 this.worldEndHiZInlineBuilds++;
+                // #1542 / #1121: the inline path already built a valid pyramid in place.
+                // Marking vanillaHiZBuiltThisFrame here stops frame-end facet$recordHiZBuild()
+                // from overwriting it with post-GUI / pause-menu depth (z=0.50).
+                this.vanillaHiZBuiltThisFrame = true;
             } else {
                 this.worldEndHiZNullBuilds++;
             }

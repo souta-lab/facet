@@ -10214,6 +10214,36 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
         this.worldPassSeen = true;
     }
 
+    /**
+     * #1542: Snapshot vanilla world depth into the Hi-Z pyramid BEFORE
+     * {@code EntityRenderer.renderWorldPass} clears depth ({@code GlStateManager.clear(256)})
+     * and draws {@code renderHand}. Without this boundary, {@link #endWorldPass()} builds Hi-Z
+     * after the hand clear has wiped world depth to 1.0 and {@code renderHand} has written
+     * close-up hand geometry into the depth buffer.
+     */
+    public void recordPreHandWorldHiZ() {
+        if (!this.worldPassActive || this.frame == null
+                || this.frame.vanillaHiZBuiltThisFrame
+                || this.frame.isPackExecutorFrame()) {
+            return;
+        }
+        if (this.fontBatch.facet$hasPendingWork()) {
+            facet$flushPendingFontBatch("pre-hand-hiz");
+        }
+        if (org.soutalab.facet.vulkan.lane2.VanillaLane2FastPath.ENABLED
+                && this.vanillaFastPath.size() > 0) {
+            this.vanillaFastPath.markWorldEnd();
+            facet$executeVanillaFastPath(false);
+        }
+        if (!this.immediateGroups.isEmpty()) {
+            this.flushPendingBeforeGlDraw();
+        }
+        if (this.frame.commandBuffer != null) {
+            DirectGlFrameBridge.closeConverterRendering(this.frame.commandBuffer);
+        }
+        this.frame.facet$recordWorldPassHiZBuild();
+    }
+
     public void endWorldPass() {
         // Pass boundary for the font batching (task-59): a held glyph run belongs to the pass it was started in, so it
         // goes out here rather than being appended to whatever the next pass submits.

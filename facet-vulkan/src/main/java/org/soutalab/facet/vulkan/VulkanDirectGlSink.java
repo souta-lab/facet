@@ -260,6 +260,10 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
 
     /** Pool of capture-held main-target draw entries, reused across frames on the render thread. */
     private final HeldMainDrawEntry[] heldEntryPool = new HeldMainDrawEntry[MAX_POOLED_HELD_ENTRIES];
+    /** #1542: frame generation whose pack-settled hand overlay already cleared main depth. */
+    private long packHandOverlayDepthClearedGeneration = -1L;
+    /** #1542: transient hand-overlay flag set by HeldMainDrawEntry.settle() for emitHeldMainDraw. */
+    private boolean clearDepthForHandOverlay;
     private int heldEntryPoolSize;
     private ExtendedFixedState extendedState = ExtendedFixedState.DEFAULT;
     /** V-1 ledger of the dynamic state last recorded into the current command buffer. */
@@ -401,8 +405,10 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
                 // emitted once at the settle:
                 // on pack success as an overlay over the final (the Q-B overlay
                 // contract), on failure in capture order at this draw's own position.
+                boolean inHandSection = FramePassTimings.handSectionActive();
                 HeldMainDrawEntry heldEntry = acquireHeldMainDrawEntry(pipeline, uniforms, programSet,
-                        drawLayout, samplerSet, vertexBuffer, indexBuffer, vertices, indices, draw, drawState);
+                        drawLayout, samplerSet, vertexBuffer, indexBuffer, vertices, indices, draw, drawState,
+                        inHandSection);
                 boolean held = FrameCoordinator.holdEntryAny(heldEntry);
                 if (held) {
                     // Pin both buffers for the hold's life: a destroy that lands
@@ -500,7 +506,8 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
                                                        ProgramSetDraw programSet, long drawLayout, long samplerSet,
                                                        BufferRec vertexBuffer, BufferRec indexBuffer,
                                                        VertexBindingSpan vertices, IndexSpan indices,
-                                                       DrawCommand draw, ExtendedFixedState drawState) {
+                                                       DrawCommand draw, ExtendedFixedState drawState,
+                                                       boolean inHandSection) {
         HeldMainDrawEntry entry;
         if (this.heldEntryPoolSize > 0) {
             entry = this.heldEntryPool[--this.heldEntryPoolSize];
@@ -509,7 +516,7 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
             entry = new HeldMainDrawEntry(this);
         }
         entry.init(pipeline, uniforms, programSet, drawLayout, samplerSet,
-                vertexBuffer, indexBuffer, vertices, indices, draw, drawState);
+                vertexBuffer, indexBuffer, vertices, indices, draw, drawState, inHandSection);
         return entry;
     }
 
@@ -538,6 +545,7 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
         private IndexSpan indices;
         private DrawCommand draw;
         private ExtendedFixedState drawState;
+        private boolean inHandSection;
 
         HeldMainDrawEntry(VulkanDirectGlSink owner) {
             this.owner = owner;
@@ -546,7 +554,7 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
         void init(long pipeline, UniformDraw uniforms, ProgramSetDraw programSet, long drawLayout,
                   long samplerSet, BufferRec vertexBuffer, BufferRec indexBuffer,
                   VertexBindingSpan vertices, IndexSpan indices, DrawCommand draw,
-                  ExtendedFixedState drawState) {
+                  ExtendedFixedState drawState, boolean inHandSection) {
             this.pipeline = pipeline;
             this.uniforms = uniforms;
             this.programSet = programSet;
@@ -558,6 +566,7 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
             this.indices = indices;
             this.draw = draw;
             this.drawState = drawState;
+            this.inHandSection = inHandSection;
         }
 
         void clear() {
@@ -572,6 +581,7 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
             this.indices = null;
             this.draw = null;
             this.drawState = null;
+            this.inHandSection = false;
         }
 
         @Override
@@ -581,20 +591,22 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
 
         @Override
         public void onPackSuccess() {
-            settle();
+            settle(true);
         }
 
         @Override
         public void onPackFailure() {
-            settle();
+            settle(false);
         }
 
-        private void settle() {
+        private void settle(boolean packSucceeded) {
+            this.owner.clearDepthForHandOverlay = packSucceeded && this.inHandSection;
             try {
                 this.owner.emitHeldMainDraw(this.pipeline, this.uniforms, this.programSet,
                         this.drawLayout, this.samplerSet, this.vertexBuffer, this.indexBuffer,
                         this.vertices, this.indices, this.draw, this.drawState);
             } finally {
+                this.owner.clearDepthForHandOverlay = false;
                 releaseHeldBuffer(this.vertexBuffer);
                 if (this.indexBuffer != null) {
                     releaseHeldBuffer(this.indexBuffer);
@@ -648,6 +660,24 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
         FrameCoordinator.notePackLane3OverlayAny();
         try (MemoryStack stack = MemoryStack.stackPush()) {
             ensureMainRendering(cmd, stack, main);
+            if (this.clearDepthForHandOverlay && main.depthAttachment() != null) {
+                long gen = DirectGlFrameBridge.frameGeneration();
+                if (gen != this.packHandOverlayDepthClearedGeneration) {
+                    this.packHandOverlayDepthClearedGeneration = gen;
+                    int w = main.width();
+                    int h = main.height();
+                    if (w > 0 && h > 0) {
+                        VkClearAttachment.Buffer clearAtt = VkClearAttachment.calloc(1, stack);
+                        clearAtt.get(0).aspectMask(VK10.VK_IMAGE_ASPECT_DEPTH_BIT)
+                                .clearValue().depthStencil().set(1.0f, 0);
+                        VkClearRect.Buffer clearRect = VkClearRect.calloc(1, stack);
+                        VkClearRect r = clearRect.get(0).baseArrayLayer(0).layerCount(1);
+                        r.rect().offset().set(0, 0);
+                        r.rect().extent().set(w, h);
+                        VK10.vkCmdClearAttachments(cmd, clearAtt, clearRect);
+                    }
+                }
+            }
             VK10.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
             pushPointSize(cmd, stack, layout, drawState);
             applyDynamicState(cmd, stack, main, drawState, layout, true);

@@ -410,6 +410,31 @@ public abstract class EntityRendererMixin {
         }
     }
 
+    /**
+     * #1542: Snapshot vanilla world depth into the Hi-Z pyramid right before
+     * {@code if (this.renderHand) { GlStateManager.clear(256); this.renderHand(...); }}
+     * in {@code EntityRenderer.renderWorldPass} ({@code func_175068_a}).
+     */
+    @Inject(
+            method = "func_175068_a",
+            at = @At(
+                    value = "FIELD",
+                    target = "Lnet/minecraft/client/renderer/EntityRenderer;field_175074_C:Z",
+                    shift = org.spongepowered.asm.mixin.injection.At.Shift.BEFORE
+            ),
+            require = 0
+    )
+    private void facet$preHandWorldHiZ(int pass, float partialTicks, long finishTimeNano,
+            org.spongepowered.asm.mixin.injection.callback.CallbackInfo info) {
+        try {
+            FacetBackend backend = FacetBackends.current();
+            if (backend != null) {
+                backend.recordPreHandWorldHiZ();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     @Inject(method = "func_175068_a", at = @At("RETURN"), require = 0)
     private void facet$worldPassEnd(int pass, float partialTicks, long finishTimeNano,
             org.spongepowered.asm.mixin.injection.callback.CallbackInfo info) {

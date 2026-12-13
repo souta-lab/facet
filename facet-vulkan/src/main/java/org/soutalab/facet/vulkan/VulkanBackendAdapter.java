@@ -2532,6 +2532,11 @@ public final class VulkanBackendAdapter implements VulkanRenderer {
     }
 
     @Override
+    public void recordPreHandWorldHiZ() {
+        this.funnel.recordPreHandWorldHiZ();
+    }
+
+    @Override
     public void endWorldPass() {
         this.funnel.endWorldPass();
     }

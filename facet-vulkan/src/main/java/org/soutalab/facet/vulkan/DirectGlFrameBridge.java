@@ -151,7 +151,7 @@ public final class DirectGlFrameBridge {
         return current == null ? null : current.targets();
     }
 
-    static MainImages mainImages() {
+    public static MainImages mainImages() {
         Frame current = frame;
         return current == null ? null : current.images();
     }

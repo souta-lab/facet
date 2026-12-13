@@ -176,6 +176,42 @@ class VanillaHiZWorldEndBoundaryTest {
                 "gate-backoff shape (pyramid invalid) keeps the frame-end suppression");
     }
 
+    @Test
+    void worldEndInlineBuildMarksVanillaHiZBuiltSoFrameEndSkipsGuiOverwrite() throws Exception {
+        // #1542 / #1121: on the non-split inline Hi-Z path, recordHiZBuild returns null while
+        // advancing hiZInlineBuildCount and leaving hiZValid() == true. The world-end seat must
+        // still set vanillaHiZBuiltThisFrame = true so frame-end facet$recordHiZBuild() does not
+        // overwrite the pyramid after GUI / pause-menu quads (z=0.50) have drawn.
+        String src = read("facet-vulkan/src/main/java/org/soutalab/facet/vulkan/FrameCoordinator.java");
+        int idx = src.indexOf("this.worldEndHiZInlineBuilds++;");
+        assertTrue(idx >= 0, "worldEndHiZInlineBuilds counter must exist");
+        String window = src.substring(idx, Math.min(src.length(), idx + 450));
+        assertTrue(window.contains("this.vanillaHiZBuiltThisFrame = true;"),
+                "inline Hi-Z build must set vanillaHiZBuiltThisFrame = true");
+    }
+
+    @Test
+    void preHandWorldHiZInjectsBeforeRenderHandDepthClear() throws IOException {
+        // #1542: EntityRenderer.renderWorldPass (func_175068_a) calls GlStateManager.clear(256)
+        // and renderHand() before RETURN. Vanilla Hi-Z must snapshot world depth before
+        // field_175074_C (renderHand) is entered.
+        String mixin = read("forge122/src/main/java/org/soutalab/facet/forge/mixin/core/EntityRendererMixin.java");
+        assertTrue(mixin.contains("Lnet/minecraft/client/renderer/EntityRenderer;field_175074_C:Z"),
+                "EntityRendererMixin must inject before renderHand guard field_175074_C");
+        assertTrue(mixin.contains("backend.recordPreHandWorldHiZ();"),
+                "pre-hand hook must invoke backend.recordPreHandWorldHiZ()");
+
+        String recorder = read("facet-vulkan/src/main/java/org/soutalab/facet/vulkan/Lane2ImmediateRecorder.java");
+        int start = recorder.indexOf("public void recordPreHandWorldHiZ()");
+        assertTrue(start >= 0, "Lane2ImmediateRecorder.recordPreHandWorldHiZ() must exist");
+        String window = recorder.substring(start, Math.min(recorder.length(), start + 1400));
+        int flushIdx = window.indexOf("this.flushPendingBeforeGlDraw();");
+        int closeL3Idx = window.indexOf("DirectGlFrameBridge.closeConverterRendering(");
+        int hiZIdx = window.indexOf("this.frame.facet$recordWorldPassHiZBuild();");
+        assertTrue(flushIdx >= 0 && closeL3Idx > flushIdx && hiZIdx > closeL3Idx,
+                "recordPreHandWorldHiZ() must flush Lane 2, close held Lane 3 rendering, then build Hi-Z");
+    }
+
     private static String read(String repoRelative) throws IOException {
         Path direct = Paths.get(repoRelative);
         if (Files.exists(direct)) {
