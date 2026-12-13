@@ -55,7 +55,8 @@ class DirectGlDynamicStateContractTest {
         assertTrue(source.contains("ExtendedFixedState drawState = this.extendedState;"));
         assertTrue(source.contains("pipelineFor(state, drawState,"));
         assertTrue(source.contains("acquireHeldMainDrawEntry(pipeline, uniforms, programSet,"));
-        assertEquals(2, heldEntry.lines().filter(line -> line.trim().equals("settle();")).count());
+        assertEquals(2, heldEntry.lines().filter(line -> line.trim().equals("settle(true);")
+                || line.trim().equals("settle(false);")).count());
         assertTrue(heldEntry.contains("this.vertices, this.indices, this.draw, this.drawState);"));
         assertTrue(source.contains("applyDynamicState(cmd, stack, main, drawState, layout, true);"));
         assertTrue(source.contains("applyDynamicState(cmd, stack, targets, drawState, drawLayout, mainTarget);"));
