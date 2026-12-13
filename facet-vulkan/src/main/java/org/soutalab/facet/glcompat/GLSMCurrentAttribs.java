@@ -486,6 +486,13 @@ public final class GLSMCurrentAttribs {
                 glCtx.lastBrightnessX = x;
                 glCtx.lastBrightnessY = y;
                 glCtx.dirtyLightmapAttrib = true;
+                // #1130: mods calling GL13.glMultiTexCoord2f / GL11.glTexCoord2f (unit 1) or
+                // ExitStateCapture restore bypass OpenGlHelper.setLightmapTextureCoords, so forward
+                // the pair to the active backend here as well.
+                org.soutalab.facet.vulkan.FacetBackend backend = org.soutalab.facet.vulkan.FacetBackends.current();
+                if (backend != null) {
+                    backend.setLightmapCoords(x, y);
+                }
             }
         }
 

@@ -91,6 +91,26 @@ final class GroupChange {
         return b.fog.movedFrom(b.currentGroupFog);
     }
 
+    /**
+     * {@return whether the live lightmap coordinate pair differs from the one captured with
+     * {@code currentGroupLightmapCoords} when the open group samples the lightmap}.
+     * <p>
+     * #1130: a renderer that draws body geometry under world light and glow parts under
+     * {@code (240, 240)} (or vice versa) inside one texture/state bracket must split the group
+     * so each part keeps its own lightmap pair.
+     */
+    boolean facet$lightmapCoordsMoved(boolean usesLightmapCoords) {
+        if (!usesLightmapCoords) {
+            return false;
+        }
+        float[] live = b.owner.facet$lightmapForCapture();
+        float[] captured = b.currentGroupLightmapCoords;
+        if (live == null || captured == null) {
+            return live != captured;
+        }
+        return captured[0] != live[0] || captured[1] != live[1];
+    }
+
     static final boolean FORCE_IDENTITY_TEXMAT = org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.forceIdentityTexmat");
 
     /** {@return {@code out}, filled with the live texgen eye rows under unit 0's texture matrix}. */

@@ -191,6 +191,7 @@ public final class HudCacheController {
     private boolean lastScreenOpen;
     private boolean lastHideGui;
     private int lastPackIdentity;
+    private int lastRidingEntityId;
     private long lastRefreshNanos;
 
     static boolean isLiveElement(RenderGameOverlayEvent.ElementType type, Set<String> userExclusions) {
@@ -342,6 +343,18 @@ public final class HudCacheController {
         if (mc == null || mc.player == null || mc.world == null || mc.ingameGUI == null) {
             return;
         }
+        net.minecraft.entity.Entity ridingEntity = mc.player.getRidingEntity();
+        int ridingId = ridingEntity == null ? 0 : ridingEntity.getEntityId();
+        if (ridingId != this.lastRidingEntityId) {
+            this.lastRidingEntityId = ridingId;
+            HudCacheRuntime.invalidate(HudCacheRuntime.Invalidation.STRUCTURAL);
+        }
+        // #1130: mod vehicle HUDs (GVCR2, Flan's, etc.) draw live per-frame telemetry on
+        // RenderGameOverlayEvent.Pre / Post(ALL) while riding non-living or modded mounts.
+        // Keep the HUD live while riding so cached-frame event cancellation never hides them.
+        if (ridingEntity != null) {
+            return;
+        }
         this.active = true;
         ScaledResolution resolution = new ScaledResolution(mc);
         int width = resolution.getScaledWidth();
@@ -463,6 +476,7 @@ public final class HudCacheController {
         net.minecraft.entity.Entity riding = player.getRidingEntity();
         f.mountHealthTimes100 = riding instanceof net.minecraft.entity.EntityLivingBase living
                 ? Math.round(living.getHealth() * 100.0f) : -1;
+        f.ridingEntityId = riding == null ? 0 : riding.getEntityId();
         int mode = 0;
         if (player.isSpectator()) {
             mode |= 1;

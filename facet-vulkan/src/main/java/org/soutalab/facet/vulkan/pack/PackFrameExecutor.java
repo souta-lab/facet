@@ -22,10 +22,12 @@ import org.soutalab.facet.shader.compiler.NamedDescriptorBinding;
 import org.soutalab.facet.shader.compiler.NonTerrainProgramCatalog;
 import org.soutalab.facet.shader.shaderpack.FilledIndirectPointer;
 import org.soutalab.facet.shader.shaderpack.IndirectPointer;
+import org.soutalab.facet.vulkan.DirectGlFrameBridge;
 import org.soutalab.facet.vulkan.FrameCoordinator;
 import org.soutalab.facet.vulkan.GpuPassTimingReport;
 import org.soutalab.facet.vulkan.PresentFlip;
 import org.soutalab.facet.vulkan.VulkanContext;
+import org.soutalab.facet.vulkan.VulkanDepthFormat;
 import org.soutalab.facet.vulkan.hal.VulkanDynamicRendering;
 import org.soutalab.facet.vulkan.terrain.lane1.Lane1CommandStream;
 
@@ -1974,6 +1976,13 @@ public final class PackFrameExecutor implements AutoCloseable {
         }
         cachedEnvTextureOwner = null;
         if (finalDrawn) {
+            // #1542: held Lane 3 draws (e.g. Flan's Mod / GVCR2 vehicles) emit as an overlay onto
+            // the main target immediately after this frame settles. Populate mainImages.depthImage()
+            // from depthtex0 (Y-flipped when the main target is borrowed) so those draws depth-test
+            // against the pack's real terrain/foliage depth instead of stale/uninitialized main depth.
+            if (FrameCoordinator.hasHeldLane3EntriesAny()) {
+                syncPackDepthToMainForLane3Overlay(cmd, swapchain);
+            }
             // The final poison (B4 diagnostic control): overwrite the swapchain
             // image with the named colour, in this same command buffer, only on a
             // frame whose final stage actually drew - so the poison reaching the
@@ -4770,6 +4779,166 @@ public final class PackFrameExecutor implements AutoCloseable {
      * debt exists only on allocation frames (the first frame, a resize, an
      * undeclared index's scratch), so the steady-state frame records none.
      */
+    /**
+     * Copies or nearest-blits the pack's {@code depthtex0} into the main target's depth image
+     * when held Lane 3 draws will emit over the final frame (#1542). Handles PresentFlip Y-inversion
+     * on borrowed swapchain targets and restores both images' layouts cleanly.
+     */
+    private void syncPackDepthToMainForLane3Overlay(VkCommandBuffer cmd, ActiveRenderTargets swapchain) {
+        DirectGlFrameBridge.MainImages mainImages = DirectGlFrameBridge.mainImages();
+        if (mainImages == null || mainImages.depthImage() == VK_NULL_HANDLE
+                || swapchain == null || swapchain.depthAttachment() == null) {
+            return;
+        }
+        long srcDepth = attachments.readImage("depthtex0");
+        int srcW = attachments.widthOf("depthtex0");
+        int srcH = attachments.heightOf("depthtex0");
+        int srcFmt = attachments.formatOf("depthtex0");
+        int srcLayout = attachments.readLayout("depthtex0");
+        if (srcDepth == VK_NULL_HANDLE || srcW <= 0 || srcH <= 0 || srcFmt == 0
+                || srcLayout == VK_IMAGE_LAYOUT_UNDEFINED) {
+            return;
+        }
+        long dstDepth = mainImages.depthImage();
+        int dstW = swapchain.width();
+        int dstH = swapchain.height();
+        int dstFmt = swapchain.depthAttachment().format();
+        if (dstW <= 0 || dstH <= 0 || dstFmt == 0) {
+            return;
+        }
+        int srcBarrierAspect = VulkanDepthFormat.hasStencil(srcFmt)
+                ? (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT)
+                : VK_IMAGE_ASPECT_DEPTH_BIT;
+        int dstBarrierAspect = mainImages.stencilAttached()
+                ? (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT)
+                : VK_IMAGE_ASPECT_DEPTH_BIT;
+        boolean borrowed = FrameCoordinator.mainTargetBorrowedAny();
+        boolean canCopyDirect = !borrowed && srcFmt == dstFmt && srcW == dstW && srcH == dstH;
+        boolean canBlit = !canCopyDirect && canBlitDepthFormats(srcFmt, dstFmt);
+
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            // Transition src depthtex0 -> TRANSFER_SRC and dst main depth -> TRANSFER_DST.
+            org.lwjgl.vulkan.VkImageMemoryBarrier2.Buffer pre =
+                    org.lwjgl.vulkan.VkImageMemoryBarrier2.calloc(2, stack);
+            pre.get(0).sType$Default()
+                    .srcStageMask(VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT)
+                    .srcAccessMask(VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT
+                            | VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT)
+                    .dstStageMask(VK_PIPELINE_STAGE_2_TRANSFER_BIT)
+                    .dstAccessMask(VK_ACCESS_2_TRANSFER_READ_BIT)
+                    .oldLayout(srcLayout)
+                    .newLayout(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL)
+                    .srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
+                    .dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
+                    .image(srcDepth);
+            pre.get(0).subresourceRange().set(srcBarrierAspect, 0, 1, 0, 1);
+
+            pre.get(1).sType$Default()
+                    .srcStageMask(VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT)
+                    .srcAccessMask(VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT
+                            | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT
+                            | VK_ACCESS_2_TRANSFER_WRITE_BIT)
+                    .dstStageMask(VK_PIPELINE_STAGE_2_TRANSFER_BIT)
+                    .dstAccessMask(VK_ACCESS_2_TRANSFER_WRITE_BIT)
+                    .oldLayout(VK_IMAGE_LAYOUT_UNDEFINED)
+                    .newLayout(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)
+                    .srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
+                    .dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
+                    .image(dstDepth);
+            pre.get(1).subresourceRange().set(dstBarrierAspect, 0, 1, 0, 1);
+
+            org.lwjgl.vulkan.VkDependencyInfo preDep = org.lwjgl.vulkan.VkDependencyInfo.calloc(stack)
+                    .sType$Default().pImageMemoryBarriers(pre);
+            vkCmdPipelineBarrier2(cmd, preDep);
+
+            if (canCopyDirect) {
+                org.lwjgl.vulkan.VkImageCopy.Buffer region = org.lwjgl.vulkan.VkImageCopy.calloc(1, stack);
+                region.get(0).srcSubresource().set(VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1);
+                region.get(0).srcOffset().set(0, 0, 0);
+                region.get(0).dstSubresource().set(VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1);
+                region.get(0).dstOffset().set(0, 0, 0);
+                region.get(0).extent().set(dstW, dstH, 1);
+                vkCmdCopyImage(cmd, srcDepth, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                        dstDepth, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, region);
+            } else if (canBlit) {
+                org.lwjgl.vulkan.VkImageBlit.Buffer blit = org.lwjgl.vulkan.VkImageBlit.calloc(1, stack);
+                blit.get(0).srcSubresource().set(VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1);
+                blit.get(0).srcOffsets(0).set(0, 0, 0);
+                blit.get(0).srcOffsets(1).set(srcW, srcH, 1);
+                blit.get(0).dstSubresource().set(VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1);
+                if (borrowed) {
+                    blit.get(0).dstOffsets(0).set(0, dstH, 0);
+                    blit.get(0).dstOffsets(1).set(dstW, 0, 1);
+                } else {
+                    blit.get(0).dstOffsets(0).set(0, 0, 0);
+                    blit.get(0).dstOffsets(1).set(dstW, dstH, 1);
+                }
+                vkCmdBlitImage(cmd, srcDepth, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                        dstDepth, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, blit, VK_FILTER_NEAREST);
+            } else {
+                // Fallback when depth blit is unavailable: clear to far plane so stale depth
+                // from previous frames cannot spuriously occlude held Lane 3 vehicles.
+                org.lwjgl.vulkan.VkClearDepthStencilValue clearVal =
+                        org.lwjgl.vulkan.VkClearDepthStencilValue.calloc(stack).set(1.0f, 0);
+                org.lwjgl.vulkan.VkImageSubresourceRange.Buffer range =
+                        org.lwjgl.vulkan.VkImageSubresourceRange.calloc(1, stack);
+                range.get(0).set(dstBarrierAspect, 0, 1, 0, 1);
+                vkCmdClearDepthStencilImage(cmd, dstDepth, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                        clearVal, range);
+            }
+
+            // Restore src depthtex0 -> SHADER_READ_ONLY_OPTIMAL and dst main depth -> depthLayout.
+            org.lwjgl.vulkan.VkImageMemoryBarrier2.Buffer post =
+                    org.lwjgl.vulkan.VkImageMemoryBarrier2.calloc(2, stack);
+            post.get(0).sType$Default()
+                    .srcStageMask(VK_PIPELINE_STAGE_2_TRANSFER_BIT)
+                    .srcAccessMask(VK_ACCESS_2_TRANSFER_READ_BIT)
+                    .dstStageMask(VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT)
+                    .dstAccessMask(VK_ACCESS_2_SHADER_READ_BIT
+                            | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT
+                            | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT)
+                    .oldLayout(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL)
+                    .newLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
+                    .srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
+                    .dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
+                    .image(srcDepth);
+            post.get(0).subresourceRange().set(srcBarrierAspect, 0, 1, 0, 1);
+
+            post.get(1).sType$Default()
+                    .srcStageMask(VK_PIPELINE_STAGE_2_TRANSFER_BIT)
+                    .srcAccessMask(VK_ACCESS_2_TRANSFER_WRITE_BIT)
+                    .dstStageMask(VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT
+                            | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT)
+                    .dstAccessMask(VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT
+                            | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT)
+                    .oldLayout(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)
+                    .newLayout(mainImages.depthLayout())
+                    .srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
+                    .dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
+                    .image(dstDepth);
+            post.get(1).subresourceRange().set(dstBarrierAspect, 0, 1, 0, 1);
+
+            org.lwjgl.vulkan.VkDependencyInfo postDep = org.lwjgl.vulkan.VkDependencyInfo.calloc(stack)
+                    .sType$Default().pImageMemoryBarriers(post);
+            vkCmdPipelineBarrier2(cmd, postDep);
+            attachments.noteReadLayout("depthtex0", VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        }
+    }
+
+    private boolean canBlitDepthFormats(int srcFmt, int dstFmt) {
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            org.lwjgl.vulkan.VkFormatProperties props = org.lwjgl.vulkan.VkFormatProperties.calloc(stack);
+            vkGetPhysicalDeviceFormatProperties(context.physicalDevice(), srcFmt, props);
+            if ((props.optimalTilingFeatures() & VK_FORMAT_FEATURE_BLIT_SRC_BIT) == 0) {
+                return false;
+            }
+            if (dstFmt != srcFmt) {
+                vkGetPhysicalDeviceFormatProperties(context.physicalDevice(), dstFmt, props);
+            }
+            return (props.optimalTilingFeatures() & VK_FORMAT_FEATURE_BLIT_DST_BIT) != 0;
+        }
+    }
+
     private void recordPackHiZFromDepth(VkCommandBuffer cmd, int slot) {
         long depthImg = attachments.readImage("depthtex0");
         if (depthImg != VK_NULL_HANDLE) {

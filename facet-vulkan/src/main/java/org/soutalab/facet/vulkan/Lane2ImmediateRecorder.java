@@ -12740,6 +12740,10 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
                     || this.groupChange.facet$fogMoved()
                     || !java.util.Arrays.equals(this.currentGroupUnit1Tint, offerUnit1Tint)
                     || lightParamsMoved
+                    || this.groupChange.facet$lightmapCoordsMoved(
+                            (this.currentGroupState != null && this.currentGroupState.length > 8
+                                    && this.currentGroupState[8] != 0)
+                            || (this.currentGroupStateKey & ITEM_LIGHTMAP_KEY_BIT) != 0)
                     // R-118, the fast predicate's stream-boundary term on this side: a primitive-stream
                     // batch offered to a group that already holds a batch starts a new group, so a group's
                     // vertex list is always a single primitive stream and the draw side's whole-list
@@ -14238,8 +14242,15 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
             return false;
         }
         // BH-05: a moved light payload splits only a lit group - the enable is in the state key already.
-        if (this.currentGroupState.length > 8 && this.currentGroupState[8] != 0
+        boolean currentGroupLit = this.currentGroupState.length > 8 && this.currentGroupState[8] != 0;
+        if (currentGroupLit
                 && this.immediateState.lightGeneration() != this.currentGroupLightGeneration) {
+            return false;
+        }
+        // #1130: a changed lightmap coordinate pair splits lit groups and lightmap-only ITEM groups
+        // so full-bright glow parts and world-lit body parts in the same texture/state do not merge.
+        if (this.groupChange.facet$lightmapCoordsMoved(
+                currentGroupLit || (this.currentGroupStateKey & ITEM_LIGHTMAP_KEY_BIT) != 0)) {
             return false;
         }
         if (!java.util.Arrays.equals(this.currentGroupProjection, this.glProjection)) {

@@ -52,8 +52,10 @@ public final class VanillaHudFingerprint {
         public final int[] potionAmplifier = new int[POTION_SLOTS];
         /** Sidebar scoreboard signature (objective identity + folded score values). */
         public int scoreboardSignature;
-        /** Riding entity health in half-hearts x100, or -1 when not riding. */
+        /** Riding entity health in half-hearts x100, or -1 when not riding a living mount. */
         public int mountHealthTimes100 = -1;
+        /** Entity ID of the ridden entity (living or non-living vehicle), or 0 when not riding (#1130). */
+        public int ridingEntityId;
         /** Spectator / creative / adventure bits and the F1 hideGUI bit. */
         public int modeBits;
 
@@ -77,6 +79,7 @@ public final class VanillaHudFingerprint {
             System.arraycopy(other.potionAmplifier, 0, this.potionAmplifier, 0, POTION_SLOTS);
             this.scoreboardSignature = other.scoreboardSignature;
             this.mountHealthTimes100 = other.mountHealthTimes100;
+            this.ridingEntityId = other.ridingEntityId;
             this.modeBits = other.modeBits;
         }
     }
@@ -116,6 +119,7 @@ public final class VanillaHudFingerprint {
                 || a.currentItem != b.currentItem
                 || a.scoreboardSignature != b.scoreboardSignature
                 || a.mountHealthTimes100 != b.mountHealthTimes100
+                || a.ridingEntityId != b.ridingEntityId
                 || a.modeBits != b.modeBits) {
             return false;
         }

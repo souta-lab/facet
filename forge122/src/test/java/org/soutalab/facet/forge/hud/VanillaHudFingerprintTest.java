@@ -87,4 +87,30 @@ class VanillaHudFingerprintTest {
         mounted.mountHealthTimes100 = 3000;
         assertTrue(fingerprint.changed(mounted));
     }
+
+    @Test
+    void nonLivingVehicleRidingChangeIsCaught() {
+        VanillaHudFingerprint fingerprint = new VanillaHudFingerprint();
+        fingerprint.changed(base());
+
+        VanillaHudFingerprint.Fields ridingVehicle = base();
+        ridingVehicle.mountHealthTimes100 = -1;
+        ridingVehicle.ridingEntityId = 777;
+        assertTrue(fingerprint.changed(ridingVehicle),
+                "mounting a non-living vehicle must invalidate even when mountHealthTimes100 stays -1 (#1130)");
+        assertFalse(fingerprint.changed(ridingVehicle),
+                "staying mounted in the same vehicle must not spuriously invalidate");
+
+        VanillaHudFingerprint.Fields switchedVehicle = base();
+        switchedVehicle.mountHealthTimes100 = -1;
+        switchedVehicle.ridingEntityId = 888;
+        assertTrue(fingerprint.changed(switchedVehicle),
+                "switching to another vehicle entity must invalidate");
+
+        VanillaHudFingerprint.Fields dismounted = base();
+        dismounted.mountHealthTimes100 = -1;
+        dismounted.ridingEntityId = 0;
+        assertTrue(fingerprint.changed(dismounted),
+                "dismounting a non-living vehicle must invalidate");
+    }
 }

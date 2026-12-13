@@ -695,6 +695,22 @@ public final class FrameCoordinator implements org.soutalab.facet.vulkan.pack.Pa
         return authority != null && authority.captureActive();
     }
 
+    /** Whether the open capture currently holds any Lane 3 main-target draw (#1542). */
+    public boolean hasHeldLane3Entries() {
+        for (int i = 0, n = this.heldEntries.size(); i < n; i++) {
+            if (this.heldEntries.get(i).kind() == HeldKind.LANE3) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Static read of {@link #hasHeldLane3Entries()} against the active pack-window authority. */
+    public static boolean hasHeldLane3EntriesAny() {
+        FrameCoordinator authority = packWindowAuthority;
+        return authority != null && authority.hasHeldLane3Entries();
+    }
+
     /** Holds one entry in the open capture's ordered queue (capture seats only). */
     void holdEntry(HeldEntry entry) {
         this.heldEntries.add(entry);
