@@ -4850,6 +4850,7 @@ public final class PackFrameExecutor implements AutoCloseable {
             org.lwjgl.vulkan.VkDependencyInfo preDep = org.lwjgl.vulkan.VkDependencyInfo.calloc(stack)
                     .sType$Default().pImageMemoryBarriers(pre);
             vkCmdPipelineBarrier2(cmd, preDep);
+            org.soutalab.facet.vulkan.BackendCallCounters.noteBarrier();
 
             if (canCopyDirect) {
                 org.lwjgl.vulkan.VkImageCopy.Buffer region = org.lwjgl.vulkan.VkImageCopy.calloc(1, stack);
@@ -4921,6 +4922,7 @@ public final class PackFrameExecutor implements AutoCloseable {
             org.lwjgl.vulkan.VkDependencyInfo postDep = org.lwjgl.vulkan.VkDependencyInfo.calloc(stack)
                     .sType$Default().pImageMemoryBarriers(post);
             vkCmdPipelineBarrier2(cmd, postDep);
+            org.soutalab.facet.vulkan.BackendCallCounters.noteBarrier();
             attachments.noteReadLayout("depthtex0", VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         }
     }

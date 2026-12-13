@@ -11868,6 +11868,18 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
     }
 
     /**
+     * Whether the open group is lit or carries the lightmap-only ITEM key, split out of
+     * {@link #submitImmediateBatchBody}: the #1130 lightmap-coordinate split term pushed that
+     * method to 8003 bytes of bytecode, 3 bytes over HotSpot's 8000-byte HugeMethodLimit
+     * (CI run 49052120083), so the argument's bytecode comes out of the body instead.
+     */
+    private boolean facet$currentGroupLitOrItemLightmap() {
+        return (this.currentGroupState != null && this.currentGroupState.length > 8
+                && this.currentGroupState[8] != 0)
+                || (this.currentGroupStateKey & ITEM_LIGHTMAP_KEY_BIT) != 0;
+    }
+
+    /**
      * The fast-path snapshot's light-payload selection (#1545 stage 2 included), split out of the snapshot
      * seat to keep {@link #submitImmediateBatchBody} and its neighbours under HotSpot's HugeMethodLimit.
      */
@@ -12740,10 +12752,7 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
                     || this.groupChange.facet$fogMoved()
                     || !java.util.Arrays.equals(this.currentGroupUnit1Tint, offerUnit1Tint)
                     || lightParamsMoved
-                    || this.groupChange.facet$lightmapCoordsMoved(
-                            (this.currentGroupState != null && this.currentGroupState.length > 8
-                                    && this.currentGroupState[8] != 0)
-                            || (this.currentGroupStateKey & ITEM_LIGHTMAP_KEY_BIT) != 0)
+                    || this.groupChange.facet$lightmapCoordsMoved(this.facet$currentGroupLitOrItemLightmap())
                     // R-118, the fast predicate's stream-boundary term on this side: a primitive-stream
                     // batch offered to a group that already holds a batch starts a new group, so a group's
                     // vertex list is always a single primitive stream and the draw side's whole-list
