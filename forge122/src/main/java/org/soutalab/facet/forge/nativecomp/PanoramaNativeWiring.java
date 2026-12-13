@@ -16,6 +16,9 @@ import org.soutalab.facet.vulkan.VulkanContext;
 import org.soutalab.facet.vulkan.nativecomp.NativePanoramaRecorder;
 import org.soutalab.facet.vulkan.nativecomp.PanoramaCommandSink;
 
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 import java.io.InputStream;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -52,6 +55,10 @@ import java.util.concurrent.atomic.AtomicLong;
  * All probing is failure-conservative: any exception declines the frame.
  */
 public final class PanoramaNativeWiring {
+
+    private static final Logger LOGGER = LogManager.getLogger("FacetPanorama");
+    private static volatile String lastLoggedGateState;
+    private static volatile String lastLoggedFailure;
 
     private static final PanoramaNativeGate GATE = new PanoramaNativeGate();
     private static final AtomicLong RESOURCE_GENERATION = new AtomicLong(1L);
@@ -172,6 +179,12 @@ public final class PanoramaNativeWiring {
                     panoramaTimer(screen));
             Result result = GATE.evaluate(facts);
             lastDecision = result.decision();
+            String gateState = result.decision() + "/" + result.reason() + "/sink=" + (sink != null);
+            if (!gateState.equals(lastLoggedGateState)) {
+                lastLoggedGateState = gateState;
+                LOGGER.info("FACET_PANORAMA_GATE decision={} reason={} sinkBound={}",
+                        result.decision(), result.reason(), sink != null);
+            }
             if (result.decision() == PanoramaNativeGate.Decision.RENDER && sink != null) {
                 new NativePanoramaRecorder().execute(NativePanoramaPlan.canonical(), sink);
                 // Step 3 presentation wiring: the sink's composite strands in
@@ -191,6 +204,11 @@ public final class PanoramaNativeWiring {
         } catch (Throwable t) {
             // Failure-conservative: any probing or recording failure leaves the
             // frame to the capture path, which is always the fallback (#1609).
+            String failure = t.getClass().getName();
+            if (!failure.equals(lastLoggedFailure)) {
+                lastLoggedFailure = failure;
+                LOGGER.warn("FACET_PANORAMA_GATE wiring failure, frame stays on capture: {}", t.toString());
+            }
             return null;
         }
     }
@@ -249,7 +267,10 @@ public final class PanoramaNativeWiring {
 
     /**
      * True when the vanilla panorama entry ({@code renderSkybox}) resolves on
-     * the exact vanilla class under either its MCP or SRG name. An unresolvable
+     * the exact vanilla class under either its MCP or SRG name. The SRG name
+     * is {@code func_73971_c}: the {@code func_73971_a} spelling probed before
+     * never resolves in the SRG runtime, so every frame declined as
+     * FOREIGN_PATCH and the native path stayed unreachable (q-1650 leg). An unresolvable
      * entry means the class shape was transformed or replaced: foreign.
      */
     private static boolean panoramaEntryResolved() {
@@ -258,7 +279,7 @@ public final class PanoramaNativeWiring {
             return cached;
         }
         boolean resolved = false;
-        for (String name : new String[]{"renderSkybox", "func_73971_a"}) {
+        for (String name : new String[]{"renderSkybox", "func_73971_c"}) {
             try {
                 Method m = GuiMainMenu.class.getDeclaredMethod(name, int.class, int.class, float.class);
                 resolved = m.getDeclaringClass() == GuiMainMenu.class;

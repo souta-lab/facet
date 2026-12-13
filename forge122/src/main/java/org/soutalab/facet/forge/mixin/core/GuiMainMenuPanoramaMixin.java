@@ -31,14 +31,18 @@ public abstract class GuiMainMenuPanoramaMixin {
     }
 
     /**
-     * Takeover seat (#1609 step 3): when the gate decided RENDER for this
+     * Takeover seat (#1609 step 3): the SRG name of renderSkybox on
+     * GuiMainMenu is func_73971_c, not func_73971_a — the _a spelling was
+     * the seat that silently never applied in the q-1650 acceptance leg
+     * (runtime stacks in that leg show func_73863_a calling func_73971_c,
+     * which calls func_73970_b / func_73968_a). When the gate decided RENDER for this
      * frame (evaluated at drawScreen HEAD, which vanilla calls before
      * renderSkybox), the native plan has taken the panorama over, so the
      * capture panorama draw is cancelled. On any other decision the vanilla
      * method runs untouched. {@code require = 0} for the same reason as the
      * gate seat: a mapping drift must never break menu startup.
      */
-    @Inject(method = "func_73971_a", at = @At("HEAD"), cancellable = true, require = 0)
+    @Inject(method = {"renderSkybox", "func_73971_c"}, at = @At("HEAD"), cancellable = true, require = 0)
     private void facet$panoramaNativeTakeover(int mouseX, int mouseY, float partialTicks,
                                               CallbackInfo info) {
         if (org.soutalab.facet.forge.nativecomp.PanoramaNativeWiring
