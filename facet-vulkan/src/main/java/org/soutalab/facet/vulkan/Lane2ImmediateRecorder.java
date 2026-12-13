@@ -9080,8 +9080,26 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
                 ? (GllessFrameTarget) this.frameTarget : null;
         boolean dstDisplayOrder = gllessTarget != null && gllessTarget.hasLivePresentBorrow();
         if (this.frame.commandState.recording() && this.frame.frameBufferOpen) {
-            // In-place form: the frame's acquire barriers already ran at open.
+            // In-place form. The recording being open does NOT imply the frame
+            // target's acquire barriers ran: the panorama wiring opens the
+            // recording through facet$ensureFrameRecording, which is only the
+            // beginFrame pair, so at this seat the composite can be the first
+            // attachment of the frame - with a live present borrow the
+            // destination is still in PRESENT_SRC_KHR and the composite's
+            // vkCmdBeginRendering is invalid (measured on the q-1655 leg:
+            // VUID-vkCmdBeginRendering-pRenderingInfo-09592 x20, followed by
+            // VUID-VkImageMemoryBarrier-oldLayout-01197 x20 when the frame's
+            // own acquire barrier then named PRESENT_SRC_KHR against the
+            // layout the invalid rendering had already used). Record the
+            // acquire/release pair here, exactly as the standalone form below
+            // does: in steady state both are self-transition memory barriers,
+            // so a frame whose acquire already ran is unaffected.
             try (MemoryStack stack = MemoryStack.stackPush()) {
+                if (gllessTarget != null) {
+                    gllessTarget.recordAcquireBarriers(this.frame.commandBuffer, true);
+                } else {
+                    this.frameTarget.recordAcquireBarriers(this.frame.commandBuffer);
+                }
                 if (this.hudCacheCompositePass == null) {
                     this.hudCacheCompositePass = new HudCacheCompositePass(this.context);
                 }
@@ -9093,6 +9111,11 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
                         this.targetWidth, this.targetHeight, dstDisplayOrder);
                 if (composited) {
                     facet$resetDynamicStateTrackers();
+                }
+                if (gllessTarget != null) {
+                    gllessTarget.recordReleaseBarriers(this.frame.commandBuffer, true);
+                } else {
+                    this.frameTarget.recordReleaseBarriers(this.frame.commandBuffer);
                 }
             }
             return;
