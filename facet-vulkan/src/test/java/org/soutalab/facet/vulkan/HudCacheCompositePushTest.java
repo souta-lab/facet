@@ -39,6 +39,19 @@ class HudCacheCompositePushTest {
     }
 
     @Test
+    void samplerSelectionMatchesSourceShape() {
+        // The HUD cache front face is frame-sized: its composite is a 1:1 copy and stays
+        // texel-exact NEAREST (VK_FILTER_NEAREST=0, VK_SAMPLER_MIPMAP_MODE_NEAREST=0).
+        assertEquals(0, HudCacheCompositePass.compositeFilter(false));
+        assertEquals(0, HudCacheCompositePass.compositeMipmapMode(false));
+        // The native panorama composite is 256x256 upscaled to the presented size (#1178):
+        // it samples LINEAR (VK_FILTER_LINEAR=1, VK_SAMPLER_MIPMAP_MODE_LINEAR=1), matching
+        // every sink-internal stage and the capture path's presented-resolution draw.
+        assertEquals(1, HudCacheCompositePass.compositeFilter(true));
+        assertEquals(1, HudCacheCompositePass.compositeMipmapMode(true));
+    }
+
+    @Test
     void displayOrderDestinationFlipsY() {
         // Destination row 0 (NDC -1) is the picture top and must sample the front face's last
         // row (texCoord.y = 1, the picture top in GL order).
