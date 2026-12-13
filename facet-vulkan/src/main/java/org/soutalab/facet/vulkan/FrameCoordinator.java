@@ -713,6 +713,26 @@ public final class FrameCoordinator implements org.soutalab.facet.vulkan.pack.Pa
         return true;
     }
 
+    /** Whether this coordinator currently holds any deferred Lane 3 draws (#1542). */
+    boolean isPackExecutorFrame() {
+        return this.frameTemplate == FrameTemplate.PACK_EXECUTOR;
+    }
+
+    boolean hasHeldLane3Entries() {
+        for (int i = 0, n = this.heldEntries.size(); i < n; i++) {
+            if (this.heldEntries.get(i).kind() == HeldKind.LANE3) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Whether the authority coordinator currently holds any deferred Lane 3 draws (#1542). */
+    public static boolean hasHeldLane3Any() {
+        FrameCoordinator authority = packWindowAuthority;
+        return authority != null && authority.hasHeldLane3Entries();
+    }
+
     /** The live coordinator's recording command buffer, for held-entry replays. */
     public static org.lwjgl.vulkan.VkCommandBuffer currentCommandBufferAny() {
         FrameCoordinator authority = packWindowAuthority;
@@ -1422,6 +1442,8 @@ public final class FrameCoordinator implements org.soutalab.facet.vulkan.pack.Pa
             return Submission.RECORDED;
         }
         try (MemoryStack stack = MemoryStack.stackPush()) {
+            // #1541: close any dynamic rendering instance held open by Lane 3 before ending the command buffer.
+            DirectGlFrameBridge.closeConverterRendering(this.commandBuffer);
             // The frame's own GPU-time pair closes here, so it spans both the passes and everything between them.
             this.recordFrameEndTimestamp();
             check(vkEndCommandBuffer(this.commandBuffer), "vkEndCommandBuffer");
@@ -1535,6 +1557,9 @@ public final class FrameCoordinator implements org.soutalab.facet.vulkan.pack.Pa
         // S3 HiZBuild's seat: the fixed template's last stage records here, after the main
         // stage's depth exists and before the buffer ends. The host records the actual
         // MAX-reduction pyramid build into this bracket (D8-a).
+        // #1541: close any dynamic rendering instance held open by Lane 3 (e.g. first-person mod gun or
+        // mod HUD draw) before Hi-Z compute dispatches, present layout fold barriers, and vkEndCommandBuffer.
+        DirectGlFrameBridge.closeConverterRendering(this.commandBuffer);
         markStage(Stage.HIZ_BUILD);
         this.facet$recordHiZBuild();
         var hiZReduction = this.hiZReduction;
@@ -2985,6 +3010,8 @@ public void setLastFrameReachedQueue(boolean reached) {
             facet$noteWorldEndHiZSkip(5);
             return;
         }
+        // #1541: close any dynamic rendering instance held open by Lane 3 before Hi-Z barriers/dispatches.
+        DirectGlFrameBridge.closeConverterRendering(this.commandBuffer);
         // Discharge any deferred window release barrier so the depth attachment is ready
         // for the Hi-Z compute shader's layout transition.
         if (this.funnel.frameTarget instanceof GllessFrameTarget gllessTarget) {

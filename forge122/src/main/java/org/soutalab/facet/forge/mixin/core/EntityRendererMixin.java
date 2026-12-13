@@ -199,6 +199,15 @@ public abstract class EntityRendererMixin {
     private void facet$wpRenderLastTimedEnd(int pass, float partialTicks, long finishTimeNano,
             org.spongepowered.asm.mixin.injection.callback.CallbackInfo info) {
         org.soutalab.facet.vulkan.FramePassTimings.end("wpRenderLast");
+        // #1542: Snapshot the world depth buffer into vanilla Hi-Z right here, before
+        // renderWorldPass executes GlStateManager.clear(GL_DEPTH_BUFFER_BIT) and renderHand().
+        try {
+            FacetBackend backend = FacetBackends.current();
+            if (backend != null) {
+                backend.snapshotWorldDepthForHiZ();
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     // Item 648: the last two vanilla call sites inside renderWorldPass that still ran unnamed - the
@@ -239,10 +248,24 @@ public abstract class EntityRendererMixin {
         org.soutalab.facet.vulkan.FramePassTimings.end("wpWorldBorder");
     }
 
+    private float facet$handSavedLightmapX;
+    private float facet$handSavedLightmapY;
+    private boolean facet$handSavedLightmapUnitEnabled;
+    private boolean facet$handSavedStateValid;
+
     @Inject(method = "func_78476_b", at = @At("HEAD"), require = 0)
     private void facet$handPassTimedBegin(float partialTicks, int pass,
             org.spongepowered.asm.mixin.injection.callback.CallbackInfo info) {
         org.soutalab.facet.vulkan.FramePassTimings.begin("hand");
+        try {
+            this.facet$handSavedLightmapX = net.minecraft.client.renderer.OpenGlHelper.lastBrightnessX;
+            this.facet$handSavedLightmapY = net.minecraft.client.renderer.OpenGlHelper.lastBrightnessY;
+            FacetBackend backend = FacetBackends.current();
+            this.facet$handSavedLightmapUnitEnabled = backend != null && backend.isLightmapUnitEnabled();
+            this.facet$handSavedStateValid = true;
+        } catch (Throwable ignored) {
+            this.facet$handSavedStateValid = false;
+        }
         facet$seedHandLightmapFromPlayer();
     }
 
@@ -307,6 +330,27 @@ public abstract class EntityRendererMixin {
     @Inject(method = "func_78476_b", at = @At("RETURN"), require = 0)
     private void facet$handPassTimedEnd(float partialTicks, int pass,
             org.spongepowered.asm.mixin.injection.callback.CallbackInfo info) {
+        // #1541/#1545: Restore pre-hand GL and lightmap state so first-person mod renderers
+        // (e.g. GVCR2 guns) cannot leak lightmap coords, unit enable, masks, or active texture
+        // unit into the subsequent HUD / hotbar pass or next frame.
+        if (this.facet$handSavedStateValid) {
+            this.facet$handSavedStateValid = false;
+            try {
+                net.minecraft.client.renderer.OpenGlHelper.setLightmapTextureCoords(
+                        net.minecraft.client.renderer.OpenGlHelper.lightmapTexUnit,
+                        this.facet$handSavedLightmapX,
+                        this.facet$handSavedLightmapY);
+                FacetBackend backend = FacetBackends.current();
+                if (backend != null) {
+                    backend.setLightmapUnitEnabled(this.facet$handSavedLightmapUnitEnabled);
+                }
+                net.minecraft.client.renderer.GlStateManager.setActiveTexture(
+                        net.minecraft.client.renderer.OpenGlHelper.defaultTexUnit);
+                net.minecraft.client.renderer.GlStateManager.colorMask(true, true, true, true);
+                net.minecraft.client.renderer.GlStateManager.depthMask(true);
+            } catch (Throwable ignored) {
+            }
+        }
         org.soutalab.facet.vulkan.FramePassTimings.end("hand");
     }
 

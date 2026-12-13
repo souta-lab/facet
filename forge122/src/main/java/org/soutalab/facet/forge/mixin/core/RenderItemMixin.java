@@ -475,8 +475,9 @@ public abstract class RenderItemMixin {
                 }
                 shared.addVertexData(segment.verts);
                 Tessellator.getInstance().draw();
-                OpenGlHelper.lastBrightnessX = lastBl;
-                OpenGlHelper.lastBrightnessY = lastSl;
+                if (segment.updateLighting) {
+                    OpenGlHelper.setLightmapTextureCoords(OpenGlHelper.lightmapTexUnit, lastBl, lastSl);
+                }
             }
         } finally {
             if (plan.hasLighting) {

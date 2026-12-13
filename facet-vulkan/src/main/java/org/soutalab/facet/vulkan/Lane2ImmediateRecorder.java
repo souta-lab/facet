@@ -10214,6 +10214,22 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
         this.worldPassSeen = true;
     }
 
+    /**
+     * #1542: Snapshot the world depth buffer into the vanilla Hi-Z pyramid after
+     * {@code ForgeHooksClient.dispatchRenderLast} and before {@code renderWorldPass} clears
+     * depth ({@code GL_DEPTH_BUFFER_BIT}) and draws the first-person hand/gun.
+     */
+    public void snapshotWorldDepthForHiZ() {
+        if (this.frame == null || this.frame.vanillaHiZBuiltThisFrame
+                || this.frame.isPackExecutorFrame()) {
+            return;
+        }
+        if (!this.immediateGroups.isEmpty()) {
+            this.flushPendingBeforeGlDraw();
+        }
+        this.frame.facet$recordWorldPassHiZBuild();
+    }
+
     public void endWorldPass() {
         // Pass boundary for the font batching (task-59): a held glyph run belongs to the pass it was started in, so it
         // goes out here rather than being appended to whatever the next pass submits.
@@ -12493,7 +12509,7 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
                     && this.currentGroupStateKey == stateKey
                     && this.currentGroupTextureImage != null
                     && liveTextureImage == this.currentGroupTextureImage
-                    && ((formatId != 1 && formatId != 3 && formatId != 5)
+                    && ((formatId != 1 && formatId != 3 && formatId != VulkanImmediateFormats.ITEM && formatId != 5)
                             || this.lightmapTexture == this.currentGroupLightmapImage)
                     && facet$groupMaterialMatches(formatId)
                     // No write to *this group's* texture since its mirror was taken, which is where raw GL writes are
@@ -12737,6 +12753,7 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
                     // null means "identity affine" and "fog off" respectively, and those are states to compare too.
                     || (affineRelevant && this.groupChange.facet$textureAffineMoved())
                     || (formatId == VulkanImmediateFormats.POSITION_COLOR_TEXGEN && this.groupChange.facet$texGenMoved())
+                    || (formatId == VulkanImmediateFormats.ITEM && facet$lightmapCoordsMoved())
                     || this.groupChange.facet$fogMoved()
                     || !java.util.Arrays.equals(this.currentGroupUnit1Tint, offerUnit1Tint)
                     || lightParamsMoved
@@ -14237,6 +14254,11 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
         if (formatId == VulkanImmediateFormats.POSITION_COLOR_TEXGEN && this.groupChange.facet$texGenMoved()) {
             return false;
         }
+        // #1545: ITEM groups capture per-group lightmap coords once at open (currentGroupLightmapCoords);
+        // a subsequent ITEM batch whose live lightmap coords moved must not merge into the open group.
+        if (formatId == VulkanImmediateFormats.ITEM && facet$lightmapCoordsMoved()) {
+            return false;
+        }
         // BH-05: a moved light payload splits only a lit group - the enable is in the state key already.
         if (this.currentGroupState.length > 8 && this.currentGroupState[8] != 0
                 && this.immediateState.lightGeneration() != this.currentGroupLightGeneration) {
@@ -14260,6 +14282,27 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
         this.facet$materialMatrixMoved = !modelViewMatches;
         this.facet$materialMatrixKnown = true;
         return modelViewMatches;
+    }
+
+    /**
+     * #1545: Whether the live lightmap coordinates differ from the open group's captured
+     * {@link #currentGroupLightmapCoords}.
+     */
+    boolean facet$lightmapCoordsMoved() {
+        float[] captured = this.currentGroupLightmapCoords;
+        if (!this.lightmapUnitEnabled) {
+            return captured == null
+                    || captured.length < 2
+                    || captured[0] != 240.0F
+                    || captured[1] != 240.0F;
+        }
+        if (this.immediateStatistics == null || this.immediateStatistics.lightmapCoordCalls() <= 0) {
+            return captured != null;
+        }
+        return captured == null
+                || captured.length < 2
+                || Float.floatToIntBits(captured[0]) != Float.floatToIntBits(this.lightmapCoordX)
+                || Float.floatToIntBits(captured[1]) != Float.floatToIntBits(this.lightmapCoordY);
     }
 
 

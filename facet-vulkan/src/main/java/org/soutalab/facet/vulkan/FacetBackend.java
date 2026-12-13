@@ -411,6 +411,13 @@ public interface FacetBackend {
     default void beginWorldPass() {
     }
 
+    /**
+     * Snapshots the world depth buffer into the vanilla Hi-Z pyramid before
+     * {@code EntityRenderer.renderWorldPass} clears depth for {@code renderHand} (#1542).
+     */
+    default void snapshotWorldDepthForHiZ() {
+    }
+
     /** The world pass has ended; batches after this are not drawn from the world snapshot. */
     default void endWorldPass() {
     }
@@ -586,6 +593,11 @@ public interface FacetBackend {
      * unit is on for the entity pass, the hand and the block entities, and off for the whole GUI stage.
      */
     default void setLightmapUnitEnabled(boolean enabled) {
+    }
+
+    /** {@return whether the light-map texture unit is currently enabled in the backend mirror (#1541/#1545)}. */
+    default boolean isLightmapUnitEnabled() {
+        return false;
     }
 
     /**

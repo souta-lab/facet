@@ -2138,6 +2138,11 @@ public final class VulkanBackendAdapter implements VulkanRenderer {
     }
 
     @Override
+    public boolean isLightmapUnitEnabled() {
+        return this.funnel.lightmapUnitEnabled;
+    }
+
+    @Override
     public void setLightEnabled(int index, boolean enabled) {
         this.funnel.setLightEnabled(index, enabled);
     }
@@ -2529,6 +2534,11 @@ public final class VulkanBackendAdapter implements VulkanRenderer {
     @Override
     public void beginWorldPass() {
         this.funnel.beginWorldPass();
+    }
+
+    @Override
+    public void snapshotWorldDepthForHiZ() {
+        this.funnel.snapshotWorldDepthForHiZ();
     }
 
     @Override
