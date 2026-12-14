@@ -898,8 +898,54 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
                         + " size=" + texture.width() + "x" + texture.height());
             }
         }
+        // Diagnostic instrument (issue #1560, q-facet-v040-1847): the q-1846 leg excluded
+        // every stale-publication gate branch - name=3 converges onto the live main image
+        // before the bloom scene and the presentation is still identically black - so the
+        // seat is downstream of the sink's name=3 resolution: the bloom composite's other
+        // sampler inputs, the PingPong external FBO images, or the main image's content at
+        // composite time. Name every resolved seat of any draw that samples at least one
+        // external (published framebuffer) texture, together with the draw target's own
+        // attachments and the bridge's main images. The q-1845/q-1846 probes exhausted a
+        // plain 48-line cap before world entry; this probe instead deduplicates by the
+        // draw's full resolution signature, so pre-world repetition costs one line per
+        // distinct signature and bloom-frame signatures (new PingPong/main pairings) are
+        // still recorded when they first occur. Bounded at 128 distinct signatures.
+        boolean anyExternal = false;
+        for (ResolvedSampler seat : resolved) {
+            if (seat != null && seat.externalTexture() != null) { anyExternal = true; break; }
+        }
+        if (anyExternal) {
+            StringBuilder sig = new StringBuilder();
+            sig.append("fbo=");
+            if (fbo == null) { sig.append("main"); }
+            else {
+                for (FramebufferImage c : fbo.colorImages) sig.append(c == null ? "0" : Long.toHexString(c.handle())).append(',');
+                sig.append("/d=").append(fbo.depth == null ? "0" : Long.toHexString(fbo.depth.handle()));
+            }
+            sig.append(" seats=");
+            for (int i = 0; i < resolved.length; i++) {
+                sig.append(i).append(':').append(program.samplerTextures[i]).append('=')
+                   .append(resolved[i] == null ? "0" : Long.toHexString(resolved[i].image()))
+                   .append(resolved[i] != null && resolved[i].externalTexture() != null ? "X" : "").append(',');
+            }
+            String signature = sig.toString();
+            boolean fresh;
+            synchronized (BLOOM_INPUT_PROBE_SIGNATURES) {
+                fresh = BLOOM_INPUT_PROBE_SIGNATURES.size() < 128
+                        && BLOOM_INPUT_PROBE_SIGNATURES.add(signature);
+            }
+            if (fresh) {
+                System.out.println("[Facet] FACET_BLOOM_INPUT_PROBE " + signature
+                        + " main=" + (main == null ? "null"
+                            : "0x" + Long.toHexString(main.colorImage())
+                              + "/0x" + Long.toHexString(main.depthImage())));
+            }
+        }
         return resolved;
     }
+
+    /** Distinct FACET_BLOOM_INPUT_PROBE signatures seen (issue #1560 diagnostic, q-facet-v040-1847). */
+    private static final java.util.Set<String> BLOOM_INPUT_PROBE_SIGNATURES = new java.util.HashSet<>();
 
     /**
      * {@return whether a live external wrapper's image is stale as a framebuffer colour
