@@ -10248,6 +10248,9 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
 
     int staleColorTextureLogs;
 
+    /** Bounded FACET_IMMEDIATE_GATE_PROBE lines (issue #1560 diagnostic, q-facet-v040-1845). */
+    static int IMMEDIATE_GATE_PROBE_LINES;
+
 
     /**
      * Links a framebuffer's GL object name to its identity, from the mixin that sees both at bind time.
@@ -19195,6 +19198,21 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
                     liveTarget == null ? 0L : liveTarget.offTargetColorImage(),
                     publishedIdentity,
                     this.presentSwapchain.publishedFrameDepthKeys.get(textureId));
+            // Diagnostic instrument (issue #1560, q-facet-v040-1845): name this gate's inputs at
+            // the seat, so a leg can tell whether the immediate path is ever asked about a
+            // published framebuffer colour name after its identity moved, and what the
+            // owner-drop rule was actually handed. Bounded; the counter is the census.
+            if (IMMEDIATE_GATE_PROBE_LINES++ < 48) {
+                System.out.println("[Facet] FACET_IMMEDIATE_GATE_PROBE name=" + textureId
+                        + " publishedImage=0x" + Long.toHexString(publishedImage)
+                        + " recordedIdentity=0x" + Long.toHexString(
+                                this.presentSwapchain.publishedFrameImageIdentities.get(textureId))
+                        + " currentIdentity=0x" + Long.toHexString(
+                                facet$framebufferIdentityForColorTexture(textureId))
+                        + " frameImage=0x" + Long.toHexString(
+                                this.frameTarget == null ? 0L : this.frameTarget.colorImage())
+                        + " stale=" + staleFramePublication);
+            }
         }
         if (textureId != 0 && (texture == null || !texture.hasFullContent() || unpublishedAttachment
                 || unknownIdentityAttachment || staleFramePublication)) {

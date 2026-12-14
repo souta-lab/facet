@@ -837,6 +837,20 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
                     && VulkanDescriptorWrites.facet$isLive(texture) && texture.isExternal()
                     && !texture.isDepthExternal() && main != null
                     && facet$staleFramebufferPublication(texture.image(), main.colorImage());
+            // Diagnostic instrument (issue #1560, q-facet-v040-1845): the gate above is the bloom
+            // composite's only re-publication trigger, and the q-1844 leg showed exactly two
+            // borrow-live refusals and no attempt afterwards. Name the gate's inputs at the seat
+            // so a leg can tell "never called for this name" from "called, gate closed" and from
+            // "called, gate open, publish refused". Bounded; the counter is the census.
+            if (id != 0 && texture != null && texture.isExternal() && !texture.isDepthExternal()
+                    && FramebufferAttachmentTable.current().framebufferOfTexture((int) id) != 0
+                    && SINK_GATE_PROBE_LINES++ < 48) {
+                System.out.println("[Facet] FACET_SINK_GATE_PROBE id=" + id
+                        + " image=0x" + Long.toHexString(texture.image())
+                        + " main=" + (main == null ? "null" : "0x" + Long.toHexString(main.colorImage()))
+                        + " stale=" + stalePublication
+                        + " fbo=" + (fbo == null ? "null" : "set"));
+            }
             if (id != 0 && ((!VulkanDescriptorWrites.facet$isLive(texture) || !texture.isExternal())
                     || stalePublication)
                     && FramebufferAttachmentTable.current().framebufferOfTexture((int) id) != 0
@@ -905,6 +919,9 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
     }
 
     private static int SAMPLER1_IMAGE_LINES;
+
+    /** Bounded FACET_SINK_GATE_PROBE lines (issue #1560 diagnostic, q-facet-v040-1845). */
+    private static int SINK_GATE_PROBE_LINES;
 
     private final Map<SamplerKey, Long> samplerCache = new HashMap<>();
 
