@@ -582,6 +582,12 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
                                             : uniforms == null ? "none"
                                             : "0x" + Long.toHexString(uniforms.set())
                                                     + "@" + uniforms.offset()));
+                    // Eighth stage (q-facet-v040-1862): the recorded draw's execution
+                    // interior - the packed uniform values this draw's snapshot carried,
+                    // the sampler set's per-seat bindings as resolved for this draw, and
+                    // the side target's depth state the pipeline was recorded against.
+                    bloomExtractBindCensus(bloomBindDetail(program, programSet, uniforms,
+                            samplers, samplerSet, drawLayout, fbo, targets, state, drawState));
                 }
             } finally {
                 if (!mainTarget && sideOpen) {
@@ -1058,6 +1064,109 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
             return;
         }
         System.out.println("[Facet] FACET_BLOOM_EXTRACT_CENSUS kind=" + kind + " " + detail);
+    }
+
+    // Eighth stage (q-facet-v040-1862): the bind census has its own line budget so
+    // the stage-7 kinds keep the budget they were measured with.
+    private static int bloomBindLines;
+
+    private static void bloomExtractBindCensus(String detail) {
+        if (bloomBindLines++ > 260) {
+            return;
+        }
+        System.out.println("[Facet] FACET_BLOOM_EXTRACT_CENSUS kind=extract-bind " + detail);
+    }
+
+    /**
+     * The execution interior of the identified extraction draw, read at its recording
+     * point: the packed uniform bytes the draw's snapshot carried (the exact values
+     * the extract shader consumes, dumped as raw hex plus a little-endian float
+     * reading), the per-seat sampler bindings resolved for this draw together with
+     * the descriptor set and pipeline layout they were bound through, and the side
+     * target's depth state (the effective targets' depth attachment, the guest
+     * framebuffer's depth image, and the pipeline's depth test/write/compare state).
+     */
+    private static String bloomBindDetail(ProgramRec program, ProgramSetDraw programSet,
+                                          UniformDraw uniforms, ResolvedSampler[] samplers,
+                                          long samplerSet, long drawLayout, FboRec fbo,
+                                          ActiveRenderTargets targets,
+                                          DirectGlDrawState state, ExtendedFixedState drawState) {
+        StringBuilder out = new StringBuilder(512);
+        out.append("pipelineLayout=0x").append(Long.toHexString(drawLayout));
+        if (programSet != null) {
+            out.append(" uniformMode=blocks blockSet=0x")
+                    .append(Long.toHexString(programSet.set()))
+                    .append(" dynOffset=").append(programSet.dynamicOffset())
+                    .append(" blockBuffers=").append(programSet.blockBuffers().size());
+            for (BufferRec blockBuffer : programSet.blockBuffers()) {
+                out.append(" bb=0x").append(Long.toHexString(blockBuffer.buffer.buffer()));
+            }
+        } else if (uniforms != null && program != null && program.uniforms != null) {
+            byte[] values = program.uniforms;
+            out.append(" uniformMode=packed uniformSet=0x")
+                    .append(Long.toHexString(uniforms.set()))
+                    .append('@').append(uniforms.offset())
+                    .append(" uniformBytes=").append(values.length)
+                    .append(" uniformHex=");
+            int hexBytes = Math.min(values.length, 48);
+            for (int i = 0; i < hexBytes; i++) {
+                out.append(Character.forDigit((values[i] >> 4) & 0xF, 16))
+                        .append(Character.forDigit(values[i] & 0xF, 16));
+            }
+            out.append(" uniformF32=");
+            int floats = Math.min(values.length / 4, 12);
+            java.nio.ByteBuffer packed = java.nio.ByteBuffer.wrap(values)
+                    .order(java.nio.ByteOrder.LITTLE_ENDIAN);
+            for (int i = 0; i < floats; i++) {
+                if (i > 0) {
+                    out.append(',');
+                }
+                out.append(Float.toString(packed.getFloat(i * 4)));
+            }
+        } else {
+            out.append(" uniformMode=none");
+        }
+        out.append(" samplerSet=")
+                .append(samplerSet == VK_NULL_HANDLE ? "none" : "0x" + Long.toHexString(samplerSet))
+                .append(" samplerCount=").append(samplers == null ? 0 : samplers.length);
+        if (samplers != null) {
+            for (int i = 0; i < samplers.length; i++) {
+                ResolvedSampler sampler = samplers[i];
+                if (sampler == null) {
+                    out.append(" s").append(i).append("=null");
+                    continue;
+                }
+                out.append(" s").append(i)
+                        .append(".image=0x").append(Long.toHexString(sampler.image()))
+                        .append(" s").append(i)
+                        .append(".view=0x").append(Long.toHexString(sampler.imageView()))
+                        .append(" s").append(i)
+                        .append(".sampler=0x").append(Long.toHexString(sampler.sampler()))
+                        .append(" s").append(i)
+                        .append(".layout=").append(sampler.imageLayout());
+            }
+        }
+        ActiveRenderTargets.RenderTargetView depth = targets == null ? null : targets.depthAttachment();
+        out.append(" depthTest=").append(state.renderState().depthTestEnabled())
+                .append(" depthWrite=").append(state.renderState().depthWriteEnabled())
+                .append(" depthFunc=").append(drawState.depthFunc())
+                .append(" depthAttach=").append(depth == null ? "none" : "present");
+        if (depth != null) {
+            out.append(" depthView=0x").append(Long.toHexString(depth.imageViewHandle()))
+                    .append(" depthFormat=").append(depth.format())
+                    .append(" depthLoad=").append(depth.loadOp())
+                    .append(" depthStore=").append(depth.storeOp());
+        }
+        if (fbo != null && fbo.depth != null) {
+            out.append(" fboDepthImage=0x").append(Long.toHexString(fbo.depth.handle()))
+                    .append(" fboDepthFormat=").append(fbo.depth.format())
+                    .append(" fboDepthAspects=").append(fbo.depth.aspects())
+                    .append(" fboDepthLayout=").append(fbo.depth.layout())
+                    .append(" stencil=").append(hasStencil(fbo.depth));
+        } else {
+            out.append(" fboDepthImage=none");
+        }
+        return out.toString();
     }
 
     private static void bloomCensus(String kind, String detail) {
