@@ -381,15 +381,31 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
             samplers = resolveSamplers(cmd, program, fbo);
             if (samplers == null) return;
         }
+        // Diagnostic claim (issue #1560, q-facet-v040-1858): bloomContentTrack armed
+        // the pending extract target during this call's sampler resolution when this
+        // draw is the bloom window's extraction draw.
+        final boolean bloomExtractSubmit = bloomPendingExtractTarget != 0L && fbo != null
+                && fbo.color != null && fbo.color.handle() == bloomPendingExtractTarget;
+        if (bloomExtractSubmit) {
+            bloomPendingExtractTarget = 0L;
+            bloomPendingExtractProgram = state.programHandle();
+        }
         ExtendedFixedState drawState = this.extendedState;
         long pipeline;
         try {
             pipeline = pipelineFor(state, drawState, program, targets, vertices);
         } catch (RuntimeException | LinkageError failure) {
+            if (bloomExtractSubmit) {
+                bloomExtractCensus("extract-submit",
+                        "stage=pipeline result=refused error=" + failure);
+            }
             refuseDraw(PIPELINE_FAILED, failure.toString());
             return;
         }
         if (pipeline == VK_NULL_HANDLE) {
+            if (bloomExtractSubmit) {
+                bloomExtractCensus("extract-submit", "stage=pipeline result=refused-null");
+            }
             refuseDraw(PIPELINE_FAILED, "graphics pipeline creation failed");
             return;
         }
@@ -434,6 +450,10 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
                 }
                 samplerSet = samplers == null ? VK_NULL_HANDLE : allocateSamplerSet(stack, samplers);
             } catch (RuntimeException | LinkageError failure) {
+                if (bloomExtractSubmit) {
+                    bloomExtractCensus("extract-submit",
+                            "stage=descriptor result=refused error=" + failure);
+                }
                 refuseDraw(descriptorStageReason(failure), failure.toString());
                 return;
             }
@@ -532,6 +552,36 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
                 } else {
                     VK10.vkCmdDraw(cmd, draw.vertexCount(), draw.instanceCount(), draw.firstVertex(),
                             draw.firstInstance());
+                }
+                if (bloomExtractSubmit) {
+                    // The attachment actually bound at recording time: the framebuffer's
+                    // current colour image (re-read now, past beginSideRendering) and
+                    // the effective targets' first colour view/format, compared in the
+                    // leg analysis against the readback image named at resolution time.
+                    long attachImage = fbo == null || fbo.color == null ? 0L : fbo.color.handle();
+                    long attachView = targets == null || targets.colorAttachments().isEmpty()
+                            ? 0L : targets.colorAttachments().get(0).imageViewHandle();
+                    int attachFormat = targets == null || targets.colorAttachments().isEmpty()
+                            ? 0 : targets.colorAttachments().get(0).format();
+                    bloomExtractCensus("extract-submit",
+                            "stage=recorded indexed=" + draw.indexed()
+                                    + " indexCount=" + draw.indexCount()
+                                    + " vertexCount=" + draw.vertexCount()
+                                    + " instanceCount=" + draw.instanceCount()
+                                    + " pipeline=0x" + Long.toHexString(pipeline)
+                                    + " program=" + bloomPendingExtractProgram
+                                    + " attachImage=0x" + Long.toHexString(attachImage)
+                                    + " attachView=0x" + Long.toHexString(attachView)
+                                    + " attachFormat=" + attachFormat
+                                    + " extent=" + (targets == null ? 0 : targets.width())
+                                    + "x" + (targets == null ? 0 : targets.height())
+                                    + " colorWriteMask=" + state.renderState().colorWriteMask()
+                                    + " blend=" + state.renderState().blendEnabled()
+                                    + " depthTest=" + state.renderState().depthTestEnabled()
+                                    + " uniformSet=" + (programSet != null ? "blocks"
+                                            : uniforms == null ? "none"
+                                            : "0x" + Long.toHexString(uniforms.set())
+                                                    + "@" + uniforms.offset()));
                 }
             } finally {
                 if (!mainTarget && sideOpen) {
@@ -986,6 +1036,15 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
     private static int bloomExtractLines;
     private static boolean bloomWindowExtractSeen;
     private static long bloomWindowExtractTarget;
+    // Seventh stage (q-facet-v040-1858): bloomContentTrack runs inside resolveSamplers,
+    // i.e. before pipeline creation, descriptor allocation and the actual vkCmdDraw
+    // recording in submitDraw. It arms this pending target; submitDraw claims it when
+    // the same call's framebuffer colour image matches, and then reports the draw's
+    // fate past resolution: refused (with the stage), held, or recorded (with the
+    // draw counts, the pipeline handle, the fixed state that could blacken every
+    // pixel, and the attachment image/view actually bound at recording time).
+    private static long bloomPendingExtractTarget;
+    private static long bloomPendingExtractProgram;
 
     private static void bloomNoteWriter(long image, String kind) {
         if (image != 0L) {
@@ -995,7 +1054,7 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
     }
 
     private static void bloomExtractCensus(String kind, String detail) {
-        if (bloomExtractLines++ > 64) {
+        if (bloomExtractLines++ > 220) {
             return;
         }
         System.out.println("[Facet] FACET_BLOOM_EXTRACT_CENSUS kind=" + kind + " " + detail);
@@ -1080,6 +1139,7 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
                         }
                     }
                     bloomExtractCensus("extract-draw", extractDetail.toString());
+                    bloomPendingExtractTarget = targetImage;
                     bloomWindowExtractSeen = true;
                     bloomWindowExtractTarget = targetImage;
                     bloomFirstStageImage = targetImage;
