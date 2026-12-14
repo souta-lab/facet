@@ -941,11 +941,289 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
                               + "/0x" + Long.toHexString(main.depthImage())));
             }
         }
+        // Diagnostic instrument (issue #1560, q-facet-v040-1849): the q-1847 leg proved every
+        // sampler resolution in the bloom chain correct, so the seat is downstream of
+        // resolution: the CONTENT of the main image at composite time, the content of the
+        // composite output, or a clear/copy that overwrites main after the composite. Track
+        // the bloom window's main-target operations with sequence numbers and, once a
+        // frame's final composite-back draw is seen, read the previous frame's extraction
+        // image, composite output and main image back at the next frame's first stage draw
+        // (by then that frame is submitted, so the synchronous copy reads a complete frame).
+        bloomContentTrack(fbo, resolved, main, anyExternal);
         return resolved;
     }
 
     /** Distinct FACET_BLOOM_INPUT_PROBE signatures seen (issue #1560 diagnostic, q-facet-v040-1847). */
     private static final java.util.Set<String> BLOOM_INPUT_PROBE_SIGNATURES = new java.util.HashSet<>();
+
+    // ---- FACET_BLOOM_CONTENT_PROBE state (issue #1560 diagnostic, q-facet-v040-1849) ----
+    private static long bloomSeq;
+    private static boolean bloomWindowOpen;
+    private static boolean bloomFinalSeen;
+    private static int bloomCensusLines;
+    private static long bloomFirstStageImage;
+    private static int bloomFirstStageW, bloomFirstStageH, bloomFirstStageLayout;
+    private static long bloomLastStageImage;
+    private static int bloomLastStageW, bloomLastStageH, bloomLastStageLayout;
+    private static boolean bloomReadbackPending;
+    private static long bloomSnapExtract, bloomSnapComposite, bloomSnapMain;
+    private static int bloomSnapExtractW, bloomSnapExtractH, bloomSnapExtractLayout;
+    private static int bloomSnapCompositeW, bloomSnapCompositeH, bloomSnapCompositeLayout;
+    private static int bloomSnapMainW, bloomSnapMainH, bloomSnapMainLayout;
+    private static int bloomReadbackSamples;
+
+    private static void bloomCensus(String kind, String detail) {
+        if (bloomCensusLines++ > 400) {
+            return;
+        }
+        System.out.println("[Facet] FACET_BLOOM_CONTENT_CENSUS seq=" + (++bloomSeq)
+                + " kind=" + kind + " " + detail);
+    }
+
+    private void bloomContentTrack(FboRec fbo, ResolvedSampler[] resolved,
+                                   DirectGlFrameBridge.MainImages main, boolean anyExternal) {
+        try {
+            long mainColor = main == null ? 0L : main.colorImage();
+            boolean seatsMain = false;
+            for (ResolvedSampler seat : resolved) {
+                if (seat != null && mainColor != 0L && seat.image() == mainColor) {
+                    seatsMain = true;
+                    break;
+                }
+            }
+            boolean targetIsMain = fbo == null;
+            if (!targetIsMain && seatsMain) {
+                // A bloom stage (extraction or composite) sampling the main image.
+                if (bloomReadbackPending && bloomReadbackSamples < 4) {
+                    bloomReadbackPending = false;
+                    bloomReadbackSamples++;
+                    bloomReadbackOne("extract", bloomSnapExtract, bloomSnapExtractW,
+                            bloomSnapExtractH, bloomSnapExtractLayout);
+                    bloomReadbackOne("composite", bloomSnapComposite, bloomSnapCompositeW,
+                            bloomSnapCompositeH, bloomSnapCompositeLayout);
+                    bloomReadbackOne("main-final", bloomSnapMain, bloomSnapMainW,
+                            bloomSnapMainH, bloomSnapMainLayout);
+                }
+                if (!bloomWindowOpen || bloomFinalSeen) {
+                    // A stage draw after the previous frame's final draw opens the next
+                    // frame's window; the census stays open across the final draw so a
+                    // clear/copy landing after it is still recorded in sequence.
+                    bloomWindowOpen = true;
+                    bloomFinalSeen = false;
+                    bloomFirstStageImage = 0L;
+                    bloomCensus("window-open", "target=0x"
+                            + Long.toHexString(fbo.color == null ? 0L : fbo.color.handle()));
+                }
+                long targetImage = fbo.color == null ? 0L : fbo.color.handle();
+                int tw = fbo.targets == null ? 0 : fbo.targets.width();
+                int th = fbo.targets == null ? 0 : fbo.targets.height();
+                int tl = fbo.color == null ? 0 : fbo.color.layout();
+                if (bloomFirstStageImage == 0L) {
+                    bloomFirstStageImage = targetImage;
+                    bloomFirstStageW = tw;
+                    bloomFirstStageH = th;
+                    bloomFirstStageLayout = tl;
+                }
+                bloomLastStageImage = targetImage;
+                bloomLastStageW = tw;
+                bloomLastStageH = th;
+                bloomLastStageLayout = tl;
+                bloomCensus("stage", "target=0x" + Long.toHexString(targetImage)
+                        + " extent=" + tw + "x" + th);
+                return;
+            }
+            if (targetIsMain && bloomWindowOpen) {
+                StringBuilder seats = new StringBuilder();
+                for (int i = 0; i < resolved.length; i++) {
+                    seats.append(i).append('=')
+                            .append(resolved[i] == null ? "0" : Long.toHexString(resolved[i].image()))
+                            .append(',');
+                }
+                if (anyExternal && !bloomFinalSeen) {
+                    bloomFinalSeen = true;
+                    bloomCensus("final", "seats=" + seats);
+                    // Snapshot this frame's three images; they are read back at the next
+                    // frame's first stage draw, when this frame has been submitted whole.
+                    bloomSnapExtract = bloomFirstStageImage;
+                    bloomSnapExtractW = bloomFirstStageW;
+                    bloomSnapExtractH = bloomFirstStageH;
+                    bloomSnapExtractLayout = bloomFirstStageLayout;
+                    bloomSnapComposite = bloomLastStageImage;
+                    bloomSnapCompositeW = bloomLastStageW;
+                    bloomSnapCompositeH = bloomLastStageH;
+                    bloomSnapCompositeLayout = bloomLastStageLayout;
+                    ActiveRenderTargets mainTargets = DirectGlFrameBridge.mainTargets();
+                    bloomSnapMain = mainColor;
+                    bloomSnapMainW = mainTargets == null ? 0 : mainTargets.width();
+                    bloomSnapMainH = mainTargets == null ? 0 : mainTargets.height();
+                    bloomSnapMainLayout = main == null ? 0 : main.colorLayout();
+                    bloomReadbackPending = bloomSnapComposite != 0L;
+                } else {
+                    bloomCensus(anyExternal ? "main-draw-after-final" : "main-draw",
+                            "seats=" + seats);
+                }
+            }
+        } catch (Throwable error) {
+            System.out.println("[Facet] FACET_BLOOM_CONTENT_CENSUS kind=track-failed error=" + error);
+        }
+    }
+
+    /**
+     * Synchronous one-image readback for the bloom content probe: copies {@code image} (resting
+     * in {@code restingLayout}) to a host buffer through the context's one-shot command path
+     * (which submits and waits), then prints per-byte-channel means, the black fraction and the
+     * bright fraction. Byte channels are reported positionally (b0..b3) so the numbers are
+     * valid for both RGBA8 and BGRA8 images. Diagnostic only; never throws.
+     */
+    private void bloomReadbackOne(String label, long image, int width, int height, int restingLayout) {
+        if (image == 0L || width <= 0 || height <= 0) {
+            System.out.println("[Facet] FACET_BLOOM_CONTENT_READBACK sample=" + bloomReadbackSamples
+                    + " label=" + label + " skipped image=0x" + Long.toHexString(image)
+                    + " extent=" + width + "x" + height);
+            return;
+        }
+        long buffer = 0L;
+        long memory = 0L;
+        boolean submitted = false;
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            long bytes = (long) width * (long) height * 4L;
+            org.lwjgl.vulkan.VkBufferCreateInfo bufferInfo = org.lwjgl.vulkan.VkBufferCreateInfo
+                    .calloc(stack).sType$Default().size(bytes)
+                    .usage(VK10.VK_BUFFER_USAGE_TRANSFER_DST_BIT)
+                    .sharingMode(VK10.VK_SHARING_MODE_EXCLUSIVE);
+            LongBuffer handle = stack.mallocLong(1);
+            if (VK10.vkCreateBuffer(this.device, bufferInfo, null, handle) != VK_SUCCESS) {
+                System.out.println("[Facet] FACET_BLOOM_CONTENT_READBACK label=" + label + " createBuffer failed");
+                return;
+            }
+            buffer = handle.get(0);
+            org.lwjgl.vulkan.VkMemoryRequirements requirements =
+                    org.lwjgl.vulkan.VkMemoryRequirements.calloc(stack);
+            VK10.vkGetBufferMemoryRequirements(this.device, buffer, requirements);
+            org.lwjgl.vulkan.VkMemoryAllocateInfo allocate = org.lwjgl.vulkan.VkMemoryAllocateInfo
+                    .calloc(stack).sType$Default().allocationSize(requirements.size())
+                    .memoryTypeIndex(this.context.memoryTypeIndex(requirements.memoryTypeBits(),
+                            VK10.VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT
+                                    | VK10.VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                            "the bloom content probe readback buffer"));
+            if (VulkanContext.allocateMemory(this.device, allocate, handle, "readbackStaging") != VK_SUCCESS) {
+                System.out.println("[Facet] FACET_BLOOM_CONTENT_READBACK label=" + label + " allocate failed");
+                return;
+            }
+            memory = handle.get(0);
+            if (VK10.vkBindBufferMemory(this.device, buffer, memory, 0) != VK_SUCCESS) {
+                this.context.releaseReadbackAllocation(buffer, memory);
+                buffer = 0L;
+                memory = 0L;
+                System.out.println("[Facet] FACET_BLOOM_CONTENT_READBACK label=" + label + " bind failed");
+                return;
+            }
+            VkCommandBuffer commands = this.context.beginCommands();
+            org.lwjgl.vulkan.VkImageMemoryBarrier.Buffer toTransfer =
+                    org.lwjgl.vulkan.VkImageMemoryBarrier.calloc(1, stack);
+            toTransfer.get(0).sType$Default()
+                    .oldLayout(restingLayout)
+                    .newLayout(VK10.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL)
+                    .srcQueueFamilyIndex(VK10.VK_QUEUE_FAMILY_IGNORED)
+                    .dstQueueFamilyIndex(VK10.VK_QUEUE_FAMILY_IGNORED)
+                    .image(image)
+                    .srcAccessMask(VK10.VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK10.VK_ACCESS_MEMORY_WRITE_BIT)
+                    .dstAccessMask(VK10.VK_ACCESS_TRANSFER_READ_BIT);
+            toTransfer.get(0).subresourceRange()
+                    .aspectMask(VK10.VK_IMAGE_ASPECT_COLOR_BIT)
+                    .baseMipLevel(0).levelCount(1).baseArrayLayer(0).layerCount(1);
+            VK10.vkCmdPipelineBarrier(commands,
+                    VK10.VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
+                            | VK10.VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT
+                            | VK10.VK_PIPELINE_STAGE_TRANSFER_BIT,
+                    VK10.VK_PIPELINE_STAGE_TRANSFER_BIT, 0, null, null, toTransfer);
+            org.lwjgl.vulkan.VkBufferImageCopy.Buffer copy =
+                    org.lwjgl.vulkan.VkBufferImageCopy.calloc(1, stack);
+            copy.get(0).bufferOffset(0).bufferRowLength(0).bufferImageHeight(0);
+            copy.get(0).imageSubresource().aspectMask(VK10.VK_IMAGE_ASPECT_COLOR_BIT)
+                    .mipLevel(0).baseArrayLayer(0).layerCount(1);
+            copy.get(0).imageOffset().set(0, 0, 0);
+            copy.get(0).imageExtent().set(width, height, 1);
+            VK10.vkCmdCopyImageToBuffer(commands, image,
+                    VK10.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buffer, copy);
+            org.lwjgl.vulkan.VkImageMemoryBarrier.Buffer back =
+                    org.lwjgl.vulkan.VkImageMemoryBarrier.calloc(1, stack);
+            back.get(0).sType$Default()
+                    .oldLayout(VK10.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL)
+                    .newLayout(restingLayout)
+                    .srcQueueFamilyIndex(VK10.VK_QUEUE_FAMILY_IGNORED)
+                    .dstQueueFamilyIndex(VK10.VK_QUEUE_FAMILY_IGNORED)
+                    .image(image)
+                    .srcAccessMask(VK10.VK_ACCESS_TRANSFER_READ_BIT)
+                    .dstAccessMask(VK10.VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK10.VK_ACCESS_MEMORY_READ_BIT);
+            back.get(0).subresourceRange()
+                    .aspectMask(VK10.VK_IMAGE_ASPECT_COLOR_BIT)
+                    .baseMipLevel(0).levelCount(1).baseArrayLayer(0).layerCount(1);
+            VK10.vkCmdPipelineBarrier(commands, VK10.VK_PIPELINE_STAGE_TRANSFER_BIT,
+                    VK10.VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
+                            | VK10.VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT
+                            | VK10.VK_PIPELINE_STAGE_TRANSFER_BIT,
+                    0, null, null, back);
+            this.context.endCommands(commands, "bloom-content-probe");
+            submitted = true;
+            org.lwjgl.PointerBuffer mapped = stack.mallocPointer(1);
+            if (VK10.vkMapMemory(this.device, memory, 0, bytes, 0, mapped) != VK_SUCCESS) {
+                System.out.println("[Facet] FACET_BLOOM_CONTENT_READBACK label=" + label + " map failed");
+                return;
+            }
+            try {
+                ByteBuffer pixels = MemoryUtil.memByteBuffer(mapped.get(0), (int) bytes);
+                long[] sums = new long[4];
+                long black = 0L;
+                long bright = 0L;
+                java.util.Set<Integer> distinct = new java.util.HashSet<>();
+                long count = (long) width * (long) height;
+                for (long p = 0; p < count; p++) {
+                    int base = (int) (p * 4L);
+                    int b0 = pixels.get(base) & 0xFF;
+                    int b1 = pixels.get(base + 1) & 0xFF;
+                    int b2 = pixels.get(base + 2) & 0xFF;
+                    int b3 = pixels.get(base + 3) & 0xFF;
+                    sums[0] += b0;
+                    sums[1] += b1;
+                    sums[2] += b2;
+                    sums[3] += b3;
+                    if (b0 <= 8 && b1 <= 8 && b2 <= 8) {
+                        black++;
+                    }
+                    if (Math.max(b0, Math.max(b1, b2)) >= 32) {
+                        bright++;
+                    }
+                    if (p % 13L == 0L) {
+                        distinct.add(Integer.valueOf((b3 << 24) | (b0 << 16) | (b1 << 8) | b2));
+                    }
+                }
+                System.out.println("[Facet] FACET_BLOOM_CONTENT_READBACK sample=" + bloomReadbackSamples
+                        + " label=" + label + " image=0x" + Long.toHexString(image)
+                        + " extent=" + width + "x" + height
+                        + " mean=" + (sums[0] / count) + "," + (sums[1] / count) + ","
+                        + (sums[2] / count) + "," + (sums[3] / count)
+                        + " blackFrac=" + String.format(java.util.Locale.ROOT, "%.4f",
+                                Double.valueOf((double) black / (double) count))
+                        + " brightFrac=" + String.format(java.util.Locale.ROOT, "%.4f",
+                                Double.valueOf((double) bright / (double) count))
+                        + " distinctSampled=" + distinct.size());
+            } finally {
+                VK10.vkUnmapMemory(this.device, memory);
+            }
+        } catch (Throwable error) {
+            System.out.println("[Facet] FACET_BLOOM_CONTENT_READBACK label=" + label
+                    + " failed error=" + error);
+        } finally {
+            if (buffer != 0L || memory != 0L) {
+                if (submitted) {
+                    this.context.quarantineReadbackBuffer(buffer, memory, "bloom content probe");
+                } else {
+                    this.context.releaseReadbackAllocation(buffer, memory);
+                }
+            }
+        }
+    }
 
     /**
      * {@return whether a live external wrapper's image is stale as a framebuffer colour
@@ -3274,6 +3552,13 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
             if (framebufferId == 0L
                     && FrameCoordinator.packClearGateAny((spec.clearMask() & COLOR_ASPECT) != 0)
                             == FrameCoordinator.PackClearGate.SUPPRESS) {
+                // Diagnostic (issue #1560, q-facet-v040-1849): a main colour clear the pack
+                // gate suppresses is still a census event inside the bloom window.
+                if (bloomWindowOpen && (spec.clearMask() & COLOR_ASPECT) != 0) {
+                    bloomCensus(bloomFinalSeen ? "main-clear-suppressed-after-final"
+                                    : "main-clear-suppressed",
+                            "rgba=" + spec.r() + "," + spec.g() + "," + spec.b() + "," + spec.a());
+                }
                 return;
             }
             recordFramebufferClear(framebufferId, spec);
@@ -3356,6 +3641,20 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
         int count = colorCount + (depthStencil == 0 ? 0 : 1);
         if (count == 0 && !maskedColor && !maskedStencil) {
             return;
+        }
+
+        // Diagnostic (issue #1560, q-facet-v040-1849): census every recorded main-target
+        // write inside the bloom window, in sequence with the stage/final draws.
+        if (framebufferId == 0L && bloomWindowOpen) {
+            if ((spec.clearMask() & COLOR_ASPECT) != 0 && (colorCount > 0 || maskedColor)) {
+                bloomCensus(bloomFinalSeen ? "main-clear-after-final" : "main-clear",
+                        "rgba=" + spec.r() + "," + spec.g() + "," + spec.b() + "," + spec.a()
+                                + " masked=" + maskedColor + " slot=" + spec.colorAttachment());
+            }
+            if (depthStencil != 0) {
+                bloomCensus(bloomFinalSeen ? "main-depthclear-after-final" : "main-depthclear",
+                        "depth=" + spec.depth());
+            }
         }
 
         int x0 = 0, y0 = 0, x1 = targets.width(), y1 = targets.height();
@@ -3448,6 +3747,13 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
     }
 
     private void recordFramebufferBlit(long srcId, long dstId, BlitRegion region) {
+        // Diagnostic (issue #1560, q-facet-v040-1849): census blits/copies landing on main
+        // inside the bloom window, in sequence with the stage/final draws and clears.
+        if (dstId == 0L && bloomWindowOpen) {
+            bloomCensus(bloomFinalSeen ? "main-blit-after-final" : "main-blit",
+                    "src=" + srcId + " region=" + region.srcX0() + "," + region.srcY0()
+                            + "-" + region.srcX1() + "," + region.srcY1());
+        }
         VkCommandBuffer cmd = DirectGlFrameBridge.commandBuffer();
         if (cmd == null) {
             return;
