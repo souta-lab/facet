@@ -386,10 +386,21 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
         try {
             pipeline = pipelineFor(state, drawState, program, targets, vertices);
         } catch (RuntimeException | LinkageError failure) {
+            if (bloomPendingExtractSubmit) {
+                bloomPendingExtractSubmit = false;
+                bloomSubmitCensus("extract-refused", "stage=pipeline-create"
+                        + " extractTarget=0x" + Long.toHexString(bloomPendingExtractTarget)
+                        + " detail=" + failure);
+            }
             refuseDraw(PIPELINE_FAILED, failure.toString());
             return;
         }
         if (pipeline == VK_NULL_HANDLE) {
+            if (bloomPendingExtractSubmit) {
+                bloomPendingExtractSubmit = false;
+                bloomSubmitCensus("extract-refused", "stage=pipeline-null"
+                        + " extractTarget=0x" + Long.toHexString(bloomPendingExtractTarget));
+            }
             refuseDraw(PIPELINE_FAILED, "graphics pipeline creation failed");
             return;
         }
@@ -434,6 +445,12 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
                 }
                 samplerSet = samplers == null ? VK_NULL_HANDLE : allocateSamplerSet(stack, samplers);
             } catch (RuntimeException | LinkageError failure) {
+                if (bloomPendingExtractSubmit) {
+                    bloomPendingExtractSubmit = false;
+                    bloomSubmitCensus("extract-refused", "stage=descriptor"
+                            + " extractTarget=0x" + Long.toHexString(bloomPendingExtractTarget)
+                            + " detail=" + failure);
+                }
                 refuseDraw(descriptorStageReason(failure), failure.toString());
                 return;
             }
@@ -533,7 +550,44 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
                     VK10.vkCmdDraw(cmd, draw.vertexCount(), draw.instanceCount(), draw.firstVertex(),
                             draw.firstInstance());
                 }
+                if (bloomPendingExtractSubmit) {
+                    // Seventh-stage census (q-facet-v040-1858): this point is past every
+                    // refusal exit and the draw call above has actually been recorded, so
+                    // this line - not the 1851 identification line - is the proof of
+                    // recording. The record-time attachment is the side rendering opened
+                    // for this draw: its colour image (fbo.color) and the views the
+                    // dynamic rendering began with (targets), compared against the
+                    // extraction target the identification named.
+                    bloomPendingExtractSubmit = false;
+                    bloomWindowSubmitRecorded = true;
+                    StringBuilder views = new StringBuilder();
+                    for (ActiveRenderTargets.RenderTargetView view : targets.colorAttachments()) {
+                        views.append("0x").append(Long.toHexString(view.imageViewHandle())).append(',');
+                    }
+                    long recordImage = fbo == null || fbo.color == null ? 0L : fbo.color.handle();
+                    bloomSubmitCensus("extract-recorded",
+                            "pipeline=0x" + Long.toHexString(pipeline)
+                                    + " indexed=" + draw.indexed()
+                                    + " vertexCount=" + draw.vertexCount()
+                                    + " indexCount=" + draw.indexCount()
+                                    + " instanceCount=" + draw.instanceCount()
+                                    + " firstVertex=" + draw.firstVertex()
+                                    + " firstIndex=" + draw.firstIndex()
+                                    + " recordImage=0x" + Long.toHexString(recordImage)
+                                    + " extractTarget=0x" + Long.toHexString(bloomPendingExtractTarget)
+                                    + " attachmentMatch=" + (recordImage == bloomPendingExtractTarget)
+                                    + " colorViews=" + views
+                                    + " extent=" + targets.width() + "x" + targets.height());
+                }
             } finally {
+                if (bloomPendingExtractSubmit) {
+                    // The recording block exited without reaching the draw call (an
+                    // exception between begin-rendering and vkCmdDraw): name it instead
+                    // of letting the armed flag leak into the next draw.
+                    bloomPendingExtractSubmit = false;
+                    bloomSubmitCensus("extract-not-recorded", "stage=record-block"
+                            + " extractTarget=0x" + Long.toHexString(bloomPendingExtractTarget));
+                }
                 if (!mainTarget && sideOpen) {
                     finishSideRendering(cmd, stack, fbo);
                 }
@@ -987,6 +1041,29 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
     private static boolean bloomWindowExtractSeen;
     private static long bloomWindowExtractTarget;
 
+    // ---- FACET_BLOOM_SUBMIT_CENSUS state (issue #1560 diagnostic, q-facet-v040-1858) ----
+    // Seventh stage: the 1851 leg proved the extraction draw is identified at sampler
+    // resolution in every window and its input is the live main image, yet the extraction
+    // image reads back completely empty. Identification happens inside resolveSamplers,
+    // BEFORE pipeline creation and descriptor allocation, so "extractRecorded" in the
+    // 1851 census does not prove a draw ever reached vkCmdDraw. bloomPendingExtractSubmit
+    // is armed by bloomContentTrack when it identifies the extraction draw of the current
+    // submitDraw call; submitDraw then either emits kind=extract-recorded at the actual
+    // vkCmdDraw/vkCmdDrawIndexed recording point (with the bound pipeline, the draw
+    // counts and the record-time attachment), or kind=extract-refused at the refusal
+    // exit that killed the draw, and window-final summarises submitRecorded per window.
+    private static int bloomSubmitLines;
+    private static boolean bloomPendingExtractSubmit;
+    private static long bloomPendingExtractTarget;
+    private static boolean bloomWindowSubmitRecorded;
+
+    private static void bloomSubmitCensus(String kind, String detail) {
+        if (bloomSubmitLines++ > 96) {
+            return;
+        }
+        System.out.println("[Facet] FACET_BLOOM_SUBMIT_CENSUS kind=" + kind + " " + detail);
+    }
+
     private static void bloomNoteWriter(long image, String kind) {
         if (image != 0L) {
             bloomLastWriter.put(Long.valueOf(image),
@@ -1045,6 +1122,7 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
                     bloomFirstStageImage = 0L;
                     bloomWindowExtractSeen = false;
                     bloomWindowExtractTarget = 0L;
+                    bloomWindowSubmitRecorded = false;
                     bloomCensus("window-open", "target=0x"
                             + Long.toHexString(fbo.color == null ? 0L : fbo.color.handle()));
                 }
@@ -1082,6 +1160,8 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
                     bloomExtractCensus("extract-draw", extractDetail.toString());
                     bloomWindowExtractSeen = true;
                     bloomWindowExtractTarget = targetImage;
+                    bloomPendingExtractSubmit = true;
+                    bloomPendingExtractTarget = targetImage;
                     bloomFirstStageImage = targetImage;
                     bloomFirstStageW = tw;
                     bloomFirstStageH = th;
@@ -1114,7 +1194,8 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
                     bloomExtractCensus("window-final",
                             "extractRecorded=" + bloomWindowExtractSeen
                                     + " extractTarget=0x"
-                                    + Long.toHexString(bloomWindowExtractTarget));
+                                    + Long.toHexString(bloomWindowExtractTarget)
+                                    + " submitRecorded=" + bloomWindowSubmitRecorded);
                     bloomCensus("final", "seats=" + seats);
                     // Snapshot this frame's three images; they are read back at the next
                     // frame's first stage draw, when this frame has been submitted whole.
