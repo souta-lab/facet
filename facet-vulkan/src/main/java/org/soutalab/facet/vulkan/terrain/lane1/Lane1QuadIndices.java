@@ -107,6 +107,14 @@ final class Lane1QuadIndices {
                 sixteenBit ? VK10.VK_INDEX_TYPE_UINT16 : VK10.VK_INDEX_TYPE_UINT32);
     }
 
+    long bufferHandle() {
+        return buffer == null ? VK10.VK_NULL_HANDLE : buffer.buffer();
+    }
+
+    int indexType() {
+        return sixteenBit ? VK10.VK_INDEX_TYPE_UINT16 : VK10.VK_INDEX_TYPE_UINT32;
+    }
+
     void delete() {
         if (buffer != null) {
             buffer.delete();

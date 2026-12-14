@@ -52,6 +52,14 @@ public final class VulkanDynamicRendering {
     public static void beginRendering(VkCommandBuffer cmd, MemoryStack stack, ActiveRenderTargets targets,
                                       float[][] clearColors, float clearDepth, int clearStencil,
                                       int colorLayout, int depthLayout, boolean stencilAttached) {
+        beginRendering(cmd, stack, targets, clearColors, clearDepth, clearStencil,
+                colorLayout, depthLayout, stencilAttached, false);
+    }
+
+    public static void beginRendering(VkCommandBuffer cmd, MemoryStack stack, ActiveRenderTargets targets,
+                                      float[][] clearColors, float clearDepth, int clearStencil,
+                                      int colorLayout, int depthLayout, boolean stencilAttached,
+                                      boolean secondaryContents) {
         VkRenderingAttachmentInfo.Buffer colourInfos = null;
         if (!targets.colorAttachments().isEmpty()) {
             colourInfos = VkRenderingAttachmentInfo.calloc(targets.colorAttachments().size(), stack);
@@ -71,6 +79,7 @@ public final class VulkanDynamicRendering {
             }
         }
         VkRenderingInfo rendering = VkRenderingInfo.calloc(stack).sType$Default()
+                .flags(secondaryContents ? VK13.VK_RENDERING_CONTENTS_SECONDARY_COMMAND_BUFFERS_BIT : 0)
                 .renderArea(org.lwjgl.vulkan.VkRect2D.calloc(stack)
                         .offset(org.lwjgl.vulkan.VkOffset2D.calloc(stack).set(0, 0))
                         .extent(org.lwjgl.vulkan.VkExtent2D.calloc(stack)

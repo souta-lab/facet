@@ -125,6 +125,24 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
      * buffer is open; the frame boundary's single flush lands the copies first by queue order. The
      * coordinator owns the flag's documentation; this is the same probe read on the Lane 1 seat.
      */
+    /**
+     * Terrain-only Render Worker Thread prototype switch
+     * ({@code -Dfacet.debug.probes=facet.vulkan.terrainWorkerProto}, default off).
+     * When off, zero worker threads are spawned and {@link #recordPass} executes the
+     * existing inline recording path unchanged.
+     */
+    private static final boolean TERRAIN_WORKER_PROTO =
+            org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.vulkan.terrainWorkerProto");
+
+    public static boolean terrainWorkerProtoEnabled() {
+        return TERRAIN_WORKER_PROTO;
+    }
+
+    private TerrainRenderWorker terrainWorker;
+    private boolean workerCaptureActive;
+    private int[] workerCapturePacked;
+    private int workerCaptureCount;
+
     private static final boolean SINGLE_BOUNDARY_UPLOAD_FLUSH =
             true;
     /**
@@ -1811,6 +1829,150 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
         }
     }
 
+    /**
+     * Main-thread Phase 1 of the terrain-only Render Worker Thread prototype (default OFF):
+     * resolves descriptors, pipelines, push constants, and CPU draw commands into an immutable
+     * {@link TerrainWorkerPacket} and submits it lock-free to {@link TerrainRenderWorker}.
+     */
+    public synchronized TerrainRenderWorker.Ticket submitTerrainWorkerPass(
+            TerrainPassKind kind, VkCommandBuffer primaryCommandBuffer,
+            int colorFormat, int depthFormat, int frameSlot,
+            int viewportX, int viewportY, int viewportWidth, int viewportHeight,
+            long atlasView, long lightmapView, int atlasWidth, int atlasHeight,
+            int atlasMaxLod, long atlasKey, float atlasAnisotropy, long lightmapKey) {
+        if (terrainWorker == null) {
+            terrainWorker = new TerrainRenderWorker(
+                    new TerrainRenderWorker.VulkanSecondaryRecorderBackend(context, FRAME_SLOTS),
+                    "Facet-Terrain-Worker");
+        }
+        this.atlasCellsU = atlasWidth / 16.0f;
+        this.atlasCellsV = atlasHeight / 16.0f;
+        this.lastAtlasKey = atlasKey;
+        org.soutalab.facet.vulkan.SectionQuadCensus.noteAtlasObserved(atlasView, atlasKey);
+        ensureAtlasSampler(atlasMaxLod, atlasAnisotropy);
+        int kindOrdinal = kind.ordinal();
+        int slot = Math.floorMod(frameSlot, FRAME_SLOTS);
+        uploadFrameDescriptors(slot);
+        int descriptorIndex = imageDescriptorIndex(slot, kindOrdinal);
+        if (PERSISTENT_DESCRIPTORS) {
+            int families = captureFamilyArmed() ? 2 : 1;
+            boolean rewritten = imageDescriptorRewriteNeeded(
+                    imageTupleWritten[descriptorIndex], writtenImageTuples[descriptorIndex],
+                    atlasView, lightmapView, atlasSampler, lightmapSampler, families);
+            if (rewritten) {
+                writeImageDescriptors(slot, kindOrdinal, atlasView, lightmapView);
+                long[] tuple = writtenImageTuples[descriptorIndex];
+                tuple[0] = atlasView;
+                tuple[1] = lightmapView;
+                tuple[2] = atlasSampler;
+                tuple[3] = lightmapSampler;
+                tuple[4] = families;
+                imageTupleWritten[descriptorIndex] = true;
+            }
+            boundViews[descriptorIndex][0] = atlasView;
+            boundViews[descriptorIndex][1] = lightmapView;
+        } else if (boundViews[descriptorIndex][0] != atlasView || boundViews[descriptorIndex][1] != lightmapView) {
+            writeImageDescriptors(slot, kindOrdinal, atlasView, lightmapView);
+            boundViews[descriptorIndex][0] = atlasView;
+            boundViews[descriptorIndex][1] = lightmapView;
+        }
+
+        // Pre-resolve pipelines, descriptor sets, layout, and push constants on main thread.
+        long axisPipe = pipelineFor(colorFormat, depthFormat, kindOrdinal, false, axisPrograms[kindOrdinal]);
+        long generalPipe = pipelineFor(colorFormat, depthFormat, kindOrdinal, true, generalPrograms[kindOrdinal]);
+        long layout = captureFamilyArmed() ? capturePipelineLayout : pipelineLayout;
+        long axisSet = captureFamilyArmed() ? captureSets[slot][kindOrdinal][0] : sets[slot][kindOrdinal][0];
+        long generalSet = captureFamilyArmed() ? captureSets[slot][kindOrdinal][1] : sets[slot][kindOrdinal][1];
+        boolean flip = kindOrdinal < TerrainPassKind.SHADOW_SOLID.ordinal()
+                && FrameCoordinator.mainTargetBorrowedAny();
+        int frontFace = org.soutalab.facet.vulkan.PresentFlip.frontFace(FRONT_FACE, flip);
+        byte[] pushBytes = new byte[PUSH_BYTES];
+        ByteBuffer pushBuf = ByteBuffer.wrap(pushBytes).order(java.nio.ByteOrder.nativeOrder());
+        writePushConstants(pushBuf);
+
+        // Capture CPU draw-stage commands without touching primaryCommandBuffer.
+        workerCaptureActive = true;
+        workerCaptureCount = 0;
+        try {
+            VulkanCommandStream captureStream = new VulkanCommandStream() {
+                @Override public long nativeCommandBuffer() { return primaryCommandBuffer.address(); }
+                @Override public void beginRendering(ActiveRenderTargets targets) {}
+                @Override public void endRendering() {}
+                @Override public void bindTerrainProgram(TerrainStageProgram program) {}
+                @Override public int frameSlot() { return slot; }
+                @Override public long frameId() { return Lane1TerrainFrontend.this.frameId; }
+            };
+            drawStage.recordTerrainPass(captureStream, kind, axisPrograms[kindOrdinal], null);
+        } finally {
+            workerCaptureActive = false;
+        }
+
+        TerrainWorkerPacket packet = new TerrainWorkerPacket(
+                this.frameId,
+                slot,
+                kindOrdinal,
+                kind,
+                colorFormat,
+                depthFormat,
+                VulkanDepthFormat.hasStencil(depthFormat),
+                viewportX,
+                viewportY,
+                viewportWidth,
+                viewportHeight,
+                flip,
+                frontFace,
+                context.pipelineFragmentShadingRateSupported(),
+                layout,
+                axisPipe,
+                generalPipe,
+                axisSet,
+                generalSet,
+                axisIndices.bufferHandle(),
+                axisIndices.indexType(),
+                generalIndices.bufferHandle(),
+                generalIndices.indexType(),
+                pushBytes,
+                workerCapturePacked,
+                workerCaptureCount,
+                System.nanoTime());
+        return terrainWorker.submit(packet);
+    }
+
+    /**
+     * Main-thread join seat for the terrain-only Render Worker Thread prototype: awaits
+     * secondary command buffer recording, executes it inside the caller's open dynamic
+     * rendering scope, and feeds {@link PipelineOverlapTimings}.
+     */
+    public void executeTerrainWorkerPass(VkCommandBuffer primaryCommandBuffer,
+                                         TerrainRenderWorker.Ticket ticket,
+                                         long mainStageStartNanos,
+                                         long mainStageEndNanos) {
+        long joinStart = System.nanoTime();
+        TerrainRenderWorker.Completion completion = ticket.await();
+        long joinEnd = System.nanoTime();
+        if (!completion.succeeded()) {
+            throw new IllegalStateException("TerrainRenderWorker recording failed for frame "
+                    + completion.frameId(), completion.error());
+        }
+        long secondaryHandle = completion.secondaryCommandBufferHandle();
+        if (secondaryHandle != VK10.VK_NULL_HANDLE) {
+            try (MemoryStack stack = MemoryStack.stackPush()) {
+                org.lwjgl.PointerBuffer pCmd = stack.pointers(secondaryHandle);
+                VK10.vkCmdExecuteCommands(primaryCommandBuffer, pCmd);
+            }
+        }
+        if (PipelineOverlapTimings.enabled()) {
+            PipelineOverlapTimings.global().record(
+                    completion.frameId(),
+                    mainStageStartNanos,
+                    mainStageEndNanos,
+                    completion.workerStartNanos(),
+                    completion.workerEndNanos(),
+                    joinEnd - joinStart,
+                    true);
+        }
+    }
+
     // This frontend owns one device. Keep only the last generic stream handle.
     private VkCommandBuffer foreignCommandBuffer;
     // D-6: same last-handle cache pattern for raw command-buffer handles.
@@ -1884,6 +2046,21 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
 
     private void sinkDraw(VulkanCommandStream stream, TerrainPassKind kind,
                           int[] packed, int offset, int commandCount) {
+        if (workerCaptureActive) {
+            int words = commandCount * 4;
+            if (words > 0) {
+                int needed = (workerCaptureCount + commandCount) * 4;
+                if (workerCapturePacked == null || workerCapturePacked.length < needed) {
+                    int newCap = Math.max(needed, workerCapturePacked == null ? 256 : workerCapturePacked.length * 2);
+                    workerCapturePacked = workerCapturePacked == null
+                            ? new int[newCap]
+                            : java.util.Arrays.copyOf(workerCapturePacked, newCap);
+                }
+                System.arraycopy(packed, offset, workerCapturePacked, workerCaptureCount * 4, words);
+                workerCaptureCount += commandCount;
+            }
+            return;
+        }
         boolean sinkBrackets = org.soutalab.facet.vulkan.FramePassTimings.enabled()
                 || org.soutalab.facet.vulkan.FramePassTimings.countsCallsEnabled();
         if (sinkBrackets) org.soutalab.facet.vulkan.FramePassTimings.beginUnclassified("tdsSinkPrologue");
@@ -5833,6 +6010,10 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
         }
         for (VulkanHostBuffer sorted : sortedIndexBuffers) {
             if (sorted != null) sorted.delete();
+        }
+        if (terrainWorker != null) {
+            terrainWorker.close();
+            terrainWorker = null;
         }
         axisIndices.delete();
         generalIndices.delete();

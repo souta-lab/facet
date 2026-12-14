@@ -958,14 +958,35 @@ public final class VulkanBackendAdapter implements VulkanRenderer {
             // GPU time and pipeline statistics describe the same recording. When the probe is
             // off begin returns -1 and both calls are no-ops.
             String statsPass = Lane2ImmediateRecorder.facet$lane1PassTimingName(kind);
+            boolean useTerrainWorker = org.soutalab.facet.vulkan.terrain.lane1.Lane1TerrainFrontend.terrainWorkerProtoEnabled()
+                    && !reuseMainPass
+                    && kind.isMain()
+                    && !org.soutalab.facet.vulkan.pack.ShaderPackRuntime.builtInPackActive()
+                    && !(kind == org.soutalab.facet.core.shader.TerrainPassKind.MAIN_SOLID
+                            && this.lane4Enabled && this.lane4 != null);
+            org.soutalab.facet.vulkan.terrain.lane1.TerrainRenderWorker.Ticket workerTicket = null;
+            long workerMainStartNanos = 0L;
+            if (useTerrainWorker) {
+                workerTicket = frontend.submitTerrainWorkerPass(
+                        kind, this.frameCoordinator.commandBuffer,
+                        colorFormat, depthFormat, this.frameCoordinator.frameSlot,
+                        0, 0, this.funnel.targetWidth, this.funnel.targetHeight,
+                        this.atlasTexture.view(), this.funnel.lightmapTexture.view(),
+                        this.atlasTexture.width(), this.atlasTexture.height(), this.atlasTexture.samplerMaxLod(),
+                        this.atlasTexture.key(), this.atlasTexture.effectiveAnisotropy(),
+                        this.funnel.lightmapTexture.key());
+                workerMainStartNanos = System.nanoTime();
+            }
             if (!reuseMainPass) {
                 org.soutalab.facet.vulkan.hal.VulkanDynamicRendering.beginRendering(
                         this.frameCoordinator.commandBuffer, stack, targets, null, 1.0f, 0,
                         VulkanTerrainPipeline.COLOR_ATTACHMENT_LAYOUT,
                         VulkanTerrainPipeline.DEPTH_ATTACHMENT_LAYOUT,
-                        VulkanDepthFormat.hasStencil(depthFormat));
+                        VulkanDepthFormat.hasStencil(depthFormat),
+                        useTerrainWorker);
                 this.frameCoordinator.commandState.beginPass(this.funnel.activeImmediateTarget);
-                if (FrameCoordinator.MAIN_PASS_COALESCE_ENABLED
+                if (!useTerrainWorker
+                        && FrameCoordinator.MAIN_PASS_COALESCE_ENABLED
                         && this.frameCoordinator.frameBufferOpen
                         && lane1Target != null
                         && !this.funnel.hudCacheRedirectActive
@@ -984,8 +1005,10 @@ public final class VulkanBackendAdapter implements VulkanRenderer {
                 // terrain frontend's front-face seat reads (mainTargetBorrowedAny) - not
                 // facet$currentTargetFlipped(), whose activeImmediateTarget can still name a
                 // preceding window's target at this seat.
-                this.funnel.setViewportAndScissor(stack, this.funnel.targetWidth, this.funnel.targetHeight,
-                        facet$mainTargetPresentBorrowLive());
+                if (!useTerrainWorker) {
+                    this.funnel.setViewportAndScissor(stack, this.funnel.targetWidth, this.funnel.targetHeight,
+                            facet$mainTargetPresentBorrowLive());
+                }
                 FramePassTimings.end("terrainBegin");
                 terrainBeginOpen = false;
                 this.lane1RecordPasses++;
@@ -1029,19 +1052,32 @@ public final class VulkanBackendAdapter implements VulkanRenderer {
                     // consumed on its own axis' basis (the driver seeds AtlasSpriteIndex
                     // with the real width and height). Do not move any one seat to a
                     // different basis alone; pinned by AtlasPerAxisBasisPinTest.
-                    frontend.recordPass(
-                            kind,
-                            this.frameCoordinator.commandBuffer, colorFormat, depthFormat,
-                            this.frameCoordinator.frameSlot,
-                            this.atlasTexture.view(), this.funnel.lightmapTexture.view(),
-                            this.atlasTexture.width(), this.atlasTexture.height(), this.atlasTexture.samplerMaxLod(),
-                            this.atlasTexture.key(), this.atlasTexture.effectiveAnisotropy(),
-                            this.funnel.lightmapTexture.key());
-                    if (this.funnel.selectionMatrixDump != null
-                            && kind == org.soutalab.facet.core.shader.TerrainPassKind.MAIN_SOLID) {
-                        this.funnel.selectionMatrixDump.noteTerrain(this.frameCoordinator.frameId,
-                                frontend.selectionMatrixSnapshot(new SelectionMatrixDump.Viewport(
-                                        this.funnel.passVpX, this.funnel.passVpY, this.funnel.passVpW, this.funnel.passVpH)));
+                    if (useTerrainWorker) {
+                        if (this.funnel.selectionMatrixDump != null
+                                && kind == org.soutalab.facet.core.shader.TerrainPassKind.MAIN_SOLID) {
+                            this.funnel.selectionMatrixDump.noteTerrain(this.frameCoordinator.frameId,
+                                    frontend.selectionMatrixSnapshot(new SelectionMatrixDump.Viewport(
+                                            this.funnel.passVpX, this.funnel.passVpY, this.funnel.passVpW, this.funnel.passVpH)));
+                        }
+                        long workerMainEndNanos = System.nanoTime();
+                        frontend.executeTerrainWorkerPass(
+                                this.frameCoordinator.commandBuffer, workerTicket,
+                                workerMainStartNanos, workerMainEndNanos);
+                    } else {
+                        frontend.recordPass(
+                                kind,
+                                this.frameCoordinator.commandBuffer, colorFormat, depthFormat,
+                                this.frameCoordinator.frameSlot,
+                                this.atlasTexture.view(), this.funnel.lightmapTexture.view(),
+                                this.atlasTexture.width(), this.atlasTexture.height(), this.atlasTexture.samplerMaxLod(),
+                                this.atlasTexture.key(), this.atlasTexture.effectiveAnisotropy(),
+                                this.funnel.lightmapTexture.key());
+                        if (this.funnel.selectionMatrixDump != null
+                                && kind == org.soutalab.facet.core.shader.TerrainPassKind.MAIN_SOLID) {
+                            this.funnel.selectionMatrixDump.noteTerrain(this.frameCoordinator.frameId,
+                                    frontend.selectionMatrixSnapshot(new SelectionMatrixDump.Viewport(
+                                            this.funnel.passVpX, this.funnel.passVpY, this.funnel.passVpW, this.funnel.passVpH)));
+                        }
                     }
                 } finally {
                     FramePassTimings.end("terrainRecord");
