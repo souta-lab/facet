@@ -588,6 +588,9 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
                     // the side target's depth state the pipeline was recorded against.
                     bloomExtractBindCensus(bloomBindDetail(program, programSet, uniforms,
                             samplers, samplerSet, drawLayout, fbo, targets, state, drawState));
+                    // Ninth stage (q-facet-v040-1865): the pipeline/fragment identity
+                    // and the effective colour state this draw was recorded under.
+                    bloomExtractPipeCensus(bloomPipeDetail(pipeline, program, targets, state, drawState));
                 }
             } finally {
                 if (!mainTarget && sideOpen) {
@@ -1108,13 +1111,13 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
                     .append('@').append(uniforms.offset())
                     .append(" uniformBytes=").append(values.length)
                     .append(" uniformHex=");
-            int hexBytes = Math.min(values.length, 48);
+            int hexBytes = values.length; // stage 9 (q-facet-v040-1865): the full block, not the first 48B
             for (int i = 0; i < hexBytes; i++) {
                 out.append(Character.forDigit((values[i] >> 4) & 0xF, 16))
                         .append(Character.forDigit(values[i] & 0xF, 16));
             }
             out.append(" uniformF32=");
-            int floats = Math.min(values.length / 4, 12);
+            int floats = values.length / 4; // stage 9: every float in the block
             java.nio.ByteBuffer packed = java.nio.ByteBuffer.wrap(values)
                     .order(java.nio.ByteOrder.LITTLE_ENDIAN);
             for (int i = 0; i < floats; i++) {
@@ -1165,6 +1168,99 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
                     .append(" stencil=").append(hasStencil(fbo.depth));
         } else {
             out.append(" fboDepthImage=none");
+        }
+        return out.toString();
+    }
+
+    /** FNV-1a 64 over the SPIR-V words, for module identity comparison across draws and runs. */
+    private static long spirvWordsHash(int[] words) {
+        if (words == null) {
+            return 0L;
+        }
+        long hash = 0xcbf29ce484222325L;
+        for (int word : words) {
+            for (int shift = 0; shift < 32; shift += 8) {
+                hash ^= (word >>> shift) & 0xFF;
+                hash *= 0x100000001b3L;
+            }
+        }
+        return hash;
+    }
+
+    // Ninth stage (q-facet-v040-1865): the pipeline/fragment identity census has its
+    // own line budget, like the bind census before it.
+    private static int bloomPipeLines;
+
+    private static void bloomExtractPipeCensus(String detail) {
+        if (bloomPipeLines++ > 260) {
+            return;
+        }
+        System.out.println("[Facet] FACET_BLOOM_EXTRACT_CENSUS kind=extract-pipe " + detail);
+    }
+
+    /**
+     * The pipeline-side identity of the identified extraction draw, read at its
+     * recording point: the bound pipeline handle, the shader module handles the
+     * program was created with together with the FNV-1a identity and word count of
+     * the SPIR-V each module was created from, the colour format tuple the pipeline
+     * was keyed on, and the effective colour state (blend enable/factors/equations,
+     * colour write mask, logic op, per-attachment overrides) the pipeline creation
+     * consumed for this draw.
+     */
+    private static String bloomPipeDetail(long pipeline, ProgramRec program,
+                                          ActiveRenderTargets targets,
+                                          DirectGlDrawState state, ExtendedFixedState drawState) {
+        StringBuilder out = new StringBuilder(384);
+        out.append("pipeline=0x").append(Long.toHexString(pipeline));
+        if (program != null) {
+            out.append(" vertModule=0x").append(Long.toHexString(program.vertexModule))
+                    .append(" fragModule=0x").append(Long.toHexString(program.fragmentModule))
+                    .append(" geomModule=0x").append(Long.toHexString(program.geometryModule))
+                    .append(" vertWords=").append(program.vertexWordCount)
+                    .append(" vertWordsHash=0x").append(Long.toHexString(program.vertexWordsHash))
+                    .append(" fragWords=").append(program.fragmentWordCount)
+                    .append(" fragWordsHash=0x").append(Long.toHexString(program.fragmentWordsHash));
+        } else {
+            out.append(" program=none");
+        }
+        out.append(" colorFormats=");
+        if (targets == null || targets.colorAttachments().isEmpty()) {
+            out.append("none");
+        } else {
+            for (int i = 0; i < targets.colorAttachments().size(); i++) {
+                if (i > 0) {
+                    out.append(',');
+                }
+                out.append(targets.colorAttachments().get(i).format());
+            }
+        }
+        out.append(" depthFormat=").append(targets == null || targets.depthAttachment() == null
+                ? VK10.VK_FORMAT_UNDEFINED : targets.depthAttachment().format());
+        RenderStateKey key = state.renderState();
+        out.append(" blend=").append(key.blendEnabled())
+                .append(" colorWriteMask=").append(key.colorWriteMask())
+                .append(" srcRgb=").append(drawState.srcRgb())
+                .append(" dstRgb=").append(drawState.dstRgb())
+                .append(" srcAlpha=").append(drawState.srcAlpha())
+                .append(" dstAlpha=").append(drawState.dstAlpha())
+                .append(" eqRgb=").append(drawState.blendEquationRgb())
+                .append(" eqAlpha=").append(drawState.blendEquationAlpha())
+                .append(" logicOpEnabled=").append(key.logicOpEnabled())
+                .append(" logicOp=").append(drawState.logicOp())
+                .append(" extHash=0x").append(Long.toHexString(drawState.hash()))
+                .append(" perAttachBlend=").append(drawState.perAttachmentBlend().size());
+        for (int i = 0; i < drawState.perAttachmentBlend().size(); i++) {
+            ExtendedFixedState.AttachmentBlend per = drawState.perAttachmentBlend().get(i);
+            out.append(" pa").append(i)
+                    .append(".blend=").append(per.blendEnable())
+                    .append(" pa").append(i)
+                    .append(".mask=").append(per.colorWriteMask())
+                    .append(" pa").append(i)
+                    .append(".srcRgb=").append(per.srcRgb())
+                    .append(" pa").append(i)
+                    .append(".dstRgb=").append(per.dstRgb())
+                    .append(" pa").append(i)
+                    .append(".eqRgb=").append(per.equationRgb());
         }
         return out.toString();
     }
@@ -4572,6 +4668,10 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
                         "geometry shader stage unsupported: this device reports no geometryShader feature");
             }
             ProgramRec rec = new ProgramRec();
+            rec.vertexWordsHash = spirvWordsHash(bundle.vertexWords());
+            rec.vertexWordCount = bundle.vertexWords() == null ? 0 : bundle.vertexWords().length;
+            rec.fragmentWordsHash = spirvWordsHash(bundle.fragmentWords());
+            rec.fragmentWordCount = bundle.fragmentWords() == null ? 0 : bundle.fragmentWords().length;
             rec.vertexModule = createShaderModule(bundle.vertexWords());
             try {
                 rec.fragmentModule = createShaderModule(bundle.fragmentWords());
@@ -5183,6 +5283,11 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
     private static final class ProgramRec {
         long vertexModule;
         long fragmentModule;
+        /** Stage 9 (q-facet-v040-1865): FNV-1a identity of the SPIR-V words each module was created from. */
+        long vertexWordsHash;
+        int vertexWordCount;
+        long fragmentWordsHash;
+        int fragmentWordCount;
         /** The geometry stage's module, or 0 when the program declares none. */
         long geometryModule;
         long computePipeline;
