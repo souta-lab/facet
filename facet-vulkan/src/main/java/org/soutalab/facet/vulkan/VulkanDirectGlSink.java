@@ -972,6 +972,35 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
     private static int bloomSnapMainW, bloomSnapMainH, bloomSnapMainLayout;
     private static int bloomReadbackSamples;
 
+    // ---- FACET_BLOOM_EXTRACT_PROBE state (issue #1560 diagnostic, q-facet-v040-1851) ----
+    // Sixth stage: the 1849 leg proved the extraction image (first stage target) is
+    // completely empty in all 4 samples while main holds real content, and no clear/copy
+    // in the bloom window writes main. Open questions: (a) is an extraction draw recorded
+    // at all in each bloom window, and (b) who last wrote the extraction draw's input
+    // image(s) before it ran. bloomLastWriter maps an image handle to the most recent
+    // tracked writer event (draw / clear / blit) in recording order, updated for every
+    // tracked target whether or not the bloom window is open, so the writer of main at
+    // extraction time names the world-side draw that produced its content.
+    private static final java.util.Map<Long, String> bloomLastWriter = new java.util.HashMap<>();
+    private static long bloomWriterSeq;
+    private static int bloomExtractLines;
+    private static boolean bloomWindowExtractSeen;
+    private static long bloomWindowExtractTarget;
+
+    private static void bloomNoteWriter(long image, String kind) {
+        if (image != 0L) {
+            bloomLastWriter.put(Long.valueOf(image),
+                    "event=" + (++bloomWriterSeq) + " kind=" + kind);
+        }
+    }
+
+    private static void bloomExtractCensus(String kind, String detail) {
+        if (bloomExtractLines++ > 64) {
+            return;
+        }
+        System.out.println("[Facet] FACET_BLOOM_EXTRACT_CENSUS kind=" + kind + " " + detail);
+    }
+
     private static void bloomCensus(String kind, String detail) {
         if (bloomCensusLines++ > 400) {
             return;
@@ -1014,6 +1043,8 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
                     bloomWindowOpen = true;
                     bloomFinalSeen = false;
                     bloomFirstStageImage = 0L;
+                    bloomWindowExtractSeen = false;
+                    bloomWindowExtractTarget = 0L;
                     bloomCensus("window-open", "target=0x"
                             + Long.toHexString(fbo.color == null ? 0L : fbo.color.handle()));
                 }
@@ -1022,11 +1053,41 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
                 int th = fbo.targets == null ? 0 : fbo.targets.height();
                 int tl = fbo.color == null ? 0 : fbo.color.layout();
                 if (bloomFirstStageImage == 0L) {
+                    // The window's first main-sampling stage draw is the extraction draw:
+                    // it is the only stage whose input is the main image itself (later
+                    // stages sample the previous stage's PingPong image). Record that it
+                    // was recorded at all, and name the last tracked writer of every
+                    // input image it samples, before noting this draw as the writer of
+                    // its own target.
+                    StringBuilder extractDetail = new StringBuilder();
+                    extractDetail.append("target=0x").append(Long.toHexString(targetImage))
+                            .append(" extent=").append(tw).append('x').append(th)
+                            .append(" seats=");
+                    for (int i = 0; i < resolved.length; i++) {
+                        long seatImage = resolved[i] == null ? 0L : resolved[i].image();
+                        extractDetail.append(i).append("=0x").append(Long.toHexString(seatImage))
+                                .append(resolved[i] != null && resolved[i].externalTexture() != null
+                                        ? "X" : "").append(',');
+                    }
+                    extractDetail.append(" writers=");
+                    for (int i = 0; i < resolved.length; i++) {
+                        long seatImage = resolved[i] == null ? 0L : resolved[i].image();
+                        if (seatImage != 0L) {
+                            String writer = bloomLastWriter.get(Long.valueOf(seatImage));
+                            extractDetail.append(i).append("=0x").append(Long.toHexString(seatImage))
+                                    .append('[').append(writer == null ? "none-recorded" : writer)
+                                    .append("],");
+                        }
+                    }
+                    bloomExtractCensus("extract-draw", extractDetail.toString());
+                    bloomWindowExtractSeen = true;
+                    bloomWindowExtractTarget = targetImage;
                     bloomFirstStageImage = targetImage;
                     bloomFirstStageW = tw;
                     bloomFirstStageH = th;
                     bloomFirstStageLayout = tl;
                 }
+                bloomNoteWriter(targetImage, "stage-draw");
                 bloomLastStageImage = targetImage;
                 bloomLastStageW = tw;
                 bloomLastStageH = th;
@@ -1034,6 +1095,12 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
                 bloomCensus("stage", "target=0x" + Long.toHexString(targetImage)
                         + " extent=" + tw + "x" + th);
                 return;
+            }
+            if (targetIsMain) {
+                // Track the writer of main even outside the bloom window: the world-side
+                // draws that fill main precede the window, and the extraction census
+                // names the last of them as its input writer.
+                bloomNoteWriter(mainColor, anyExternal ? "main-draw-ext" : "main-draw");
             }
             if (targetIsMain && bloomWindowOpen) {
                 StringBuilder seats = new StringBuilder();
@@ -1044,6 +1111,10 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
                 }
                 if (anyExternal && !bloomFinalSeen) {
                     bloomFinalSeen = true;
+                    bloomExtractCensus("window-final",
+                            "extractRecorded=" + bloomWindowExtractSeen
+                                    + " extractTarget=0x"
+                                    + Long.toHexString(bloomWindowExtractTarget));
                     bloomCensus("final", "seats=" + seats);
                     // Snapshot this frame's three images; they are read back at the next
                     // frame's first stage draw, when this frame has been submitted whole.
@@ -1065,6 +1136,14 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
                     bloomCensus(anyExternal ? "main-draw-after-final" : "main-draw",
                             "seats=" + seats);
                 }
+            }
+            if (!targetIsMain && fbo != null && fbo.color != null) {
+                // Any other guest draw (blur/downsample stages sampling the previous
+                // PingPong image, or an unrelated writer) also writes its target: track
+                // it so the writer named for an image is never silently a stage draw
+                // when another draw wrote it last. The main-sampling stage branch above
+                // returns before this point and notes its own writer there.
+                bloomNoteWriter(fbo.color.handle(), "guest-draw");
             }
         } catch (Throwable error) {
             System.out.println("[Facet] FACET_BLOOM_CONTENT_CENSUS kind=track-failed error=" + error);
@@ -3648,6 +3727,15 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
             return;
         }
 
+        // Diagnostic (issue #1560, q-facet-v040-1851): a main colour clear is a writer of
+        // the main image whether or not the bloom window is open.
+        if (framebufferId == 0L && (spec.clearMask() & COLOR_ASPECT) != 0
+                && (colorCount > 0 || maskedColor)) {
+            DirectGlFrameBridge.MainImages clearMain = DirectGlFrameBridge.mainImages();
+            if (clearMain != null) {
+                bloomNoteWriter(clearMain.colorImage(), "main-clear");
+            }
+        }
         // Diagnostic (issue #1560, q-facet-v040-1849): census every recorded main-target
         // write inside the bloom window, in sequence with the stage/final draws.
         if (framebufferId == 0L && bloomWindowOpen) {
@@ -3752,6 +3840,14 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
     }
 
     private void recordFramebufferBlit(long srcId, long dstId, BlitRegion region) {
+        // Diagnostic (issue #1560, q-facet-v040-1851): a blit onto main is a writer of
+        // the main image whether or not the bloom window is open.
+        if (dstId == 0L) {
+            DirectGlFrameBridge.MainImages blitMain = DirectGlFrameBridge.mainImages();
+            if (blitMain != null) {
+                bloomNoteWriter(blitMain.colorImage(), "main-blit");
+            }
+        }
         // Diagnostic (issue #1560, q-facet-v040-1849): census blits/copies landing on main
         // inside the bloom window, in sequence with the stage/final draws and clears.
         if (dstId == 0L && bloomWindowOpen) {
