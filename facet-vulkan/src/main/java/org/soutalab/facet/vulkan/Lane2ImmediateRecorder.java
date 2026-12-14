@@ -147,10 +147,10 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
 
 
     /** Angelica's snapshot age cap: a snapshot older than this is never restored (250 ms). */
-    static final long PACK_SHADOW_CACHE_MAX_AGE_NANOS = 250_000_000L;
+    static final long PACK_SHADOW_CACHE_MAX_AGE_NANOS = PackShadowCacheGate.MAX_AGE_NANOS;
 
     /** Angelica's ShadowGraphGate base threshold: sun rotation, in degrees, that forces a redraw. */
-    static final double PACK_SHADOW_CACHE_SUN_THRESHOLD_DEGREES = 0.03;
+    static final double PACK_SHADOW_CACHE_SUN_THRESHOLD_DEGREES = PackShadowCacheGate.SUN_THRESHOLD_DEGREES;
 
     /** Whether the snapshot pair currently holds a captured terrain result. */
     boolean packShadowCacheValid;
@@ -192,8 +192,7 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
      * properties, including the alias the fold cannot prevent.
      */
     static long facet$packShadowSnapshotIdentity(long drawIdentity) {
-        long snapshot = (drawIdentity ^ 0x5A17CA5E57A70001L) * 0x9E3779B97F4A7C15L;
-        return snapshot == drawIdentity ? snapshot ^ 1L : snapshot;
+        return PackShadowCacheGate.snapshotIdentity(drawIdentity);
     }
 
 
@@ -205,22 +204,13 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
      * gate needs.
      */
     static float[] facet$packShadowSunDirection(org.joml.Matrix4fc modelView) {
-        float x = -modelView.m20();
-        float y = -modelView.m21();
-        float z = -modelView.m22();
-        float length = (float) Math.sqrt(x * x + y * y + z * z);
-        if (!(length > 0.0f) || !Float.isFinite(length)) {
-            return new float[]{0.0f, -1.0f, 0.0f};
-        }
-        return new float[]{x / length, y / length, z / length};
+        return PackShadowCacheGate.sunDirection(modelView);
     }
 
 
     /** {@return the angle between two unit sun directions, in degrees}. */
     static double facet$packShadowSunAngleDegrees(float[] a, float[] b) {
-        double dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-        dot = Math.max(-1.0, Math.min(1.0, dot));
-        return Math.toDegrees(Math.acos(dot));
+        return PackShadowCacheGate.sunAngleDegrees(a, b);
     }
 
 
@@ -231,15 +221,13 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
      * low and its azimuth swings fast (ShadowGraphGate's {@code deltaForElevation}).
      */
     static double facet$packShadowSunThresholdDegrees(float[] sunDirection) {
-        double sinElevation = Math.min(1.0, Math.abs(sunDirection[1]));
-        double scale = Math.max(0.5, sinElevation * sinElevation);
-        return PACK_SHADOW_CACHE_SUN_THRESHOLD_DEGREES / scale;
+        return PackShadowCacheGate.sunThresholdDegrees(sunDirection);
     }
 
 
     /** {@return the shadow camera position read from a shadow model-view's translation}. */
     static float[] facet$packShadowCameraPosition(org.joml.Matrix4fc modelView) {
-        return new float[]{modelView.m30(), modelView.m31(), modelView.m32()};
+        return PackShadowCacheGate.cameraPosition(modelView);
     }
 
 
@@ -254,11 +242,8 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
     static boolean facet$packShadowCacheDue(boolean valid, boolean targetChanged, long ageNanos,
                                               double sunAngleDegrees, double sunThresholdDegrees,
                                               boolean cameraMoved) {
-        if (!valid || targetChanged) {
-            return true;
-        }
-        return ageNanos > PACK_SHADOW_CACHE_MAX_AGE_NANOS || sunAngleDegrees >= sunThresholdDegrees
-                || cameraMoved;
+        return PackShadowCacheGate.cacheDue(valid, targetChanged, ageNanos, sunAngleDegrees,
+                sunThresholdDegrees, cameraMoved);
     }
 
     int packTerrainDrawnLogs;
