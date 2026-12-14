@@ -1132,6 +1132,7 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
             toTransfer.get(0).subresourceRange()
                     .aspectMask(VK10.VK_IMAGE_ASPECT_COLOR_BIT)
                     .baseMipLevel(0).levelCount(1).baseArrayLayer(0).layerCount(1);
+            BackendCallCounters.noteBarrier();
             VK10.vkCmdPipelineBarrier(commands,
                     VK10.VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
                             | VK10.VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT
@@ -1159,6 +1160,7 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
             back.get(0).subresourceRange()
                     .aspectMask(VK10.VK_IMAGE_ASPECT_COLOR_BIT)
                     .baseMipLevel(0).levelCount(1).baseArrayLayer(0).layerCount(1);
+            BackendCallCounters.noteBarrier();
             VK10.vkCmdPipelineBarrier(commands, VK10.VK_PIPELINE_STAGE_TRANSFER_BIT,
                     VK10.VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT
                             | VK10.VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT
