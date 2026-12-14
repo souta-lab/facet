@@ -991,7 +991,10 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
                     break;
                 }
             }
-            boolean targetIsMain = fbo == null;
+            // A guest framebuffer realised over the published main texture aliases the
+            // main image (the pi census' side-alias case): its draws land on main too.
+            boolean targetIsMain = fbo == null
+                    || (mainColor != 0L && fbo.namesImage(mainColor));
             if (!targetIsMain && seatsMain) {
                 // A bloom stage (extraction or composite) sampling the main image.
                 if (bloomReadbackPending && bloomReadbackSamples < 4) {
