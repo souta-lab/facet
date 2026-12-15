@@ -591,6 +591,7 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
                     // Ninth stage (q-facet-v040-1865): the pipeline/fragment identity
                     // and the effective colour state this draw was recorded under.
                     bloomExtractPipeCensus(bloomPipeDetail(pipeline, program, targets, state, drawState));
+                    bloomExtractSpirvCensus(program);
                 }
             } finally {
                 if (!mainTarget && sideOpen) {
@@ -1196,6 +1197,51 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
             return;
         }
         System.out.println("[Facet] FACET_BLOOM_EXTRACT_CENSUS kind=extract-pipe " + detail);
+    }
+
+    // Eleventh stage (q-facet-v040-1868): full SPIR-V word dump of the one program
+    // whose fragment module matches the stage-9 identity (335 words, FNV-1a
+    // 0x5674b132e4eeb6e7). Dumped once per JVM, only at the extract draw's
+    // recording point, so the census stays silent for every other program.
+    private static boolean bloomSpirvDumped;
+
+    private static void bloomExtractSpirvCensus(ProgramRec program) {
+        if (program == null || bloomSpirvDumped) {
+            return;
+        }
+        if (program.fragmentWordCount != 335
+                || program.fragmentWordsHash != 0x5674b132e4eeb6e7L
+                || program.fragmentWords == null) {
+            return;
+        }
+        bloomSpirvDumped = true;
+        System.out.println("[Facet] FACET_BLOOM_EXTRACT_CENSUS kind=extract-spirv stage=header"
+                + " fragWords=" + program.fragmentWordCount
+                + " fragWordsHash=0x" + Long.toHexString(program.fragmentWordsHash)
+                + " vertWords=" + program.vertexWordCount
+                + " vertWordsHash=0x" + Long.toHexString(program.vertexWordsHash));
+        dumpSpirvWords("frag", program.fragmentWords);
+        dumpSpirvWords("vert", program.vertexWords);
+    }
+
+    private static void dumpSpirvWords(String stage, int[] words) {
+        if (words == null) {
+            System.out.println("[Facet] FACET_BLOOM_EXTRACT_CENSUS kind=extract-spirv stage=" + stage + " words=none");
+            return;
+        }
+        for (int base = 0; base < words.length; base += 16) {
+            StringBuilder line = new StringBuilder(160);
+            line.append("[Facet] FACET_BLOOM_EXTRACT_CENSUS kind=extract-spirv stage=").append(stage)
+                    .append(" off=").append(base).append(" words=");
+            int n = Math.min(16, words.length - base);
+            for (int i = 0; i < n; i++) {
+                if (i > 0) {
+                    line.append(',');
+                }
+                line.append(String.format("%08x", words[base + i]));
+            }
+            System.out.println(line);
+        }
     }
 
     /**
@@ -4672,6 +4718,8 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
             rec.vertexWordCount = bundle.vertexWords() == null ? 0 : bundle.vertexWords().length;
             rec.fragmentWordsHash = spirvWordsHash(bundle.fragmentWords());
             rec.fragmentWordCount = bundle.fragmentWords() == null ? 0 : bundle.fragmentWords().length;
+            rec.vertexWords = bundle.vertexWords() == null ? null : bundle.vertexWords().clone();
+            rec.fragmentWords = bundle.fragmentWords() == null ? null : bundle.fragmentWords().clone();
             rec.vertexModule = createShaderModule(bundle.vertexWords());
             try {
                 rec.fragmentModule = createShaderModule(bundle.fragmentWords());
@@ -5288,6 +5336,9 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
         int vertexWordCount;
         long fragmentWordsHash;
         int fragmentWordCount;
+        /** Stage 11 (q-facet-v040-1868): retained SPIR-V words for the extract-spirv dump. */
+        int[] vertexWords;
+        int[] fragmentWords;
         /** The geometry stage's module, or 0 when the program declares none. */
         long geometryModule;
         long computePipeline;

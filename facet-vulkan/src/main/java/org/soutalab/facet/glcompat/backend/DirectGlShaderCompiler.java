@@ -142,6 +142,15 @@ public final class DirectGlShaderCompiler {
                 return refuse(COMPILE_FAILED, "geometry stage: " + failure.getMessage());
             }
         }
+        // Stage 11 (q-facet-v040-1868): when the compiled fragment module is the
+        // bloom-extract program identified in stage 9 (335 words, FNV-1a
+        // 0x5674b132e4eeb6e7), dump the translator's lowered GLSL for both stages
+        // under the extract-spirv census kind so the SPIR-V dump can be read
+        // against the source that produced it. Silent for every other program.
+        if (fragmentWords.length == 335 && spirvWordsHash(fragmentWords) == 0x5674b132e4eeb6e7L) {
+            dumpLoweredGlsl("vert", translated.vertex());
+            dumpLoweredGlsl("frag", translated.fragment());
+        }
         SpirvModuleBundle bundle = geometryWords == null
                 ? SpirvModuleBundle.of(vertexWords, fragmentWords)
                 : new SpirvModuleBundle(vertexWords, fragmentWords, geometryWords);
@@ -149,6 +158,29 @@ public final class DirectGlShaderCompiler {
                 bundle,
                 translated.attributes(), translated.uniforms(), translated.uniformBlockSize(),
                 translated.samplers(), translated.fragOutputCount(), translated.blocks(), null);
+    }
+
+    /** FNV-1a 64 over SPIR-V words; mirrors the sink's module identity hash. */
+    private static long spirvWordsHash(int[] words) {
+        long hash = 0xcbf29ce484222325L;
+        for (int word : words) {
+            for (int shift = 0; shift < 32; shift += 8) {
+                hash ^= (word >>> shift) & 0xFF;
+                hash *= 0x100000001b3L;
+            }
+        }
+        return hash;
+    }
+
+    private static void dumpLoweredGlsl(String stage, String source) {
+        if (source == null) {
+            return;
+        }
+        String[] lines = source.split("\n", -1);
+        for (int i = 0; i < lines.length; i++) {
+            System.out.println("[Facet] FACET_BLOOM_EXTRACT_CENSUS kind=extract-spirv-glsl stage="
+                    + stage + " line=" + i + " | " + lines[i]);
+        }
     }
 
     /** Translates and compiles one compute program. */
