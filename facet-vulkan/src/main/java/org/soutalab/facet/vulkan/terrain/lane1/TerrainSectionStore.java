@@ -246,9 +246,23 @@ public final class TerrainSectionStore {
         }
     }
 
+    /**
+     * Step 4 (Cluster GPU Culling): callback invoked with the final draw-ordered axis quad
+     * segment right before {@code flushAxis} so the frontend can pack 64-quad cluster AABBs
+     * without any WC slab readback (contract TP-2).
+     */
+    @FunctionalInterface
+    public interface ClusterBoundsSink {
+        void publish(long axisOffsetBytes, MemorySegment axisSegment, int axisQuadCount);
+    }
+
+    private static final long CLUSTER_ALIGNMENT_MIN_SLAB_BYTES = 16L * 1024L * 1024L;
+
     private final SlabSpace axisSpace;
     private final SlabSpace generalSpace;
     private final SlabSpace auxSpace;
+    private final long axisAlignment;
+    private volatile ClusterBoundsSink clusterBoundsSink;
     private final SlabAllocator axisRegion;
     private final SlabAllocator generalRegion;
     private final SlabAllocator auxRegion;
@@ -268,12 +282,22 @@ public final class TerrainSectionStore {
         this.axisSpace = axisSpace;
         this.generalSpace = generalSpace;
         this.auxSpace = auxSpace;
+        this.axisAlignment = axisSpace.capacity() >= CLUSTER_ALIGNMENT_MIN_SLAB_BYTES
+                ? ClusterBoundsPacker.CLUSTER_ALIGNMENT_BYTES : AXIS_ALIGNMENT;
         this.axisRegion = newSlabLedger(axisSpace.capacity());
         this.generalRegion = newSlabLedger(generalSpace.capacity());
         this.auxRegion = newSlabLedger(auxSpace.capacity());
     }
 
     /** The slab byte ledger for one slab kind: the Step 6 page pool under its probe, else the historical run map. */
+    public void setClusterBoundsSink(ClusterBoundsSink sink) {
+        this.clusterBoundsSink = sink;
+    }
+
+    public long axisAlignmentBytes() {
+        return axisAlignment;
+    }
+
     private static SlabAllocator newSlabLedger(long capacityBytes) {
         return REGION_HIERARCHY ? new RegionArena(capacityBytes) : new SlabRegion(capacityBytes);
     }
@@ -1013,7 +1037,7 @@ public final class TerrainSectionStore {
         long midBlockOffset;
         FramePassTimings.begin("stSlabAlloc");
         try {
-            axisOffset = axisBytes == 0L ? 0L : axisRegion.allocate(axisBytes, AXIS_ALIGNMENT);
+            axisOffset = axisBytes == 0L ? 0L : axisRegion.allocate(axisBytes, axisAlignment);
             generalOffset = generalBytes == 0L ? 0L : generalRegion.allocate(generalBytes, GENERAL_ALIGNMENT);
             auxOffset = auxBytes == 0L ? -1L : auxRegion.allocate(auxAllocBytes, AUX_ALIGNMENT);
             lightOffset = lightBytes == 0L ? 0L : auxRegion.allocate(lightBytes, LIGHT_ALIGNMENT);
@@ -1174,6 +1198,13 @@ public final class TerrainSectionStore {
                                 lr.axisQuadCount(), layer, resident.axisFaceCounts,
                                 resident.mcEntityIds, resident.midTexCoords, resident.midBlock);
                     }
+                }
+            }
+            ClusterBoundsSink cbSink = this.clusterBoundsSink;
+            if (cbSink != null && axisAlignment == ClusterBoundsPacker.CLUSTER_ALIGNMENT_BYTES) {
+                MemorySegment cbSeg = io.axisReadbackSegment();
+                if (cbSeg != null) {
+                    cbSink.publish(axisOffset, cbSeg, axisCount);
                 }
             }
             io.flushAxis(axisOffset, axisBytes);

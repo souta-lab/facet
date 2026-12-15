@@ -257,6 +257,9 @@ public final class Lane1Shaders {
     }
 
     private static String cullCompute(boolean regions, boolean twoStage) {
+        int clusterBinding = 9 + (regions ? 1 : 0) + (twoStage ? 1 : 0);
+        String clusterBoundsBinding = "            layout(std430, set = 0, binding = " + clusterBinding
+                + ") readonly buffer ClusterBounds { uint clusterBounds[]; };\n";
         return "#version 450\n"
             + "#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require\n"
             + COMMON + """
@@ -275,7 +278,8 @@ public final class Lane1Shaders {
             layout(std430, set = 0, binding = 6) buffer VisibleBits { uint visibleBits[]; };
             layout(std430, set = 0, binding = 7) readonly buffer FaceCounts { uint faceCounts[]; };
             layout(std430, set = 0, binding = 8) readonly buffer VisMask { uint visMask[]; };
-            """ + (regions ? REGION_RECORDS_MAIN_GLSL : "") + (twoStage ? SURVIVOR_DATA_MAIN_GLSL : "") + """
+            """ + (regions ? REGION_RECORDS_MAIN_GLSL : "") + (twoStage ? SURVIVOR_DATA_MAIN_GLSL : "")
+            + clusterBoundsBinding + """
             layout(push_constant) uniform CullPush {
                 vec4 planes[6];
                 ivec3 cameraSection; // byte 96
@@ -289,6 +293,15 @@ public final class Lane1Shaders {
                                   pc.planes[i].y >= 0.0 ? mx.y : mn.y,
                                   pc.planes[i].z >= 0.0 ? mx.z : mn.z);
                     if (dot(pc.planes[i].xyz, p) + pc.planes[i].w < 0.0) return false;
+                }
+                return true;
+            }
+            bool frustumCompletelyInside(vec3 mn, vec3 mx) {
+                for (int i = 0; i < 6; i++) {
+                    vec3 n = vec3(pc.planes[i].x >= 0.0 ? mn.x : mx.x,
+                                  pc.planes[i].y >= 0.0 ? mn.y : mx.y,
+                                  pc.planes[i].z >= 0.0 ? mn.z : mx.z);
+                    if (dot(pc.planes[i].xyz, n) + pc.planes[i].w < 0.0) return false;
                 }
                 return true;
             }
@@ -335,21 +348,74 @@ public final class Lane1Shaders {
                      | (mn.z < 0.0 ? 16u : 0u)
                      | (mn.z > -16.0 ? 32u : 0u);
             }
-            void emitAxisRuns(uint region, uint slot, uint axisBase, uint keepMask, uint faceBase) {
+            void emitAxisRuns(uint region, uint slot, uint axisBase, uint keepMask, uint faceBase,
+                              vec3 secOrigin, vec3 prevOrigin, bool fullInside, bool hizActive, float pad) {
                 uint cursor = axisBase;
                 uint runStart = axisBase;
                 uint runQuads = 0u;
+                if (fullInside && !hizActive) {
+                    for (uint face = 0u; face < 6u; face++) {
+                        uint quads = faceCounts[slot * 12u + faceBase + face];
+                        if (quads == 0u) continue;
+                        if ((keepMask & (1u << face)) != 0u) {
+                            if (runQuads == 0u) runStart = cursor;
+                            runQuads += quads;
+                        } else if (runQuads > 0u) {
+                            emitCommand(region, runQuads, runStart, slot);
+                            runQuads = 0u;
+                        }
+                        cursor += quads;
+                    }
+                    emitCommand(region, runQuads, runStart, slot);
+                    return;
+                }
+                // Step 4: 64-quad cluster frustum + Hi-Z culling with coalesced indirect emission
+                // and a conservative command-buffer headroom guard (never overflow regionStride * 3).
+                bool canSplit = counts[region] + 4096u < 3u * pc.regionStride;
                 for (uint face = 0u; face < 6u; face++) {
                     uint quads = faceCounts[slot * 12u + faceBase + face];
                     if (quads == 0u) continue;
-                    if ((keepMask & (1u << face)) != 0u) {
+                    if ((keepMask & (1u << face)) == 0u) {
+                        if (runQuads > 0u) {
+                            emitCommand(region, runQuads, runStart, slot);
+                            runQuads = 0u;
+                        }
+                        cursor += quads;
+                        continue;
+                    }
+                    if (!canSplit || quads < 64u) {
                         if (runQuads == 0u) runStart = cursor;
                         runQuads += quads;
-                    } else if (runQuads > 0u) {
-                        emitCommand(region, runQuads, runStart, slot);
-                        runQuads = 0u;
+                        cursor += quads;
+                        continue;
                     }
-                    cursor += quads;
+                    uint faceEnd = cursor + quads;
+                    uint cur = cursor;
+                    while (cur < faceEnd) {
+                        uint clusterIdx = cur >> 6u;
+                        uint clusterEnd = min(faceEnd, (clusterIdx + 1u) << 6u);
+                        uint span = clusterEnd - cur;
+                        uint cb = clusterBounds[clusterIdx];
+                        bool visible = true;
+                        if ((cb & 0x40000000u) != 0u) {
+                            vec3 cMn = vec3(float(cb & 31u), float((cb >> 5u) & 31u), float((cb >> 10u) & 31u)) - pad;
+                            vec3 cMx = vec3(float((cb >> 15u) & 31u), float((cb >> 20u) & 31u), float((cb >> 25u) & 31u)) + pad;
+                            if (!fullInside && !frustumVisible(secOrigin + cMn, secOrigin + cMx)) {
+                                visible = false;
+                            } else if (hizActive && !hiZVisible(prevOrigin + cMn, prevOrigin + cMx)) {
+                                visible = false;
+                            }
+                        }
+                        if (visible) {
+                            if (runQuads == 0u) runStart = cur;
+                            runQuads += span;
+                        } else if (runQuads > 0u) {
+                            emitCommand(region, runQuads, runStart, slot);
+                            runQuads = 0u;
+                        }
+                        cur = clusterEnd;
+                    }
+                    cursor = faceEnd;
                 }
                 emitCommand(region, runQuads, runStart, slot);
             }
@@ -365,6 +431,8 @@ public final class Lane1Shaders {
                 vec3 mn = vec3(secOrigin.x, secOrigin.y + yb.x, secOrigin.z);
                 vec3 mx = vec3(secOrigin.x + 16.0, secOrigin.y + yb.y, secOrigin.z + 16.0);
                 if (!frustumVisible(mn, mx)) return;
+                bool fullInside = frustumCompletelyInside(mn, mx);
+                bool hizActive = hiz.prevCamSection.w != 0;
                 mn = secOrigin;
                 vec3 prevOrigin = relativeSectionOrigin(d.section, hiz.prevCamSection.xyz, hiz.prevCamFracAndHiZ.xyz);
                 if (!hiZVisible(vec3(prevOrigin.x, prevOrigin.y + yb.x, prevOrigin.z),
@@ -408,7 +476,8 @@ public final class Lane1Shaders {
                         // axis programs render with back-face culling, so a dropped
                         // bucket is vertex work the rasterizer would discard anyway.
                         uint axisRegion = layer == 0u ? solidAxisRegion : cutoutAxisRegion;
-                        emitAxisRuns(axisRegion, slot, axisBase, faceKeepMask(mn), layer * 6u);
+                        emitAxisRuns(axisRegion, slot, axisBase, faceKeepMask(mn), layer * 6u,
+                                secOrigin, prevOrigin, fullInside, hizActive, layer == 0u ? 0.05 : 0.5);
                     }
                     uint genRegion = (layer == 0u && dist2 >= 2304.0) ? 7u
                             : (layer == 1u && dist2 >= CUTOUT_RING_GENERAL_FAR_DIST2) ? 10u

@@ -70,7 +70,7 @@ class TerrainCullStageContractTest {
         assertTrue(shader.contains("binding = 7) readonly buffer FaceCounts"));
         assertTrue(shader.contains("uint quads = faceCounts[slot * 12u + faceBase + face];"));
         assertTrue(shader.contains(
-                "emitAxisRuns(axisRegion, slot, axisBase, faceKeepMask(mn), layer * 6u);"));
+                "emitAxisRuns(axisRegion, slot, axisBase, faceKeepMask(mn), layer * 6u,"));
         assertFalse(shader.contains("emitCommand(layer * 2u, axisCount, axisBase, slot);"));
         assertTrue(shader.contains("emitCommand(genRegion, ranges[range + 3u],"));
         assertTrue(shader.contains("(uint(d.generalOffset) / 84u) + ranges[range + 2u], slot);"));

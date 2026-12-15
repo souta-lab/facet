@@ -85,7 +85,8 @@ final class LogicalRegionsContractTest {
     void compiledVariantsCarryTheRegionBindingOnlyInTheRegionPrograms() {
         assertTrue(ModShaderCompiler.available(),
                 "shaderc must be available in test runtime: " + ModShaderCompiler.unavailableReason());
-        assertFalse(bindingsOf(ModShaderCompiler.compileCompute(Lane1Shaders.CULL_COMPUTE)).contains(9),
+        assertFalse(bindingsOf(ModShaderCompiler.compileCompute(Lane1Shaders.CULL_COMPUTE)).contains(9)
+                        && Lane1Shaders.CULL_COMPUTE.contains("RegionRecords"),
                 "base cull must not declare the region binding");
         assertTrue(bindingsOf(ModShaderCompiler.compileCompute(Lane1Shaders.CULL_COMPUTE_REGIONS)).contains(9),
                 "region cull must declare binding 9 in the compiled module");
