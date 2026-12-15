@@ -21,9 +21,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 final class TerrainRenderWorkerContractTest {
 
     @Test
-    void defaultOffFlagsStayDisabled() {
-        assertFalse(Lane1TerrainFrontend.terrainWorkerProtoEnabled(),
-                "terrain worker prototype must default OFF");
+    void defaultOnWorkerWithTimingsOff() {
+        // Issue #1773: the terrain worker defaults ON (an explicit
+        // facet.vulkan.terrainWorkerProto=false probe is the opt-out; the test JVM
+        // carries no such probe). The overlap instrument stays default OFF: it arms
+        // only on an explicit probe token, never from the worker's default alone.
+        assertTrue(Lane1TerrainFrontend.terrainWorkerProtoEnabled(),
+                "terrain worker must default ON");
         assertFalse(PipelineOverlapTimings.enabled(),
                 "pipeline overlap timings must default OFF");
     }

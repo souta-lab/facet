@@ -132,13 +132,16 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
      * coordinator owns the flag's documentation; this is the same probe read on the Lane 1 seat.
      */
     /**
-     * Terrain-only Render Worker Thread prototype switch
-     * ({@code -Dfacet.debug.probes=facet.vulkan.terrainWorkerProto}, default off).
-     * When off, zero worker threads are spawned and {@link #recordPass} executes the
-     * existing inline recording path unchanged.
+     * Terrain-only Render Worker Thread switch
+     * ({@code -Dfacet.debug.probes=facet.vulkan.terrainWorkerProto}, default on since
+     * issue #1773; {@code =false} disables it). When off, zero worker threads are
+     * spawned and {@link #recordPass} executes the existing inline recording path
+     * unchanged. The structural firing guards at the call seats (main-pass reuse,
+     * main terrain kinds only, no built-in shader pack, lane4 clause) are unaffected
+     * by this default.
      */
     private static final boolean TERRAIN_WORKER_PROTO =
-            org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.vulkan.terrainWorkerProto");
+            org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.vulkan.terrainWorkerProto", true);
 
     public static boolean terrainWorkerProtoEnabled() {
         return TERRAIN_WORKER_PROTO;

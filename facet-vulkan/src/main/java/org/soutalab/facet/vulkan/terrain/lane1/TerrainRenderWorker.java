@@ -25,8 +25,8 @@ import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.concurrent.locks.LockSupport;
 
 /**
- * Minimal terrain-only Render Worker Thread prototype (default OFF behind
- * {@code -Dfacet.debug.probes=facet.vulkan.terrainWorkerProto}).
+ * Minimal terrain-only Render Worker Thread (default ON since issue #1773 via
+ * {@code -Dfacet.debug.probes=facet.vulkan.terrainWorkerProto}; {@code =false} disables it).
  *
  * <p>Uses a lock-free single-producer/single-consumer (SPSC) ring buffer to hand immutable
  * {@link TerrainWorkerPacket} instances from the main thread to a dedicated daemon worker thread.

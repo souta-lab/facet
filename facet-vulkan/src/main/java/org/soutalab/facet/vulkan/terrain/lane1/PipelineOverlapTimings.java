@@ -18,8 +18,10 @@ import java.util.Locale;
  * </ul>
  *
  * <p>Opt-in via {@code -Dfacet.debug.probes=facet.vulkan.pipelineOverlapTimings} or automatically
- * armed when {@code -Dfacet.debug.probes=facet.vulkan.terrainWorkerProto} is active. Off by
- * default with zero overhead on the production path.
+ * armed when {@code -Dfacet.debug.probes=facet.vulkan.terrainWorkerProto} is explicitly set in
+ * the probe list. Off by default with zero overhead on the production path: the terrain worker
+ * itself defaults on (issue #1773), but this instrument arms only on an explicit probe token,
+ * never from the worker's default alone.
  */
 public final class PipelineOverlapTimings {
 
