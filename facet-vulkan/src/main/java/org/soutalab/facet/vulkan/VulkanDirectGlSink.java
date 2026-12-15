@@ -592,6 +592,12 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
                     // and the effective colour state this draw was recorded under.
                     bloomExtractPipeCensus(bloomPipeDetail(pipeline, program, targets, state, drawState));
                     bloomExtractSpirvCensus(program);
+                    // Twelfth stage (#1560): the emitted draw's descriptor set
+                    // read back through the set-to-seat reverse table, plus the
+                    // main colour image at this moment, so the leg can separate
+                    // the descriptor / layout / content-timing seats.
+                    bloomExtractExecCensus(bloomPendingExtractProgram, pipeline,
+                            samplerSet, mainImages);
                 }
             } finally {
                 if (!mainTarget && sideOpen) {
@@ -1081,6 +1087,76 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
         System.out.println("[Facet] FACET_BLOOM_EXTRACT_CENSUS kind=extract-bind " + detail);
     }
 
+    // Twelfth stage (q-facet-v040-1868, spec in facet-1868static-1215 RESULT (b)):
+    // the bind census reads the resolution at recording time, but the descriptor
+    // set actually bound at emit time is a SamplerSetFrameCache product whose
+    // written contents were never read back. bloomSetSeats is the reverse table
+    // from set handle to the seats vkUpdateDescriptorSets wrote into it, recorded
+    // in allocateSamplerSet and cleared on the cache's frame-generation rule, so
+    // the extract-exec census below can name what the emitted draw's set really
+    // holds. The extract draw's seat 0 image at emit time is also captured here
+    // for the extract-input content readback (the snapshot the window-final
+    // section hands to bloomReadbackOne alongside main-final).
+    private static final java.util.Map<Long, ResolvedSampler[]> bloomSetSeats =
+            new java.util.HashMap<>();
+    private static long bloomSetSeatsGeneration;
+    private static int bloomExecLines;
+    private static long bloomExecInputImage;
+    private static int bloomExecInputW, bloomExecInputH, bloomExecInputLayout;
+    private static long bloomSnapExtractInput;
+    private static int bloomSnapExtractInputW, bloomSnapExtractInputH, bloomSnapExtractInputLayout;
+
+    private static void bloomSetSeatsSyncGeneration(long generation) {
+        if (generation != bloomSetSeatsGeneration) {
+            bloomSetSeatsGeneration = generation;
+            bloomSetSeats.clear();
+        }
+    }
+
+    private void bloomExtractExecCensus(long programHandle, long pipeline, long samplerSet,
+                                        DirectGlFrameBridge.MainImages mainImages) {
+        if (bloomExecLines++ > 260) {
+            return;
+        }
+        ResolvedSampler[] seats = samplerSet == VK_NULL_HANDLE
+                ? null : bloomSetSeats.get(Long.valueOf(samplerSet));
+        ResolvedSampler seat0 = seats == null || seats.length == 0 ? null : seats[0];
+        long mainColor = mainImages == null ? 0L : mainImages.colorImage();
+        StringBuilder out = new StringBuilder(256);
+        out.append("program=").append(programHandle)
+                .append(" pipeline=0x").append(Long.toHexString(pipeline))
+                .append(" samplerSet=")
+                .append(samplerSet == VK_NULL_HANDLE ? "none" : "0x" + Long.toHexString(samplerSet))
+                .append(" mainColor=0x").append(Long.toHexString(mainColor));
+        if (seat0 == null) {
+            out.append(" seat0=unrecorded");
+        } else {
+            out.append(" seat0.image=0x").append(Long.toHexString(seat0.image()))
+                    .append(" seat0.view=0x").append(Long.toHexString(seat0.imageView()))
+                    .append(" seat0.sampler=0x").append(Long.toHexString(seat0.sampler()))
+                    .append(" seat0.layout=").append(seat0.imageLayout());
+            String writer = bloomLastWriter.get(Long.valueOf(seat0.image()));
+            out.append(" seat0.lastWriter=").append(writer == null ? "none-recorded" : writer);
+            // The tracked layout of the main image is the bridge's MainImages
+            // colour layout (the sink has no per-image layout map of its own);
+            // it is only meaningful when seat 0 is the main image itself.
+            int tracked = seat0.image() == mainColor && mainImages != null
+                    ? mainImages.colorLayout() : -1;
+            out.append(" seat0.trackedLayout=").append(tracked);
+            bloomExecInputImage = seat0.image();
+            bloomExecInputLayout = tracked >= 0 ? tracked : seat0.imageLayout();
+            if (seat0.image() == mainColor) {
+                ActiveRenderTargets mainTargets = DirectGlFrameBridge.mainTargets();
+                bloomExecInputW = mainTargets == null ? 0 : mainTargets.width();
+                bloomExecInputH = mainTargets == null ? 0 : mainTargets.height();
+            } else {
+                bloomExecInputW = 0;
+                bloomExecInputH = 0;
+            }
+        }
+        System.out.println("[Facet] FACET_BLOOM_EXTRACT_CENSUS kind=extract-exec " + out);
+    }
+
     /**
      * The execution interior of the identified extraction draw, read at its recording
      * point: the packed uniform bytes the draw's snapshot carried (the exact values
@@ -1345,6 +1421,9 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
                             bloomSnapCompositeH, bloomSnapCompositeLayout);
                     bloomReadbackOne("main-final", bloomSnapMain, bloomSnapMainW,
                             bloomSnapMainH, bloomSnapMainLayout);
+                    bloomReadbackOne("extract-input", bloomSnapExtractInput,
+                            bloomSnapExtractInputW, bloomSnapExtractInputH,
+                            bloomSnapExtractInputLayout);
                 }
                 if (!bloomWindowOpen || bloomFinalSeen) {
                     // A stage draw after the previous frame's final draw opens the next
@@ -1353,6 +1432,10 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
                     bloomWindowOpen = true;
                     bloomFinalSeen = false;
                     bloomFirstStageImage = 0L;
+                    bloomExecInputImage = 0L;
+                    bloomExecInputW = 0;
+                    bloomExecInputH = 0;
+                    bloomExecInputLayout = 0;
                     bloomWindowExtractSeen = false;
                     bloomWindowExtractTarget = 0L;
                     bloomCensus("window-open", "target=0x"
@@ -1442,6 +1525,10 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
                     bloomSnapMainW = mainTargets == null ? 0 : mainTargets.width();
                     bloomSnapMainH = mainTargets == null ? 0 : mainTargets.height();
                     bloomSnapMainLayout = main == null ? 0 : main.colorLayout();
+                    bloomSnapExtractInput = bloomExecInputImage;
+                    bloomSnapExtractInputW = bloomExecInputW;
+                    bloomSnapExtractInputH = bloomExecInputH;
+                    bloomSnapExtractInputLayout = bloomExecInputLayout;
                     bloomReadbackPending = bloomSnapComposite != 0L;
                 } else {
                     bloomCensus(anyExternal ? "main-draw-after-final" : "main-draw",
@@ -1724,6 +1811,7 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
 
     private long allocateSamplerSet(MemoryStack stack, ResolvedSampler[] textures) {
         long generation = DirectGlFrameBridge.frameGeneration();
+        bloomSetSeatsSyncGeneration(generation);
         long cached = this.samplerSetCache.find(generation, textures);
         if (cached != VK_NULL_HANDLE) {
             return cached;
@@ -1759,6 +1847,9 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
         }
         VK10.vkUpdateDescriptorSets(this.device, writes, null);
         this.samplerSetCache.put(generation, textures, set);
+        // Twelfth stage (#1560): record what was actually written into this set
+        // so the extract-exec census can read the emitted set's seats back.
+        bloomSetSeats.put(Long.valueOf(set), textures.clone());
         return set;
     }
 
