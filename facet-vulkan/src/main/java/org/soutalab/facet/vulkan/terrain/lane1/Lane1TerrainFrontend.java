@@ -104,7 +104,7 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
     // (leaves, cutout, non-cube) lands there). General gets the headroom; axis keeps 2x.
     private static final long AXIS_SLAB_BYTES = 96L * 1024L * 1024L;
     /** Step 4 (Cluster GPU Culling): default-on 64-quad cluster AABB frustum/Hi-Z culling. */
-    private static final boolean CLUSTER_CULL_ENABLED = !DebugProps.bool("facet.vulkan.disableClusterCull");
+    private static final boolean CLUSTER_CULL_ENABLED = !org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.vulkan.disableClusterCull");
     private static final int CLUSTER_BOUNDS_COUNT =
             (int) (AXIS_SLAB_BYTES / ClusterBoundsPacker.CLUSTER_ALIGNMENT_BYTES);
     private static final long CLUSTER_BOUNDS_BYTES =
