@@ -404,6 +404,46 @@ public final class PresentEngine {
     }
 
     /**
+     * Non-blocking ({@code timeout = 0}) speculative acquire for async pre-acquire on the present
+     * worker thread. Never blocks on WSI and never overwrites {@link #lastAcquireResult}.
+     *
+     * @return the borrowed image when one is immediately available, or {@code null} otherwise
+     */
+    public BorrowedImage tryAcquireNextImageNonBlocking(long acquireSemaphore, int frameSlot) {
+        if (this.device == null || this.swapchain == VK_NULL_HANDLE) {
+            return null;
+        }
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            IntBuffer index = stack.mallocInt(1);
+            this.swapchainAccess.lock();
+            try {
+                if (this.device == null || this.swapchain == VK_NULL_HANDLE) {
+                    return null;
+                }
+                int result = vkAcquireNextImageKHR(this.device, this.swapchain,
+                        0L, acquireSemaphore, VK_NULL_HANDLE, index);
+                if (result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR) {
+                    return null;
+                }
+                int imageIndex = index.get(0);
+                if (imageIndex < 0 || imageIndex >= this.swapchainImages.length) {
+                    return null;
+                }
+                long view = imageIndex < this.swapchainViews.length ? this.swapchainViews[imageIndex]
+                        : VK_NULL_HANDLE;
+                int initialLayout = imageIndex < this.presentedOnce.length && this.presentedOnce[imageIndex]
+                        ? VK_IMAGE_LAYOUT_PRESENT_SRC_KHR : VK_IMAGE_LAYOUT_UNDEFINED;
+                BorrowedImage handle = new BorrowedImage(this, this.swapchainImages[imageIndex], view, imageIndex,
+                        frameSlot, this.generation, initialLayout);
+                this.liveHandles.add(handle);
+                return handle;
+            } finally {
+                this.swapchainAccess.unlock();
+            }
+        }
+    }
+
+    /**
      * Presents a borrowed image, waiting on {@code waitSemaphore} (or on nothing when it is
      * {@code VK_NULL_HANDLE}), and ends the borrow: the handle is invalidated whatever the presentation
      * engine answers, because the image returns to the engine's pool the moment it is presented.

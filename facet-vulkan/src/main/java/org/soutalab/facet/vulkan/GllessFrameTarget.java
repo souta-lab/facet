@@ -317,8 +317,16 @@ public final class GllessFrameTarget implements FrameImageTarget {
      * messages inside one second of the run-s2borrow legs for this pool). Sized to the lender's image
      * count at first; grows by one when every semaphore is owned.
      */
+    /** Wave 14A: speculative non-blocking swapchain pre-acquire on the async present worker. */
+    static final boolean ASYNC_PRE_ACQUIRE_ENABLED =
+            org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.vulkan.asyncPreAcquire", true);
+
+    private final Object presentAcquireLock = new Object();
     private long[] presentAcquireSemaphores = new long[0];
     private long[] presentAcquireOwnerImage = new long[0];
+    private PresentEngine.BorrowedImage preAcquiredBorrow;
+    private long preAcquiredSemaphore = VK_NULL_HANDLE;
+    private int preAcquiredSlot = -1;
     private int presentAcquireCursor;
     private int poolTargetImageCount;
     /** The semaphore the live borrow's acquire signals; handed out once by {@link #presentAcquireSemaphore()}. */
@@ -777,25 +785,58 @@ public final class GllessFrameTarget implements FrameImageTarget {
                 || !PresentEngine.formatAllowsBorrow(engine.swapchainFormat(), this.colorFormat)) {
             return false;
         }
-        if (!ensurePresentAcquirePool(engine.imageCount())) {
-            return false;
+        int slot;
+        long acquireSemaphore;
+        synchronized (this.presentAcquireLock) {
+            if (this.preAcquiredBorrow != null) {
+                PresentEngine.BorrowedImage pre = this.preAcquiredBorrow;
+                long preSem = this.preAcquiredSemaphore;
+                int preSlot = this.preAcquiredSlot;
+                this.preAcquiredBorrow = null;
+                this.preAcquiredSemaphore = VK_NULL_HANDLE;
+                this.preAcquiredSlot = -1;
+                if (pre.isValid()) {
+                    this.ownedColorImageLayout = this.colorImageLayout;
+                    this.presentBorrow = pre;
+                    this.colorImageLayout = pre.initialLayout();
+                    this.presentAcquireSemaphoreUsed = preSem;
+                    this.presentAcquireWaitPending = true;
+                    return true;
+                }
+                engine.abandon(pre);
+                if (preSem != VK_NULL_HANDLE) {
+                    drainUnconsumedAcquire(preSem);
+                }
+                if (preSlot >= 0 && preSlot < this.presentAcquireOwnerImage.length) {
+                    this.presentAcquireOwnerImage[preSlot] = -1L;
+                }
+            }
+            if (!ensurePresentAcquirePool(engine.imageCount())) {
+                return false;
+            }
+            slot = VulkanSwapchain.freeAcquireSlot(this.presentAcquireOwnerImage,
+                    this.presentAcquireCursor);
+            if (slot < 0 && growPresentAcquirePool()) {
+                slot = this.presentAcquireSemaphores.length - 1;
+            }
+            if (slot < 0) {
+                return false;
+            }
+            this.presentAcquireOwnerImage[slot] = Long.MAX_VALUE;
+            this.presentAcquireCursor = slot + 1;
+            acquireSemaphore = this.presentAcquireSemaphores[slot];
         }
-        int slot = VulkanSwapchain.freeAcquireSlot(this.presentAcquireOwnerImage,
-                this.presentAcquireCursor);
-        if (slot < 0 && growPresentAcquirePool()) {
-            slot = this.presentAcquireSemaphores.length - 1;
-        }
-        if (slot < 0) {
-            return false;
-        }
-        this.presentAcquireCursor = slot + 1;
-        long acquireSemaphore = this.presentAcquireSemaphores[slot];
         PresentEngine.BorrowedImage borrowed = engine.acquireNextImage(acquireSemaphore, frameSlot);
         if (borrowed == null) {
-            // A failed acquire may leave its semaphore signaled (the spec allows it), and the slot
-            // would hand that pending signal to a later acquire: replace the semaphore, the owned
-            // pool's replaceAcquireSemaphore discipline. The slot stays unowned.
-            replacePresentAcquireSemaphore(slot);
+            synchronized (this.presentAcquireLock) {
+                if (slot < this.presentAcquireOwnerImage.length) {
+                    this.presentAcquireOwnerImage[slot] = -1L;
+                }
+                // A failed acquire may leave its semaphore signaled (the spec allows it), and the slot
+                // would hand that pending signal to a later acquire: replace the semaphore, the owned
+                // pool's replaceAcquireSemaphore discipline. The slot stays unowned.
+                replacePresentAcquireSemaphore(slot);
+            }
             // The fatal verdicts are kept for the caller (DP-16): they are the swapchain's own
             // recovery signals, and this is the one seat where the result is known to be this
             // acquire's. Non-fatal failures (a device-local error the composed present's own acquire
@@ -806,13 +847,91 @@ public final class GllessFrameTarget implements FrameImageTarget {
             }
             return false;
         }
-        VulkanSwapchain.assignAcquireOwner(this.presentAcquireOwnerImage, slot, borrowed.index());
+        synchronized (this.presentAcquireLock) {
+            VulkanSwapchain.assignAcquireOwner(this.presentAcquireOwnerImage, slot, borrowed.index());
+        }
         this.ownedColorImageLayout = this.colorImageLayout;
         this.presentBorrow = borrowed;
         this.colorImageLayout = borrowed.initialLayout();
         this.presentAcquireSemaphoreUsed = acquireSemaphore;
         this.presentAcquireWaitPending = true;
         return true;
+    }
+
+    /**
+     * Wave 14A: speculatively pre-acquires the next swapchain image on the async present worker
+     * thread using a non-blocking ({@code timeout = 0}) acquire, hiding {@code vkAcquireNextImageKHR}
+     * WSI latency off the Minecraft client thread.
+     */
+    public boolean tryPreAcquireNextPresentImage(PresentEngine engine) {
+        if (!ASYNC_PRE_ACQUIRE_ENABLED || this.deleted || engine == null
+                || !PresentEngine.formatAllowsBorrow(engine.swapchainFormat(), this.colorFormat)) {
+            return false;
+        }
+        int slot;
+        long acquireSemaphore;
+        synchronized (this.presentAcquireLock) {
+            if (this.deleted) {
+                return false;
+            }
+            if (this.preAcquiredBorrow != null) {
+                if (this.preAcquiredBorrow.isValid()) {
+                    return true;
+                }
+                PresentEngine.BorrowedImage stale = this.preAcquiredBorrow;
+                long staleSem = this.preAcquiredSemaphore;
+                int staleSlot = this.preAcquiredSlot;
+                this.preAcquiredBorrow = null;
+                this.preAcquiredSemaphore = VK_NULL_HANDLE;
+                this.preAcquiredSlot = -1;
+                engine.abandon(stale);
+                if (staleSem != VK_NULL_HANDLE) {
+                    drainUnconsumedAcquire(staleSem);
+                }
+                if (staleSlot >= 0 && staleSlot < this.presentAcquireOwnerImage.length) {
+                    this.presentAcquireOwnerImage[staleSlot] = -1L;
+                }
+            }
+            if (this.presentAcquireSemaphores.length == 0
+                    || !presentAcquirePoolSatisfies(this.poolTargetImageCount,
+                            this.presentAcquireSemaphores.length, engine.imageCount())) {
+                return false;
+            }
+            slot = VulkanSwapchain.freeAcquireSlot(this.presentAcquireOwnerImage,
+                    this.presentAcquireCursor);
+            if (slot < 0) {
+                return false;
+            }
+            this.presentAcquireOwnerImage[slot] = Long.MAX_VALUE;
+            this.presentAcquireCursor = slot + 1;
+            acquireSemaphore = this.presentAcquireSemaphores[slot];
+        }
+        PresentEngine.BorrowedImage borrowed = engine.tryAcquireNextImageNonBlocking(acquireSemaphore, 0);
+        synchronized (this.presentAcquireLock) {
+            if (borrowed == null) {
+                if (slot < this.presentAcquireOwnerImage.length
+                        && this.presentAcquireOwnerImage[slot] == Long.MAX_VALUE) {
+                    this.presentAcquireOwnerImage[slot] = -1L;
+                }
+                return false;
+            }
+            if (this.deleted || !borrowed.isValid()) {
+                engine.abandon(borrowed);
+                if (!this.deleted) {
+                    drainUnconsumedAcquire(acquireSemaphore);
+                }
+                if (slot < this.presentAcquireOwnerImage.length
+                        && this.presentAcquireOwnerImage[slot] == Long.MAX_VALUE) {
+                    this.presentAcquireOwnerImage[slot] = -1L;
+                }
+                return false;
+            }
+            VulkanSwapchain.assignAcquireOwner(this.presentAcquireOwnerImage, slot, borrowed.index());
+            this.preAcquiredBorrow = borrowed;
+            this.preAcquiredSemaphore = acquireSemaphore;
+            this.preAcquiredSlot = slot;
+            return true;
+        }
     }
 
     /**
@@ -886,9 +1005,11 @@ public final class GllessFrameTarget implements FrameImageTarget {
             // present. Drain the signal here, at the one point every borrow release passes, and give
             // the slot back: the drain is the wait that makes the semaphore reusable.
             drainUnconsumedAcquire(this.presentAcquireSemaphoreUsed);
-            for (int slot = 0; slot < this.presentAcquireSemaphores.length; slot++) {
-                if (this.presentAcquireSemaphores[slot] == this.presentAcquireSemaphoreUsed) {
-                    this.presentAcquireOwnerImage[slot] = -1L;
+            synchronized (this.presentAcquireLock) {
+                for (int slot = 0; slot < this.presentAcquireSemaphores.length; slot++) {
+                    if (this.presentAcquireSemaphores[slot] == this.presentAcquireSemaphoreUsed) {
+                        this.presentAcquireOwnerImage[slot] = -1L;
+                    }
                 }
             }
         }
@@ -5248,11 +5369,19 @@ public final class GllessFrameTarget implements FrameImageTarget {
             this.presentBorrow = null;
             this.presentAcquireWaitPending = false;
         }
-        for (long semaphore : this.presentAcquireSemaphores) {
-            org.lwjgl.vulkan.VK10.vkDestroySemaphore(device, semaphore, null);
+        synchronized (this.presentAcquireLock) {
+            if (this.preAcquiredBorrow != null) {
+                if (this.context.presentEngine() != null) { this.context.presentEngine().abandon(this.preAcquiredBorrow); }
+                this.preAcquiredBorrow = null;
+                this.preAcquiredSemaphore = VK_NULL_HANDLE;
+                this.preAcquiredSlot = -1;
+            }
+            for (long semaphore : this.presentAcquireSemaphores) {
+                org.lwjgl.vulkan.VK10.vkDestroySemaphore(device, semaphore, null);
+            }
+            this.presentAcquireSemaphores = new long[0];
+            this.presentAcquireOwnerImage = new long[0];
         }
-        this.presentAcquireSemaphores = new long[0];
-        this.presentAcquireOwnerImage = new long[0];
         this.poolTargetImageCount = 0;
         this.defaultPair.release();
         for (Pair pair : this.chainPairs.values()) {

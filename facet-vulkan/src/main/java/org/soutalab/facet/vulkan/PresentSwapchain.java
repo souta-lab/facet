@@ -24,6 +24,7 @@ final class PresentSwapchain {
 
     private final FrameCoordinator frame;
     private final Lane2ImmediateRecorder funnel;
+    private GllessFrameTarget preAcquireHookTarget;
     VulkanBackendAdapter seatOwner;
 
     PresentSwapchain(FrameCoordinator frame, Lane2ImmediateRecorder funnel) {
@@ -644,6 +645,12 @@ final class PresentSwapchain {
                         frame.context.presentEngine().swapchainUsage())) {
             facet$noteBorrowBypass("transfer-only");
             return;
+        }
+        if (GllessFrameTarget.ASYNC_PRE_ACQUIRE_ENABLED && this.preAcquireHookTarget != target) {
+            this.preAcquireHookTarget = target;
+            final GllessFrameTarget hookTarget = target;
+            frame.context.setAsyncPreAcquireHook(
+                    () -> hookTarget.tryPreAcquireNextPresentImage(frame.context.presentEngine()));
         }
         long acquireStartNanos = FrameBudgetTimings.enabled() ? System.nanoTime() : 0L;
         target.borrowNextPresentImage(frame.context.presentEngine(), (int) (frame.frameId & 1L));

@@ -76,6 +76,9 @@ final class HudCacheCompositePass {
 
     private FullscreenPassPipeline pipeline;
     private int pipelineFormat;
+    private FullscreenPassPipeline coalescedPipeline;
+    private int coalescedColorFormat;
+    private int coalescedDepthFormat;
     private long sampler;
     private long scaledSampler;
     private boolean scaledCompositeLogged;
@@ -116,6 +119,56 @@ final class HudCacheCompositePass {
                 hudTarget.faceLayout(frontFace),
                 layout -> hudTarget.noteFaceLayout(frontFace, layout),
                 dstColorView, dstColorFormat, width, height, dstDisplayOrder, false);
+    }
+
+    /**
+     * Wave 14B: records the HUD cache front-face composite directly inside an already-open
+     * main coalesced dynamic rendering pass, avoiding a pass split and acquire/release barrier
+     * pair on steady-state HUD cache HIT frames.
+     */
+    boolean recordInOpenPass(VkCommandBuffer cmd, MemoryStack stack, HudCacheTarget hudTarget, int frontFace,
+                             int dstColorFormat, int dstDepthFormat, int width, int height,
+                             boolean dstDisplayOrder) {
+        if (hudTarget == null || !hudTarget.allocated() || width <= 0 || height <= 0) {
+            return false;
+        }
+        long srcImage = hudTarget.faceImage(frontFace);
+        long srcView = hudTarget.faceView(frontFace);
+        if (srcImage == 0L || srcView == 0L
+                || hudTarget.faceLayout(frontFace) != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {
+            return false;
+        }
+        ensureResources(stack, dstColorFormat, false);
+        ensureCoalescedPipeline(dstColorFormat, dstDepthFormat);
+        long descriptorSet = cachedOrAllocateDescriptorSet(stack, srcImage, srcView, this.sampler);
+        ByteBuffer push = stack.malloc(4, PUSH_BYTES);
+        writeIdentityPush(push.asFloatBuffer(), dstDisplayOrder);
+        FullscreenPassPipeline.viewport(cmd, stack, width, height);
+        this.coalescedPipeline.draw(cmd, stack, null, push, descriptorSet);
+        return true;
+    }
+
+    private void ensureCoalescedPipeline(int colorFormat, int depthFormat) {
+        if (this.coalescedPipeline == null
+                || this.coalescedColorFormat != colorFormat
+                || this.coalescedDepthFormat != depthFormat) {
+            if (this.coalescedPipeline != null) {
+                this.coalescedPipeline.delete();
+                this.coalescedPipeline = null;
+            }
+            byte[] vert = SpirvShaders.loadBytes("post_blit.vert");
+            byte[] frag = SpirvShaders.loadBytes("post_blit.frag");
+            int stencilFormat = VulkanDepthFormat.hasStencil(depthFormat) ? depthFormat : VK_FORMAT_UNDEFINED;
+            this.coalescedPipeline = new FullscreenPassPipeline(
+                    this.context, vert, frag,
+                    1, PUSH_BYTES, false, false,
+                    colorFormat, depthFormat, stencilFormat,
+                    PREMULTIPLIED_OVER,
+                    false, false, VK_COMPARE_OP_ALWAYS,
+                    VulkanCullState.NONE);
+            this.coalescedColorFormat = colorFormat;
+            this.coalescedDepthFormat = depthFormat;
+        }
     }
 
     /**
@@ -335,6 +388,12 @@ final class HudCacheCompositePass {
             this.pipeline.destroyIdle();
             this.pipeline = null;
             this.pipelineFormat = 0;
+        }
+        if (this.coalescedPipeline != null) {
+            this.coalescedPipeline.destroyIdle();
+            this.coalescedPipeline = null;
+            this.coalescedColorFormat = 0;
+            this.coalescedDepthFormat = 0;
         }
         if (this.sampler != 0L) {
             vkDestroySampler(this.context.device(), this.sampler, null);

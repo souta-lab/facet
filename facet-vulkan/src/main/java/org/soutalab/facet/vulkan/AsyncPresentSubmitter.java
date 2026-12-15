@@ -203,6 +203,11 @@ final class AsyncPresentSubmitter<B, E> {
     private final AtomicLong workerQueueNanos = new AtomicLong();
     private final AtomicLong asyncEnqueues = new AtomicLong();
     private final AtomicLong workerCompleted = new AtomicLong();
+    private volatile Runnable postDirectPresentHook;
+
+    void setPostDirectPresentHook(Runnable hook) {
+        this.postDirectPresentHook = hook;
+    }
     private final AtomicLong stalls = new AtomicLong();
     private final AtomicLong staleDropped = new AtomicLong();
     private final AtomicLong slowWaits = new AtomicLong();
@@ -627,6 +632,7 @@ final class AsyncPresentSubmitter<B, E> {
         Throwable submitFailure = null;
         int presentResult = VK_SUCCESS;
         boolean recordVerdict = false;
+        boolean directPresentSucceeded = false;
         try {
             if (job.borrowed != null && job.borrowed.isGenerationRetired()) {
                 // Generation fence (item 23): a recreation retired this borrow's swapchain
@@ -676,6 +682,9 @@ final class AsyncPresentSubmitter<B, E> {
                     if (presentResult != VK_SUCCESS) {
                         recordVerdict = true;
                     }
+                    if (presentResult == VK_SUCCESS || presentResult == VK_SUBOPTIMAL_KHR) {
+                        directPresentSucceeded = true;
+                    }
                 } else if (job.composedCommandBuffer != VK_NULL_HANDLE && this.composedOps != null) {
                     long t0 = System.nanoTime();
                     submitFailure = this.composedOps.submit(job.composedCommandBuffer,
@@ -700,6 +709,20 @@ final class AsyncPresentSubmitter<B, E> {
             submitFailure = unexpected;
             recordVerdict = true;
         } finally {
+            if (directPresentSucceeded && submitFailure == null) {
+                Runnable hook = null;
+                synchronized (this.lock) {
+                    if (!this.shutdown && !this.deviceLostSeen.get() && this.queue.isEmpty()) {
+                        hook = this.postDirectPresentHook;
+                    }
+                }
+                if (hook != null) {
+                    try {
+                        hook.run();
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
             ArrayList<E> entries = job.entries;
             long swHandle = job.swapchainHandle;
             long rf = job.renderFinished;

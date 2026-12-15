@@ -31,6 +31,14 @@ final class FullscreenPassPipeline {
                            int pushBytes, boolean uniformBuffer, boolean mesh, int colorFormat, int depthFormat,
                            VulkanColorBlendState blendState, boolean depthTest, boolean depthWrite,
                            int depthCompareOp, int cull) {
+        this(context, vertex, fragment, samplerCount, pushBytes, uniformBuffer, mesh, colorFormat,
+                depthFormat, VK_FORMAT_UNDEFINED, blendState, depthTest, depthWrite, depthCompareOp, cull);
+    }
+
+    FullscreenPassPipeline(VulkanContext context, byte[] vertex, byte[] fragment, int samplerCount,
+                           int pushBytes, boolean uniformBuffer, boolean mesh, int colorFormat, int depthFormat,
+                           int stencilFormat, VulkanColorBlendState blendState, boolean depthTest, boolean depthWrite,
+                           int depthCompareOp, int cull) {
         this.context = context;
         this.device = context.device();
         this.samplerCount = samplerCount;
@@ -93,7 +101,9 @@ final class FullscreenPassPipeline {
                     .depthTestEnable(depthFormat != VK_FORMAT_UNDEFINED && depthTest)
                     .depthWriteEnable(depthFormat != VK_FORMAT_UNDEFINED && depthWrite).depthCompareOp(depthCompareOp);
             var blend = VkPipelineColorBlendStateCreateInfo.calloc(stack).sType$Default();
-            var rendering = VkPipelineRenderingCreateInfo.calloc(stack).sType$Default().depthAttachmentFormat(depthFormat);
+            var rendering = VkPipelineRenderingCreateInfo.calloc(stack).sType$Default()
+                    .depthAttachmentFormat(depthFormat)
+                    .stencilAttachmentFormat(stencilFormat);
             if (colorFormat != VK_FORMAT_UNDEFINED) {
                 var attachment = VkPipelineColorBlendAttachmentState.calloc(1, stack);
                 attachment.get(0).blendEnable(blendState.blend()).colorWriteMask(blendState.writeMask())

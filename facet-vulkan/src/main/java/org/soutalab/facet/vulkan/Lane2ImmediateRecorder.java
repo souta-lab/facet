@@ -9620,6 +9620,10 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
         }
     }
 
+    /** Wave 14B: draw HUD cache composite inside the open main coalesced dynamic rendering pass. */
+    static final boolean HUD_COMPOSITE_COALESCE_ENABLED =
+            org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.vulkan.hudCompositeCoalesce", true);
+
     private void facet$compositeHudCacheFront(org.soutalab.facet.vulkan.hud.HudCacheTarget hudTarget, int frontFace) {
         if (!this.immediateWindowBusy) {
             if (this.fontBatch != null && this.fontBatch.facet$hasPendingWork()) {
@@ -9639,6 +9643,40 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
             return;
         }
         facet$hudFrontFaceReadbackFront(hudTarget, frontFace);
+        GllessFrameTarget coalesceTarget = this.frameTarget instanceof GllessFrameTarget
+                ? (GllessFrameTarget) this.frameTarget : null;
+        if (HUD_COMPOSITE_COALESCE_ENABLED
+                && this.frame.mainCoalescedPassOpen
+                && this.frame.commandState.recording()
+                && this.frame.frameBufferOpen
+                && coalesceTarget != null
+                && !coalesceTarget.frameImageAcquireNeeded()
+                && this.hudFrontFaceReadbackPostFrame != this.frame.frameId
+                && hudTarget.faceLayout(frontFace) == org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
+                && this.frame.canReuseMainCoalescedPass(
+                        this.frameTarget.colorView(), this.frameTarget.depthStencilView(),
+                        this.context.facet$frameColorFormat(), VulkanDepthFormat.chosen(),
+                        this.targetWidth, this.targetHeight, 1)) {
+            this.immediateWindowBusy = true;
+            try (MemoryStack stack = MemoryStack.stackPush()) {
+                if (this.hudCacheCompositePass == null) {
+                    this.hudCacheCompositePass = new HudCacheCompositePass(this.context);
+                }
+                boolean dstDisplayOrder = coalesceTarget.hasLivePresentBorrow();
+                boolean composited = this.hudCacheCompositePass.recordInOpenPass(
+                        this.frame.commandBuffer, stack, hudTarget, frontFace,
+                        this.context.facet$frameColorFormat(), VulkanDepthFormat.chosen(),
+                        this.targetWidth, this.targetHeight, dstDisplayOrder);
+                if (composited) {
+                    org.soutalab.facet.vulkan.hud.HudCacheRuntime.noteCompositeRowOrder(dstDisplayOrder);
+                    facet$resetDynamicStateTrackers();
+                    facet$captureHudCompositeDstIdentity();
+                }
+            } finally {
+                this.immediateWindowBusy = false;
+            }
+            return;
+        }
         this.frame.closeMainCoalescedPassIfOpen();
         if (this.frame.commandState.inRenderPass()
                 || (this.frame.commandState.recording() && !this.frame.frameBufferOpen)) {

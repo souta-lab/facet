@@ -3127,6 +3127,15 @@ public final class VulkanContext {
     }
 
     private AsyncPresentSubmitter<SharedBatch, DeferredSubmit> asyncPresentSubmitter;
+    private volatile Runnable asyncPreAcquireHook;
+
+    void setAsyncPreAcquireHook(Runnable hook) {
+        this.asyncPreAcquireHook = hook;
+        AsyncPresentSubmitter<SharedBatch, DeferredSubmit> submitter = this.asyncPresentSubmitter;
+        if (submitter != null) {
+            submitter.setPostDirectPresentHook(hook);
+        }
+    }
 
     private AsyncPresentSubmitter<SharedBatch, DeferredSubmit> ensureAsyncPresentSubmitter() {
         if (this.asyncPresentSubmitter == null) {
@@ -3190,6 +3199,10 @@ public final class VulkanContext {
                             }
                         }
                     });
+            Runnable hook = this.asyncPreAcquireHook;
+            if (hook != null) {
+                this.asyncPresentSubmitter.setPostDirectPresentHook(hook);
+            }
         }
         return this.asyncPresentSubmitter;
     }
