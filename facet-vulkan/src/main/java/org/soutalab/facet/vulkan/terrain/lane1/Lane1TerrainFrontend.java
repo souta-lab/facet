@@ -3465,7 +3465,7 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
 
             if (!shadowCullSetBound[slot]) {
                 long set = shadowCullProgram.sets[slot];
-                VkWriteDescriptorSet.Buffer writes = VkWriteDescriptorSet.calloc(LOGICAL_REGIONS ? 8 : 7, stack);
+                VkWriteDescriptorSet.Buffer writes = VkWriteDescriptorSet.calloc(LOGICAL_REGIONS ? 9 : 8, stack);
                 writes.put(0, bufferWrite(stack, set, 0, frameDescs[slot].buffer(), DESC_BYTES));
                 writes.put(1, bufferWrite(stack, set, 1, commands, SHADOW_CULL_COMMAND_BYTES));
                 writes.put(2, bufferWrite(stack, set, 2, counters, COUNTER_BYTES));
@@ -3477,6 +3477,11 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
                 if (LOGICAL_REGIONS) {
                     writes.put(7, bufferWrite(stack, set, 7, cullRegionRecords[slot].buffer(),
                             RegionSlotAllocator.TABLE_BYTES));
+                    writes.put(8, bufferWrite(stack, set, 8, clusterBoundsBuffer.buffer(),
+                            CLUSTER_BOUNDS_BYTES));
+                } else {
+                    writes.put(7, bufferWrite(stack, set, 7, clusterBoundsBuffer.buffer(),
+                            CLUSTER_BOUNDS_BYTES));
                 }
                 VK10.vkUpdateDescriptorSets(context.device(), writes, null);
                 shadowCullSetBound[slot] = true;
@@ -3795,7 +3800,7 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
 
             if (!shadowCullSetBound[slot]) {
                 long shadowSet = shadowCullProgram.sets[slot];
-                VkWriteDescriptorSet.Buffer shadowWrites = VkWriteDescriptorSet.calloc(LOGICAL_REGIONS ? 8 : 7, stack);
+                VkWriteDescriptorSet.Buffer shadowWrites = VkWriteDescriptorSet.calloc(LOGICAL_REGIONS ? 9 : 8, stack);
                 shadowWrites.put(0, bufferWrite(stack, shadowSet, 0, frameDescs[slot].buffer(), DESC_BYTES));
                 shadowWrites.put(1, bufferWrite(stack, shadowSet, 1, shadowCommands, SHADOW_CULL_COMMAND_BYTES));
                 shadowWrites.put(2, bufferWrite(stack, shadowSet, 2, shadowCounters, COUNTER_BYTES));
@@ -3809,6 +3814,11 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
                 if (LOGICAL_REGIONS) {
                     shadowWrites.put(7, bufferWrite(stack, shadowSet, 7, cullRegionRecords[slot].buffer(),
                             RegionSlotAllocator.TABLE_BYTES));
+                    shadowWrites.put(8, bufferWrite(stack, shadowSet, 8, clusterBoundsBuffer.buffer(),
+                            CLUSTER_BOUNDS_BYTES));
+                } else {
+                    shadowWrites.put(7, bufferWrite(stack, shadowSet, 7, clusterBoundsBuffer.buffer(),
+                            CLUSTER_BOUNDS_BYTES));
                 }
                 VK10.vkUpdateDescriptorSets(context.device(), shadowWrites, null);
                 shadowCullSetBound[slot] = true;
@@ -4523,11 +4533,12 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
                 shadowCullProgram = new ComputeProgram(Lane1Shaders.SHADOW_CULL_COMPUTE_REGIONS,
                         ShadowCullGpuParams.PUSH_BYTES, FRAME_SLOTS,
                         storage, storage, storage, VK10.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
-                        storage, storage, storage, storage);
+                        storage, storage, storage, storage, storage);
             } else {
                 shadowCullProgram = new ComputeProgram(Lane1Shaders.SHADOW_CULL_COMPUTE,
                         ShadowCullGpuParams.PUSH_BYTES, FRAME_SLOTS,
-                        storage, storage, storage, VK10.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, storage, storage, storage);
+                        storage, storage, storage, VK10.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+                        storage, storage, storage, storage);
             }
         }
         if (LOGICAL_REGIONS && cullRegionRecords[slot] == null) {

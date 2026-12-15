@@ -154,4 +154,22 @@ class ClusterGpuCullContractTest {
             assertEquals(ClusterBoundsPacker.CLUSTER_ALIGNMENT_BYTES, largeStore.axisAlignmentBytes());
         }
     }
+
+    @Test
+    void shadowCullShadersCarryClusterBoundsBindingAndCompileToSpirv() {
+        assertTrue(Lane1Shaders.SHADOW_CULL_COMPUTE.contains("binding = 7) readonly buffer ClusterBounds"));
+        assertTrue(Lane1Shaders.SHADOW_CULL_COMPUTE_REGIONS.contains("binding = 8) readonly buffer ClusterBounds"));
+        for (String shader : new String[]{
+                Lane1Shaders.SHADOW_CULL_COMPUTE,
+                Lane1Shaders.SHADOW_CULL_COMPUTE_REGIONS
+        }) {
+            assertTrue(shader.contains("planesCompletelyInside"));
+            assertTrue(shader.contains("silhouetteCompletelyInside"));
+            assertTrue(shader.contains("0x40000000u"));
+            byte[] spvBytes = ModShaderCompiler.compileCompute(shader);
+            assertTrue(spvBytes.length >= 4);
+            int magic = ByteBuffer.wrap(spvBytes).order(ByteOrder.LITTLE_ENDIAN).getInt(0);
+            assertEquals(0x07230203, magic, "Compiled shadow cull SPIR-V magic mismatch");
+        }
+    }
 }

@@ -603,7 +603,9 @@ public final class Lane1Shaders {
             layout(std430, set = 0, binding = 4) readonly buffer Ranges { uint ranges[]; };
             layout(std430, set = 0, binding = 5) readonly buffer FaceCounts { uint faceCounts[]; };
             layout(std430, set = 0, binding = 6) readonly buffer ShadowVisMask { uint shadowVisMask[]; };
-            """ + (regions ? REGION_RECORDS_SHADOW_GLSL : "") + """
+            """ + (regions ? REGION_RECORDS_SHADOW_GLSL : "")
+            + "            layout(std430, set = 0, binding = " + (regions ? 8 : 7)
+            + ") readonly buffer ClusterBounds { uint clusterBounds[]; };\n" + """
             layout(push_constant) uniform ShadowCullPush {
                 uint sectionCount;
                 uint regionStride;
@@ -619,6 +621,15 @@ public final class Lane1Shaders {
                 }
                 return true;
             }
+            bool planesCompletelyInside(vec3 mn, vec3 mx, vec4 planes[6]) {
+                for (int i = 0; i < 6; i++) {
+                    vec3 n = vec3(planes[i].x >= 0.0 ? mn.x : mx.x,
+                                  planes[i].y >= 0.0 ? mn.y : mx.y,
+                                  planes[i].z >= 0.0 ? mn.z : mx.z);
+                    if (dot(planes[i].xyz, n) + planes[i].w < 0.0) return false;
+                }
+                return true;
+            }
             bool silhouetteVisible(vec3 mn, vec3 mx) {
                 int count = u.mainCamSection.w;
                 for (int i = 0; i < count; i++) {
@@ -627,6 +638,17 @@ public final class Lane1Shaders {
                                   pl.y >= 0.0 ? mx.y : mn.y,
                                   pl.z >= 0.0 ? mx.z : mn.z);
                     if (dot(pl.xyz, p) + pl.w < 0.0) return false;
+                }
+                return true;
+            }
+            bool silhouetteCompletelyInside(vec3 mn, vec3 mx) {
+                int count = u.mainCamSection.w;
+                for (int i = 0; i < count; i++) {
+                    vec4 pl = u.silhouettePlanes[i];
+                    vec3 n = vec3(pl.x >= 0.0 ? mn.x : mx.x,
+                                  pl.y >= 0.0 ? mn.y : mx.y,
+                                  pl.z >= 0.0 ? mn.z : mx.z);
+                    if (dot(pl.xyz, n) + pl.w < 0.0) return false;
                 }
                 return true;
             }
@@ -649,21 +671,77 @@ public final class Lane1Shaders {
                 commands[base + 3u] = firstQuad * 4u;
                 commands[base + 4u] = slot;
             }
-            void emitAxisRuns(uint region, uint slot, uint axisBase, uint faceBase) {
+            void emitAxisRuns(uint region, uint slot, uint axisBase, uint faceBase,
+                              vec3 sOrigin, vec3 mOrigin,
+                              bool shadowInside, bool sweptInside, bool silInside, float pad) {
                 uint cursor = axisBase;
                 uint runStart = axisBase;
                 uint runQuads = 0u;
+                if (shadowInside && sweptInside && silInside) {
+                    for (uint face = 0u; face < 6u; face++) {
+                        uint quads = faceCounts[slot * 12u + faceBase + face];
+                        if (quads == 0u) continue;
+                        if ((pc.faceKeepMask & (1u << face)) != 0u) {
+                            if (runQuads == 0u) runStart = cursor;
+                            runQuads += quads;
+                        } else if (runQuads > 0u) {
+                            emitCommand(region, runQuads, runStart, slot);
+                            runQuads = 0u;
+                        }
+                        cursor += quads;
+                    }
+                    emitCommand(region, runQuads, runStart, slot);
+                    return;
+                }
+                // Wave 13: 64-quad cluster shadow frustum + swept main frustum + silhouette culling
+                // with coalesced indirect emission and headroom guard (never overflow regionStride * 3).
+                bool canSplit = counts[region] + 4096u < 3u * pc.regionStride;
                 for (uint face = 0u; face < 6u; face++) {
                     uint quads = faceCounts[slot * 12u + faceBase + face];
                     if (quads == 0u) continue;
-                    if ((pc.faceKeepMask & (1u << face)) != 0u) {
+                    if ((pc.faceKeepMask & (1u << face)) == 0u) {
+                        if (runQuads > 0u) {
+                            emitCommand(region, runQuads, runStart, slot);
+                            runQuads = 0u;
+                        }
+                        cursor += quads;
+                        continue;
+                    }
+                    if (!canSplit || quads < 64u) {
                         if (runQuads == 0u) runStart = cursor;
                         runQuads += quads;
-                    } else if (runQuads > 0u) {
-                        emitCommand(region, runQuads, runStart, slot);
-                        runQuads = 0u;
+                        cursor += quads;
+                        continue;
                     }
-                    cursor += quads;
+                    uint faceEnd = cursor + quads;
+                    uint cur = cursor;
+                    while (cur < faceEnd) {
+                        uint clusterIdx = cur >> 6u;
+                        uint clusterEnd = min(faceEnd, (clusterIdx + 1u) << 6u);
+                        uint span = clusterEnd - cur;
+                        uint cb = clusterBounds[clusterIdx];
+                        bool visible = true;
+                        if ((cb & 0x40000000u) != 0u) {
+                            vec3 cMn = vec3(float(cb & 31u), float((cb >> 5u) & 31u), float((cb >> 10u) & 31u)) - pad;
+                            vec3 cMx = vec3(float((cb >> 15u) & 31u), float((cb >> 20u) & 31u), float((cb >> 25u) & 31u)) + pad;
+                            if (!shadowInside && !planesVisible(sOrigin + cMn, sOrigin + cMx, u.shadowPlanes)) {
+                                visible = false;
+                            } else if (!sweptInside && !planesVisible(mOrigin + cMn, mOrigin + cMx, u.sweptMainPlanes)) {
+                                visible = false;
+                            } else if (!silInside && !silhouetteVisible(mOrigin + cMn, mOrigin + cMx)) {
+                                visible = false;
+                            }
+                        }
+                        if (visible) {
+                            if (runQuads == 0u) runStart = cur;
+                            runQuads += span;
+                        } else if (runQuads > 0u) {
+                            emitCommand(region, runQuads, runStart, slot);
+                            runQuads = 0u;
+                        }
+                        cur = clusterEnd;
+                    }
+                    cursor = faceEnd;
                 }
                 emitCommand(region, runQuads, runStart, slot);
             }
@@ -690,10 +768,16 @@ public final class Lane1Shaders {
                     vec3 dv = max(vec3(0.0), max(mMin, -mMax));
                     keep = dot(dv, dv) <= u.mainCamFrac.w;
                 }
+                bool shadowInside = true;
+                bool sweptInside = true;
+                bool silInside = true;
                 if (!keep) {
                     if (!planesVisible(mn, mx, u.shadowPlanes)) return;
                     if (!planesVisible(mMin, mMax, u.sweptMainPlanes)) return;
                     if (!silhouetteVisible(mMin, mMax)) return;
+                    shadowInside = planesCompletelyInside(mn, mx, u.shadowPlanes);
+                    sweptInside = planesCompletelyInside(mMin, mMax, u.sweptMainPlanes);
+                    silInside = silhouetteCompletelyInside(mMin, mMax);
                 }
                 atomicAdd(counts[6], 1u);
                 // Translucent draws use the CPU back-to-front order.
@@ -702,7 +786,9 @@ public final class Lane1Shaders {
                     uint axisBase = (uint(d.axisOffset) >> 4u) + ranges[range];
                     uint axisCount = ranges[range + 1u];
                     if (axisCount > 0u) {
-                        emitAxisRuns(layer * 2u, slot, axisBase, layer * 6u);
+                        emitAxisRuns(layer * 2u, slot, axisBase, layer * 6u,
+                                sOrigin, mOrigin, shadowInside, sweptInside, silInside,
+                                layer == 0u ? 0.05 : 0.5);
                     }
                     emitCommand(layer * 2u + 1u, ranges[range + 3u],
                             (uint(d.generalOffset) / 84u) + ranges[range + 2u], slot);
