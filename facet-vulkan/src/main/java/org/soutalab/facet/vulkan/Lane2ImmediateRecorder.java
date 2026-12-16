@@ -3792,6 +3792,15 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
     /** GL's stencil state captured with the open group (#1822), beside the blend colour. */
     Lane2StencilState currentGroupStencil = Lane2StencilState.DISABLED;
 
+    /**
+     * GL's depth range captured with the open group (#1822), beside the stencil state. GL's initial
+     * [0,1] until the first capture; every group open (facet$captureOfferClipOffsetBlend, the fast-path
+     * row install) overwrites both, so the group-creation block carries no reset of its own.
+     */
+    float currentGroupDepthRangeNear;
+
+    float currentGroupDepthRangeFar = 1.0f;
+
     /** The colour GL had current when a position-only batch was offered; null for every other format. */
     float[] currentGroupColor;
 
@@ -12458,6 +12467,7 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
                         this.rasterState.blendColorR(), this.rasterState.blendColorG(),
                         this.rasterState.blendColorB(), this.rasterState.blendColorA(),
                         this.rasterState.stencilCapture(),
+                        this.rasterState.depthRangeNear(), this.rasterState.depthRangeFar(),
                         1.0f, 1.0f,
                         this.targetRegistry.currentIdentity(), this.currentViewportKey,
                         currentViewport(), preTransformed);
@@ -12577,6 +12587,8 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
         this.currentGroupBlendColorB = snapshot.blendColorB;
         this.currentGroupBlendColorA = snapshot.blendColorA;
         this.currentGroupStencil = snapshot.stencil;
+        this.currentGroupDepthRangeNear = snapshot.depthRangeNear;
+        this.currentGroupDepthRangeFar = snapshot.depthRangeFar;
         this.currentGroupDrawMode = drawMode;
         this.currentGroupPointSize = snapshot.pointSize;
         this.currentGroupLineWidth = snapshot.lineWidth;
@@ -12994,9 +13006,9 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
     }
 
     /**
-     * The group-open capture of the clip rectangle, polygon offset and blend colour the batch was
-     * offered under, split out of {@link #submitImmediateBatchBody}: the #1822 blend-colour capture
-     * at this seat pushed that method to 8031 bytes of bytecode, 31 bytes over HotSpot's 8000-byte
+     * The group-open capture of the clip rectangle, polygon offset and blend colour (since joined
+     * by the stencil state and the depth range, #1822) the batch was offered under, split out of
+     * {@link #submitImmediateBatchBody}: the #1822 blend-colour capture at this seat pushed that method to 8031 bytes of bytecode, 31 bytes over HotSpot's 8000-byte
      * HugeMethodLimit (PR #1899, CI run 49862421119). Each value is captured at group open rather
      * than read at flush time for the same reason: the game brackets scissor, polygon offset and
      * glBlendColor around the draws that ask for them, so the live state at flush time is a later
@@ -13021,6 +13033,10 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
         // bracketed by glEnable/glDisable(GL_STENCIL_TEST) exactly like the colour above.
         // Captured here, not in the caller, for the same HugeMethodLimit reason.
         this.currentGroupStencil = this.rasterState.stencilCapture();
+        // #1822: the depth range, the stencil's sibling - a caller that narrows glDepthRange
+        // around its draws restores it afterwards, so the flush-time range is a later batch's.
+        this.currentGroupDepthRangeNear = this.rasterState.depthRangeNear();
+        this.currentGroupDepthRangeFar = this.rasterState.depthRangeFar();
     }
 
     boolean submitImmediateBatchBody(Object vertexFormat, int vertexStride, int formatId, long vertexAddress,
@@ -15396,8 +15412,9 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
         // #1822: a moved blend colour splits only a group whose factors read it - the
         // factors are in the state key already, and a colour no factor names cannot
         // change the draw (the light-payload rule below, same shape). A moved stencil
-        // state splits only while the test is on, the enable being the gate. A moved polygon
-        // offset splits on the same gate (the mode's enable, then factor/units).
+        // state splits only while the test is on, the enable being the gate. A moved
+        // depth range always splits: the viewport's depth mapping has no gate. A moved polygon
+        // offset splits on the stencil gate (the mode's enable, then factor/units).
         if (facet$blendColorOrStencilMoved()) {
             return false;
         }
@@ -21633,6 +21650,8 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
             group.blendColorB = this.currentGroupBlendColorB;
             group.blendColorA = this.currentGroupBlendColorA;
             group.stencil = this.currentGroupStencil;
+            group.depthRangeNear = this.currentGroupDepthRangeNear;
+            group.depthRangeFar = this.currentGroupDepthRangeFar;
             facet$noteFogCaptureDrift(group);
             group.geometryLease = this.currentGeometryLease;
             this.currentGeometryLease = null;
@@ -23279,7 +23298,10 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
      * Re-emits the dynamic viewport and scissor the pass trackers hold, after a masked clear
      * draw replaced them with the clear rect. The trackers are the record of what the buffer
      * has, and the masked draw is the one writer that does not go through them - so the
-     * values are emitted unconditionally here and the trackers stay truthful.
+     * values are emitted unconditionally here and the trackers stay truthful. That includes
+     * the depth range (#1822): the masked draw issues [0,1] (its pipeline has depth test and
+     * write off, so the range is irrelevant to the clear itself), and the group the trackers
+     * describe may have issued a narrowed one.
      */
     private void facet$restorePassViewportScissor(MemoryStack stack) {
         if (this.passVpW <= 0 || this.passScW <= 0) {
@@ -23289,7 +23311,7 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
         }
         org.lwjgl.vulkan.VkViewport.Buffer viewport = org.lwjgl.vulkan.VkViewport.calloc(1, stack);
         viewport.get(0).x(this.passVpX).y(this.passVpY).width(this.passVpW).height(this.passVpH)
-                .minDepth(0.0f).maxDepth(1.0f);
+                .minDepth(this.passVpMinDepth).maxDepth(this.passVpMaxDepth);
         vkCmdSetViewport(this.frame.commandBuffer, 0, viewport);
         org.lwjgl.vulkan.VkRect2D.Buffer scissor = org.lwjgl.vulkan.VkRect2D.calloc(1, stack);
         scissor.get(0).offset().set(this.passScX, this.passScY);
@@ -23410,10 +23432,16 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
         // rectangle here is GL order. The full-rect scissor is its own flip, so only the viewport
         // values differ; the trackers hold the issued values, so a borrowed window and an owned
         // window never dedup against each other.
+        // #1822: the depth range here is GL's initial [0,1], deliberately not the ledger's live range. This is
+        // the pass baseline its callers (pass begins, the window head, the flush tail, the adapter's terrain and
+        // layer seats) draw non-group work under - terrain carries no glDepthRange capture of its own - while
+        // every immediate group re-issues its own captured range through facet$issueViewportScissor. The range
+        // is part of the dedup, so a baseline after a narrowed-range group re-issues instead of keeping it.
         int vpY = flip ? PresentFlip.flipViewportY(areaHeight, 0) : 0;
         int vpHeight = flip ? -areaHeight : areaHeight;
         if (this.passVpX == 0 && this.passVpY == vpY && this.passVpW == areaWidth
-                && this.passVpH == vpHeight && this.passScX == 0 && this.passScY == 0
+                && this.passVpH == vpHeight && this.passVpMinDepth == 0.0f && this.passVpMaxDepth == 1.0f
+                && this.passScX == 0 && this.passScY == 0
                 && this.passScW == areaWidth && this.passScH == areaHeight) {
             this.immediateStatistics.noteStateSkipsViewport();
             return;
@@ -23431,6 +23459,8 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
         this.passVpY = vpY;
         this.passVpW = areaWidth;
         this.passVpH = vpHeight;
+        this.passVpMinDepth = 0.0f;
+        this.passVpMaxDepth = 1.0f;
         this.passScX = this.passScY = 0;
         this.passScW = areaWidth;
         this.passScH = areaHeight;
@@ -25127,6 +25157,11 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
 
     Lane2StencilState pendingModelStencil = Lane2StencilState.DISABLED;
 
+    /** The pending run's depth range (#1822), issued with its viewport at the flush; GL's initial [0,1]. */
+    float pendingModelDepthRangeNear;
+
+    float pendingModelDepthRangeFar = 1.0f;
+
     boolean pendingModelActive;
 
     /** Model runs drawn and how many of those absorbed a following run; the ratio is the merge rate. */
@@ -25167,7 +25202,8 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
             int[] rect = facet$viewportScissorRect(this.pendingModelViewportValues,
                     this.pendingModelScissorBox, this.pendingModelScissorEnabled,
                     this.passAreaWidth, this.passAreaHeight);
-            facet$issueViewportScissor(rect);
+            // #1822: with the run's own depth range - the viewport carries it.
+            facet$issueViewportScissor(rect, this.pendingModelDepthRangeNear, this.pendingModelDepthRangeFar);
         }
         if (this.passBiasC != 0.0F || this.passBiasS != 0.0F) {
             vkCmdSetDepthBias(this.frame.commandBuffer, 0.0F, 0.0F, 0.0F);
@@ -25557,6 +25593,9 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
             // format (the render thread knows no formats) - immutable, so the reference is
             // safe to hand across threads.
             p.stateStencil[s] = donor.stencil.forPass(depthFormat);
+            // #1822: the state's depth range, issued with its viewport on the render thread.
+            p.stateDepthRangeNear[s] = donor.depthRangeNear;
+            p.stateDepthRangeFar[s] = donor.depthRangeFar;
             p.stateLineWidth[s] = donor.lineWidth;
         }
 
@@ -26328,6 +26367,10 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
                 // it). Captures of a disabled test are all DISABLED, so disabled-state values
                 // never split the key - the enable is the gate.
                 && !Lane2StencilState.splits(a.stencil, b.stencil)
+                // #1822: the depth range rides the viewport command bindState and the offload
+                // packet issue, so it is part of the key with the rectangle above; ungated.
+                && a.depthRangeNear == b.depthRangeNear
+                && a.depthRangeFar == b.depthRangeFar
                 && facet$sameDynamicRasterState(a, b)
                 // R-155: the line width is command state the key names (bindState issues it), so two
                 // groups the executor would draw at different widths must not share a state key - a
@@ -26843,6 +26886,7 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
         this.passDepthWrite = -1;
         this.passDepthCompareOp = -1;
         this.passVpX = this.passVpY = this.passVpW = this.passVpH = -1;
+        this.passVpMinDepth = this.passVpMaxDepth = Float.NaN;
         this.passScX = this.passScY = this.passScW = this.passScH = -1;
         this.passBiasC = this.passBiasS = Float.NaN;
         facet$resetBlendStencilTrackers();
@@ -26917,6 +26961,17 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
     }
 
     /**
+     * Whether the live ledger's depth range differs from the open group's capture (#1822). Unlike the
+     * blend colour and the stencil state there is no gate: the range is the viewport's depth mapping,
+     * applied to every fragment whether or not depth test or depth write is on (a depth-tested later
+     * draw reads the values this one wrote, and gl_FragCoord.z sees the mapping), so any move splits.
+     */
+    boolean facet$depthRangeMoved() {
+        return this.rasterState.depthRangeNear() != this.currentGroupDepthRangeNear
+                || this.rasterState.depthRangeFar() != this.currentGroupDepthRangeFar;
+    }
+
+    /**
      * Whether the live polygon offset differs from the open group's capture (#1822). The offset is
      * captured once at group open (BH-11), and neither merge predicate compared it, so a batch offered
      * after glEnable/glDisable(GL_POLYGON_OFFSET_*) or a new glPolygonOffset joined the open group and
@@ -26944,11 +26999,13 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
 
     /**
      * The merge predicates' combined term: {@link #facet$blendColorMoved}, {@link #facet$stencilMoved} or
-     * {@link #facet$polygonOffsetMoved}. One call, so the stencil and offset terms add no bytecode to
+     * {@link #facet$depthRangeMoved} or {@link #facet$polygonOffsetMoved} (the name predates both;
+     * kept so the callers stay one call). One call, so the added terms add no bytecode to
      * submitImmediateBatchBody, which #1899 left a few dozen bytes under HotSpot's HugeMethodLimit.
      */
     boolean facet$blendColorOrStencilMoved() {
-        return facet$blendColorMoved() || facet$stencilMoved() || facet$polygonOffsetMoved();
+        return facet$blendColorMoved() || facet$stencilMoved() || facet$depthRangeMoved()
+                || facet$polygonOffsetMoved();
     }
 
     /**
@@ -28792,6 +28849,12 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
      */
     int passVpX, passVpY, passVpW, passVpH;
 
+    /**
+     * The viewport depth range last issued in this command buffer (#1822), part of the viewport tracker
+     * above: every viewport issuer writes all six together. NaN = never issued.
+     */
+    float passVpMinDepth = Float.NaN, passVpMaxDepth = Float.NaN;
+
     int passScX, passScY, passScW, passScH;
 
     float passBiasC = Float.NaN, passBiasS = Float.NaN;
@@ -28925,8 +28988,12 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
      * and is skipped, which is not the BH-13 early-return bug - that bug kept a <em>different</em> rectangle;
      * this skips only a <em>same</em> one). Marks the pass rectangle as narrowed, so the window tail restores
      * the target's own rectangle after the flush.
+     * <p>
+     * {@code minDepth}/{@code maxDepth} are the drawing group's captured depth range (#1822): every Lane 2
+     * viewport used to hardcode [0,1], so a batch drawn under {@code glDepthRange(0, 0.1)} wrote the full
+     * range. They are part of the viewport command, so the dedup compares them with the rectangle.
      */
-    void facet$issueViewportScissor(int[] rect) {
+    void facet$issueViewportScissor(int[] rect, float minDepth, float maxDepth) {
         int x0 = rect[0];
         int y = rect[1];
         int width = rect[2];
@@ -28947,7 +29014,8 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
             height = -height;
             scissorY = PresentFlip.flipY(frameHeight, scissorY, scissorHeight);
         }
-        if (x0 != this.passVpX || y != this.passVpY || width != this.passVpW || height != this.passVpH) {
+        if (x0 != this.passVpX || y != this.passVpY || width != this.passVpW || height != this.passVpH
+                || minDepth != this.passVpMinDepth || maxDepth != this.passVpMaxDepth) {
             org.lwjgl.vulkan.VkViewport.Buffer vkViewport = this.groupViewportScratch;
             if (vkViewport == null) {
                 vkViewport = org.lwjgl.vulkan.VkViewport.calloc(1);
@@ -28955,12 +29023,14 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
             }
             vkViewport.get(0).x((float) x0).y((float) y)
                     .width((float) width).height((float) height)
-                    .minDepth(0.0f).maxDepth(1.0f);
+                    .minDepth(minDepth).maxDepth(maxDepth);
             vkCmdSetViewport(this.frame.commandBuffer, 0, vkViewport);
             this.passVpX = x0;
             this.passVpY = y;
             this.passVpW = width;
             this.passVpH = height;
+            this.passVpMinDepth = minDepth;
+            this.passVpMaxDepth = maxDepth;
             this.immediateStatistics.noteGroupViewportSets();
         } else {
             this.immediateStatistics.noteStateSkipsViewport();
@@ -29044,7 +29114,7 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
                         + " fmt=" + group.formatId + " batches=" + group.batches + " texture=" + group.texture);
             }
         }
-        facet$issueViewportScissor(rect);
+        facet$issueViewportScissor(rect, group.depthRangeNear, group.depthRangeFar);
         this.immediateNarrowViewports++;
         // The bounded four lines the first three narrow groups get never reach the group that matters on the main menu:
         // its panorama renders into a 256x256 window and the composite quad that stretches that texture over the frame
