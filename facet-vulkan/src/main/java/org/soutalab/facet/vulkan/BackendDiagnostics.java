@@ -519,6 +519,8 @@ final class BackendDiagnostics {
                 + " terrainPassBeginMillis=" + (funnel.terrainPassBeginNanos / 1_000_000L)
                 + " terrainUniformMillis=" + (funnel.terrainUniformNanos / 1_000_000L)
                 + " polygonOffsetFillEnabled=" + funnel.rasterState.polygonOffsetFillEnabled()
+                + " polygonOffsetLineEnabled=" + funnel.rasterState.polygonOffsetLineEnabled()
+                + " polygonOffsetPointEnabled=" + funnel.rasterState.polygonOffsetPointEnabled()
                 + " polygonOffsetCalled=" + funnel.rasterState.polygonOffsetCalled()
                 // BH-16: a clear that names one of the game's own framebuffers is dropped instead of being applied
                 // to the shared chain pair, so the counter is what says the fix fired and the owner is what makes it
