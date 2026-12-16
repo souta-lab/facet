@@ -342,6 +342,9 @@ public final class DirectGlStateTracker {
                 System.arraycopy(scissorBox, 0, this.scissor, 0, 4);
             }
             setCap(GL_POLYGON_OFFSET_FILL, raster.polygonOffsetFillEnabled());
+            // #1822: the line/point enables seed beside fill; the sink picks one by polygon mode.
+            setCap(GL_POLYGON_OFFSET_LINE, raster.polygonOffsetLineEnabled());
+            setCap(GL_POLYGON_OFFSET_POINT, raster.polygonOffsetPointEnabled());
             this.polygonOffsetFactor = raster.polygonOffsetFactor();
             this.polygonOffsetUnits = raster.polygonOffsetUnits();
             this.lineWidth = GlsmImmediateState.current().lineWidth();
@@ -510,6 +513,8 @@ public final class DirectGlStateTracker {
             raster.stencilWriteMask(0x0405, this.stencilBackWriteMask);
             raster.scissorTest(this.enabledCaps.contains(GL_SCISSOR_TEST));
             raster.polygonOffsetFillEnabled(this.enabledCaps.contains(GL_POLYGON_OFFSET_FILL));
+            raster.polygonOffsetLineEnabled(this.enabledCaps.contains(GL_POLYGON_OFFSET_LINE));
+            raster.polygonOffsetPointEnabled(this.enabledCaps.contains(GL_POLYGON_OFFSET_POINT));
             if (raster.polygonOffsetFactor() != this.polygonOffsetFactor
                     || raster.polygonOffsetUnits() != this.polygonOffsetUnits) {
                 raster.polygonOffset(this.polygonOffsetFactor, this.polygonOffsetUnits);
@@ -675,6 +680,12 @@ public final class DirectGlStateTracker {
             return;
         }
         boolean polygonOffsetFill = this.enabledCaps.contains(GL_POLYGON_OFFSET_FILL);
+        boolean polygonOffsetLine = this.enabledCaps.contains(GL_POLYGON_OFFSET_LINE);
+        boolean polygonOffsetPoint = this.enabledCaps.contains(GL_POLYGON_OFFSET_POINT);
+        // #1822: the factor/units ride whenever any of the three enables is on - the sink picks
+        // the enable by the key's polygon mode, and a line-mode draw under GL_POLYGON_OFFSET_LINE
+        // alone needs the values the fill-only gate used to zero.
+        boolean polygonOffsetAny = polygonOffsetFill || polygonOffsetLine || polygonOffsetPoint;
         DirectGlVulkanSink.ExtendedFixedState state = DirectGlVulkanSink.ExtendedFixedState.of(
                 blendFactor(this.blendSrcRgb), blendFactor(this.blendDstRgb),
                 blendFactor(this.blendSrcAlpha), blendFactor(this.blendDstAlpha),
@@ -687,9 +698,9 @@ public final class DirectGlStateTracker {
                 this.stencilBackWriteMask,
                 stencilOp(this.stencilBackFail), stencilOp(this.stencilBackDepthFail),
                 stencilOp(this.stencilBackPass),
-                this.frontFaceMode == 0x0901, polygonOffsetFill,
-                polygonOffsetFill ? this.polygonOffsetFactor : 0.0f,
-                polygonOffsetFill ? this.polygonOffsetUnits : 0.0f,
+                this.frontFaceMode == 0x0901, polygonOffsetFill, polygonOffsetLine, polygonOffsetPoint,
+                polygonOffsetAny ? this.polygonOffsetFactor : 0.0f,
+                polygonOffsetAny ? this.polygonOffsetUnits : 0.0f,
                 this.viewport[0], this.viewport[1], this.viewport[2], this.viewport[3],
                 this.enabledCaps.contains(GL_SCISSOR_TEST),
                 this.scissor[0], this.scissor[1],
