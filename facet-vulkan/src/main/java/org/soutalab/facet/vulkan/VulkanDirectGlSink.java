@@ -2138,7 +2138,7 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
                     .polygonMode(polygonOf(key.polygonMode()))
                     .cullMode(cullOf(key.cullMode()))
                     .frontFace(frontFaceOf(ext.frontFaceCcw()))
-                    .depthBiasEnable(useFillDepthBias(ext, key, state.topology()))
+                    .depthBiasEnable(useDepthBias(ext, key, state.topology()))
                     .depthBiasConstantFactor(ext.polygonOffsetUnits())
                     .depthBiasSlopeFactor(ext.polygonOffsetFactor());
             VkPipelineMultisampleStateCreateInfo multisample = VkPipelineMultisampleStateCreateInfo
@@ -2252,8 +2252,21 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
         }
     }
 
-    static boolean useFillDepthBias(ExtendedFixedState state, RenderStateKey key, PrimitiveTopology topology) {
-        return state.polygonOffsetFillEnabled() && key.polygonMode() == RenderStateKey.POLYGON_FILL
+    /**
+     * Whether a pipeline bakes the depth bias (#1822). GL keeps one polygon-offset enable per
+     * polygon mode, so the enable is selected by the key's mode: GL_POLYGON_OFFSET_LINE for a
+     * line-mode draw, _POINT for point mode, _FILL for fill. The triangle-topology gate stays:
+     * polygon offset applies to polygons, and a polygon rasterized in line or point mode is still
+     * a triangle topology here, while a GL_LINES/GL_POINTS primitive is not a polygon and stays
+     * unbiased under any enable.
+     */
+    static boolean useDepthBias(ExtendedFixedState state, RenderStateKey key, PrimitiveTopology topology) {
+        boolean enabled = switch (key.polygonMode()) {
+            case RenderStateKey.POLYGON_LINE -> state.polygonOffsetLineEnabled();
+            case RenderStateKey.POLYGON_POINT -> state.polygonOffsetPointEnabled();
+            default -> state.polygonOffsetFillEnabled();
+        };
+        return enabled
                 && switch (topology) {
                     case TRIANGLES, TRIANGLE_STRIP, TRIANGLE_FAN,
                             TRIANGLES_ADJACENCY, TRIANGLE_STRIP_ADJACENCY -> true;
