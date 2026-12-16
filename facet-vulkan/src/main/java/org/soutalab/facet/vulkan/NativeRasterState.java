@@ -93,6 +93,12 @@ public final class NativeRasterState {
     private boolean scissorCalled;
     private int scissorX, scissorY, scissorWidth = 1280, scissorHeight = 720;
     private boolean polygonOffsetEnabled;
+    // GL_POLYGON_OFFSET_LINE / _POINT (#1822): GL keeps one enable per polygon mode, and a polygon
+    // rasterized in line or point mode is offset only under its own enable. The ledger held the
+    // fill enable alone, so a wireframe batch under GL_POLYGON_OFFSET_LINE drew unbiased and one
+    // under only GL_POLYGON_OFFSET_FILL drew biased. Read through polygonOffsetEnabledForMode.
+    private boolean polygonOffsetLineEnabled;
+    private boolean polygonOffsetPointEnabled;
     private boolean polygonOffsetCalled;
     private float polygonOffsetFactor, polygonOffsetUnits;
     private Runnable beforeChange;
@@ -533,6 +539,45 @@ public final class NativeRasterState {
         if (this.polygonOffsetEnabled == enabled) return;
         changing();
         this.polygonOffsetEnabled = enabled;
+    }
+    public boolean polygonOffsetLineEnabled() { return this.polygonOffsetLineEnabled; }
+    public void polygonOffsetLineEnabled(boolean enabled) {
+        if (this.polygonOffsetLineEnabled == enabled) return;
+        changing();
+        this.polygonOffsetLineEnabled = enabled;
+    }
+    public boolean polygonOffsetPointEnabled() { return this.polygonOffsetPointEnabled; }
+    public void polygonOffsetPointEnabled(boolean enabled) {
+        if (this.polygonOffsetPointEnabled == enabled) return;
+        changing();
+        this.polygonOffsetPointEnabled = enabled;
+    }
+
+    /**
+     * {@return the polygon-offset enable GL applies to polygons rasterized in one front mode}
+     * (#1822): GL_POLYGON_OFFSET_LINE governs GL_LINE, GL_POLYGON_OFFSET_POINT governs GL_POINT and
+     * GL_POLYGON_OFFSET_FILL governs GL_FILL. The front mode is the one Lane 2 and Lane 3 rasterize
+     * with (see {@link VulkanPolygonModeState}: the front governs), so it picks the enable too. An
+     * unknown mode reads as fill, as {@link VulkanPolygonModeState#encode} encodes it.
+     */
+    public boolean polygonOffsetEnabledForMode(int glFrontMode) {
+        switch (glFrontMode) {
+            case VulkanPolygonModeState.GL_LINE:
+                return this.polygonOffsetLineEnabled;
+            case VulkanPolygonModeState.GL_POINT:
+                return this.polygonOffsetPointEnabled;
+            default:
+                return this.polygonOffsetEnabled;
+        }
+    }
+
+    /**
+     * {@return whether the group capture applies a depth bias}: an offset was ever set and the enable
+     * for the current front mode is on (#1822). One call, so the two capture seats stay as short as
+     * the fill-only read they replace (both sit near HotSpot's HugeMethodLimit).
+     */
+    public boolean polygonOffsetEffective() {
+        return this.polygonOffsetCalled && polygonOffsetEnabledForMode(this.polygonModeFront);
     }
     public boolean polygonOffsetCalled() { return this.polygonOffsetCalled; }
     public float polygonOffsetFactor() { return this.polygonOffsetFactor; }
