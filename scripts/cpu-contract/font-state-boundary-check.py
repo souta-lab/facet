@@ -91,6 +91,7 @@ GLSM_DOORS = [
 RASTER_SETTERS = [
     'scissor', 'scissorTest', 'cullFace', 'cullEnabled', 'blendEnabled', 'blendFunc',
     'blendEquation', 'colorMask', 'frontFace', 'polygonOffsetFillEnabled',
+    'polygonOffsetLineEnabled', 'polygonOffsetPointEnabled',
 ]
 
 
