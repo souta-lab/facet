@@ -6,6 +6,8 @@ import org.lwjgl.vulkan.VK10;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.soutalab.facet.glcompat.backend.DirectGlRuntime.GL_POLYGON_OFFSET_FILL;
+import static org.soutalab.facet.glcompat.backend.DirectGlRuntime.GL_POLYGON_OFFSET_LINE;
+import static org.soutalab.facet.glcompat.backend.DirectGlRuntime.GL_POLYGON_OFFSET_POINT;
 import static org.soutalab.facet.glcompat.backend.DirectGlRuntime.GL_SCISSOR_TEST;
 
 class DirectGlExtendedStateContractTest {
@@ -83,6 +85,38 @@ class DirectGlExtendedStateContractTest {
         assertEquals(0.0f, disabled.polygonOffsetUnits());
         assertNotEquals(enabled.hash(), disabled.hash());
         assertEquals(enabled, sink.extendedStates.get(2));
+    }
+
+    /**
+     * #1822: GL_POLYGON_OFFSET_LINE / _POINT reach the sink beside the fill enable, and the
+     * factor/units ride whenever any of the three is on - the fill-only gate zeroed them for a
+     * line-mode draw under the line enable alone.
+     */
+    @Test
+    void lineAndPointOffsetEnablesCarryTheParameters() {
+        var runtime = new DirectGlRuntime();
+        var sink = new DirectGlExecutorTest.FakeSink();
+        runtime.setSink(sink);
+        var tracker = runtime.stateTracker;
+        tracker.polygonOffset(-2.0f, 3.0f);
+        tracker.enable(GL_POLYGON_OFFSET_LINE);
+        tracker.pushExtendedState();
+        tracker.disable(GL_POLYGON_OFFSET_LINE);
+        tracker.enable(GL_POLYGON_OFFSET_POINT);
+        tracker.pushExtendedState();
+
+        var line = sink.extendedStates.get(0);
+        assertFalse(line.polygonOffsetFillEnabled());
+        assertTrue(line.polygonOffsetLineEnabled());
+        assertFalse(line.polygonOffsetPointEnabled());
+        assertEquals(-2.0f, line.polygonOffsetFactor());
+        assertEquals(3.0f, line.polygonOffsetUnits());
+        var point = sink.extendedStates.get(1);
+        assertFalse(point.polygonOffsetLineEnabled());
+        assertTrue(point.polygonOffsetPointEnabled());
+        assertEquals(-2.0f, point.polygonOffsetFactor());
+        assertNotEquals(line, point);
+        assertNotEquals(line.hash(), point.hash());
     }
 
     /**
