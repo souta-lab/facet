@@ -358,6 +358,16 @@ public final class DirectGlStateTracker {
             this.frontFaceMode = raster.frontFace();
             this.polygonOffsetFactor = raster.polygonOffsetFactor();
             this.polygonOffsetUnits = raster.polygonOffsetUnits();
+            // The depth range (#1822). Every scalar route writes this tracker and the ledger
+            // together through DirectGlExecutor.depthRange, so the two differ only where the
+            // ledger clamped a guest value to [0,1] - and seeding then would change the raw
+            // range Lane 3 has always issued. Seed only when the ledger disagrees with this
+            // tracker's clamped form: a real divergence, where the ledger is Lane 2's truth.
+            if (NativeRasterState.clampDepthRangeEnd(this.depthRange[0], 0.0f) != raster.depthRangeNear()
+                    || NativeRasterState.clampDepthRangeEnd(this.depthRange[1], 1.0f) != raster.depthRangeFar()) {
+                this.depthRange[0] = raster.depthRangeNear();
+                this.depthRange[1] = raster.depthRangeFar();
+            }
             // #1541 / #1130: Seed GLSM fixed-function lighting from Lane 2's immediate state.
             // In SINGLE_TABLE mode, GlStateManagerMixin writes enableLighting/enableLight/glLight/
             // glLightModel/enableColorMaterial only to RenderStateTable and cancels the GL call,
@@ -545,6 +555,10 @@ public final class DirectGlStateTracker {
             // captures from, front and back apart. Value-guarded in the ledger.
             raster.polygonMode(0x0404, this.polygonMode);
             raster.polygonMode(0x0405, this.polygonModeBack);
+            // The depth range's write-back sibling (#1822): an excursion that moved glDepthRange
+            // through the GLSM face leaves its outcome in the ledger Lane 2 captures from. The
+            // ledger clamps (an out-of-range raw value stays raw here) and is value-guarded.
+            raster.depthRange(this.depthRange[0], this.depthRange[1]);
             // #1541 / #1130: Write back lighting enable toggles left by a Lane 3 excursion so
             // subsequent Lane 2 draws see the exact lighting state the mod left behind.
             Lane2ImmediateState immediateOut = mirror.immediate();
