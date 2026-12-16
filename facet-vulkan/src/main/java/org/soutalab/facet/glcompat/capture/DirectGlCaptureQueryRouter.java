@@ -853,6 +853,12 @@ final class DirectGlCaptureQueryRouter {
             case 0x8037: // GL_POLYGON_OFFSET_FILL
                 MemoryUtil.memPutByte(out, (byte) (DirectGlCaptureEntry.sharedEnabled(0x8037) ? 1 : 0));
                 return;
+            case 0x2A02: // GL_POLYGON_OFFSET_LINE (#1822, the fill enable's siblings)
+                MemoryUtil.memPutByte(out, (byte) (DirectGlCaptureEntry.sharedEnabled(0x2A02) ? 1 : 0));
+                return;
+            case 0x2A01: // GL_POLYGON_OFFSET_POINT
+                MemoryUtil.memPutByte(out, (byte) (DirectGlCaptureEntry.sharedEnabled(0x2A01) ? 1 : 0));
+                return;
             case 0x0B44: // GL_CULL_FACE
                 MemoryUtil.memPutByte(out, (byte) (DirectGlCaptureEntry.sharedEnabled(0x0B44) ? 1 : 0));
                 return;
