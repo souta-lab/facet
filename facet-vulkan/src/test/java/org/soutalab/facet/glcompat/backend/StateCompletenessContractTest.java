@@ -83,6 +83,8 @@ class StateCompletenessContractTest {
         NativeRasterState raster = NativeRasterState.current();
         raster.frontFace(this.savedFrontFace);
         raster.polygonOffset(this.savedPolygonOffset[0], this.savedPolygonOffset[1]);
+        raster.polygonOffsetLineEnabled(false);
+        raster.polygonOffsetPointEnabled(false);
         DirectGlCaptureEntry.setCapability(GL_STENCIL_TEST, false);
         DirectGlCaptureEntry.setCapability(GL_COLOR_LOGIC_OP, false);
         this.mirror.reset();
@@ -203,6 +205,26 @@ class StateCompletenessContractTest {
         assertEquals(GL_CCW, raster.frontFace());
         assertEquals(0.5f, raster.polygonOffsetFactor());
         assertEquals(0.25f, raster.polygonOffsetUnits());
+    }
+
+    // #1822: the line/point offset enables seed and write back beside fill.
+    @Test
+    void syncSeedsAndWritesBackLineAndPointOffsetEnables() {
+        NativeRasterState raster = NativeRasterState.current();
+        raster.polygonOffsetLineEnabled(true);
+        raster.polygonOffsetPointEnabled(false);
+
+        DirectGlRuntime runtime = new DirectGlRuntime();
+        DirectGlStateTracker tracker = runtime.stateTracker;
+        tracker.syncFromRegister(this.mirror.register());
+        assertTrue(tracker.enabledCaps.contains(DirectGlRuntime.GL_POLYGON_OFFSET_LINE));
+        assertFalse(tracker.enabledCaps.contains(DirectGlRuntime.GL_POLYGON_OFFSET_POINT));
+
+        tracker.disable(DirectGlRuntime.GL_POLYGON_OFFSET_LINE);
+        tracker.enable(DirectGlRuntime.GL_POLYGON_OFFSET_POINT);
+        tracker.syncToRegister(this.mirror.register());
+        assertFalse(raster.polygonOffsetLineEnabled());
+        assertTrue(raster.polygonOffsetPointEnabled());
     }
 
     // -- B-7: raw stencil / logic-op enables reach the register key -----------------
