@@ -1505,6 +1505,10 @@ public final class DirectGlCaptureEntry implements FunctionProvider {
             case 0x0C11: NativeRasterState.current().noteScissorToggle();
                 NativeRasterState.current().scissorTest(enabled); break; // GL_SCISSOR_TEST
             case 0x8037: NativeRasterState.current().polygonOffsetFillEnabled(enabled); break; // GL_POLYGON_OFFSET_FILL
+            // #1822: the line/point offset enables land beside fill - the capture picks the one
+            // matching the front polygon mode, so a wireframe batch reads its own enable.
+            case 0x2A02: NativeRasterState.current().polygonOffsetLineEnabled(enabled); break; // GL_POLYGON_OFFSET_LINE
+            case 0x2A01: NativeRasterState.current().polygonOffsetPointEnabled(enabled); break; // GL_POLYGON_OFFSET_POINT
             case 0x0DE1: // GL_TEXTURE_2D
                 NativeTextureBindings.current().enabled2d(enabled);
                 if (org.soutalab.facet.vulkan.lane2.RenderStateTable.SINGLE_TABLE) {
@@ -1607,6 +1611,8 @@ public final class DirectGlCaptureEntry implements FunctionProvider {
             case 0x0B44: return NativeRasterState.current().cullEnabled(); // GL_CULL_FACE
             case 0x0C11: return NativeRasterState.current().scissorTest(); // GL_SCISSOR_TEST
             case 0x8037: return NativeRasterState.current().polygonOffsetFillEnabled(); // GL_POLYGON_OFFSET_FILL
+            case 0x2A02: return NativeRasterState.current().polygonOffsetLineEnabled(); // GL_POLYGON_OFFSET_LINE
+            case 0x2A01: return NativeRasterState.current().polygonOffsetPointEnabled(); // GL_POLYGON_OFFSET_POINT
             case 0x0DE1: { // GL_TEXTURE_2D
                 NativeTextureBindings textures = NativeTextureBindings.current();
                 return textures.enabled2d(textures.activeUnit());
