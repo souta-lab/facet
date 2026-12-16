@@ -59,6 +59,23 @@ public final class BloomContentCensus {
         return org.soutalab.facet.core.DebugProps.bool(PROPERTY);
     }
 
+    /**
+     * Stage gate (q-facet-v040-1998): the read seat must not consume the latch
+     * before the harness has placed the scene stage the preregistered leg
+     * discriminates on. The first wiring read the budget out on the first
+     * three presented frames after world entry, all before the GregTech stage
+     * placement (FACET_GREGTECH_STAGE) landed, so no pair described the
+     * preregistered scene. The harness sets this property from the placement
+     * seat itself (ValidationClient, after the FACET_GREGTECH_STAGE line);
+     * until then the latch keeps being overwritten by the sink seat and no
+     * read budget is spent.
+     */
+    public static final String STAGE_PLACED_PROPERTY = "facet.debug.bloomContentStagePlaced";
+
+    public static boolean isStageGateOpen() {
+        return org.soutalab.facet.core.DebugProps.bool(STAGE_PLACED_PROPERTY);
+    }
+
     // ---- Latch: the sink seat records handles/extents mid-draw; the read seat
     // consumes the pair at the next frame boundary. Static because the sink
     // holds no adapter reference. Budget: each takeLatch reserves 2 of the

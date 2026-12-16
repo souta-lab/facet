@@ -86,6 +86,23 @@ class BloomContentCensusTest {
     }
 
     @Test
+    void stageGateIsClosedUntilTheHarnessMarksTheStagePlaced() {
+        String previous = System.getProperty(BloomContentCensus.STAGE_PLACED_PROPERTY);
+        try {
+            System.clearProperty(BloomContentCensus.STAGE_PLACED_PROPERTY);
+            org.junit.jupiter.api.Assertions.assertFalse(BloomContentCensus.isStageGateOpen());
+            System.setProperty(BloomContentCensus.STAGE_PLACED_PROPERTY, "true");
+            org.junit.jupiter.api.Assertions.assertTrue(BloomContentCensus.isStageGateOpen());
+        } finally {
+            if (previous == null) {
+                System.clearProperty(BloomContentCensus.STAGE_PLACED_PROPERTY);
+            } else {
+                System.setProperty(BloomContentCensus.STAGE_PLACED_PROPERTY, previous);
+            }
+        }
+    }
+
+    @Test
     void lineNamesSeatImageAndLitFraction() {
         BloomContentCensus.Census c = BloomContentCensus.compute(new int[] {0xFF804020});
         String line = BloomContentCensus.formatLine(7L, "bloom", 0x1234L, c);

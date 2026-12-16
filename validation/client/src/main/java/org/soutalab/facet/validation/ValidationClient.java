@@ -16659,6 +16659,13 @@ public final class ValidationClient {
                 + " cables=" + cables + " casings=" + casings + " lamps=" + facet$gregtechLamps
                 + " groundY=" + groundY + " at=" + px + "," + pz;
         System.out.println("[Facet] FACET_GREGTECH_STAGE " + facet$gregtechStageResult);
+        // Bloom content census stage gate (#1560, q-facet-v040-1998): open the
+        // census read seat only now that the stage this leg discriminates on is
+        // placed. The property name is BloomContentCensus.STAGE_PLACED_PROPERTY;
+        // it is spelled out here because the validation client must not depend
+        // on the vulkan module's internals beyond the shared debug-property
+        // namespace.
+        System.setProperty("facet.debug.bloomContentStagePlaced", "true");
     }
 
     /**

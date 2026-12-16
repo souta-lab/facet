@@ -2303,7 +2303,7 @@ public final class VulkanBackendAdapter implements VulkanRenderer {
      * Flag OFF (or nothing latched) returns immediately.
      */
     private void facet$bloomContentReadSeat() {
-        if (!BloomContentCensus.isEnabled()) {
+        if (!BloomContentCensus.isEnabled() || !BloomContentCensus.isStageGateOpen()) {
             return;
         }
         BloomContentCensus.Latch latch = BloomContentCensus.takeLatch();
