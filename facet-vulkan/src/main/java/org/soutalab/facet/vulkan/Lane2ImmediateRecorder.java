@@ -14527,6 +14527,7 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
      * rules them.
      */
     void facet$discardImmediateGroups() {
+        Lane2DiscProbe.noteDiscard(this.immediateGroups.size());
         // A main clear the queue is carrying rides one of these groups; hand it back before the group goes,
         // or the discard takes the frame's clear with it (see facet$rescueCarriedMainClearsFromDrop).
         facet$rescueCarriedMainClearsFromDrop();
@@ -27017,13 +27018,16 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
     /** Wave 15: replays a captured OP_CLEAR_AND_DRAW_GROUPS on FullFrameRenderThread without touching MC's live queues. */
     void facet$replayDeferredGroupsOp(FullFrameRenderThread.Op op) {
         if (this.frame.gpuStalled || !this.frame.frameBufferOpen || !this.frame.commandState.recording()) {
+            Lane2DiscProbe.noteReplayReturn(0, this.frame.frameId, op.groups == null ? -1 : op.groups.size());
             return;
         }
         if (op.hudBackFace) {
             if (op.hudTarget == null || !op.hudTarget.allocated()) {
+                Lane2DiscProbe.noteReplayReturn(1, this.frame.frameId, op.groups == null ? -1 : op.groups.size());
                 return;
             }
             if ((op.groups == null || op.groups.isEmpty()) && !op.hudNeedsClear) {
+                Lane2DiscProbe.noteReplayReturn(2, this.frame.frameId, 0);
                 return;
             }
             this.frame.closeMainCoalescedPassIfOpen();
@@ -27048,8 +27052,11 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
         GllessFrameTarget gllessTarget = this.frameTarget instanceof GllessFrameTarget
                 ? (GllessFrameTarget) this.frameTarget : null;
         if (gllessTarget == null) {
+            Lane2DiscProbe.noteReplayReturn(3, this.frame.frameId, op.groups == null ? -1 : op.groups.size());
             return;
         }
+        Lane2DiscProbe.noteReplayReturn(4, this.frame.frameId, op.groups == null ? -1 : op.groups.size());
+        Lane2DiscProbe.noteSignature(op.groups == null ? 0 : op.groups.size());
         this.targetRegistry.installReplayIdentity(op.targetIdentity);
         FramebufferClearState.installReplayOverride(op.clearStateSnapshot);
         if (op.hasGlsmClearSnapshot) {

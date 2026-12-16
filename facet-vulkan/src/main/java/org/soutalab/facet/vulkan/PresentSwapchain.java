@@ -962,7 +962,7 @@ final class PresentSwapchain {
             this.swapPointImageNanos += presentImageNanos;
             facet$noteSwapPointImage(presentImageNanos);
             funnel.presentAttempts++;
-            funnel.presentSkipReason = "presented";
+            funnel.presentSkipReason = "presented"; Lane2DiscProbe.notePresent(2); Lane2DiscProbe.notePresent(0);
             reached = funnel.swapchain.lastPresentSucceeded();
             if (reached) {
                 funnel.frameTarget.facet$notePresentedFrame(presentedCandidateImage,

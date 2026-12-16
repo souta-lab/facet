@@ -3674,6 +3674,7 @@ public void setLastFrameReachedQueue(boolean reached) {
             this.nextProducerSlot = this.nextFrameSlot;
         }
         int slot = this.nextProducerSlot;
+        Lane2DiscProbe.noteSlotCheck(slot, this.nextFrameSlot);
         this.fullFrameRenderThread.awaitSlotAvailable(slot);
         if (this.scheduler.isPending(slot)) {
             long deferredToken = this.slotDeferredTokens[slot];
@@ -3792,6 +3793,8 @@ public void setLastFrameReachedQueue(boolean reached) {
                     case FullFrameRenderThread.OP_HUD_COMPOSITE -> {
                         if (this.frameBufferOpen && this.commandState.recording()) {
                             this.funnel.facet$replayDeferredHudComposite(op);
+                        } else {
+                            Lane2DiscProbe.notePresent(3);
                         }
                     }
                     case FullFrameRenderThread.OP_FINISH_AND_PRESENT -> {
