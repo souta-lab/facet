@@ -391,6 +391,7 @@ public interface DirectGlVulkanSink {
             int backStencilFunc, int backStencilRef, int backStencilFuncMask, int backStencilWriteMask,
             int backStencilFail, int backStencilDepthFail, int backStencilPass,
             boolean frontFaceCcw, boolean polygonOffsetFillEnabled,
+            boolean polygonOffsetLineEnabled, boolean polygonOffsetPointEnabled,
             float polygonOffsetFactor, float polygonOffsetUnits,
             int viewportX, int viewportY, int viewportWidth, int viewportHeight,
             boolean scissorTestEnabled,
@@ -475,12 +476,48 @@ public interface DirectGlVulkanSink {
                 int scissorX, int scissorY, int scissorWidth, int scissorHeight,
                 float lineWidth, float depthRangeNear, float depthRangeFar, float pointSize,
                 java.util.List<AttachmentBlend> perAttachmentBlend) {
+            return of(srcRgb, dstRgb, srcAlpha, dstAlpha, blendEquationRgb, blendEquationAlpha,
+                    blendConstantR, blendConstantG, blendConstantB, blendConstantA, depthFunc, logicOp,
+                    stencilFunc, stencilRef, stencilFuncMask, stencilWriteMask,
+                    stencilFail, stencilDepthFail, stencilPass,
+                    backStencilFunc, backStencilRef, backStencilFuncMask, backStencilWriteMask,
+                    backStencilFail, backStencilDepthFail, backStencilPass,
+                    frontFaceCcw, polygonOffsetFillEnabled, false, false,
+                    polygonOffsetFactor, polygonOffsetUnits,
+                    viewportX, viewportY, viewportWidth, viewportHeight, scissorTestEnabled,
+                    scissorX, scissorY, scissorWidth, scissorHeight, lineWidth,
+                    depthRangeNear, depthRangeFar, pointSize, perAttachmentBlend);
+        }
+
+        /**
+         * The full form (#1822): GL keeps one polygon-offset enable per polygon mode
+         * (GL_POLYGON_OFFSET_FILL / _LINE / _POINT), and the sink applies the one matching the
+         * key's polygon mode. The shorter forms carry the fill enable alone (line/point off).
+         */
+        public static ExtendedFixedState of(
+                int srcRgb, int dstRgb, int srcAlpha, int dstAlpha,
+                int blendEquationRgb, int blendEquationAlpha,
+                float blendConstantR, float blendConstantG, float blendConstantB, float blendConstantA,
+                int depthFunc, int logicOp,
+                int stencilFunc, int stencilRef, int stencilFuncMask, int stencilWriteMask,
+                int stencilFail, int stencilDepthFail, int stencilPass,
+                int backStencilFunc, int backStencilRef, int backStencilFuncMask, int backStencilWriteMask,
+                int backStencilFail, int backStencilDepthFail, int backStencilPass,
+                boolean frontFaceCcw, boolean polygonOffsetFillEnabled,
+                boolean polygonOffsetLineEnabled, boolean polygonOffsetPointEnabled,
+                float polygonOffsetFactor, float polygonOffsetUnits,
+                int viewportX, int viewportY, int viewportWidth, int viewportHeight,
+                boolean scissorTestEnabled,
+                int scissorX, int scissorY, int scissorWidth, int scissorHeight,
+                float lineWidth, float depthRangeNear, float depthRangeFar, float pointSize,
+                java.util.List<AttachmentBlend> perAttachmentBlend) {
             long hash = 0x9E3779B97F4A7C15L;
             int[] fields = {srcRgb, dstRgb, srcAlpha, dstAlpha, blendEquationRgb, blendEquationAlpha,
                     depthFunc, logicOp, stencilFunc, stencilRef, stencilFuncMask, stencilWriteMask,
                     stencilFail, stencilDepthFail, stencilPass,
                     backStencilFunc, backStencilRef, backStencilFuncMask, backStencilWriteMask,
                     backStencilFail, backStencilDepthFail, backStencilPass, frontFaceCcw ? 1 : 0, polygonOffsetFillEnabled ? 1 : 0,
+                    polygonOffsetLineEnabled ? 1 : 0, polygonOffsetPointEnabled ? 1 : 0,
                     Float.floatToIntBits(polygonOffsetFactor), Float.floatToIntBits(polygonOffsetUnits),
                     Float.floatToIntBits(blendConstantR), Float.floatToIntBits(blendConstantG),
                     Float.floatToIntBits(blendConstantB), Float.floatToIntBits(blendConstantA)};
@@ -506,7 +543,7 @@ public interface DirectGlVulkanSink {
                     stencilFail, stencilDepthFail, stencilPass,
                     backStencilFunc, backStencilRef, backStencilFuncMask, backStencilWriteMask,
                     backStencilFail, backStencilDepthFail, backStencilPass,
-                    frontFaceCcw, polygonOffsetFillEnabled,
+                    frontFaceCcw, polygonOffsetFillEnabled, polygonOffsetLineEnabled, polygonOffsetPointEnabled,
                     polygonOffsetFactor, polygonOffsetUnits, viewportX, viewportY, viewportWidth, viewportHeight,
                     scissorTestEnabled,
                     scissorX, scissorY, scissorWidth, scissorHeight, lineWidth,
@@ -525,7 +562,7 @@ public interface DirectGlVulkanSink {
                     stencilFail, stencilDepthFail, stencilPass,
                     backStencilFunc, backStencilRef, backStencilFuncMask, backStencilWriteMask,
                     backStencilFail, backStencilDepthFail, backStencilPass,
-                    frontFaceCcw, polygonOffsetFillEnabled,
+                    frontFaceCcw, polygonOffsetFillEnabled, polygonOffsetLineEnabled, polygonOffsetPointEnabled,
                     polygonOffsetFactor, polygonOffsetUnits, viewportX, viewportY, viewportWidth, viewportHeight,
                     scissorTestEnabled,
                     scissorX, scissorY, scissorWidth, scissorHeight, lineWidth,
