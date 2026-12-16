@@ -91,6 +91,8 @@ final class DirectGlRuntime {
     static final int GL_DEPTH_TEST = 0x0B71;
     static final int GL_CULL_FACE = 0x0B44;
     static final int GL_POLYGON_OFFSET_FILL = 0x8037;
+    static final int GL_POLYGON_OFFSET_LINE = 0x2A02;
+    static final int GL_POLYGON_OFFSET_POINT = 0x2A01;
     static final int GL_SCISSOR_TEST = 0x0C11;
     static final int GL_STENCIL_TEST = 0x0B90;
     static final int GL_COLOR_LOGIC_OP = 0x0BF2;
