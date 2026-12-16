@@ -12447,8 +12447,8 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
                         this.owner.facet$lightmapForGroup(),
                         liveScissor == null ? null : facet$shareScissor(liveScissor),
                         liveScissor != null && this.rasterState.scissorTest(),
-                        this.rasterState.polygonOffsetCalled()
-                                && this.rasterState.polygonOffsetFillEnabled(),
+                        // #1822: the enable matching the front polygon mode, not fill alone.
+                        this.rasterState.polygonOffsetEffective(),
                         this.rasterState.polygonOffsetFactor(),
                         this.rasterState.polygonOffsetUnits(),
                         this.immediateStatistics.blendObserved() ? this.observedBlendSrc
@@ -13007,8 +13007,10 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
         this.currentGroupScissor = liveScissor == null ? null : facet$shareScissor(liveScissor);
         this.currentGroupScissorEnabled = liveScissor != null
                 && this.rasterState.scissorTest();
-        this.currentGroupPolygonOffsetEnabled = this.rasterState.polygonOffsetCalled()
-                && this.rasterState.polygonOffsetFillEnabled();
+        // #1822: GL offsets a polygon under the enable of the mode it is rasterized in - a line-mode
+        // batch under GL_POLYGON_OFFSET_LINE is biased, one under GL_POLYGON_OFFSET_FILL alone is not.
+        // The front mode picks it, the rule the group's polygon slot already follows.
+        this.currentGroupPolygonOffsetEnabled = this.rasterState.polygonOffsetEffective();
         this.currentGroupPolygonOffsetFactor = this.rasterState.polygonOffsetFactor();
         this.currentGroupPolygonOffsetUnits = this.rasterState.polygonOffsetUnits();
         this.currentGroupBlendColorR = this.rasterState.blendColorR();
@@ -15394,7 +15396,8 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
         // #1822: a moved blend colour splits only a group whose factors read it - the
         // factors are in the state key already, and a colour no factor names cannot
         // change the draw (the light-payload rule below, same shape). A moved stencil
-        // state splits only while the test is on, the enable being the gate.
+        // state splits only while the test is on, the enable being the gate. A moved polygon
+        // offset splits on the same gate (the mode's enable, then factor/units).
         if (facet$blendColorOrStencilMoved()) {
             return false;
         }
@@ -26914,12 +26917,38 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
     }
 
     /**
-     * The merge predicates' combined term: {@link #facet$blendColorMoved} or {@link #facet$stencilMoved}.
-     * One call, so the stencil term adds no bytecode to submitImmediateBatchBody, which #1899 left a
-     * few dozen bytes under HotSpot's HugeMethodLimit.
+     * Whether the live polygon offset differs from the open group's capture (#1822). The offset is
+     * captured once at group open (BH-11), and neither merge predicate compared it, so a batch offered
+     * after glEnable/glDisable(GL_POLYGON_OFFSET_*) or a new glPolygonOffset joined the open group and
+     * drew under its bias. Compared as the capture is taken - the enable matching the front mode - so a
+     * toggle of an enable the mode does not read never splits.
+     */
+    boolean facet$polygonOffsetMoved() {
+        return facet$polygonOffsetSplits(this.currentGroupPolygonOffsetEnabled,
+                this.currentGroupPolygonOffsetFactor, this.currentGroupPolygonOffsetUnits,
+                this.rasterState.polygonOffsetEffective(),
+                this.rasterState.polygonOffsetFactor(), this.rasterState.polygonOffsetUnits());
+    }
+
+    /**
+     * The polygon-offset split rule (#1822): a moved enable splits; moved factor/units split only while
+     * the offset applies, since a disabled offset issues no bias (the stencil term's enable gate).
+     */
+    static boolean facet$polygonOffsetSplits(boolean groupEnabled, float groupFactor, float groupUnits,
+                                             boolean liveEnabled, float liveFactor, float liveUnits) {
+        if (groupEnabled != liveEnabled) {
+            return true;
+        }
+        return liveEnabled && (groupFactor != liveFactor || groupUnits != liveUnits);
+    }
+
+    /**
+     * The merge predicates' combined term: {@link #facet$blendColorMoved}, {@link #facet$stencilMoved} or
+     * {@link #facet$polygonOffsetMoved}. One call, so the stencil and offset terms add no bytecode to
+     * submitImmediateBatchBody, which #1899 left a few dozen bytes under HotSpot's HugeMethodLimit.
      */
     boolean facet$blendColorOrStencilMoved() {
-        return facet$blendColorMoved() || facet$stencilMoved();
+        return facet$blendColorMoved() || facet$stencilMoved() || facet$polygonOffsetMoved();
     }
 
     /**
