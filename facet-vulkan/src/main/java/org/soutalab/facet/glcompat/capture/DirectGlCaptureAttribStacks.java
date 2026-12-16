@@ -33,8 +33,11 @@ final class DirectGlCaptureAttribStacks {
     private DirectGlCaptureAttribStacks() {
     }
 
+    // 0x2A02/0x2A01 (GL_POLYGON_OFFSET_LINE/_POINT, #1822): the fill enable's siblings are
+    // GL_ENABLE_BIT state too, and the capture now reads them, so a push/pop must not leak them.
     private static final int[] ATTRIB_CAPABILITIES = {
             0x0BE2, 0x0B44, 0x0B71, 0x0BD0, 0x0B60, 0x0B50, 0x0BC0, 0x0C11, 0x8037, 0x0DE1, 0x0B57, 0x0B90, 0x0B41, 0x809D,
+            0x2A02, 0x2A01,
     };
 
     private static boolean attribDepthWritesLive(DirectGlCaptureEntry entry) {
