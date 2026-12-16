@@ -41,10 +41,10 @@ class DirectGlDynamicStateContractTest {
         var fill = RenderStateKey.builder().polygonMode(RenderStateKey.POLYGON_FILL).build();
         var line = RenderStateKey.builder().polygonMode(RenderStateKey.POLYGON_LINE).build();
         assertNotEquals(enabled.hash(), disabled.hash(), "even zero bias values need distinct enable states");
-        assertTrue(VulkanDirectGlSink.useFillDepthBias(enabled, fill, PrimitiveTopology.TRIANGLES));
-        assertFalse(VulkanDirectGlSink.useFillDepthBias(disabled, fill, PrimitiveTopology.TRIANGLES));
-        assertFalse(VulkanDirectGlSink.useFillDepthBias(enabled, line, PrimitiveTopology.TRIANGLES));
-        assertFalse(VulkanDirectGlSink.useFillDepthBias(enabled, fill, PrimitiveTopology.LINES));
+        assertTrue(VulkanDirectGlSink.useDepthBias(enabled, fill, PrimitiveTopology.TRIANGLES));
+        assertFalse(VulkanDirectGlSink.useDepthBias(disabled, fill, PrimitiveTopology.TRIANGLES));
+        assertFalse(VulkanDirectGlSink.useDepthBias(enabled, line, PrimitiveTopology.TRIANGLES));
+        assertFalse(VulkanDirectGlSink.useDepthBias(enabled, fill, PrimitiveTopology.LINES));
     }
 
     @Test
@@ -422,7 +422,7 @@ class DirectGlDynamicStateContractTest {
                 default -> false;
             };
             assertEquals(triangleFamily,
-                    VulkanDirectGlSink.useFillDepthBias(enabled, fill, topology),
+                    VulkanDirectGlSink.useDepthBias(enabled, fill, topology),
                     "topology=" + topology);
         }
     }
