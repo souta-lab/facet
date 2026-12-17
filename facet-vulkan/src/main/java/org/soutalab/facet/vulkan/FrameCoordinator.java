@@ -3774,7 +3774,14 @@ public void setLastFrameReachedQueue(boolean reached) {
             }
         }
         if (!this.fullFrameRenderThread.isIdle()) {
+            // PREREG drain instrument (q-facet-v040-2066/2067): timing only, no
+            // behaviour change; the wait itself is identical armed or not.
+            boolean drainArmed = FrameTailTimings.armed();
+            long drainStart = drainArmed ? System.nanoTime() : 0L;
             this.fullFrameRenderThread.awaitIdle();
+            if (drainArmed) {
+                FrameTailTimings.noteDrain(reason, System.nanoTime() - drainStart);
+            }
         }
         if (!this.frameBufferOpen) {
             this.nextProducerSlot = this.nextFrameSlot;
