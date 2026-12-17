@@ -307,6 +307,50 @@ public final class FrameTailTimings {
     /** How many decisions of each code have been published, indexed by code + 1. */
     private static final long[] decisionCounts = new long[5];
 
+    // Drain instrument (q-facet-v040-2066/2067, PREREG facet-tailseat-1217 section 2):
+    // per-frame accumulator fed by FrameCoordinator.flushDeferredFrameAndAwaitIdle and
+    // per-reason totals, filed on this instrument's rows and summary. Accumulation only
+    // happens while armed, so an unarmed run pays two static reads per flush.
+    private static long frameDrainNanos;
+    private static final String[] DRAIN_REASONS = {
+            "sync-closeMainPass", "hud-cache-redirect", "sync-beginFrame",
+            "frame-boundary-unfinished", "settleGpu", "other"};
+    private static final long[] drainCounts = new long[DRAIN_REASONS.length];
+    private static final long[] drainTotalNanos = new long[DRAIN_REASONS.length];
+    private static final long[] drainMaxNanos = new long[DRAIN_REASONS.length];
+    private static long drainFramesOver005;
+
+    /**
+     * Publishes one {@code flushDeferredFrameAndAwaitIdle} wait: its reason and the
+     * measured {@code awaitIdle} duration. Called on the client thread only while this
+     * instrument is armed (the caller checks {@link #armed()}); the per-frame part is
+     * consumed by the next {@link #noteFrame} filing, the per-reason part by
+     * {@link #summaryLine()}.
+     */
+    public static void noteDrain(String reason, long nanos) {
+        if (nanos <= 0L) {
+            return;
+        }
+        frameDrainNanos += nanos;
+        int idx = DRAIN_REASONS.length - 1;
+        for (int i = 0; i < DRAIN_REASONS.length - 1; i++) {
+            if (reason != null && reason.startsWith(DRAIN_REASONS[i])) {
+                idx = i;
+                break;
+            }
+        }
+        drainCounts[idx]++;
+        drainTotalNanos[idx] += nanos;
+        if (nanos > drainMaxNanos[idx]) {
+            drainMaxNanos[idx] = nanos;
+        }
+    }
+
+    /** {@return the drain total filed for one reason slot, for tests}. */
+    static long drainCount(int idx) {
+        return drainCounts[idx];
+    }
+
     /** The most recent harvested pack GPU stage times; -1 until the first harvest lands. */
     private static volatile long gpuShadowNanos = -1L;
     private static volatile long gpuGbuffersNanos = -1L;
@@ -1106,6 +1150,11 @@ public final class FrameTailTimings {
                 ? Math.max(0L, cpuNow - prevFrameCpuNanos) : -1L;
         row.dGcCount = frameSnapshotValid ? Math.max(0L, gcNow[0] - prevFrameGcCount) : -1L;
         row.dGcMs = frameSnapshotValid ? Math.max(0L, gcNow[1] - prevFrameGcTimeMs) : -1L;
+        row.drainNanos = frameDrainNanos;
+        frameDrainNanos = 0L;
+        if (row.drainNanos > 50_000L) {
+            drainFramesOver005++;
+        }
         row.shadowDecision = lastShadowDecision;
         row.fenceNanos = split[4];
         row.fencePrevNanos = prevFenceValid ? prevFenceNanos : -1L;
@@ -1205,6 +1254,7 @@ public final class FrameTailTimings {
                 + " shadow=" + shadowName(r.shadowDecision)
                 + " fenceMs=" + ms(r.fenceNanos)
                 + " fencePrevMs=" + msOrUnmeasured(r.fencePrevNanos)
+                + " drainMs=" + ms(r.drainNanos)
                 + " loopMs[outside=" + msOrUnmeasured(r.outsideNanos)
                 + " tail=" + msOrUnmeasured(r.tailNanos) + "]"
                 + " outsidePartsMs[pacing=" + msOrUnmeasured(r.outsidePacingNanos)
@@ -1300,7 +1350,21 @@ public final class FrameTailTimings {
                 + " thresholdMs=" + (THRESHOLD_NANOS / 1_000_000L)
                 + " shadowDecisions[rebuilt=" + decisionCounts[SHADOW_REBUILT + 1]
                 + " reused=" + decisionCounts[SHADOW_REUSED + 1]
-                + " partial=" + decisionCounts[SHADOW_PARTIAL + 1] + "]";
+                + " partial=" + decisionCounts[SHADOW_PARTIAL + 1] + "]"
+                + drainSummary();
+    }
+
+    private static String drainSummary() {
+        StringBuilder sb = new StringBuilder(" drain[");
+        for (int i = 0; i < DRAIN_REASONS.length; i++) {
+            if (i > 0) {
+                sb.append(' ');
+            }
+            sb.append(DRAIN_REASONS[i]).append('=').append(drainCounts[i])
+                    .append('/').append(ms(drainTotalNanos[i]))
+                    .append('/').append(ms(drainMaxNanos[i]));
+        }
+        return sb.append("] drainFramesOver0.05ms=").append(drainFramesOver005).toString();
     }
 
     private static boolean summaryHookInstalled;
@@ -1352,6 +1416,8 @@ public final class FrameTailTimings {
         long dGcCount;
         long dGcMs;
         int shadowDecision;
+        /** This frame's flushDeferredFrameAndAwaitIdle wait total; 0 when it paid none. */
+        long drainNanos;
         long fenceNanos;
         /** The previous filed frame's fence wait; -1 on the first armed frame. */
         long fencePrevNanos;
