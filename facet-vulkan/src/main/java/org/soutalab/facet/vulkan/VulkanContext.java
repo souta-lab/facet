@@ -1695,52 +1695,6 @@ public final class VulkanContext {
     }
 
     /**
-     * Reusable drain target for {@link #drainRetiredViewsInto}: a grow-only
-     * handle scratch plus the drain's scalar results, so the once-per-frame
-     * production drain allocates nothing. The handles are valid only in
-     * {@code [0, count)} and only until the next drain into the same target:
-     * the single production drainer ({@code PackFrameExecutor.checkGraphRetirements})
-     * reads them synchronously inside its one call and retains nothing, and
-     * nothing it calls re-enters the drain, so the scratch never aliases
-     * across drains.
-     */
-    public static final class RetiredViewsDrain {
-        private long[] handles = new long[8];
-        private int count;
-        private boolean unattributed;
-        private long watermark;
-
-        public int count() {
-            return this.count;
-        }
-
-        public long handleAt(int index) {
-            return this.handles[index];
-        }
-
-        public boolean unattributed() {
-            return this.unattributed;
-        }
-
-        public long watermark() {
-            return this.watermark;
-        }
-
-        private void reset(long sinceSerial) {
-            this.count = 0;
-            this.unattributed = false;
-            this.watermark = sinceSerial;
-        }
-
-        private void add(long handle) {
-            if (this.count == this.handles.length) {
-                this.handles = java.util.Arrays.copyOf(this.handles, this.handles.length * 2);
-            }
-            this.handles[this.count++] = handle;
-        }
-    }
-
-    /**
      * Drains the retirements recorded after {@code sinceSerial}: returns
      * their handles and advances the watermark only over records this
      * drain actually observed, so a record can never be skipped unseen.
@@ -1751,39 +1705,26 @@ public final class VulkanContext {
      * site and the pack executor do.
      */
     public RetiredViews drainRetiredViews(long sinceSerial) {
-        RetiredViewsDrain drain = new RetiredViewsDrain();
-        drainRetiredViewsInto(drain, sinceSerial);
-        long[] handles = java.util.Arrays.copyOf(drain.handles, drain.count);
-        return new RetiredViews(handles, drain.unattributed, drain.watermark);
-    }
-
-    /**
-     * The allocation-free form of {@link #drainRetiredViews} for the
-     * once-per-frame production drainer: fills {@code out} (reset first)
-     * instead of allocating a list, a boxed handle per record, an exact-size
-     * array and the result record on every call. The drain semantics are
-     * identical: the watermark advances only over records this drain
-     * observed, and records at or below {@code sinceSerial} are pruned.
-     */
-    public void drainRetiredViewsInto(RetiredViewsDrain out, long sinceSerial) {
-        out.reset(sinceSerial);
+        long watermark = sinceSerial;
+        java.util.ArrayList<Long> drained = new java.util.ArrayList<>();
         for (java.util.Map.Entry<Long, Long> entry : this.retiredViewSerials.entrySet()) {
             long serial = entry.getValue();
             if (serial > sinceSerial) {
-                out.add(entry.getKey().longValue());
-                if (serial > out.watermark) {
-                    out.watermark = serial;
-                }
+                drained.add(entry.getKey());
+                watermark = Math.max(watermark, serial);
             } else {
                 this.retiredViewSerials.remove(entry.getKey(), serial);
             }
         }
-        if (this.unattributedRetireSerial > sinceSerial) {
-            out.unattributed = true;
-            if (this.unattributedRetireSerial > out.watermark) {
-                out.watermark = this.unattributedRetireSerial;
-            }
+        boolean unattributed = this.unattributedRetireSerial > sinceSerial;
+        if (unattributed) {
+            watermark = Math.max(watermark, this.unattributedRetireSerial);
         }
+        long[] handles = new long[drained.size()];
+        for (int i = 0; i < handles.length; i++) {
+            handles[i] = drained.get(i);
+        }
+        return new RetiredViews(handles, unattributed, watermark);
     }
 
     /**

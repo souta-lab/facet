@@ -206,7 +206,7 @@ class CompiledPackGraphEquivalenceTest {
         assertTrue(graphBind.contains("checkGraphRetirements()"),
                 "retirements are drained before the seat is served");
         String retireCheck = methodBody(executor, "private void checkGraphRetirements(");
-        assertTrue(retireCheck.contains("context.drainRetiredViewsInto("),
+        assertTrue(retireCheck.contains("context.drainRetiredViews("),
                 "the check drains the handle-carrying retirement records");
         assertTrue(retireCheck.contains("graphLiveHandles.contains("),
                 "H3: only a retirement naming a live variant's handle retires the pool");
