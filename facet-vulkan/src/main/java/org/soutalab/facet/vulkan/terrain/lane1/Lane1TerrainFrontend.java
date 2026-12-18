@@ -2502,7 +2502,9 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
             // issues. The staging branch below compacts zero-vertex commands
             // out of the staged run, so this can drop below count (and to 0,
             // in which case no indirect draw is issued at all); the sorted
-            // translucent path stages its own records and keeps count.
+            // translucent path stages its own records, and its builder
+            // likewise stages no record for an all-zero-vertex group, so
+            // its count (reassigned below) is already the issued total.
             int issuedCount = count;
             int largestIndexCount = 0;
             if (isTranslucent && useIndirect && maxDrawCount != 0 && !sampleCaptureArmed
@@ -2654,10 +2656,28 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
                 // first batch so a successor leg reads what the sink staged
                 // directly instead of inferring the seat from draw counts.
                 // The sorted translucent path stages out of its own sorted
-                // buffers, so its identity stays unnamed (-1).
+                // buffers; its first staged record is read back from the
+                // indirect segment it was staged into (the cached-epoch
+                // path stages nothing new, so the segment is the only
+                // copy that exists on both paths).
                 int firstStaged = usedSortedIndices ? -1 : firstNonZeroCommand(packed, index, count);
                 long firstIndexCount = firstStaged >= 0 ? packed[firstStaged * 4] : -1L;
                 long firstInstance = firstStaged >= 0 ? packed[firstStaged * 4 + 2] : -1L;
+                if (usedSortedIndices) {
+                    MemorySegment stagedSeg = indirectSegments[slot];
+                    if (stagedSeg != null) {
+                        int firstSorted = firstNonZeroStagedRecord(
+                                r -> stagedSeg.get(ValueLayout.JAVA_INT,
+                                        (long) (base + r) * COMMAND_STRIDE),
+                                drawCount);
+                        if (firstSorted >= 0) {
+                            long off = (long) (base + firstSorted) * COMMAND_STRIDE;
+                            firstIndexCount = stagedSeg.get(ValueLayout.JAVA_INT, off);
+                            firstInstance = stagedSeg.get(ValueLayout.JAVA_INT,
+                                    off + 4L * Integer.BYTES);
+                        }
+                    }
+                }
                 if (sinkBrackets) org.soutalab.facet.vulkan.FramePassTimings.beginUnclassified("tdsSinkIssue");
                 for (int submitted = 0; submitted < drawCount;) {
                     int batch = indirectBatchSize(drawCount - submitted, maxDrawCount);
@@ -2782,6 +2802,23 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
         return -1;
     }
 
+    /**
+     * #1494 sorted fix instrument: the index of the first staged indirect
+     * record (5-word records) whose indexCount carries vertices, or -1
+     * when every staged record is zero-vertex. {@code indexCounts} reads
+     * one record's indexCount word by record index, so the production
+     * seat reads the mapped indirect segment with no copy and this
+     * decision stays device-free testable. Pure.
+     */
+    static int firstNonZeroStagedRecord(java.util.function.IntUnaryOperator indexCounts, int count) {
+        for (int i = 0; i < count; i++) {
+            if (indexCounts.applyAsInt(i) != 0) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
     /** One VkDrawIndexedIndirectCommand record (5 words) into a heap scratch. */
     static void fillIndirectRecord(int[] dst, int off, int indexCount, int firstIndex,
                                    int vertexOffset, int firstInstance) {
@@ -2834,6 +2871,16 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
             }
             int span = maxQuadEnd - minQuad;
             int totalIndices = totalQuads * 6;
+            if (totalIndices == 0) {
+                // #1494 sorted fix: a group whose commands carry no
+                // vertices at all stages no indirect record, so no
+                // zero-vertex draw is issued on the sorted translucent
+                // path either (same suppression as PR #2091's compacted
+                // staging and direct remainder). The group contributes
+                // no sorted indices, so neither cursor advances.
+                k = gEnd;
+                continue;
+            }
             if (span > 16_383 || idxCursor + totalIndices > SORTED_INDEX_MAX_INDICES
                     || cmdCursor >= MAX_INDIRECT_COMMANDS) {
                 // Nothing has been copied into the mapped segments yet, so
