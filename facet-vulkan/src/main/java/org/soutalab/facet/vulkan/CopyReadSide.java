@@ -59,22 +59,6 @@ final class CopyReadSide {
     private int lastLightmapRecordedH = -1;
 
     /**
-     * Extent scratches for the mirror refreshes (#1822 next59): {@link #refreshAtlasMirror} and
-     * {@link #refreshLightmapMirror} refill these in place through {@link #textureSizeInto} instead
-     * of taking a fresh {@code int[2]} from {@link #textureSize} on every refresh - the lightmap
-     * branch runs every frame. Each call site owns a separate scratch: the atlas establishment
-     * extent stays live only until {@code imageFor} has consumed its two components as scalars,
-     * the atlas record extent only until its report line is built, and the lightmap extent only
-     * until the change comparison has copied its components into the {@code lastLightmapRecorded*}
-     * fields, so no consumer retains an array and no call between a fill and its last read can
-     * re-enter the same refresh and refill that site's scratch mid-read. {@code textureSizeInto}
-     * writes both components unconditionally, so a refill never leaves a previous extent behind.
-     */
-    private final int[] atlasEstablishExtentScratch = new int[2];
-    private final int[] atlasRecordExtentScratch = new int[2];
-    private final int[] lightmapExtentScratch = new int[2];
-
-    /**
      * The texture-copy path, extracted (task-63 / R1a). Every counter the summary reads lives in the service and is
      * read back through its accessors, so the summary's strings are unchanged while the state has one owner.
      * <p>
@@ -1516,7 +1500,7 @@ final class CopyReadSide {
                 VulkanGlTexture image = seatOwner.atlasTexture != null && atlasId == funnel.atlasGlId
                         ? seatOwner.atlasTexture : null;
                 if (image == null) {
-                    int[] size = textureSizeInto(atlasId, this.atlasEstablishExtentScratch);
+                    int[] size = textureSize(atlasId);
                     if (size[0] <= 0 || size[1] <= 0) {
                         // No storage to mirror yet. Creating an image of an unknown size is what produced a 1x1
                         // mirror that the upload then had to replace, so the frame is skipped and the question is
@@ -1573,7 +1557,7 @@ final class CopyReadSide {
                 // failure is recorded on their own line and never fails the atlas itself.
                 refreshAtlasPbrCompanions(atlasId, image);
                 funnel.atlasSourceGlId = atlasId;
-                int[] atlasSize = textureSizeInto(atlasId, this.atlasRecordExtentScratch);
+                int[] atlasSize = textureSize(atlasId);
                 frame.reports.record("block atlas: gl texture " + atlasId + " " + atlasSize[0] + "x" + atlasSize[1]);
                 funnel.atlasGlId = atlasId;
                 funnel.atlasRefreshCountdown = 400;
@@ -1747,7 +1731,7 @@ final class CopyReadSide {
                     DrawSampleAudit.noteMirror(funnel.lightmapTexture);
                 }
                 funnel.lightmapSourceGlId = lightmapId;
-                int[] lightmapSize = textureSizeInto(lightmapId, this.lightmapExtentScratch);
+                int[] lightmapSize = textureSize(lightmapId);
                 // Record on identity/size change only (prodwave26 candidate 8): this
                 // branch runs every frame and the identical line each frame only grew
                 // BackendDiagnostics.lines; the printed copy was already de-duplicated
@@ -1781,25 +1765,12 @@ final class CopyReadSide {
      * needs GL 4.5 or {@code ARB_direct_state_access}, and there is no context to ask anyway.
      */
     static int[] textureSize(int texture) {
-        return textureSizeInto(texture, new int[2]);
-    }
-
-    /**
-     * The into-form of {@link #textureSize}: fills {@code out[0]} and {@code out[1]} with the
-     * texture's level-0 extent and returns {@code out}, so a caller that reads the extent
-     * synchronously and retains nothing can pass a scratch it owns instead of taking a fresh
-     * array on every call (#1822 next57). Both components are written unconditionally - the
-     * texture-0 path included - so a refill never leaves a previous extent behind.
-     */
-    static int[] textureSizeInto(int texture, int[] out) {
         if (texture == 0) {
-            out[0] = 0;
-            out[1] = 0;
-            return out;
+            return new int[] { 0, 0 };
         }
         // Native GL bind/query entry points may be replaced; the named allocation owns this texture's extent.
-        out[0] = VulkanTextureRegistry.captureStore().textureLevelParameter(texture, 0, 0x1000);
-        out[1] = VulkanTextureRegistry.captureStore().textureLevelParameter(texture, 0, 0x1001);
-        return out;
+        return new int[] {
+                VulkanTextureRegistry.captureStore().textureLevelParameter(texture, 0, 0x1000),
+                VulkanTextureRegistry.captureStore().textureLevelParameter(texture, 0, 0x1001) };
     }
 }

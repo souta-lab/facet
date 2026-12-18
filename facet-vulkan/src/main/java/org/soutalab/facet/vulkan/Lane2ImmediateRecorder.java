@@ -4073,16 +4073,6 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
     /** Core-owned native fullscreen pass registry and frame executor (Phase 0); no-op when no passes are registered. */
     final NativePassRegistry nativePassRegistry = new NativePassRegistry(this.targetRegistry);
 
-    /**
-     * Recorder-owned bind cache handed to every native pass stage execution (#1822 next62).
-     * {@code PassExecutor.executeStage} and {@code VulkanDynamicMesh} read and update it
-     * synchronously while recording and never retain it, and no pass execution re-enters
-     * {@code facet$executeNativePasses}, so one scratch serves all stages; it is zero-filled
-     * at the head of each stage execution, which reproduces the fresh array's initial
-     * all-unbound state exactly (zero is never a live buffer handle).
-     */
-    final long[] nativePassBindCacheScratch = new long[6];
-
     long nativeSolidStageFrame = -1L;
 
     long nativeTranslucentStageFrame = -1L;
@@ -4093,12 +4083,6 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
 
     public RenderTargetRegistry targetRegistry() {
         return this.targetRegistry;
-    }
-
-    /** Zero-fills {@code bindCache} in place and returns it: the all-unbound state a fresh array starts in. */
-    static long[] facet$resetNativePassBindCache(long[] bindCache) {
-        java.util.Arrays.fill(bindCache, 0L);
-        return bindCache;
     }
 
     void facet$executeNativePasses(NativePassRegistry.PassStage stage) {
@@ -4112,7 +4096,7 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
             this.frame.flushDeferredFrameAndAwaitIdle("native-passes");
         }
         this.frame.closeMainCoalescedPassIfOpen();
-        long[] bindCache = facet$resetNativePassBindCache(this.nativePassBindCacheScratch);
+        long[] bindCache = new long[6];
         try {
             if (this.frame.frameBufferOpen && this.frame.commandState.recording()) {
                 int executed = this.owner.nativePassExecutor.executeStage(stage, this.frame.commandBuffer, this.targetWidth, this.targetHeight,
@@ -8811,8 +8795,8 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
             facet$bindFromRawRegister(identity, false);
             noteRawAttachRelatch(framebuffer, previousIdentity, identity);
         }
-        int[] colorExtent = color != 0 ? textureSizeInto(color, this.rawColorExtentScratch) : null;
-        int[] depthExtent = depth != 0 ? textureSizeInto(depth, this.rawDepthExtentScratch) : null;
+        int[] colorExtent = color != 0 ? textureSize(color) : null;
+        int[] depthExtent = depth != 0 ? textureSize(depth) : null;
         if (color != 0 && colorExtent != null && colorExtent.length >= 2 && colorExtent[0] > 0 && colorExtent[1] > 0) {
             bindFramebufferColorTexture(identity, color, colorExtent[0], colorExtent[1]);
         }
@@ -8820,7 +8804,8 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
         // detached an attachment clears the record it no longer has (a zero depth name clears the depth record).
         // For a shared (color, depth) canonical G-buffer/shadow target, never shrink the extra colour slot tuple
         // when a fewer-target FBO (e.g. gbuffers_skybasic or gbuffers_hand) binds the same (colortex0, depthtex0).
-        int[] rawColorAttachments = facet$rawColorAttachmentsInto(framebuffer, this.rawColorAttachmentsScratch);
+        int[] rawColorAttachments = new int[FramebufferAttachmentTable.COLOR_SLOTS];
+        FramebufferAttachmentTable.current().colorAttachments(framebuffer, rawColorAttachments);
         if (!sharedColorDepth
                 || facet$leadingColorAttachmentCount(rawColorAttachments)
                         >= this.publishedTextures.colorAttachmentCount(identity)) {
@@ -20698,7 +20683,7 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
                                 double depthVal = FramebufferClearState.current().depth();
                                 long maskedBeforeHandoff = offTarget.facet$maskedClearDraw().maskedDraws();
                                 if (offTarget.applyGameClearToChainPair(chainIdentityValue, this.frame.commandBuffer,
-                                        0x0100, fillRoutedClearColour(pairClearColourScratch, 0.0f, 0.0f, 0.0f, 0.0f), depthVal)) {
+                                        0x0100, new float[4], depthVal)) {
                                     offTarget.noteSharedDepthCleared(windowDepthKey, facet$frameSerial());
                                 }
                                 facet$resetTrackersIfMaskedClearRecorded(offTarget, maskedBeforeHandoff);
@@ -20743,8 +20728,8 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
                                 GlsmFrameState.PendingClear latched =
                                         facet$pendingClear(chainIdentityValue);
                                 int latchedMask = latched.mask;
-                                float[] latchedColour = fillRoutedClearColour(pairClearColourScratch,
-                                        latched.red, latched.green, latched.blue, latched.alpha);
+                                float[] latchedColour = new float[] {latched.red, latched.green,
+                                        latched.blue, latched.alpha};
                                 double latchedDepth = latched.depth;
                                 facet$noteClearApplied(chainIdentityValue,
                                         RenderTargetRegistry.ImageSlot.CHAIN_PAIR,
@@ -20768,7 +20753,7 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
                                 this.pendingChainPairClearColors = windowColorCount;
                             } else {
                                 pairClearAuditRoute = "standalone-live";
-                                pairClearAuditRgba = pairClearColourScratch;
+                                pairClearAuditRgba = new float[4];
                                 FramebufferClearState.current().clearColor(pairClearAuditRgba);
                                 offTarget.clearChainPair(chainIdentityValue, this.frame.commandBuffer);
                             }
@@ -22354,11 +22339,6 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
      * record did, so a census line can say which layer answered without a second lookup. Null when neither has a depth
      * texture for this identity. Both the window path and the routed pass ask this one question here rather than
      * carrying two copies of it.
-     * <p>
-     * The returned array is the recorder's {@code windowDepthRecordScratch}, refilled in place on every call
-     * (#1822 next58): the one caller reads all four components synchronously into locals and retains nothing,
-     * and no call between this return and those reads (the shared-depth ensure and its census line) can come
-     * back here - this method has no other call site - so the refill cannot be observed mid-read.
      */
     int[] facet$depthTextureForTarget(long identity) {
         int depthTexture = this.publishedTextures.depthTexture(identity);
@@ -22373,31 +22353,11 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
         if (depthTexture == 0) {
             return null;
         }
-        return facet$depthRecordInto(depthTexture, source, this.windowDepthExtentScratch,
-                this.windowDepthRecordScratch);
-    }
-
-    /**
-     * Fills {@code record} with a depth texture's record {@code {texture, width, height, source}} and
-     * returns it, asking the extent through {@code extentScratch} rather than a fresh array (#1822
-     * next58). A texture with no positive extent on either axis reads as {@code {texture, 0, 0, source}} -
-     * the zero components are written, not left over from an earlier record - and every component of
-     * both arrays is rewritten on every call, so a refill never leaves a previous window's values behind.
-     * Static and device-free so the fill itself is executable in a contract test; the identity resolution
-     * that feeds it stays in {@link #facet$depthTextureForTarget}.
-     */
-    static int[] facet$depthRecordInto(int depthTexture, int source, int[] extentScratch, int[] record) {
-        int[] size = textureSizeInto(depthTexture, extentScratch);
-        record[0] = depthTexture;
-        record[3] = source;
-        if (size[0] <= 0 || size[1] <= 0) {
-            record[1] = 0;
-            record[2] = 0;
-            return record;
+        int[] size = textureSize(depthTexture);
+        if (size == null || size.length < 2 || size[0] <= 0 || size[1] <= 0) {
+            return new int[] {depthTexture, 0, 0, source};
         }
-        record[1] = size[0];
-        record[2] = size[1];
-        return record;
+        return new int[] {depthTexture, size[0], size[1], source};
     }
 
 
@@ -22436,22 +22396,6 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
      * one recorder-owned scratch refilled on every consume yields identical values.
      */
     final float[] routedClearColourScratch = new float[4];
-
-    /**
-     * The pair-clear colour scratch for {@code recordImmediateOnlyPass}'s three allocating
-     * arms (#1822 next64, next57 census candidate 3): the shared-depth handoff arm's
-     * depth-only array (mask {@code 0x0100}, whose colour half {@code Pair.clearWith}
-     * never reads), the latched arm's pending-clear colour, and the standalone arm's
-     * live clear colour read target. The three arms run sequentially inside one window
-     * flush, each consumer ({@code applyGameClearToChainPair} into {@code Pair.clearWith},
-     * which copies the components into the recorded clear values synchronously, and the
-     * pair-clear audit print) reads the array before any later arm can refill it, and
-     * nothing on the clear path re-enters {@code recordImmediateOnlyPass}. The handoff arm
-     * refills with zeros, matching the fresh array it replaces. Deliberately separate
-     * from {@link #routedClearColourScratch}: the routed consume is a different seat
-     * whose fill could interleave with a window flush.
-     */
-    final float[] pairClearColourScratch = new float[4];
 
     /** Fills {@code scratch} with one clear colour, in GL component order, and returns it. */
     static float[] fillRoutedClearColour(float[] scratch, float red, float green, float blue, float alpha) {
@@ -25284,10 +25228,6 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
 
     static int[] textureSize(int texture) {
         return CopyReadSide.textureSize(texture);
-    }
-
-    static int[] textureSizeInto(int texture, int[] out) {
-        return CopyReadSide.textureSizeInto(texture, out);
     }
 
     /**
@@ -29197,54 +29137,6 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
      * was applied as 0,360 and the quad vanished, while its image rows are 276..359.
      */
     private final int[] viewportRectScratch = new int[8];
-
-    /**
-     * Scratch for a raw framebuffer registration's colour attachment tuple (#1822
-     * next56): refilled in place by {@link #facet$rawColorAttachmentsInto} on every
-     * {@link #facet$registerRawFramebuffer} call. Both consumers - the leading-count
-     * gate and {@code bindFramebufferColorAttachments}, whose callee copies the tuple
-     * into its own storage - read it synchronously and retain nothing, and no call
-     * between the fill and those reads can re-enter a registration.
-     */
-    private final int[] rawColorAttachmentsScratch = new int[FramebufferAttachmentTable.COLOR_SLOTS];
-
-    /**
-     * Scratches for a raw framebuffer registration's colour and depth extents (#1822
-     * next57): refilled in place by {@link #textureSizeInto} on every
-     * {@link #facet$registerRawFramebuffer} call. Colour and depth get separate
-     * scratches because both extents stay live across the whole registration - the
-     * change tuple compares all four components after the publish calls - and every
-     * consumer reads them synchronously as scalars and retains nothing. No call
-     * between the fills and the last reads (the colour/depth publish, the pair-format
-     * resolution, the chain-pair ensures) re-enters a registration or asks for an
-     * extent, so the fills cannot be clobbered mid-registration.
-     */
-    private final int[] rawColorExtentScratch = new int[2];
-    private final int[] rawDepthExtentScratch = new int[2];
-
-    /**
-     * Scratches for a window's depth record (#1822 next58): {@link #facet$depthTextureForTarget} refills
-     * {@code windowDepthExtentScratch} in place through {@link #textureSizeInto} and returns
-     * {@code windowDepthRecordScratch} carrying {@code {texture, width, height, source}}. The extent gets
-     * its own scratch, separate from the result, because the result's texture and source components are
-     * written before the extent is read. The one caller (the window open in {@code recordImmediateOnlyPass})
-     * reads all four components synchronously into locals and retains nothing, and no call between the
-     * return and the last read re-enters {@code facet$depthTextureForTarget} - it has no other call site -
-     * so a refill cannot clobber a record mid-read. Every component of both arrays is rewritten on every
-     * call that reaches them, so no stale extent or record survives into the next window.
-     */
-    private final int[] windowDepthRecordScratch = new int[4];
-    private final int[] windowDepthExtentScratch = new int[2];
-
-    static int[] facet$rawColorAttachmentsInto(int framebuffer, int[] out) {
-        // FramebufferAttachmentTable.colorAttachments copies the recorded slot array
-        // in full when one exists, but writes only out[0] when the framebuffer has no
-        // slot record; the fresh array this scratch replaces read as zero everywhere
-        // else, so the refill starts from zero to stay equivalent.
-        java.util.Arrays.fill(out, 0);
-        FramebufferAttachmentTable.current().colorAttachments(framebuffer, out);
-        return out;
-    }
 
     static int[] facet$viewportScissorRect(int[] viewport, int[] clip, boolean clipEnabled,
             int areaWidth, int areaHeight) {

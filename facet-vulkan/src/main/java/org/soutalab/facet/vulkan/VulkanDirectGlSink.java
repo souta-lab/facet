@@ -310,43 +310,6 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
     private final DynamicStateLedger dynamicStateLedger = new DynamicStateLedger();
     /** The masked form of a partial-{@code glColorMask} clear, created on first use. */
     private MaskedClearDraw maskedClearDraw;
-    /**
-     * #1822 next63: the masked-clear call's format and colour temporaries, refilled in
-     * place on the render thread instead of allocated per clear. The formats scratch is
-     * kept at exactly the live attachment count (replaced only when that count changes),
-     * because {@code MaskedClearDraw.recordInPassDynamicFormats} reads its length; the
-     * colour scratch is a fixed {@code float[4]}. Both are consumed synchronously by that
-     * call - it builds its cache key and pipeline from the values and reads the colour
-     * into stack push constants before returning - and neither is retained.
-     */
-    private int[] maskedClearFormatsScratch;
-    private final float[] maskedClearColourScratch = new float[4];
-
-    /**
-     * Refills {@code scratch} with the attachment formats of {@code attachments} in
-     * order, returning the scratch (a fresh exact-size array only when the scratch is
-     * absent or the attachment count changed). Equivalence-only: the returned array
-     * holds exactly the values the per-clear stream {@code toArray()} produced.
-     */
-    static int[] facet$maskedClearFormatsInto(int[] scratch,
-            List<ActiveRenderTargets.RenderTargetView> attachments) {
-        if (scratch == null || scratch.length != attachments.size()) {
-            scratch = new int[attachments.size()];
-        }
-        for (int i = 0; i < attachments.size(); i++) {
-            scratch[i] = attachments.get(i).format();
-        }
-        return scratch;
-    }
-
-    /** Refills {@code scratch} with one clear colour, returning the scratch. */
-    static float[] facet$maskedClearColourInto(float[] scratch, float r, float g, float b, float a) {
-        scratch[0] = r;
-        scratch[1] = g;
-        scratch[2] = b;
-        scratch[3] = a;
-        return scratch;
-    }
 
     public VulkanDirectGlSink(VulkanContext context, VulkanTextureRegistry textures,
                               TransientAttachmentSlab attachmentSlab) {
@@ -3514,15 +3477,14 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
                     if (this.maskedClearDraw == null) {
                         this.maskedClearDraw = new MaskedClearDraw(this.context);
                     }
-                    this.maskedClearFormatsScratch = facet$maskedClearFormatsInto(
-                            this.maskedClearFormatsScratch, targets.colorAttachments());
+                    int[] colorFormats = targets.colorAttachments().stream()
+                            .mapToInt(ActiveRenderTargets.RenderTargetView::format).toArray();
                     int depthFormat = targets.depthAttachment() == null
                             ? VK10.VK_FORMAT_UNDEFINED : targets.depthAttachment().format();
-                    this.maskedClearDraw.recordInPassDynamicFormats(cmd, stack, this.maskedClearFormatsScratch,
+                    this.maskedClearDraw.recordInPassDynamicFormats(cmd, stack, colorFormats,
                             depthFormat, stencil ? depthFormat : VK10.VK_FORMAT_UNDEFINED,
                             maskedColor ? spec.colorWriteMask() : 0,
-                            facet$maskedClearColourInto(this.maskedClearColourScratch,
-                                    spec.r(), spec.g(), spec.b(), spec.a()),
+                            new float[] {spec.r(), spec.g(), spec.b(), spec.a()},
                             maskedStencil ? spec.stencilWriteMask() : 0, spec.stencil(),
                             x0, y0, x1 - x0, y1 - y0, spec.colorAttachment());
                     // The masked draw overwrote the viewport/scissor the ledger

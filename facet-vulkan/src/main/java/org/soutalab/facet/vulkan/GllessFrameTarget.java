@@ -1713,21 +1713,6 @@ public final class GllessFrameTarget implements FrameImageTarget {
 
     private final long[] maskedClearViewScratch = new long[1];
 
-    /**
-     * Scratches for the borrow-to-owned materialization blit's source and destination
-     * offsets (#1822 next61). {@link #materializeBorrowedColorToOwned} refills both in
-     * place through {@code facet$borrowMaterializeSourceOffsetsInto} /
-     * {@code facet$borrowMaterializeDestOffsetsInto} and reads all four components of
-     * each synchronously into the stack {@code VkImageBlit} offsets before
-     * {@code vkCmdBlitImage}; neither array is retained, and the materialization does
-     * not re-enter itself, so one instance pair cannot alias across materializations.
-     * Source and destination get separate scratches because both stay live until the
-     * blit region is fully written.
-     */
-    private final int[] borrowMaterializeSrcOffsetsScratch = new int[4];
-
-    private final int[] borrowMaterializeDstOffsetsScratch = new int[4];
-
     /** Fills {@code scratch} with {@code rgba}'s colour and the masked form's alpha of 1. */
     static float[] fillMaskedClearColour(float[] scratch, float[] rgba) {
         scratch[0] = rgba[0];
@@ -1740,22 +1725,6 @@ public final class GllessFrameTarget implements FrameImageTarget {
     /** Fills {@code scratch} as the single-view array naming {@code view}. */
     static long[] fillSingleView(long[] scratch, long view) {
         scratch[0] = view;
-        return scratch;
-    }
-
-    /**
-     * Fills {@code scratch} as a masked pair clear's view array (#1822 next60):
-     * the pair's own colour view at slot 0, then the first {@code extraCount}
-     * extra views. The array's length is part of the value -
-     * {@link MaskedClearDraw#recordDynamic} reads it as the attachment count -
-     * so the caller sizes the scratch exactly and this fill writes every slot.
-     */
-    static long[] fillMaskedClearViews(long[] scratch, long colorView, long[] extraViews,
-                                       int extraCount) {
-        scratch[0] = colorView;
-        for (int i = 0; i < extraCount; i++) {
-            scratch[i + 1] = extraViews[i];
-        }
         return scratch;
     }
 
@@ -3904,39 +3873,12 @@ public final class GllessFrameTarget implements FrameImageTarget {
      * {@link VulkanSwapchain#presentBlitSourceOffsets}.
      */
     static int[] facet$borrowMaterializeSourceOffsets(int width, int height) {
-        return facet$borrowMaterializeSourceOffsetsInto(width, height, new int[4]);
-    }
-
-    /**
-     * Fills {@code out} with the Y-flipped source offsets {@code {0, height, width, 0}} and
-     * returns it (#1822 next61). Every component is rewritten on every call, so a refill never
-     * leaves a previous materialization's extent behind. Static and device-free so the fill
-     * itself is executable in a contract test.
-     */
-    static int[] facet$borrowMaterializeSourceOffsetsInto(int width, int height, int[] out) {
-        out[0] = 0;
-        out[1] = height;
-        out[2] = width;
-        out[3] = 0;
-        return out;
+        return new int[] {0, height, width, 0};
     }
 
     /** {@return the destination offsets {@code {x0, y0, x1, y1}} for borrow-to-owned materialization}. */
     static int[] facet$borrowMaterializeDestOffsets(int width, int height) {
-        return facet$borrowMaterializeDestOffsetsInto(width, height, new int[4]);
-    }
-
-    /**
-     * Fills {@code out} with the destination offsets {@code {0, 0, width, height}} and returns
-     * it (#1822 next61). Every component is rewritten on every call, so a refill never leaves a
-     * previous materialization's extent behind.
-     */
-    static int[] facet$borrowMaterializeDestOffsetsInto(int width, int height, int[] out) {
-        out[0] = 0;
-        out[1] = 0;
-        out[2] = width;
-        out[3] = height;
-        return out;
+        return new int[] {0, 0, width, height};
     }
 
     /** Instance check delegating to {@link #facet$canMaterializeBorrowToOwned}. */
@@ -4032,10 +3974,8 @@ public final class GllessFrameTarget implements FrameImageTarget {
                 vkCmdPipelineBarrier(command, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
                         VK_PIPELINE_STAGE_TRANSFER_BIT, 0, null, null, pre);
 
-                int[] srcOff = facet$borrowMaterializeSourceOffsetsInto(this.width, this.height,
-                        this.borrowMaterializeSrcOffsetsScratch);
-                int[] dstOff = facet$borrowMaterializeDestOffsetsInto(this.width, this.height,
-                        this.borrowMaterializeDstOffsetsScratch);
+                int[] srcOff = facet$borrowMaterializeSourceOffsets(this.width, this.height);
+                int[] dstOff = facet$borrowMaterializeDestOffsets(this.width, this.height);
                 org.lwjgl.vulkan.VkImageBlit.Buffer region = org.lwjgl.vulkan.VkImageBlit.calloc(1, stack);
                 region.get(0).srcSubresource().aspectMask(VK_IMAGE_ASPECT_COLOR_BIT)
                         .mipLevel(0).baseArrayLayer(0).layerCount(1);
@@ -4455,17 +4395,6 @@ public final class GllessFrameTarget implements FrameImageTarget {
         private long[] extraColorViews;
         private int[] extraColorLayouts;
         private int extraColorCount;
-        /**
-         * Scratch for the masked clear's view array (#1822 next60), sized exactly
-         * {@code 1 + extraColorCount} - the length is the attachment count
-         * {@link MaskedClearDraw#recordDynamic} records - and reallocated only when
-         * that count changes, so a steady-state masked clear allocates nothing.
-         * {@code recordDynamic} reads the views synchronously into stack attachment
-         * structs and retains neither the array nor its values, and nothing
-         * reachable from it re-enters a masked clear on this pair, so one
-         * pair-owned array, refilled before every use, cannot alias across clears.
-         */
-        private long[] maskedClearViewsScratch;
         /** False until the first clear has moved the pair out of the layout it was created in (UNDEFINED). */
         private boolean acquired;
         /**
@@ -5354,13 +5283,11 @@ public final class GllessFrameTarget implements FrameImageTarget {
                         CONSUMER_STAGES, GllessFrameTarget.colorToTransferSrcAccessMask(),
                         VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
             }
-            long[] views = this.maskedClearViewsScratch;
-            if (views == null || views.length != 1 + this.extraColorCount) {
-                views = new long[1 + this.extraColorCount];
-                this.maskedClearViewsScratch = views;
+            long[] views = new long[1 + this.extraColorCount];
+            views[0] = this.colorView;
+            for (int i = 0; i < this.extraColorCount; i++) {
+                views[i + 1] = this.extraColorViews[i];
             }
-            views = fillMaskedClearViews(views, this.colorView, this.extraColorViews,
-                    this.extraColorCount);
             maskedDraw.recordDynamic(command, stack, views, this.formatClass.vkFormat(),
                     VK_IMAGE_LAYOUT_GENERAL, channelMask, rgba, this.width, this.height);
             if (depthBit) {
