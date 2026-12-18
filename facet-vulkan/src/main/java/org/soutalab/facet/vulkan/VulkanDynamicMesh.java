@@ -350,10 +350,12 @@ public final class VulkanDynamicMesh {
                 org.lwjgl.vulkan.VK10.vkCmdDrawIndexed(commandBuffer,
                         quads * SharedQuadIndex.INDICES_PER_QUAD, 1, 0,
                         firstQuad * SharedQuadIndex.VERTICES_PER_QUAD, firstInstance);
+                DrawCounters.noteIndexed();
             }
             return;
         }
         org.lwjgl.vulkan.VK10.vkCmdDrawIndexed(commandBuffer, this.indexCount, 1, 0, 0, firstInstance);
+        DrawCounters.noteIndexed();
     }
 
     /** How many mesh binds use the offset-in-draw form (buffers bound once) and how many re-bind at a slice offset. */
@@ -488,6 +490,7 @@ public final class VulkanDynamicMesh {
             return;
         }
         org.lwjgl.vulkan.VK10.vkCmdDrawIndexed(commandBuffer, indexCount, 1, firstIndex, vertexOffset, 0);
+        DrawCounters.noteIndexed();
     }
 
     /**
@@ -922,6 +925,7 @@ public final class VulkanDynamicMesh {
             return;
         }
         org.lwjgl.vulkan.VK10.vkCmdDrawIndexed(commandBuffer, this.indexCount, 1, 0, 0, 0);
+        DrawCounters.noteIndexed();
     }
 
     public void delete() {

@@ -529,9 +529,11 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
                                     ? VK10.VK_INDEX_TYPE_UINT32 : VK10.VK_INDEX_TYPE_UINT16);
                     VK10.vkCmdDrawIndexed(cmd, draw.indexCount(), draw.instanceCount(), draw.firstIndex(),
                             draw.vertexOffset(), draw.firstInstance());
+                    DrawCounters.noteIndexed();
                 } else {
                     VK10.vkCmdDraw(cmd, draw.vertexCount(), draw.instanceCount(), draw.firstVertex(),
                             draw.firstInstance());
+                    DrawCounters.noteNonIndexed();
                 }
             } finally {
                 if (!mainTarget && sideOpen) {
@@ -745,9 +747,11 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
                                 ? VK10.VK_INDEX_TYPE_UINT32 : VK10.VK_INDEX_TYPE_UINT16);
                 VK10.vkCmdDrawIndexed(cmd, draw.indexCount(), draw.instanceCount(), draw.firstIndex(),
                         draw.vertexOffset(), draw.firstInstance());
+                DrawCounters.noteIndexed();
             } else {
                 VK10.vkCmdDraw(cmd, draw.vertexCount(), draw.instanceCount(), draw.firstVertex(),
                         draw.firstInstance());
+                DrawCounters.noteNonIndexed();
             }
         }
     }

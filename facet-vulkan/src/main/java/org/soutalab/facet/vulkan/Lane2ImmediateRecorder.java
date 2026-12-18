@@ -26851,9 +26851,11 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
                         VK_INDEX_TYPE_UINT32);
                 org.lwjgl.vulkan.VK10.vkCmdDrawIndexed(this.frame.commandBuffer, emission.indexCount,
                         1, 0, 0, recordIndex);
+                DrawCounters.noteIndexed();
             } else {
                 org.lwjgl.vulkan.VK10.vkCmdDraw(this.frame.commandBuffer, emission.vertexCount, 1, 0,
                         recordIndex);
+                DrawCounters.noteNonIndexed();
             }
         }
         // The emitter drew this group itself: the direct-draw delegations above return before this
@@ -27329,10 +27331,12 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
             if (count == 1) {
                 vkCmdDrawIndexed(cmd, this.singleIndexCount, this.singleInstanceCount,
                         this.singleFirstIndex, this.singleVertexOffset, this.singleFirstInstance);
+                DrawCounters.noteIndexed();
                 batchSingleDraws++;
             } else {
                 org.lwjgl.vulkan.VK10.vkCmdDrawIndexedIndirect(cmd, this.indirectBufHandle,
                         (long) this.runStartSlot * BATCH_MDI_CMD_BYTES, count, BATCH_MDI_CMD_BYTES);
+                DrawCounters.noteIndirect();
                 batchMdiCalls++;
                 batchMdiDraws += count;
             }
@@ -27556,6 +27560,7 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
                 this.lastPushedLayout = this.twin.layout;
             }
             vkCmdDrawIndexed(Lane2ImmediateRecorder.this.frame.commandBuffer, indexCount, instanceCount, firstIndex, vertexOffset, firstInstance);
+            DrawCounters.noteIndexed();
             batchSingleDraws++;
             return true;
         }
