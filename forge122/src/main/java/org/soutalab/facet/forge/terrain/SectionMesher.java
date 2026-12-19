@@ -93,6 +93,22 @@ public final class SectionMesher {
     private final long[] shifted = new long[WORDS];
     private final long[] mask = new long[WORDS];
 
+    /**
+     * Eldritch faces (#2114 ruling parts 2+3) the axis correction took out of
+     * the current direction/layer mask: snapshot index, direction and the
+     * centre-warp offset pair per entry, in axis-walk order. The axis form
+     * cannot carry a per-face centre UV, so these faces are re-emitted as
+     * subdivided general quads by {@link #emitEldritchFaces}.
+     */
+    private final int[] eldritchCellsTaken = new int[WorldSectionSnapshot.VOLUME];
+    private final int[] eldritchDirsTaken = new int[WorldSectionSnapshot.VOLUME];
+    private final float[] eldritchWarpsTaken = new float[WorldSectionSnapshot.VOLUME * 2];
+    private int eldritchTaken;
+    /** Scratch subdivided-face vertices (4 corners, 4 edge midpoints, centre) and their UVs. */
+    private final float[] eldritchVerts = new float[9 * 3];
+    private final float[] eldritchUvs = new float[9 * 2];
+    private final int[] eldritchUvPacked = new int[4];
+
     private final boolean[] hasLayerFull = new boolean[TerrainLayer.COUNT];
     private boolean hasLeaves;
     private boolean hasMergeable;
@@ -186,7 +202,9 @@ public final class SectionMesher {
         buildBoards(snapshot, data);
         out.setSectionFlags(visibilityBaker.bake(snapshot, occl));
         applySolidify(snapshot, data, options);
+        eldritchTaken = 0;
         emitAxisFaces(snapshot, data, options, out);
+        emitEldritchFaces(snapshot, data, options, out);
         emitGeneralQuads(snapshot, data, options, out);
         emitBlockEntityQuads(snapshot, data, out);
         emitFluids(snapshot, data, out);
@@ -458,6 +476,7 @@ public final class SectionMesher {
                     continue;
                 }
                 correctEscapedFaces(data, states, dir);
+                correctEldritchFaces(snapshot, data, states, dir);
                 if (hasMergeable) {
                     correctSameState(snapshot, data, states, dir);
                 }
@@ -503,6 +522,49 @@ public final class SectionMesher {
                 int i = (w << 6) + bit;
                 if (i < WorldSectionSnapshot.VOLUME && data.faceEscapesToGeneral(states[i], dir)) {
                     mask[w] &= ~(1L << bit);
+                }
+            }
+        }
+    }
+
+    /**
+     * Eldritch exclusion (#2114 ruling part 2): a full-cube face whose sprite
+     * carries an eldritch mod texture loses its axis face here, on the
+     * {@link #correctEscapedFaces} precedent, and is recorded for the
+     * subdivision seat in {@link #emitEldritchFaces}. The predicate is the
+     * part-1 warp query, not {@code faceEscapesToGeneral}: eldritch-ness lives
+     * in {@link TerrainCtm}'s mod-texture map, not in the baked UV shape. The
+     * exclusion and the subdivision seat land together - clearing the mask
+     * bit alone would delete the face outright.
+     */
+    private void correctEldritchFaces(WorldSectionSnapshot snapshot, BlockFaceData data,
+                                      int[] states, int dir) {
+        TerrainCtm ctm = data.terrainCtm();
+        if (ctm == null) {
+            return;
+        }
+        int size = WorldSectionSnapshot.SIZE;
+        for (int w = 0; w < WORDS; w++) {
+            long bits = mask[w];
+            while (bits != 0L) {
+                int bit = Long.numberOfTrailingZeros(bits);
+                bits &= bits - 1;
+                int i = (w << 6) + bit;
+                if (i >= WorldSectionSnapshot.VOLUME) {
+                    continue;
+                }
+                int state = states[i];
+                BlockFaceData.FaceLook look = faceLook(snapshot, data, state, dir,
+                        i % size - 1, i / (size * size) - 1, i / size % size - 1);
+                int original = look == null ? data.faceTexture(state, dir) : look.texture();
+                float[] warp = ctm.eldritchWarp(snapshot, data, i, dir, original);
+                if (warp != null && eldritchTaken < eldritchCellsTaken.length) {
+                    mask[w] &= ~(1L << bit);
+                    eldritchCellsTaken[eldritchTaken] = i;
+                    eldritchDirsTaken[eldritchTaken] = dir;
+                    eldritchWarpsTaken[eldritchTaken * 2] = warp[0];
+                    eldritchWarpsTaken[eldritchTaken * 2 + 1] = warp[1];
+                    eldritchTaken++;
                 }
             }
         }
@@ -1816,6 +1878,249 @@ public final class SectionMesher {
                     noteEmittedGeneral(state, overlayTex, true);
                 }
             }
+        }
+    }
+
+    /**
+     * The eldritch subdivision seat (#2114 ruling part 3): every face
+     * {@link #correctEldritchFaces} took out of the axis mask is re-emitted
+     * here as four general quads. The face's own geometry is the unit face of
+     * its cell (an eldritch face is a full-cube face by construction - it
+     * reached the seat through the full-cube axis mask), synthesised in the
+     * {@link #writeLiquidFace} corner order with the full-sprite UVs; corners
+     * keep their positions/UVs, edge midpoints interpolate both, and the
+     * shared centre vertex takes the face centre with sprite-local UV
+     * {@code (0.5 + offsetU, 0.5 + offsetV)}. Per-sub-quad corner light/AO is
+     * recomputed with {@link #generalCornerFields}, which samples by vertex
+     * position, so midpoints and the centre get their own fields.
+     * {@code mc_midTexCoord} keeps the original face's centre (it names the
+     * face, not the warp), the emissive second quad follows the base quad's
+     * subdivision with its own sprite, and the CTM overlay quad does not
+     * subdivide - it rides the undivided face geometry once.
+     */
+    private void emitEldritchFaces(WorldSectionSnapshot snapshot, BlockFaceData data,
+                                   MesherOptions options, MeshBuffers out) {
+        if (eldritchTaken == 0) {
+            return;
+        }
+        int size = WorldSectionSnapshot.SIZE;
+        for (int e = 0; e < eldritchTaken; e++) {
+            int i = eldritchCellsTaken[e];
+            int dir = eldritchDirsTaken[e];
+            int state = snapshot.stateAt(i);
+            int bx = i % size - 1;
+            int by = i / (size * size) - 1;
+            int bz = i / size % size - 1;
+            BlockFaceData.FaceLook look = faceLook(snapshot, data, state, dir, bx, by, bz);
+            int original = look == null ? data.faceTexture(state, dir) : look.texture();
+            TerrainCtm.Tile tile = ctmTile(snapshot, data, i, dir, original);
+            int texture = original;
+            if (tile != null && tile.cell() >= 0) {
+                texture = tile.texture();
+            }
+            int layer = data.layer(state);
+            int emitLayer = (layer == TerrainLayer.CUTOUT.ordinal() && !this.currentPackInUse
+                    && data.isSpriteOpaque(texture))
+                    ? TerrainLayer.SOLID.ordinal() : layer;
+            int lightIndex = i + WorldSectionSnapshot.offset(dir);
+            int sky = snapshot.faceSkyLight(i, dir);
+            int block = snapshot.faceBlockLight(i, dir);
+            int lightWord = (sky * 17) | ((block * 17) << 8);
+            int tint = snapshot.tintAt(i, data.faceTintIndex(state, dir));
+            int flags = tint == WorldSectionSnapshot.NO_TINT ? 0 : tintFlags(tint);
+            int alpha = data.faceAlpha(state, dir);
+            int shade = TerrainDirs.SHADE[dir];
+            int normal = GeneralQuad.packNormal(TerrainDirs.DX[dir], TerrainDirs.DY[dir],
+                    TerrainDirs.DZ[dir]);
+            boolean flatModel = !data.modelAmbientOcclusion(state);
+            int emission = data.lightValue(state);
+            short aux = out.auxEnabled() ? data.mcEntityId(state) : 0;
+
+            // The undivided face: corners in writeLiquidFace order, full-sprite UVs.
+            writeUnitFace(dir, bx, by, bz, eldritchVerts);
+            eldritchUvs[0] = 0.0f; eldritchUvs[1] = 0.0f;
+            eldritchUvs[2] = 0.0f; eldritchUvs[3] = 1.0f;
+            eldritchUvs[4] = 1.0f; eldritchUvs[5] = 1.0f;
+            eldritchUvs[6] = 1.0f; eldritchUvs[7] = 0.0f;
+            // Edge midpoints (vertices 4..7) interpolate position and UV alike.
+            int[][] edges = {{0, 1}, {1, 2}, {2, 3}, {3, 0}};
+            for (int m = 0; m < 4; m++) {
+                int a = edges[m][0];
+                int b = edges[m][1];
+                int v = 4 + m;
+                for (int axis = 0; axis < 3; axis++) {
+                    eldritchVerts[v * 3 + axis] =
+                            (eldritchVerts[a * 3 + axis] + eldritchVerts[b * 3 + axis]) * 0.5f;
+                }
+                eldritchUvs[v * 2] = (eldritchUvs[a * 2] + eldritchUvs[b * 2]) * 0.5f;
+                eldritchUvs[v * 2 + 1] = (eldritchUvs[a * 2 + 1] + eldritchUvs[b * 2 + 1]) * 0.5f;
+            }
+            // Centre vertex 8: face centre, warped sprite-local UV.
+            for (int axis = 0; axis < 3; axis++) {
+                float sum = 0.0f;
+                for (int c = 0; c < 4; c++) {
+                    sum += eldritchVerts[c * 3 + axis];
+                }
+                eldritchVerts[8 * 3 + axis] = sum * 0.25f;
+            }
+            eldritchUvs[16] = 0.5f + eldritchWarpsTaken[e * 2];
+            eldritchUvs[17] = 0.5f + eldritchWarpsTaken[e * 2 + 1];
+
+            emitEldritchQuadSet(snapshot, data, out, i, dir, lightIndex, bx, by, bz,
+                    emitLayer, texture, lightWord, flags, shade, alpha, normal,
+                    flatModel, emission, aux, false);
+            countPath(state, false);
+            noteEmittedGeneral(state, texture, true);
+
+            // Emissive sheet (#2158 form): the same subdivision, its own
+            // sprite, fullbright - the general path's emissive seat rules.
+            TerrainCtm.Tile emissive = emissiveTile(data, options, texture);
+            if (emissive != null) {
+                int emissiveLayer = emitLayer == TerrainLayer.SOLID.ordinal()
+                        ? TerrainLayer.CUTOUT.ordinal() : emitLayer;
+                emitEldritchQuadSet(snapshot, data, out, i, dir, lightIndex, bx, by, bz,
+                        emissiveLayer, emissive.texture(),
+                        (15 * 17) | ((15 * 17) << 8), 0, shade, 255, normal,
+                        flatModel, emission, aux, true);
+                noteEmittedGeneral(state, emissive.texture(), true);
+            }
+            // CTM overlay: no subdivision - one quad on the undivided face.
+            TerrainCtm.Tile overlayTile = ctmOverlay(snapshot, data, options, i, dir, original);
+            if (overlayTile != null) {
+                for (int c = 0; c < 4; c++) {
+                    generalPositions[c * 3] = eldritchVerts[c * 3];
+                    generalPositions[c * 3 + 1] = eldritchVerts[c * 3 + 1];
+                    generalPositions[c * 3 + 2] = eldritchVerts[c * 3 + 2];
+                    eldritchUvPacked[c] = GeneralQuad.packUv(
+                            eldritchUvs[c * 2], eldritchUvs[c * 2 + 1]);
+                }
+                generalCornerFields(snapshot, data, lightIndex, dir, emission,
+                        generalPositions, bx, by, bz, flatModel);
+                float midU = 0.0f;
+                float midV = 0.0f;
+                if (out.midEnabled()) {
+                    data.spriteRect(overlayTile.texture(), spriteRect);
+                    midU = spriteRect[0] + spriteRect[2] * 0.5f;
+                    midV = spriteRect[1] + spriteRect[3] * 0.5f;
+                }
+                if (out.midBlockEnabled()) {
+                    for (int c = 0; c < 4; c++) {
+                        midBlockFields[c] = packMidBlockLocal(
+                                generalPositions[c * 3] - bx,
+                                generalPositions[c * 3 + 1] - by,
+                                generalPositions[c * 3 + 2] - bz, emission);
+                    }
+                }
+                out.addGeneralQuad(TerrainLayer.CUTOUT.ordinal(), generalPositions,
+                        overlayTile.texture(), lightWord, normal, 0, eldritchUvPacked,
+                        shade, 255,
+                        cornerFields[0] | (cornerFields[1] << 16),
+                        cornerFields[2] | (cornerFields[3] << 16), midU, midV,
+                        aux, midBlockFields);
+                noteEmittedGeneral(state, overlayTile.texture(), true);
+            }
+        }
+    }
+
+    /** The four sub-quads of one subdivided eldritch face, base or emissive form. */
+    private void emitEldritchQuadSet(WorldSectionSnapshot snapshot, BlockFaceData data,
+                                     MeshBuffers out, int i, int dir, int lightIndex,
+                                     int bx, int by, int bz, int emitLayer, int texture,
+                                     int lightWord, int flags, int shade, int alpha,
+                                     int normal, boolean flatModel, int emission, short aux,
+                                     boolean fullbright) {
+        // Sub-quad corner sets over the 9 subdivision vertices (corners 0..3,
+        // edge midpoints 4..7, centre 8), in the base quad's winding.
+        int[][] subQuads = {{0, 4, 8, 7}, {4, 1, 5, 8}, {8, 5, 2, 6}, {7, 8, 6, 3}};
+        float midU = 0.0f;
+        float midV = 0.0f;
+        if (out.midEnabled()) {
+            // The original face's centre, not the sub-quad's (ruling part 3).
+            data.spriteRect(texture, spriteRect);
+            midU = spriteRect[0] + spriteRect[2] * 0.5f;
+            midV = spriteRect[1] + spriteRect[3] * 0.5f;
+        }
+        int fullbrightField = FULLBRIGHT_CORNER_FIELD | (FULLBRIGHT_CORNER_FIELD << 16);
+        for (int[] sub : subQuads) {
+            for (int c = 0; c < 4; c++) {
+                int v = sub[c];
+                generalPositions[c * 3] = eldritchVerts[v * 3];
+                generalPositions[c * 3 + 1] = eldritchVerts[v * 3 + 1];
+                generalPositions[c * 3 + 2] = eldritchVerts[v * 3 + 2];
+                eldritchUvPacked[c] = GeneralQuad.packUv(
+                        eldritchUvs[v * 2], eldritchUvs[v * 2 + 1]);
+            }
+            int lightLo;
+            int lightHi;
+            if (fullbright) {
+                lightLo = fullbrightField;
+                lightHi = fullbrightField;
+            } else {
+                generalCornerFields(snapshot, data, lightIndex, dir, emission,
+                        generalPositions, bx, by, bz, flatModel);
+                lightLo = cornerFields[0] | (cornerFields[1] << 16);
+                lightHi = cornerFields[2] | (cornerFields[3] << 16);
+            }
+            if (out.midBlockEnabled()) {
+                for (int c = 0; c < 4; c++) {
+                    midBlockFields[c] = packMidBlockLocal(
+                            generalPositions[c * 3] - bx,
+                            generalPositions[c * 3 + 1] - by,
+                            generalPositions[c * 3 + 2] - bz, emission);
+                }
+            }
+            out.addGeneralQuad(emitLayer, generalPositions, texture, lightWord, normal,
+                    flags, eldritchUvPacked, shade, alpha, lightLo, lightHi,
+                    midU, midV, aux, midBlockFields);
+        }
+    }
+
+    /** The unit face of the cell at ({@code x}, {@code y}, {@code z}) facing {@code dir}, corners in {@link #writeLiquidFace} order. */
+    private static void writeUnitFace(int dir, int x, int y, int z, float[] p) {
+        float x0 = x;
+        float x1 = x + 1.0f;
+        float y0 = y;
+        float y1 = y + 1.0f;
+        float z0 = z;
+        float z1 = z + 1.0f;
+        switch (dir) {
+            case TerrainDirs.UP -> {
+                setCorner(p, 0, x0, y1, z0);
+                setCorner(p, 1, x0, y1, z1);
+                setCorner(p, 2, x1, y1, z1);
+                setCorner(p, 3, x1, y1, z0);
+            }
+            case TerrainDirs.DOWN -> {
+                setCorner(p, 0, x0, y0, z0);
+                setCorner(p, 1, x1, y0, z0);
+                setCorner(p, 2, x1, y0, z1);
+                setCorner(p, 3, x0, y0, z1);
+            }
+            case TerrainDirs.NORTH -> {
+                setCorner(p, 0, x1, y0, z0);
+                setCorner(p, 1, x0, y0, z0);
+                setCorner(p, 2, x0, y1, z0);
+                setCorner(p, 3, x1, y1, z0);
+            }
+            case TerrainDirs.SOUTH -> {
+                setCorner(p, 0, x0, y0, z1);
+                setCorner(p, 1, x1, y0, z1);
+                setCorner(p, 2, x1, y1, z1);
+                setCorner(p, 3, x0, y1, z1);
+            }
+            case TerrainDirs.WEST -> {
+                setCorner(p, 0, x0, y0, z0);
+                setCorner(p, 1, x0, y0, z1);
+                setCorner(p, 2, x0, y1, z1);
+                setCorner(p, 3, x0, y1, z0);
+            }
+            case TerrainDirs.EAST -> {
+                setCorner(p, 0, x1, y0, z1);
+                setCorner(p, 1, x1, y0, z0);
+                setCorner(p, 2, x1, y1, z0);
+                setCorner(p, 3, x1, y1, z1);
+            }
+            default -> throw new IllegalArgumentException("dir " + dir);
         }
     }
 

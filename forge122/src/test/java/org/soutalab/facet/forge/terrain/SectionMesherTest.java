@@ -10,6 +10,7 @@ import org.soutalab.facet.core.geometry.PackedAxisQuad;
 import org.soutalab.facet.core.shader.TerrainVertexRequirements;
 import org.soutalab.facet.core.mcpatcher.CtmFaceUvRewriter;
 import org.soutalab.facet.core.mcpatcher.McPatcherPackScanner;
+import org.soutalab.facet.core.mcpatcher.ModCtmTexture;
 import org.soutalab.facet.core.mcpatcher.PackResourceSource;
 import org.soutalab.facet.core.mcpatcher.TileRef;
 
@@ -358,6 +359,103 @@ class SectionMesherTest {
             }
         }
         return found;
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Eldritch centre warp (#2114 ruling parts 2+3+4): axis exclusion, subdivision seat
+    // ---------------------------------------------------------------------------------------------
+
+    private static final int ELD = 10;
+    private static final int ELDRITCH_SPRITE = 13;
+    private static final int ELDRITCH_TILE_TEXTURE = 400;
+
+    /** A {@link TerrainCtm} whose only mod texture is an eldritch one on sprite 13. */
+    private static TerrainCtm eldritchCtm() {
+        TileRef base = TileRef.sprite("assets/facet/ctm_mod/eldritch/base.png");
+        java.util.Map<TileRef, TerrainCtm.Tile> tiles =
+                java.util.Map.of(base, new TerrainCtm.Tile(ELDRITCH_TILE_TEXTURE, 0));
+        ModCtmTexture eldritch = new ModCtmTexture(ModCtmTexture.Type.ELDRITCH,
+                "chisel:blocks/temple", 1, 1, List.of(base));
+        java.util.Map<Integer, TerrainCtm.ModTexture> mods = java.util.Map.of(ELDRITCH_SPRITE,
+                new TerrainCtm.ModTexture(eldritch, List.of(base), null, null));
+        return new TerrainCtm(new org.soutalab.facet.core.mcpatcher.McPatcherPackIndex(
+                        List.of(), List.of(), List.of()),
+                i -> "minecraft:blocks/stone", i -> "minecraft:stone", i -> 0, i -> null,
+                java.util.Map.of(), mods, java.util.Map.of(), ref -> tiles.get(ref),
+                TerrainCtm.ModSettings.DEFAULT);
+    }
+
+    private static Stub eldritchStub() {
+        Stub stub = new Stub();
+        stub.rows[ELD].texture = ELDRITCH_SPRITE;
+        stub.ctm = eldritchCtm();
+        return stub;
+    }
+
+    @Test
+    void eldritchFaceLeavesTheAxisPathAndSubdividesIntoFourGeneralQuads() {
+        Stub stub = eldritchStub();
+        WorldSectionSnapshot snap = snapshot();
+        set(snap, 5, 5, 5, ELD);
+        MeshBuffers out = mesh(snap, stub, MesherOptions.PACK_OFF);
+        int solid = TerrainLayer.SOLID.ordinal();
+        // Six exposed faces, four sub-quads each, and no axis quad at all:
+        // the face left the axis mask and did not vanish.
+        assertEquals(24, out.generalCount(solid));
+        assertEquals(0, out.axisCount(solid));
+        for (int q = 0; q < out.generalCount(solid); q++) {
+            assertEquals(ELDRITCH_TILE_TEXTURE, out.generalQuad(solid, q).textureIndex());
+        }
+        // The shared centre vertex of the south face (plane z = 6, centre
+        // (5.5, 5.5, 6)) carries the expected warped UV, hand-computed from
+        // the eldritch seed for the block's world position (5, 5, 5).
+        float[] expected = ModCtmTexture.eldritchCentreOffset(
+                net.minecraft.util.math.MathHelper.getPositionRandom(
+                        new net.minecraft.util.math.BlockPos(5 & 7, 5 & 7, 5 & 7)),
+                TerrainDirs.SOUTH);
+        boolean centreSeen = false;
+        for (int q = 0; q < out.generalCount(solid); q++) {
+            GeneralQuad quad = out.generalQuad(solid, q);
+            float[] p = quad.positions();
+            for (int c = 0; c < 4; c++) {
+                if (p[c * 3] == 5.5f && p[c * 3 + 1] == 5.5f && p[c * 3 + 2] == 6.0f) {
+                    centreSeen = true;
+                    assertEquals(0.5f + expected[0],
+                            GeneralQuad.unpackUvU(quad.uvPacked()[c]), 1.0f / 32768.0f);
+                    assertEquals(0.5f + expected[1],
+                            GeneralQuad.unpackUvV(quad.uvPacked()[c]), 1.0f / 32768.0f);
+                }
+            }
+        }
+        assertTrue(centreSeen, "the south face's centre vertex was emitted");
+    }
+
+    @Test
+    void eldritchFacesNeverEnterAMergedAxisRectangle() {
+        Stub stub = eldritchStub();
+        WorldSectionSnapshot snap = snapshot();
+        set(snap, 5, 5, 5, ELD);
+        set(snap, 6, 5, 5, ELD);
+        MeshBuffers out = mesh(snap, stub, MesherOptions.PACK_OFF);
+        int solid = TerrainLayer.SOLID.ordinal();
+        assertEquals(0, out.axisCount(solid));
+        // Ten exposed faces (the shared face is occluded), four sub-quads each.
+        assertEquals(40, out.generalCount(solid));
+    }
+
+    @Test
+    void nonEldritchFaceIsByteIdenticalWithAnEldritchCtmPresent() {
+        WorldSectionSnapshot snap = snapshot();
+        set(snap, 5, 5, 5, STONE);
+        MeshBuffers plain = mesh(snap, new Stub(), MesherOptions.PACK_OFF);
+        MeshBuffers withCtm = mesh(snap, eldritchStub(), MesherOptions.PACK_OFF);
+        for (int layer = 0; layer < TerrainLayer.COUNT; layer++) {
+            assertEquals(plain.axisCount(layer), withCtm.axisCount(layer));
+            assertEquals(plain.generalCount(layer), withCtm.generalCount(layer));
+            for (int q = 0; q < plain.axisCount(layer); q++) {
+                assertEquals(plain.axisQuad(layer, q), withCtm.axisQuad(layer, q));
+            }
+        }
     }
 
     @Test
