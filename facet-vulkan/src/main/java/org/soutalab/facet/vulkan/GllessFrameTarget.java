@@ -4173,6 +4173,27 @@ public final class GllessFrameTarget implements FrameImageTarget {
     }
 
     /**
+     * The refill-scratch form of {@link #chainPairDeferredClearColour}: the
+     * deferred colour is copied into the caller-owned {@code out} (all four
+     * components rewritten) and {@code out} is returned, or null when no pair
+     * exists. The sole production caller, the pair-clear audit read in
+     * {@code Lane2ImmediateRecorder}, reads the components synchronously into
+     * its audit line and retains nothing, so the per-clear clone the copying
+     * form paid on every deferred chain-pair clear is removed (#1822); the
+     * copying form keeps its copy semantics for every other caller.
+     */
+    public float[] chainPairDeferredClearColourInto(long identity, float[] out) {
+        Pair pair = existingChainPair(identity);
+        return pair == null ? null : pair.deferredClearColourInto(out);
+    }
+
+    /** Copies {@code source}'s four components into {@code out} and returns {@code out}. */
+    static float[] facet$copyClearColourInto(float[] source, float[] out) {
+        System.arraycopy(source, 0, out, 0, 4);
+        return out;
+    }
+
+    /**
      * Records the identity's deferred chain-pair clear inside the pass that has just begun.
      *
      * @return whether a clear was waiting
@@ -5055,6 +5076,11 @@ public final class GllessFrameTarget implements FrameImageTarget {
         /** {@return a copy of the colour snapshotted by {@link #deferClear} (#1880 pair-clear audit instrument)}. */
         float[] deferredClearColourCopy() {
             return this.deferredClearColour.clone();
+        }
+
+        /** The into-form of {@link #deferredClearColourCopy}: refills {@code out} and returns it. */
+        float[] deferredClearColourInto(float[] out) {
+            return facet$copyClearColourInto(this.deferredClearColour, out);
         }
 
         void deferClear(VkCommandBuffer command) {
