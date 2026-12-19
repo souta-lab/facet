@@ -6,6 +6,11 @@ import java.util.Optional;
 
 public class ConstDirectiveParser {
 	public static List<ConstDirective> findDirectives(String source) {
+		// The preprocessor keeps comments, so a directive inside a block comment
+		// reaches this scan as plain text. Blank block-comment spans first, or a
+		// commented-out directive would apply like a live one.
+		source = stripBlockComments(source);
+
 		List<ConstDirective> directives = new ArrayList<>();
 
 		// Walk the "const" occurrences and widen each to its containing line, instead of splitting the whole
@@ -36,6 +41,53 @@ public class ConstDirectiveParser {
 		}
 
 		return directives;
+	}
+
+	/**
+	 * Blanks every {@code /* ... *}{@code /} span to spaces, preserving line breaks
+	 * so line boundaries (and therefore which lines can hold a directive) do not
+	 * move. Block comments do not nest: the first {@code *}{@code /} ends the span,
+	 * and an unterminated comment blanks through the end of the source. A
+	 * {@code /*} inside a {@code //} line comment does not open a block comment.
+	 */
+	private static String stripBlockComments(String source) {
+		if (!source.contains("/*")) {
+			return source;
+		}
+
+		char[] chars = source.toCharArray();
+		boolean inBlockComment = false;
+		boolean inLineComment = false;
+
+		for (int i = 0; i < chars.length; i++) {
+			char c = chars[i];
+			char next = i + 1 < chars.length ? chars[i + 1] : '\0';
+
+			if (inBlockComment) {
+				if (c == '*' && next == '/') {
+					chars[i] = ' ';
+					chars[i + 1] = ' ';
+					i++;
+					inBlockComment = false;
+				} else if (!isLineBreak(c)) {
+					chars[i] = ' ';
+				}
+			} else if (inLineComment) {
+				if (isLineBreak(c)) {
+					inLineComment = false;
+				}
+			} else if (c == '/' && next == '*') {
+				chars[i] = ' ';
+				chars[i + 1] = ' ';
+				i++;
+				inBlockComment = true;
+			} else if (c == '/' && next == '/') {
+				i++;
+				inLineComment = true;
+			}
+		}
+
+		return new String(chars);
 	}
 
 	private static boolean isLineBreak(char c) {
