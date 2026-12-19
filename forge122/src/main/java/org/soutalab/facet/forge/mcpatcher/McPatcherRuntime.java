@@ -58,6 +58,10 @@ public final class McPatcherRuntime {
         citRules = index.citRules() == null ? List.of() : List.copyOf(index.citRules());
         CustomColors colors = index.customColors();
         customColors = colors;
+        List<String> ignoredColorKeys = ignoredCustomColorKeys(colors);
+        if (!ignoredColorKeys.isEmpty()) {
+            LOGGER.warn("Custom Colors: unsupported color.properties keys ignored: {}", ignoredColorKeys);
+        }
         if (source != null) {
             try {
                 MobPackScanner.Result mobScanned = MobPackScanner.scan(source);
@@ -106,6 +110,17 @@ public final class McPatcherRuntime {
                 LOGGER.debug("Cannot decode {} colormap {}", channel, palette, e);
             }
         }
+    }
+
+    /**
+     * The {@code color.properties} keys the installed pack ships that
+     * Facet does not honour, so {@link #install} can warn about them
+     * once per reload. Fires even when the file's honoured content is
+     * empty — that is exactly the real-OptiFine-grammar case; empty
+     * when there is no file or every key is honoured.
+     */
+    static List<String> ignoredCustomColorKeys(CustomColors colors) {
+        return colors == null ? List.of() : colors.unsupportedKeys();
     }
 
     public static boolean hasCitRules() {

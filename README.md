@@ -51,7 +51,7 @@ Facet owns the entire rendering pipeline, so the renderer and shader mods in its
   - **CIT** — custom armor textures (`type=armor`). The other CIT types (`item`, `enchantment`, `elytra`) are not implemented: those rules are refused with a warning in the log. A CIT rule using something Facet cannot match exactly (a damage list, `enchantments=`, `nbt` forms other than plain, `pattern:` and `regex:`) is refused whole, never applied loosely.
   - **CEM** — custom entity models: `.jem` models with the OptiFine expression and animation system.
   - **Custom skies** — layered sky definitions, including replacement sun and moon textures.
-  - **Custom colors** — `color.properties` definitions and colormap palettes.
+  - **Custom colors** — `color.properties` definitions and colormap palettes: fixed grass/foliage/water colours, per-biome overrides, and each channel's declared colormap PNG. The rest of the OptiFine grammar (`particle.*`, `potion.*`, `lilypad`, `palette.format`, fixed-name `colormap/*.png`, `sky`/`fog`) is not honoured; those keys are ignored and warned about once per resource reload.
   - **Random entities** — per-entity texture variants chosen by pack rules.
 - **Demonica** — the OpenGL shader-pack pipeline. Shader packs are interpreted by Facet itself (see [Shader Packs](#shader-packs)).
 - **Celeritas** — the chunk renderer. Terrain is rendered by Facet's own GPU-driven Vulkan pipeline, with zero Celeritas code. The other terrain renderers (Nothirium, Vintagium, Relictium) are refused at startup for the same reason.
