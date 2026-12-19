@@ -238,7 +238,7 @@ public final class AsyncComputeQueue {
             if (result != VK_SUCCESS) {
                 this.usable = false;
                 if (result == VK_ERROR_DEVICE_LOST) {
-                    this.deviceLost = true;
+                    markDeviceLost();
                 }
                 this.quarantinedCommandBuffers.add(commandBuffer);
                 throw new IllegalStateException("vkQueueSubmit(AsyncComputeQueue) returned VkResult " + result);
@@ -297,7 +297,7 @@ public final class AsyncComputeQueue {
             return false;
         }
         if (result == VK_ERROR_DEVICE_LOST) {
-            this.deviceLost = true;
+            markDeviceLost();
             this.usable = false;
             quarantineInFlight();
             throw new IllegalStateException(
@@ -353,9 +353,39 @@ public final class AsyncComputeQueue {
         return entryValue <= completedValue;
     }
 
+    /**
+     * Issue #1878 SUBMITSEAT instrument: every path that flips {@code deviceLost} to true goes
+     * through here, and the first flip only prints one line - when the compute queue's loss was
+     * first observed, against the last value it submitted and the last value the GPU confirmed.
+     * The flip's nanoTime is compared against the graphics side's FACET_PRESENT_SUBMIT_FAILURE
+     * timestamp to separate a compute-side fault from a graphics-side one. Recording only: the
+     * flag's meaning and every caller's control flow are unchanged. Counter reads are guarded -
+     * on a lost device they can themselves fail, and the instrument must never mask the failure.
+     */
+    private void markDeviceLost() {
+        if (this.deviceLost) {
+            return;
+        }
+        this.deviceLost = true;
+        long lastSubmitted;
+        long completed;
+        try {
+            lastSubmitted = this.timeline.lastAllocatedValue();
+        } catch (Throwable ignored) {
+            lastSubmitted = -1L;
+        }
+        try {
+            completed = this.timeline.completedValue();
+        } catch (Throwable ignored) {
+            completed = -1L;
+        }
+        System.err.println("[Facet] FACET_ACQ_DEVICE_LOST_FLIP nanos=" + System.nanoTime()
+                + " lastSubmitted=" + lastSubmitted + " completed=" + completed);
+    }
+
     private void check(int result, String operation) {
         if (result == VK_ERROR_DEVICE_LOST) {
-            this.deviceLost = true;
+            markDeviceLost();
             this.usable = false;
         }
         if (result != VK_SUCCESS) {

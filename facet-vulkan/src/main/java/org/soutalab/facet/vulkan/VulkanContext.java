@@ -617,6 +617,19 @@ public final class VulkanContext {
      */
     private SharedBatch lastSubmittedBatch;
     private SharedBatch lastAbandonedBatch;
+    /**
+     * Issue #1878 SUBMITSEAT instrument: ring of the most recent 64 batches the queue accepted
+     * (serial, timeline value, submission nanoTime), written at {@link #submitBatch}'s success
+     * tail and dumped by {@link #abandonFailedBatch}. The gap between the ring's last accepted
+     * serial and a failed batch's serial bounds the graphics submissions a GPU fault can belong
+     * to. Recording only; no control flow reads the ring.
+     */
+    private static final int ACCEPTED_BATCH_RING_CAPACITY = 64;
+    private final long[] acceptedBatchSerials = new long[ACCEPTED_BATCH_RING_CAPACITY];
+    private final long[] acceptedBatchTimelineValues = new long[ACCEPTED_BATCH_RING_CAPACITY];
+    private final long[] acceptedBatchNanos = new long[ACCEPTED_BATCH_RING_CAPACITY];
+    private int acceptedBatchRingWrite;
+    private int acceptedBatchRingCount;
     private long timelineCompletedCacheSubmits = -1L;
     private long deferredReclaims;
     private long deferredWaits;
@@ -4261,6 +4274,14 @@ public final class VulkanContext {
         // time is what a later loss measures the fence's outstanding time from.
         batch.submittedNanos = System.nanoTime();
         this.lastSubmittedBatch = batch;
+        // Issue #1878 SUBMITSEAT instrument: note this acceptance in the ring (see the field).
+        this.acceptedBatchSerials[this.acceptedBatchRingWrite] = batch.serial;
+        this.acceptedBatchTimelineValues[this.acceptedBatchRingWrite] = batch.timelineValue;
+        this.acceptedBatchNanos[this.acceptedBatchRingWrite] = batch.submittedNanos;
+        this.acceptedBatchRingWrite = (this.acceptedBatchRingWrite + 1) % ACCEPTED_BATCH_RING_CAPACITY;
+        if (this.acceptedBatchRingCount < ACCEPTED_BATCH_RING_CAPACITY) {
+            this.acceptedBatchRingCount++;
+        }
         int frameEntries = this.submitChunkFrameEntries;
         int semaphoreEntries = this.submitChunkSemaphoreEntries;
         batch.frameEntries = frameEntries;
@@ -4312,6 +4333,27 @@ public final class VulkanContext {
         }
         System.err.println("[Facet] FACET_VULKAN_DEVICE_LOST: quarantined "
                 + entries.size() + " deferred entries without calling the native driver.");
+        // Issue #1878 SUBMITSEAT instrument: dump the accepted-batch ring on the one path every
+        // failed batched submit passes. lastAcceptedSerial is the newest batch the queue took;
+        // the failed batch's serial minus it bounds the fault-candidate graphics range.
+        StringBuilder accepted = new StringBuilder("[Facet] FACET_LAST_ACCEPTED_BATCHES count="
+                + this.acceptedBatchRingCount + " lastAcceptedSerial="
+                + (this.acceptedBatchRingCount == 0 ? -1L
+                        : this.acceptedBatchSerials[(this.acceptedBatchRingWrite
+                                + ACCEPTED_BATCH_RING_CAPACITY - 1) % ACCEPTED_BATCH_RING_CAPACITY])
+                + " failedSerial=" + (batch == null ? -1L : batch.serial) + " batches=[");
+        int ringStart = (this.acceptedBatchRingWrite + ACCEPTED_BATCH_RING_CAPACITY
+                - this.acceptedBatchRingCount) % ACCEPTED_BATCH_RING_CAPACITY;
+        for (int i = 0; i < this.acceptedBatchRingCount; i++) {
+            int idx = (ringStart + i) % ACCEPTED_BATCH_RING_CAPACITY;
+            if (i > 0) {
+                accepted.append(',');
+            }
+            accepted.append(this.acceptedBatchSerials[idx]).append(':')
+                    .append(this.acceptedBatchTimelineValues[idx]).append(':')
+                    .append(this.acceptedBatchNanos[idx]);
+        }
+        System.err.println(accepted.append(']').toString());
         // Issue #1878 instrument: the burst window the loss landed in goes on record here,
         // on the one path every failed batched submit passes, so the census survives a loss
         // that no failure detail line describes (PREREG Band B).
