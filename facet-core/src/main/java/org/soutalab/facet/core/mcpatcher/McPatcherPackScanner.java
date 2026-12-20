@@ -93,6 +93,7 @@ public final class McPatcherPackScanner {
         List<String> skipped = new ArrayList<>();
         Map<String, String> refusals = new LinkedHashMap<>();
         List<String> undrawnOverlays = new ArrayList<>();
+        List<String> citGlobal = new ArrayList<>();
         List<String> unknownCtmKeys = new ArrayList<>();
         for (String path : candidates) {
             Layout l = parseLayout(path);
@@ -117,7 +118,23 @@ public final class McPatcherPackScanner {
                 continue;
             }
             scanned.add(path);
-            if (l.kind().equals("color")) {
+            if (l.kind().equals("citglobal")
+                    || (l.kind().equals("cit") && l.subpath().equals("cit/cit.properties"))) {
+                // The global CIT config (method/cap/fade/useGlint) governs
+                // type=enchantment blending and the default glint, neither
+                // of which Facet implements (only type=armor rules run).
+                // It is not a rule: parsing cit/cit.properties as one
+                // refused it as a bogus type=item rule, and the root form
+                // was invisible. Record the keys present so the caller
+                // warns once naming them; an empty file asks for nothing
+                // and stays silent. Support follows type=enchantment.
+                List<String> keys = props.asMap().keySet().stream().sorted().toList();
+                if (!keys.isEmpty()) {
+                    citGlobal.add("CIT global properties (" + path + ": "
+                            + String.join(", ", keys)
+                            + " — enchantment blending/glint config is not implemented)");
+                }
+            } else if (l.kind().equals("color")) {
                 // One color.properties per root wins by the twin rule above; a second
                 // namespace's file does not exist in practice (the file is global),
                 // so the first in path order is kept and later ones stay scanned-only.
@@ -265,6 +282,7 @@ public final class McPatcherPackScanner {
         List<String> unsupported = new ArrayList<>(
                 unsupportedFeatures(allPaths, colors, scanned, emissive.honoured()));
         unsupported.addAll(undrawnOverlays);
+        unsupported.addAll(citGlobal);
         unsupported.addAll(unknownCtmKeys);
         return new Result(new McPatcherPackIndex(
                 List.copyOf(ctm), List.copyOf(cit), List.copyOf(scanned), colors,
@@ -551,6 +569,12 @@ public final class McPatcherPackScanner {
         // MP-5: color.properties sits directly under the root, not in a kind directory.
         if (seg.length == 4 && seg[3].equals("color.properties")) {
             return new Layout(seg[1], seg[2], "color", "color.properties");
+        }
+        // The global CIT config also sits directly under the root in the
+        // OptiDocs spelling; the cit/cit.properties form is a cit-kind
+        // path the scan loop recognises by subpath.
+        if (seg.length == 4 && seg[3].equals("cit.properties")) {
+            return new Layout(seg[1], seg[2], "citglobal", "cit.properties");
         }
         if (seg.length < 5) {
             return null;
