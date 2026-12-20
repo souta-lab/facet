@@ -396,7 +396,9 @@ public final class PackLane2Windows implements PackFrameEnvironment.Lane2Windows
     private byte classifyShadowInput(Lane2CaptureLedger.Input input) {
         Lane2CaptureLedger.InputKind kind = input.kind();
         boolean disabled = switch (kind) {
-            case ENTITY, MODEL -> {
+            // An item render is an entity-family caster: the dropped stack's
+            // shadow answers the same shadowRenderEntities gate.
+            case ENTITY, MODEL, ITEM -> {
                 if (!shadowRenderEntities) {
                     yield true;
                 }
@@ -881,7 +883,7 @@ public final class PackLane2Windows implements PackFrameEnvironment.Lane2Windows
      */
     static boolean isEntityCaster(Lane2CaptureLedger.InputKind kind) {
         return switch (kind) {
-            case ENTITY, MODEL, BLOCK_ENTITY, TESR -> true;
+            case ENTITY, MODEL, BLOCK_ENTITY, TESR, ITEM -> true;
             default -> false;
         };
     }
@@ -1998,6 +2000,11 @@ public final class PackLane2Windows implements PackFrameEnvironment.Lane2Windows
                 case NONE -> 1;
             };
             case ENTITY, MODEL -> 11;
+            // The glint, eyes and item kinds are draws of the entity pass
+            // itself, so they report the entity stage; the glowing pass is
+            // the stage table's own OUTLINE leg (OptiFine/Iris stage 14).
+            case ARMOR_GLINT, SPIDER_EYES, ITEM -> 11;
+            case ENTITY_GLOWING -> 14;
             // The beacon beam is a TESR draw (issue #429): the pack compiler's
             // render-stage table has no beacon-specific stage, so the beam
             // reports BLOCK_ENTITIES like the TESR it is captured from.

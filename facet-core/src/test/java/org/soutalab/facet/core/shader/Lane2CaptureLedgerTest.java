@@ -124,6 +124,43 @@ class Lane2CaptureLedgerTest {
     }
 
     @Test
+    void entityOverlaysAndItemsResolveTheirProgramsAndShadowRules() {
+        Lane2CaptureLedger ledger = new Lane2CaptureLedger(8);
+        ledger.capture(Lane2CaptureLedger.InputKind.ENTITY_GLOWING, false, true, 3, 24, 7, 0, false,
+                Lane2CaptureLedger.SkySubStage.NONE);
+        ledger.capture(Lane2CaptureLedger.InputKind.ARMOR_GLINT, true, true, 3, 24, 7, 0, false,
+                Lane2CaptureLedger.SkySubStage.NONE);
+        ledger.capture(Lane2CaptureLedger.InputKind.SPIDER_EYES, false, true, 3, 24, 7, 0, false,
+                Lane2CaptureLedger.SkySubStage.NONE);
+        ledger.capture(Lane2CaptureLedger.InputKind.ITEM, false, true, 3, 24, 7, 0, false,
+                Lane2CaptureLedger.SkySubStage.NONE);
+        ledger.capture(Lane2CaptureLedger.InputKind.ITEM, true, true, 3, 24, 7, 0, false,
+                Lane2CaptureLedger.SkySubStage.NONE);
+        var inputs = ledger.inputs();
+        // The entity-pass overlays route to the programs the pack table names
+        // for them; none carries a translucent variant, so translucency never
+        // changes the program name. They draw with the entities window.
+        assertEquals("gbuffers_entities_glowing", inputs.get(0).programName());
+        assertEquals("gbuffers_armor_glint", inputs.get(1).programName());
+        assertEquals("gbuffers_spidereyes", inputs.get(2).programName());
+        assertEquals("gbuffers_item", inputs.get(3).programName());
+        assertEquals("gbuffers_item", inputs.get(4).programName());
+        for (int i = 0; i < 5; i++) {
+            assertEquals(Lane2CaptureLedger.Window.ENTITIES, inputs.get(i).window(),
+                    inputs.get(i).kind() + " must draw with the entities window");
+        }
+        // The overlays replay geometry the entity's own capture already casts,
+        // so they stay out of the shadow window; the item is a real caster and
+        // casts through the plain shadow program like an entity.
+        assertFalse(inputs.get(0).castsShadow());
+        assertFalse(inputs.get(1).castsShadow());
+        assertFalse(inputs.get(2).castsShadow());
+        assertTrue(inputs.get(3).castsShadow());
+        assertEquals("shadow", inputs.get(3).shadowProgramName());
+        assertEquals(2L, ledger.counters().shadowEligible());
+    }
+
+    @Test
     void waterAndTesrResolveTheirProgramsAndWindows() {
         Lane2CaptureLedger ledger = new Lane2CaptureLedger(4);
         ledger.capture(Lane2CaptureLedger.InputKind.WATER, true, true, 3, 24, 7, 0, false, Lane2CaptureLedger.SkySubStage.NONE);

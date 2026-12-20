@@ -40,7 +40,8 @@ public final class Lane2CaptureLedger {
     /** What a captured input is, as the capture seat classified it. */
     public enum InputKind {
         SKY, ENTITY, BLOCK_ENTITY, PARTICLE, TESR, MODEL, HAND, CLOUD, WEATHER, WATER,
-        DESTROY, WORLD_BORDER, BEACON_BEAM, OTHER
+        DESTROY, WORLD_BORDER, BEACON_BEAM, ENTITY_GLOWING, ARMOR_GLINT, SPIDER_EYES,
+        ITEM, OTHER
     }
 
     /**
@@ -235,7 +236,8 @@ public final class Lane2CaptureLedger {
             }
             return switch (kind) {
                 case SKY -> Window.SKY;
-                case ENTITY, BLOCK_ENTITY, TESR, MODEL, DESTROY, BEACON_BEAM -> Window.ENTITIES;
+                case ENTITY, BLOCK_ENTITY, TESR, MODEL, DESTROY, BEACON_BEAM,
+                        ENTITY_GLOWING, ARMOR_GLINT, SPIDER_EYES, ITEM -> Window.ENTITIES;
                 case PARTICLE, HAND, CLOUD, WEATHER, WATER, WORLD_BORDER -> Window.TRANSLUCENT_TAIL;
                 case OTHER -> Window.ENTITIES;
             };
@@ -244,7 +246,11 @@ public final class Lane2CaptureLedger {
         /** Whether this input's kind casts into the shadow window. */
         public boolean castsShadow() {
             return switch (kind) {
-                case ENTITY, BLOCK_ENTITY, TESR, MODEL, WATER -> true;
+                // The overlay kinds (glowing outline pass, armor/item glint,
+                // spider eyes) stay out: they replay geometry the entity's own
+                // capture already casts, so casting them again would double the
+                // silhouette under a state that is not the caster's.
+                case ENTITY, BLOCK_ENTITY, TESR, MODEL, WATER, ITEM -> true;
                 default -> false;
             };
         }
@@ -276,6 +282,17 @@ public final class Lane2CaptureLedger {
                 // kind), and the pack's beacon.beam.depth directive is carried
                 // by ShaderProperties.beaconBeamDepth on the compiler side.
                 case BEACON_BEAM -> "gbuffers_beaconbeam";
+                // The entity-pass overlays the program table names but the
+                // capture never routed: the glowing-entity outline pass, the
+                // armor/item enchantment glint, the spider/enderman eyes layer,
+                // and world item renders. Their blend/depth state is fixed by
+                // the ProgramId's built-in defaults, so the translucent split
+                // that chooses a *_translucent variant does not apply to them;
+                // OptiFine declares no translucent form for any of the four.
+                case ENTITY_GLOWING -> "gbuffers_entities_glowing";
+                case ARMOR_GLINT -> "gbuffers_armor_glint";
+                case SPIDER_EYES -> "gbuffers_spidereyes";
+                case ITEM -> "gbuffers_item";
                 case OTHER -> null;
             };
         }

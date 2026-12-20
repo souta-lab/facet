@@ -51,6 +51,7 @@ public class ProgramSet {
 	private final ProgramSource gbuffersParticlesTrans;
 	private final ProgramSource gbuffersGlint;
 	private final ProgramSource gbuffersEntityEyes;
+	private final ProgramSource gbuffersItem;
 	private final ProgramSource gbuffersBlock;
 	private final ProgramSource gbuffersBlockTrans;
 	private final ProgramSource gbuffersHand;
@@ -147,6 +148,7 @@ public class ProgramSet {
 		this.gbuffersParticlesTrans = readProgramSource(directory, sourceProvider, "gbuffers_particles_translucent", this, shaderProperties);
 		this.gbuffersGlint = readProgramSource(directory, sourceProvider, "gbuffers_armor_glint", this, shaderProperties);
 		this.gbuffersEntityEyes = readProgramSource(directory, sourceProvider, "gbuffers_spidereyes", this, shaderProperties);
+		this.gbuffersItem = readProgramSource(directory, sourceProvider, "gbuffers_item", this, shaderProperties);
 		this.gbuffersBlock = readProgramSource(directory, sourceProvider, "gbuffers_block", this, shaderProperties);
 		this.gbuffersBlockTrans = readProgramSource(directory, sourceProvider, "gbuffers_block_translucent", this, shaderProperties);
 		this.gbuffersHand = readProgramSource(directory, sourceProvider, "gbuffers_hand", this, shaderProperties);
@@ -258,7 +260,7 @@ public class ProgramSet {
 				gbuffersTerrain, gbuffersTerrainSolid, gbuffersTerrainCutoutMip, gbuffersTerrainCutout,
 				gbuffersDamagedBlock, gbuffersSkyBasic, gbuffersSkyTextured, gbuffersClouds, gbuffersWeather,
 				gbuffersEntities, gbuffersEntitiesTrans, gbuffersEntitiesGlowing, gbuffersParticles, gbuffersParticlesTrans,
-				gbuffersGlint, gbuffersEntityEyes, gbuffersBlock, gbuffersBlockTrans,
+				gbuffersGlint, gbuffersEntityEyes, gbuffersItem, gbuffersBlock, gbuffersBlockTrans,
 				gbuffersHand, dhShadow, dhTerrain, dhGeneric, dhWater
 		));
 
@@ -453,6 +455,10 @@ public class ProgramSet {
 		return gbuffersEntityEyes.requireValid();
 	}
 
+	public Optional<ProgramSource> getGbuffersItem() {
+		return gbuffersItem.requireValid();
+	}
+
 	public Optional<ProgramSource> getGbuffersBlock() {
 		return gbuffersBlock.requireValid();
 	}
@@ -509,6 +515,7 @@ public class ProgramSet {
 			case ParticlesTrans -> getGbuffersParticlesTrans();
 			case ArmorGlint -> getGbuffersGlint();
 			case SpiderEyes -> getGbuffersEntityEyes();
+			case Item -> getGbuffersItem();
 			case Hand -> getGbuffersHand();
 			case Weather -> getGbuffersWeather();
 			case Water -> getGbuffersWater();

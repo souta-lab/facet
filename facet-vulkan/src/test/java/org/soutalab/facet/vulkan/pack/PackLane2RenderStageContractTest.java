@@ -69,6 +69,21 @@ class PackLane2RenderStageContractTest {
         assertEquals(22, PackLane2Windows.renderStageOrdinal(
                 input(Lane2CaptureLedger.InputKind.WORLD_BORDER, false,
                         Lane2CaptureLedger.SkySubStage.NONE)));
+        // The entity-pass overlays report the stages their draws belong to:
+        // glint, eyes and item renders are entity-pass draws (ENTITIES), while
+        // the glowing outline pass carries the table's own OUTLINE stage.
+        assertEquals(11, PackLane2Windows.renderStageOrdinal(
+                input(Lane2CaptureLedger.InputKind.ARMOR_GLINT, false,
+                        Lane2CaptureLedger.SkySubStage.NONE)));
+        assertEquals(11, PackLane2Windows.renderStageOrdinal(
+                input(Lane2CaptureLedger.InputKind.SPIDER_EYES, false,
+                        Lane2CaptureLedger.SkySubStage.NONE)));
+        assertEquals(11, PackLane2Windows.renderStageOrdinal(
+                input(Lane2CaptureLedger.InputKind.ITEM, false,
+                        Lane2CaptureLedger.SkySubStage.NONE)));
+        assertEquals(14, PackLane2Windows.renderStageOrdinal(
+                input(Lane2CaptureLedger.InputKind.ENTITY_GLOWING, false,
+                        Lane2CaptureLedger.SkySubStage.NONE)));
         assertEquals(0, PackLane2Windows.renderStageOrdinal(
                 input(Lane2CaptureLedger.InputKind.OTHER, false,
                         Lane2CaptureLedger.SkySubStage.NONE)));

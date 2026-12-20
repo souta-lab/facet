@@ -102,6 +102,9 @@ class PackShadowDistanceWindowContractTest {
         assertTrue(PackLane2Windows.isEntityCaster(Lane2CaptureLedger.InputKind.MODEL));
         assertTrue(PackLane2Windows.isEntityCaster(Lane2CaptureLedger.InputKind.BLOCK_ENTITY));
         assertTrue(PackLane2Windows.isEntityCaster(Lane2CaptureLedger.InputKind.TESR));
+        // A world item render is an entity-family draw: the entity shadow
+        // distance applies to it like to the stack's own entity.
+        assertTrue(PackLane2Windows.isEntityCaster(Lane2CaptureLedger.InputKind.ITEM));
         assertFalse(PackLane2Windows.isEntityCaster(Lane2CaptureLedger.InputKind.WATER),
                 "water is a terrain-side caster, never entity-distance gated");
         assertFalse(PackLane2Windows.isEntityCaster(Lane2CaptureLedger.InputKind.SKY));
@@ -119,7 +122,8 @@ class PackShadowDistanceWindowContractTest {
     void everyInputKindIsClassifiedExactlyOnce() {
         java.util.Set<Lane2CaptureLedger.InputKind> gated = java.util.EnumSet.of(
                 Lane2CaptureLedger.InputKind.ENTITY, Lane2CaptureLedger.InputKind.MODEL,
-                Lane2CaptureLedger.InputKind.BLOCK_ENTITY, Lane2CaptureLedger.InputKind.TESR);
+                Lane2CaptureLedger.InputKind.BLOCK_ENTITY, Lane2CaptureLedger.InputKind.TESR,
+                Lane2CaptureLedger.InputKind.ITEM);
         for (Lane2CaptureLedger.InputKind kind : Lane2CaptureLedger.InputKind.values()) {
             assertEquals(gated.contains(kind), PackLane2Windows.isEntityCaster(kind),
                     kind + " classification");

@@ -205,6 +205,7 @@ public final class FacetPackCompiler {
             ProgramId.EntitiesGlowing,
             ProgramId.ArmorGlint,
             ProgramId.SpiderEyes,
+            ProgramId.Item,
             ProgramId.Block,
             ProgramId.BlockTrans,
             // The destroy-progress tail's own program (BH10-2): Iris's DESTROY

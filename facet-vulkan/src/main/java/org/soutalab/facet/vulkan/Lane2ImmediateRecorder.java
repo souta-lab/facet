@@ -14891,6 +14891,28 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
             // the beam batches submitted inside it route to the pack's own
             // gbuffers_beaconbeam program instead of gbuffers_block.
             kind = org.soutalab.facet.core.shader.Lane2CaptureLedger.InputKind.BEACON_BEAM;
+        } else if (org.soutalab.facet.vulkan.FramePassTimings.entityGlowingSectionActive()) {
+            // The glowing-entity outline pass (RenderGlobal's second entity loop
+            // under setRenderOutlines(true)): nested inside the entities section,
+            // so this arm must read ahead of it - and ahead of the glint/eyes/item
+            // overlays the outline render can itself drive, since the pack's
+            // entities_glowing program is what the whole outline pass draws under.
+            kind = org.soutalab.facet.core.shader.Lane2CaptureLedger.InputKind.ENTITY_GLOWING;
+        } else if (org.soutalab.facet.vulkan.FramePassTimings.armorGlintSectionActive()) {
+            // The enchantment glint (LayerArmorBase.renderEnchantedGlint for worn
+            // armor, RenderItem.renderEffect for an enchanted item): nested inside
+            // the entity or item draw it overlays, routed to gbuffers_armor_glint.
+            kind = org.soutalab.facet.core.shader.Lane2CaptureLedger.InputKind.ARMOR_GLINT;
+        } else if (org.soutalab.facet.vulkan.FramePassTimings.spiderEyesSectionActive()) {
+            // The spider/enderman eyes layers replay the model additive-lit.
+            kind = org.soutalab.facet.core.shader.Lane2CaptureLedger.InputKind.SPIDER_EYES;
+        } else if (org.soutalab.facet.vulkan.FramePassTimings.itemSectionActive()
+                && !org.soutalab.facet.vulkan.FramePassTimings.handSectionActive()) {
+            // World item renders (RenderItem's funnel): nested inside the entities
+            // section, so ahead of it; but the first-person held item also passes
+            // the funnel inside the hand section, and there the HAND kind wins -
+            // OptiFine draws the held item through gbuffers_hand, not gbuffers_item.
+            kind = org.soutalab.facet.core.shader.Lane2CaptureLedger.InputKind.ITEM;
         } else if (org.soutalab.facet.vulkan.FramePassTimings.blockEntitiesSectionActive()) {
             // Ahead of the entities section: TESR rendering nests inside the
             // entity phase, and a batch submitted through the dispatcher is a
