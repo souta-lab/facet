@@ -18,7 +18,8 @@ import org.junit.jupiter.api.io.TempDir;
  * One missing or {@code null} section of {@code facet-options.json} used to make
  * {@code isUsable} reject the whole file: it was quarantined and every other section reset
  * to defaults. Now only that section is defaulted and every other setting is kept; an empty
- * or {@code null} document still quarantines, and the elements re-read keeps its own guard.
+ * or {@code null} document still quarantines, and the elements re-read defaults a deleted or
+ * {@code null} section the same way instead of keeping the old values live.
  */
 class FacetConfigMissingSectionContractTest {
 
@@ -95,17 +96,17 @@ class FacetConfigMissingSectionContractTest {
     }
 
     @Test
-    void theElementsRereadKeepsItsOwnGuard(@TempDir Path dir) throws Exception {
+    void theElementsRereadDefaultsANullSection(@TempDir Path dir) throws Exception {
         Path path = dir.resolve("elements.json");
         FacetConfig live = FacetConfig.load(path);
+        live.elements.drawParticles = false;
         live.save();
-        FacetConfig.ElementsSettings before = live.elements;
         Files.writeString(path, "{\"elements\": null, \"quality\": {\"enable_vignette\": false}}",
                 StandardCharsets.UTF_8);
 
-        // The file changed but its elements section is null: the live section must not be replaced
-        // by freshly defaulted ones.
-        assertFalse(live.refreshElementsFromDisk());
-        assertTrue(live.elements == before);
+        // The file changed and its elements section is null: like at load time the section
+        // defaults, so the deletion takes effect instead of the next save resurrecting it.
+        assertTrue(live.refreshElementsFromDisk());
+        assertTrue(live.elements.drawParticles);
     }
 }
