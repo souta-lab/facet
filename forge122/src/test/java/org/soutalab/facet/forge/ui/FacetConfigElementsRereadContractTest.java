@@ -54,6 +54,40 @@ class FacetConfigElementsRereadContractTest {
     }
 
     @Test
+    void deletingTheElementsSectionResetsItToDefaultsAndSaveDoesNotResurrectIt(@TempDir Path dir)
+            throws IOException {
+        Path file = dir.resolve("facet-options.json");
+        FacetConfig config = FacetConfig.load(file);
+        config.elements.drawParticles = false;
+        config.elements.particleSpawnRate = 0.25;
+        config.save();
+
+        Files.writeString(file, "{ \"quality\": {} }");
+        Files.setLastModifiedTime(file, FileTime.fromMillis(System.currentTimeMillis() + 5_000L));
+        assertTrue(config.refreshElementsFromDisk(), "a deleted section is still an edit");
+        assertTrue(config.elements.drawParticles, "the section reverts to defaults live");
+        assertTrue(config.elements.particleSpawnRate == 1.0, "rates revert too");
+
+        config.save();
+        String saved = Files.readString(file);
+        assertTrue(saved.contains("\"draw_particles\": true"),
+                "the next save writes the defaults, not the deleted values back");
+    }
+
+    @Test
+    void aNullElementsSectionResetsItToDefaults(@TempDir Path dir) throws IOException {
+        Path file = dir.resolve("facet-options.json");
+        FacetConfig config = FacetConfig.load(file);
+        config.elements.drawEntities = false;
+        config.save();
+
+        Files.writeString(file, "{ \"elements\": null }");
+        Files.setLastModifiedTime(file, FileTime.fromMillis(System.currentTimeMillis() + 5_000L));
+        assertTrue(config.refreshElementsFromDisk());
+        assertTrue(config.elements.drawEntities, "null defaults the section, as at load time");
+    }
+
+    @Test
     void anUnreadableFileLeavesTheCurrentValues(@TempDir Path dir) throws IOException {
         Path file = dir.resolve("facet-options.json");
         FacetConfig config = FacetConfig.load(file);
