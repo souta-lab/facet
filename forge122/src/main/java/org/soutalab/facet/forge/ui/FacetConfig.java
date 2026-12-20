@@ -956,9 +956,11 @@ public class FacetConfig {
         try {
             FacetConfig parsed = GSON.fromJson(
                     migrateLegacyOptionOverrides(Files.readString(path, StandardCharsets.UTF_8)), FacetConfig.class);
-            if (!isUsable(parsed) || parsed.elements == null) {
+            if (!isUsable(parsed)) {
                 return false;
             }
+            // A deleted or null elements section defaults on its own, as at load time; refusing
+            // it here would keep the old values live and let the next save resurrect them.
             sanitizeValues(parsed);
             this.elements = parsed.elements;
             return true;
