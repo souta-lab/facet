@@ -45,6 +45,25 @@ public final class McPatcherPackScanner {
     }
 
     /**
+     * Every CTM rule key a Facet consumer reads. A key outside this set
+     * (a typo like {@code matchBlock=}, or a condition Facet has not
+     * implemented) used to be silently ignored, so the rule applied
+     * wider than the pack wrote it with no visible reason. Such keys
+     * are recorded in {@link Result#unsupported()} so the caller warns
+     * once per reload naming them; the rule still applies, because
+     * harmless extra keys in real packs must not break them (CIT, where
+     * an unknown key is a matching condition, refuses whole instead).
+     * {@code name=}/{@code ctm.*} are refused earlier and never reach
+     * this check.
+     */
+    private static final Set<String> KNOWN_CTM_KEYS = Set.of(
+            "method", "tiles", "connect", "matchTiles", "matchBlocks",
+            "faces", "biomes", "minHeight", "maxHeight", "heights",
+            "weights", "innerSeams", "symmetry", "linked", "weight",
+            "randomLoops", "width", "height", "metadata",
+            "tintIndex", "tintBlock", "layer");
+
+    /**
      * {@code refusals} maps the path of each rule that was refused to the reason, so a
      * caller can log it; every refused path is also in {@code skipped}. {@code unsupported}
      * lists the known-but-unimplemented pack features found in the pack, aggregated per
@@ -74,6 +93,7 @@ public final class McPatcherPackScanner {
         List<String> skipped = new ArrayList<>();
         Map<String, String> refusals = new LinkedHashMap<>();
         List<String> undrawnOverlays = new ArrayList<>();
+        List<String> unknownCtmKeys = new ArrayList<>();
         for (String path : candidates) {
             Layout l = parseLayout(path);
             // mcpatcher/ shadows optifine/ for the same namespace + subpath.
@@ -208,6 +228,17 @@ public final class McPatcherPackScanner {
                         path, TileRange.expand(props.tokens("metadata")),
                         cutoutOverlay,
                         "vertical+horizontal".equalsIgnoreCase(props.get("method"))));
+                // Only for a rule that actually applies: an unknown key on
+                // a refused/skipped rule is moot, and warning about it
+                // would bury the refusal reason.
+                List<String> unknown = props.asMap().keySet().stream()
+                        .filter(key -> !KNOWN_CTM_KEYS.contains(key))
+                        .sorted()
+                        .toList();
+                if (!unknown.isEmpty()) {
+                    unknownCtmKeys.add("unknown CTM key(s) " + unknown + " in " + path
+                            + " (ignored; the rule applies without them)");
+                }
             } else {
                 // A CIT rule Facet cannot honor exactly is refused whole: the old fallbacks
                 // widened it to every item, or parsed it and then did nothing.
@@ -234,6 +265,7 @@ public final class McPatcherPackScanner {
         List<String> unsupported = new ArrayList<>(
                 unsupportedFeatures(allPaths, colors, scanned, emissive.honoured()));
         unsupported.addAll(undrawnOverlays);
+        unsupported.addAll(unknownCtmKeys);
         return new Result(new McPatcherPackIndex(
                 List.copyOf(ctm), List.copyOf(cit), List.copyOf(scanned), colors,
                 EmissiveTextures.pairs(allPaths, emissive.suffix())),
