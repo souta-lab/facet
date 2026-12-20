@@ -37,7 +37,9 @@ class PatchGateTest {
 
         assertEquals(snapshot, registered);
         assertEquals(snapshot, discovered, "the input list is not modified");
-        assertEquals(109, registered.size());
+        assertEquals(discovered.size(), registered.size(),
+                "everything in the table registers; the name set itself is pinned once in"
+                        + " scripts/tests/test_check_patch_groups.py");
     }
 
     @Test
@@ -48,13 +50,13 @@ class PatchGateTest {
     }
 
     @Test
-    void skippingTweaksRemovesExactlyItsFourteenMembers() {
+    void skippingTweaksRemovesExactlyItsMembers() {
         List<String> discovered = allMembers();
         PatchLedger ledger = ledger(new Properties(), Map.of("facet.patch.tweaks", "off"));
 
         List<String> registered = PatchGate.register(discovered, ledger);
 
-        assertEquals(discovered.size() - 14, registered.size());
+        assertEquals(discovered.size() - PatchGroups.get("tweaks").members().size(), registered.size());
         for (String member : PatchGroups.get("tweaks").members()) {
             assertFalse(registered.contains(member), member + " should have been filtered with its group");
         }
