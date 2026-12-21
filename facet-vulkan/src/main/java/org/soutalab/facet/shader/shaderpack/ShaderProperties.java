@@ -406,7 +406,7 @@ public class ShaderProperties {
 				alphaTestOverrides.put(pass, new AlphaTestOverride(new AlphaTest(function.get(), reference)));
 			});
 
-			handlePassDirective("blend.", key, value, pass -> {
+			handlePassDirective("blend.", key, value, true, pass -> {
 				if (BufferBlendDirective.isPerBufferKey(key)) {
 
 					if (!bufferBlendingSupport.isSupported()) {
@@ -724,10 +724,11 @@ public class ShaderProperties {
 	// as the canonical spelling, like the any-case values those
 	// directives already accept (clouds=OFF, sun=TRUE) and the
 	// any-case known keys of the neighbouring CIT/CTM/sky/colors
-	// families. Other prefixed families (scale., blend.) keep
-	// their exact prefixes for now; profile./profile2./screen.
-	// fold their prefix (and the .columns suffix) in the
-	// handlers below. Names inside values keep their case.
+	// families. Other prefixed families (scale. etc.) keep
+	// their exact prefixes for now; blend. folds its prefix
+	// and target name, and profile./profile2./screen. fold
+	// their prefix (and the .columns suffix) in the handlers
+	// below. Names inside values keep their case.
 	private static boolean isKnownKey(String key, String expectedKey) {
 		return expectedKey.equalsIgnoreCase(key);
 	}
@@ -866,7 +867,18 @@ public class ShaderProperties {
 	}
 
 	private void handlePassDirective(String prefix, String key, String value, Consumer<String> handler) {
-		if (key.startsWith(prefix)) {
+		handlePassDirective(prefix, key, value, false, handler);
+	}
+
+	// A fixed known prefix in any case (blend. today): the segment
+	// after the prefix is a program or buffer name and keeps its
+	// case, only the known token itself folds.
+	private void handlePassDirective(String prefix, String key, String value,
+			boolean anyCasePrefix, Consumer<String> handler) {
+		boolean matches = anyCasePrefix
+				? key.regionMatches(true, 0, prefix, 0, prefix.length())
+				: key.startsWith(prefix);
+		if (matches) {
 			handledKeys.add(key);
             final String pass = key.substring(prefix.length());
 
