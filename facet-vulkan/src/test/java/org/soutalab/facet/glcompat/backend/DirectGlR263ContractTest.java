@@ -40,6 +40,7 @@ final class DirectGlR263ContractTest {
     private static final int GL_TEXTURE_2D = 0x0DE1;
     private static final int GL_TEXTURE_3D = 0x806F;
     private static final int GL_TEXTURE_MAX_LEVEL = 0x813D;
+    private static final int GL_TEXTURE_BASE_LEVEL = 0x813C;
     private static final int GL_PRIMITIVE_RESTART = 0x8F9D;
     private static final int GL_PRIMITIVE_RESTART_FIXED_INDEX = 0x8D69;
     private static final int GL_RGBA = 0x1908;
@@ -119,6 +120,29 @@ final class DirectGlR263ContractTest {
         executor.texParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 1);
         assertEquals(1, sink.textureMaxLevels.get(sinkId),
                 "and a later set forwards straight to the live sink texture");
+    }
+
+    @Test
+    void textureBaseLevelForwardsAndSurvivesCreation() {
+        DirectGlExecutorTest.FakeSink sink = new DirectGlExecutorTest.FakeSink();
+        DirectGlExecutor executor = executorWithSink(sink);
+        int texture = executor.genTextures();
+        executor.bindTexture(GL_TEXTURE_2D, texture);
+        // Set before the sink texture exists: creation must apply the recorded base.
+        executor.texParameteri(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, 2);
+        executor.texImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 8, 8, 0, GL_RGBA, GL_UNSIGNED_BYTE,
+                directBytes(new byte[8 * 8 * 4]));
+        long sinkId = sink.textureSizes.keySet().iterator().next();
+        assertEquals(2, sink.textureBaseLevels.get(sinkId),
+                "a BASE_LEVEL recorded before creation is applied at creation");
+
+        executor.texParameteri(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, 1);
+        assertEquals(1, sink.textureBaseLevels.get(sinkId),
+                "and a later set forwards straight to the live sink texture");
+
+        executor.textureParameteri(texture, GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, 3);
+        assertEquals(3, sink.textureBaseLevels.get(sinkId),
+                "the DSA spelling forwards too");
     }
 
     // -- BH11-6 ---------------------------------------------------------------------
