@@ -499,20 +499,6 @@ public class IrisFunctions {
 				IrisFunctions.<F2FFunction>add("exp10", (a) -> (float) Math.pow(10, a));
 				IrisFunctions.addFloatVecUnary("exp10", (a) -> (float) Math.pow(10, a));
 
-				// GLSL exponential functions are genType: only the
-				// scalar forms (and pow/log vec-vec) were registered,
-				// so exp(values)/sqrt(squares) over a declared vecN
-				// failed to resolve and dropped the custom uniform,
-				// unlike sign/fract/round which have vec forms.
-				IrisFunctions.addFloatVecUnary("exp", (a) -> (float) Math.exp(a));
-				IrisFunctions.addFloatVecUnary("log", (a) -> (float) Math.log(a));
-				IrisFunctions.addFloatVecUnary("exp2", (a) -> (float) Math.pow(2, a));
-				IrisFunctions.addFloatVecUnary("log2", (a) -> (float) (Math.log(a) / Math.log(2)));
-				IrisFunctions.addFloatVecUnary("sqrt", (a) -> (float) Math.sqrt(a));
-				IrisFunctions.addFloatVecUnary("inversesqrt", (a) -> (float) (1.0 / Math.sqrt(a)));
-				IrisFunctions.addFloatVecUnary("log10", (a) -> (float) Math.log10(a));
-				IrisFunctions.addFloatVecUnary("exp10", (a) -> (float) Math.pow(10, a));
-
 				// GLSL ldexp(genType, genIType) scales by a power of
 				// two; unregistered, a custom uniform using it failed
 				// to resolve and dropped. Math.scalb is exactly
