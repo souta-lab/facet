@@ -705,8 +705,9 @@ public class IrisFunctions {
 				}
 				{
 					// if(boolean, primitive, primitive) -> primitive
-					// if(boolean, xvec, xvec) -> xvec
-					// TODO: REDO: if(bvec, xvec, xvec) -> xvec
+					// if(boolean, xvec, xvec) -> xvec, plus the
+					// component-wise if(bvec, xvec, xvec) -> xvec
+					// registered by addIfBoolVecSelector below.
 					// OptiFine vararg if(c1, v1, c2, v2, ..., default) is
 					// registered below as a fake vararg for primitives and
 					// vector types (#443).
@@ -737,6 +738,8 @@ public class IrisFunctions {
 							}
 						});
 					}
+
+					IrisFunctions.addIfBoolVecSelector();
 
 					{
 						// FAKE vararg
@@ -2339,6 +2342,72 @@ public class IrisFunctions {
 						out[i] = selector[i] ? y[i] : x[i];
 					}
 					functionReturn.objectReturn = buildFloatVec(out);
+				}
+			});
+		}
+	}
+
+	// Component-wise if(bvecN, xvecN, xvecN) for vec/ivec/bvec
+	// values, beside the scalar-bool if() forms: the mask picks
+	// the first value's component where true and the second's
+	// where false, as mix(vecN, vecN, bvecN) does. Components
+	// are copied out before the next parameter is evaluated;
+	// fresh result per evaluation. Mismatched mask/value sizes
+	// have no registration and stay refused.
+	static void addIfBoolVecSelector() {
+		for (int size = 2; size <= 4; size++) {
+			VectorType maskType = VectorType.of(Type.Boolean, size);
+			VectorType floatType = floatVecType(size);
+			add("if", new AbstractTypedFunction(floatType,
+					new Type[]{maskType, floatType, floatType}) {
+				@Override
+				public void evaluateTo(Expression[] params, FunctionContext context, FunctionReturn functionReturn) {
+					params[0].evaluateTo(context, functionReturn);
+					boolean[] mask = (boolean[]) functionReturn.objectReturn;
+					params[1].evaluateTo(context, functionReturn);
+					float[] a = floatVecComponents(functionReturn.objectReturn);
+					params[2].evaluateTo(context, functionReturn);
+					float[] b = floatVecComponents(functionReturn.objectReturn);
+					float[] out = new float[a.length];
+					for (int i = 0; i < a.length; i++) {
+						out[i] = mask[i] ? a[i] : b[i];
+					}
+					functionReturn.objectReturn = buildFloatVec(out);
+				}
+			});
+			VectorType intType = intVecType(size);
+			add("if", new AbstractTypedFunction(intType,
+					new Type[]{maskType, intType, intType}) {
+				@Override
+				public void evaluateTo(Expression[] params, FunctionContext context, FunctionReturn functionReturn) {
+					params[0].evaluateTo(context, functionReturn);
+					boolean[] mask = (boolean[]) functionReturn.objectReturn;
+					params[1].evaluateTo(context, functionReturn);
+					int[] a = intVecComponents(functionReturn.objectReturn);
+					params[2].evaluateTo(context, functionReturn);
+					int[] b = intVecComponents(functionReturn.objectReturn);
+					int[] out = new int[a.length];
+					for (int i = 0; i < a.length; i++) {
+						out[i] = mask[i] ? a[i] : b[i];
+					}
+					functionReturn.objectReturn = buildIntVec(out);
+				}
+			});
+			add("if", new AbstractTypedFunction(maskType,
+					new Type[]{maskType, maskType, maskType}) {
+				@Override
+				public void evaluateTo(Expression[] params, FunctionContext context, FunctionReturn functionReturn) {
+					params[0].evaluateTo(context, functionReturn);
+					boolean[] mask = (boolean[]) functionReturn.objectReturn;
+					params[1].evaluateTo(context, functionReturn);
+					boolean[] a = (boolean[]) functionReturn.objectReturn;
+					params[2].evaluateTo(context, functionReturn);
+					boolean[] b = (boolean[]) functionReturn.objectReturn;
+					boolean[] out = new boolean[a.length];
+					for (int i = 0; i < a.length; i++) {
+						out[i] = mask[i] ? a[i] : b[i];
+					}
+					functionReturn.objectReturn = out;
 				}
 			});
 		}
