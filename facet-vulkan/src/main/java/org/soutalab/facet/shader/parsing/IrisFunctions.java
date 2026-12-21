@@ -779,6 +779,12 @@ public class IrisFunctions {
 				// mix(genType, genType, genType)
 				IrisFunctions.addVecVecScalarTernary("mix", (x, y, a) -> x + (y - x) * a);
 				IrisFunctions.addVecVecVecTernary("mix", (x, y, a) -> x + (y - x) * a);
+				// Mixed-endpoint mirrors mix(genType, float, float)
+				// and mix(float, genType, float) were missing, so
+				// mix(sunVec, 1.0, phase) and mix(0.0, sunVec, phase)
+				// dropped, unlike the clamp/smoothstep mixed mirrors.
+				IrisFunctions.addVecScalarScalarTernary("mix", (x, y, a) -> x + (y - x) * a);
+				IrisFunctions.addMixScalarVecScalar();
 				// GLSL mix(genType, genType, bool/genBType) selects
 				// per component; without it mix(a, b, flag) and
 				// mix(vec3, vec3, bvec3) dropped the custom uniform.
@@ -2943,6 +2949,34 @@ public class IrisFunctions {
 					float[] out = new float[a.length];
 					for (int i = 0; i < a.length; i++) {
 						out[i] = op.apply(a[i], b[i], c[i]);
+					}
+					functionReturn.objectReturn = buildFloatVec(out);
+				}
+			});
+		}
+	}
+
+	// Mixed-endpoint mix(float, genType, float), beside the
+	// vec-vec-scalar form above; the vec-first mirror reuses
+	// addVecScalarScalarTernary. Components are copied out
+	// before the next parameter is evaluated; fresh result
+	// per evaluation.
+	static void addMixScalarVecScalar() {
+		for (int size = 2; size <= 4; size++) {
+			VectorType type = floatVecType(size);
+			add("mix", new AbstractTypedFunction(type,
+					new Type[]{Type.Float, type, Type.Float}) {
+				@Override
+				public void evaluateTo(Expression[] params, FunctionContext context, FunctionReturn functionReturn) {
+					params[0].evaluateTo(context, functionReturn);
+					float x = functionReturn.floatReturn;
+					params[1].evaluateTo(context, functionReturn);
+					float[] y = floatVecComponents(functionReturn.objectReturn);
+					params[2].evaluateTo(context, functionReturn);
+					float a = functionReturn.floatReturn;
+					float[] out = new float[y.length];
+					for (int i = 0; i < y.length; i++) {
+						out[i] = x + (y[i] - x) * a;
 					}
 					functionReturn.objectReturn = buildFloatVec(out);
 				}
