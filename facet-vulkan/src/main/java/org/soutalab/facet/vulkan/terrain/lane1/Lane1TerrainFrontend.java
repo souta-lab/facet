@@ -940,25 +940,28 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
         private boolean general;
         private boolean reversedDepth;
         private boolean noDynLight;
+        private int bindMode;
 
         PipelineKey(int colorFormat, int depthFormat, int kindOrdinal, boolean general,
-                    boolean reversedDepth, boolean noDynLight) {
-            set(colorFormat, depthFormat, kindOrdinal, general, reversedDepth, noDynLight);
+                    boolean reversedDepth, boolean noDynLight, int bindMode) {
+            set(colorFormat, depthFormat, kindOrdinal, general, reversedDepth, noDynLight,
+                    bindMode);
         }
 
         void set(int colorFormat, int depthFormat, int kindOrdinal, boolean general,
-                 boolean reversedDepth, boolean noDynLight) {
+                 boolean reversedDepth, boolean noDynLight, int bindMode) {
             this.colorFormat = colorFormat;
             this.depthFormat = depthFormat;
             this.kindOrdinal = kindOrdinal;
             this.general = general;
             this.reversedDepth = reversedDepth;
             this.noDynLight = noDynLight;
+            this.bindMode = bindMode;
         }
 
         PipelineKey copy() {
             return new PipelineKey(colorFormat, depthFormat, kindOrdinal, general,
-                    reversedDepth, noDynLight);
+                    reversedDepth, noDynLight, bindMode);
         }
 
         @Override
@@ -974,7 +977,8 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
                     && kindOrdinal == other.kindOrdinal
                     && general == other.general
                     && reversedDepth == other.reversedDepth
-                    && noDynLight == other.noDynLight;
+                    && noDynLight == other.noDynLight
+                    && bindMode == other.bindMode;
         }
 
         @Override
@@ -985,12 +989,45 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
             h = 31 * h + (general ? 1 : 0);
             h = 31 * h + (reversedDepth ? 1 : 0);
             h = 31 * h + (noDynLight ? 1 : 0);
+            h = 31 * h + bindMode;
             return h;
         }
     }
 
     /** Reusable probe key for {@link #pipelineFor}; never stored in the map. */
-    private final PipelineKey pipelineLookup = new PipelineKey(0, 0, 0, false, false, false);
+    private final PipelineKey pipelineLookup = new PipelineKey(0, 0, 0, false, false, false, 0);
+
+    // q-facet-v040-2459: Lane 1 cutout depth-prepass bind modes, mirroring the
+    // pack path's PackFrameExecutor.TerrainBindMode shape. NORMAL is the
+    // historical single-pass bind. DEPTH_PREPASS draws the cutout streams with
+    // the discard-carrying colour fragment module and colorWriteMask=0 so the
+    // prepass discards exactly where the colour pass does, resolving the
+    // frontmost cutout depth first; EQUAL_COLOR then shades only the surviving
+    // fragments (depth test EQUAL, depth write off). The seat is the measured
+    // overdraw / late-Z cost of cutout (q-2430: lane1_cutout 1450us of a
+    // 2563us whole-frame GPU, RX 6400, E2EE 1.93a): cutout is the only opaque
+    // kind whose fragment stage carries discard, so it has no Early-Z variant
+    // and every occluded fragment paid the full fetch + merged-light
+    // reconstruction before the late depth test rejected it.
+    static final int BIND_MODE_NORMAL = 0;
+    static final int BIND_MODE_DEPTH_PREPASS = 1;
+    static final int BIND_MODE_EQUAL_COLOR = 2;
+
+    /** The bind mode the next {@link #pipelineFor} call bakes; cutout prepass phases only. */
+    private int terrainBindMode = BIND_MODE_NORMAL;
+
+    /**
+     * Whether the MAIN_CUTOUT pass recorded through {@link #recordPass} (the
+     * frontend's own shell stream, both the GPU-indirect and CPU-emission
+     * seats) runs the two-phase depth prepass. Capture-armed frames keep the
+     * single pass (the capture fragment variants must not run twice), and
+     * seats that bypass recordPass (pack snapshot replay, the terrain worker
+     * capture) keep the single pass as before.
+     */
+    static boolean cutoutDepthPrepassActive(boolean shellStream, boolean mainCutout,
+                                            boolean captureArmed) {
+        return shellStream && mainCutout && !captureArmed;
+    }
 
     public Lane1TerrainFrontend(VulkanContext context) {
         this.context = context;
@@ -2087,8 +2124,40 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
         // inside this call (nothing retains it past the return), so reuse
         // cannot observe a stale pass; reset() re-arms every field.
         ShellStream stream = shellStream.reset(commandBuffer, colorFormat, depthFormat, slot, kindOrdinal);
-        if (kind.isMain() && drawStage.indirectArmed(frameId)
-                && indirectSlot == slot && indirectCommandBuffer == commandBuffer.address()) {
+        boolean indirect = kind.isMain() && drawStage.indirectArmed(frameId)
+                && indirectSlot == slot && indirectCommandBuffer == commandBuffer.address();
+        // q-facet-v040-2459: MAIN_CUTOUT records twice under the prepass bind
+        // modes: first the depth-only prepass (the cutout fragment module
+        // discards exactly where the colour pass does, so the resolved depth
+        // is the frontmost *visible* cutout surface), then the colour pass
+        // under EQUAL, which shades only surviving fragments instead of
+        // paying the full fetch + merged-light reconstruction for every
+        // occluded fragment before a late-Z rejection. The stream is reset
+        // between phases because the program record is the same while the
+        // baked pipeline differs by bind mode (the bind dedupe would
+        // otherwise skip the second bind). Both record seats funnel through
+        // ShellStream.bindTerrainProgram, so the GPU-indirect and the
+        // CPU-emission paths take the same two phases.
+        if (cutoutDepthPrepassActive(true, kind == TerrainPassKind.MAIN_CUTOUT,
+                captureFamilyArmed())) {
+            try {
+                terrainBindMode = BIND_MODE_DEPTH_PREPASS;
+                recordLane1Pass(stream, kind, kindOrdinal, indirect);
+                terrainBindMode = BIND_MODE_EQUAL_COLOR;
+                stream = shellStream.reset(commandBuffer, colorFormat, depthFormat,
+                        slot, kindOrdinal);
+                recordLane1Pass(stream, kind, kindOrdinal, indirect);
+            } finally {
+                terrainBindMode = BIND_MODE_NORMAL;
+            }
+        } else {
+            recordLane1Pass(stream, kind, kindOrdinal, indirect);
+        }
+    }
+
+    private void recordLane1Pass(ShellStream stream, TerrainPassKind kind, int kindOrdinal,
+                                   boolean indirect) {
+        if (indirect) {
             drawStage.recordTerrainPassIndirect(stream, kind, axisProgramFor(kindOrdinal), null);
         } else {
             drawStage.recordTerrainPass(stream, kind, axisProgramFor(kindOrdinal), null);
@@ -6267,7 +6336,13 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
         }
         boolean noDynLight = program == axisNoLightPrograms[kindOrdinal]
                 || program == generalNoLightPrograms[kindOrdinal];
-        pipelineLookup.set(colorFormat, depthFormat, kindOrdinal, general, reversedDepth, noDynLight);
+        // q-facet-v040-2459: the prepass bind modes only ever apply to the
+        // MAIN_CUTOUT kind; every other kind binds its NORMAL pipeline even
+        // while a cutout phase is in force.
+        int effectiveBindMode = kindOrdinal == TerrainPassKind.MAIN_CUTOUT.ordinal()
+                ? terrainBindMode : BIND_MODE_NORMAL;
+        pipelineLookup.set(colorFormat, depthFormat, kindOrdinal, general, reversedDepth,
+                noDynLight, effectiveBindMode);
         Long cached = pipelines.get(pipelineLookup);
         if (cached != null) {
             return cached;
@@ -6280,10 +6355,25 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
                     .stage(VK10.VK_SHADER_STAGE_VERTEX_BIT)
                     .module(shaderModule(program.spirv().vertexWords()))
                     .pName(stack.UTF8("main"));
+            // q-facet-v040-2459: the EQUAL colour pass injects
+            // early_fragment_tests into the cutout fragment module (the pack
+            // path's EQUAL seat does the same), so fragments the prepass
+            // depth rejects are culled before shading instead of after it.
+            // Safe with discard here because the colour pass writes no
+            // depth: a discarded fragment cannot corrupt the resolved
+            // depth, and the prepass discarded exactly the same fragments.
+            // The pack path's ANV opt-out (facet.pack.noAnvOpt) is shared:
+            // it names the same injection on the same driver family.
+            int[] fragmentWords = effectiveBindMode == BIND_MODE_EQUAL_COLOR
+                    && !org.soutalab.facet.core.FacetDebugFlags.probeBool(
+                            "facet.pack.noAnvOpt", false)
+                    ? org.soutalab.facet.shader.compiler.SpirvAnvOptimizer
+                            .injectEarlyFragmentTests(program.spirv().fragmentWords())
+                    : program.spirv().fragmentWords();
             stages.get(1)
                     .sType(VK10.VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO)
                     .stage(VK10.VK_SHADER_STAGE_FRAGMENT_BIT)
-                    .module(shaderModule(program.spirv().fragmentWords()))
+                    .module(shaderModule(fragmentWords))
                     .pName(stack.UTF8("main"));
             VkPipelineVertexInputStateCreateInfo vertexInput = VkPipelineVertexInputStateCreateInfo
                     .calloc(stack)
@@ -6320,7 +6410,15 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
                     .calloc(stack)
                     .sType(VK10.VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO)
                     .depthTestEnable(true)
-                    .depthWriteEnable(program.depthWrite())
+                    // q-facet-v040-2459: under a cutout prepass bind mode the
+                    // depth state comes from the mode, not the program record:
+                    // the prepass writes depth (it is the pass that resolves
+                    // the frontmost cutout surface), the EQUAL colour pass
+                    // must not (its fragments sit exactly on the prepass
+                    // depth; writing again would be a no-op at best).
+                    .depthWriteEnable(effectiveBindMode == BIND_MODE_DEPTH_PREPASS ? true
+                            : effectiveBindMode == BIND_MODE_EQUAL_COLOR ? false
+                            : program.depthWrite())
                     // LESS_OR_EQUAL is the vanilla terrain compare: Minecraft itself
                     // sets depthFunc(515) (GL_LEQUAL) at startup and the terrain pass
                     // never switches it (SOL-XA-COLOR-2026-11-30 line 19; RenderGlobal
@@ -6336,7 +6434,14 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
                     // ZERO_TO_ONE (FP2 ReversedZ) the mirrored compare is
                     // GREATER_OR_EQUAL - the reversed-depth twin of LEQUAL,
                     // keeping the coplanar-later-draw-wins semantics.
-                    .depthCompareOp(depthCompareOp(reversedDepth))
+                    // q-facet-v040-2459: the EQUAL colour pass tests EQUAL
+                    // (convention-neutral: the prepass wrote the depth under
+                    // whichever convention is in force); the prepass itself
+                    // keeps the pass compare (LESS_OR_EQUAL, or its
+                    // reversed-depth twin).
+                    .depthCompareOp(effectiveBindMode == BIND_MODE_EQUAL_COLOR
+                            ? VK10.VK_COMPARE_OP_EQUAL
+                            : depthCompareOp(reversedDepth))
                     .depthBoundsTestEnable(false)
                     .stencilTestEnable(false);
             AttachmentBlendSpec blendSpec = program.blendSpec().forAttachment(0);
@@ -6350,7 +6455,9 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
                     .srcAlphaBlendFactor(blendFactor(blendSpec.srcAlphaFactor()))
                     .dstAlphaBlendFactor(blendFactor(blendSpec.dstAlphaFactor()))
                     .alphaBlendOp(blendOp(blendSpec.alphaOp()))
-                    .colorWriteMask(blendSpec.colorWriteMask());
+                    // q-facet-v040-2459: the depth prepass writes no colour.
+                    .colorWriteMask(effectiveBindMode == BIND_MODE_DEPTH_PREPASS
+                            ? 0 : blendSpec.colorWriteMask());
             VkPipelineColorBlendStateCreateInfo blend = VkPipelineColorBlendStateCreateInfo
                     .calloc(stack)
                     .sType(VK10.VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO)
