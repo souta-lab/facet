@@ -137,7 +137,19 @@ class TerrainDepthFuncContractTest {
 
     @Test
     void depthWriteBehaviourIsUntouched() throws IOException {
-        assertTrue(read(FRONTEND).contains(".depthWriteEnable(program.depthWrite())"),
-                "Lane 1 depth writes stay program-driven (translucent off, the vanilla form)");
+        String frontend = read(FRONTEND);
+        // q-facet-v040-2459: the cutout depth-prepass bind modes override the
+        // depth-write flag for MAIN_CUTOUT only (prepass writes, EQUAL colour
+        // pass does not); the NORMAL mode - every other kind, and cutout
+        // outside the two phases - stays program-driven, which is what this
+        // pin now holds: the program record remains the fallback arm of the
+        // bake, and no other depth-write expression may appear.
+        assertTrue(frontend.contains(": program.depthWrite())"),
+                "Lane 1 depth writes stay program-driven outside the cutout prepass modes"
+                        + " (translucent off, the vanilla form)");
+        assertTrue(frontend.contains("effectiveBindMode == BIND_MODE_DEPTH_PREPASS ? true"),
+                "the prepass arm writes depth");
+        assertTrue(frontend.contains("effectiveBindMode == BIND_MODE_EQUAL_COLOR ? false"),
+                "the EQUAL colour arm does not write depth");
     }
 }

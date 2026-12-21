@@ -85,8 +85,10 @@ class Pack1822Next30ContractTest {
         assertTrue(lane1.contains("private final PipelineKey pipelineLookup"),
                 "the reusable probe key stays a single frontend field");
         String body = methodBody(lane1, "private long pipelineFor(int colorFormat");
-        assertTrue(body.contains("pipelineLookup.set(colorFormat, depthFormat, kindOrdinal, general, reversedDepth, noDynLight)"),
-                "pipelineFor re-arms the lookup with the bind's fields");
+        assertTrue(body.contains("pipelineLookup.set(colorFormat, depthFormat, kindOrdinal, general, reversedDepth,")
+                        && body.contains("noDynLight, effectiveBindMode)"),
+                "pipelineFor re-arms the lookup with the bind's fields (q-facet-v040-2459"
+                        + " added the cutout prepass bind mode as the seventh field)");
         assertTrue(body.contains("pipelines.get(pipelineLookup)"),
                 "the cache probe goes through the reusable lookup");
         assertFalse(body.contains("new PipelineKey("),
