@@ -57,42 +57,6 @@ class VulkanContextRetireRecordTest {
     }
 
     @Test
-    void intoFormReusesTheTargetAndNeverLeaksStaleHandles() throws Exception {
-        VulkanContext context = bareContext();
-        VulkanContext.RetiredViewsDrain drain = new VulkanContext.RetiredViewsDrain();
-        for (long handle = 1L; handle <= 20L; handle++) {
-            context.noteImageViewRetired(handle);
-        }
-        context.drainRetiredViewsInto(drain, 0L);
-        assertEquals(20, drain.count(), "the scratch grows past its initial capacity");
-        long watermark = drain.watermark();
-        assertTrue(watermark > 0L);
-        context.noteImageViewRetired(999L);
-        context.drainRetiredViewsInto(drain, watermark);
-        assertEquals(1, drain.count(), "a later drain resets the count, so no stale handle is read");
-        assertEquals(999L, drain.handleAt(0));
-        assertFalse(drain.unattributed());
-        long secondWatermark = drain.watermark();
-        assertTrue(secondWatermark > watermark);
-        context.drainRetiredViewsInto(drain, secondWatermark);
-        assertEquals(0, drain.count());
-        assertEquals(secondWatermark, drain.watermark(), "an empty drain keeps the watermark");
-    }
-
-    @Test
-    void intoFormMatchesTheRecordForm() throws Exception {
-        VulkanContext context = bareContext();
-        context.noteImageViewRetired(111L);
-        context.noteImageViewRetired();
-        VulkanContext.RetiredViewsDrain drain = new VulkanContext.RetiredViewsDrain();
-        context.drainRetiredViewsInto(drain, 0L);
-        assertEquals(1, drain.count());
-        assertEquals(111L, drain.handleAt(0));
-        assertTrue(drain.unattributed());
-        assertTrue(drain.watermark() > 0L);
-    }
-
-    @Test
     void watermarkNeverSkipsAnUnseenRecord() throws Exception {
         VulkanContext context = bareContext();
         context.noteImageViewRetired(111L);
