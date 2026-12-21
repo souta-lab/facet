@@ -667,6 +667,12 @@ public class IrisFunctions {
 				// #443: GLSL genType step(float, genType) and step(genType, genType)
 				IrisFunctions.addScalarVecBinary("step", (edge, x) -> (x < edge) ? 0.0f : 1.0f);
 				IrisFunctions.addVecVecBinary("step", (edge, x) -> (x < edge) ? 0.0f : 1.0f);
+				// Scalar-broadcast mirrors, as min/max already have:
+				// step(edgeVec, 0.5), step(cellVec, 240) and
+				// step(0, cellVec) were unregistered and dropped.
+				IrisFunctions.addVecScalarBinary("step", (edge, x) -> (x < edge) ? 0.0f : 1.0f);
+				IrisFunctions.addIntVecScalarBinary("step", (edge, x) -> (x < edge) ? 0 : 1);
+				IrisFunctions.addScalarIntVecBinary("step", (edge, x) -> (x < edge) ? 0 : 1);
 			}
 
 			{
