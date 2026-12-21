@@ -30,6 +30,13 @@ public record PixelStoreState(int alignment, int rowLength, int skipRows, int sk
 
     private static final Logger LOGGER = LogManager.getLogger("GLSM");
 
+    // Pnames whose rejection has already been warned about (bounded by the
+    // twelve integer pack/unpack pnames). A caller repeating a rejected
+    // glPixelStorei per upload must not spam the log; the first example per
+    // pname is logged and later rejections still leave the state unchanged.
+    private static final java.util.Set<Integer> WARNED_REJECTION_PNAMES =
+        java.util.concurrent.ConcurrentHashMap.newKeySet();
+
     /** The eight pnames of the pack family, held as a set so classification is a membership test. */
     private static final java.util.Set<Integer> PACK_PNAMES = java.util.Set.of(
         GL11.GL_PACK_ALIGNMENT, GL11.GL_PACK_ROW_LENGTH, GL11.GL_PACK_SKIP_ROWS, GL11.GL_PACK_SKIP_PIXELS,
@@ -54,7 +61,7 @@ public record PixelStoreState(int alignment, int rowLength, int skipRows, int sk
      *
      * <p>Returns {@code this} when the value is already in effect or rejected: alignment must be 1, 2,
      * 4 or 8, and every remaining integer parameter must be non-negative. A rejected value is logged
-     * and leaves the tracked state untouched; the {@code glPixelStorei} call still reaches the driver,
+     * once per pname and leaves the tracked state untouched; the {@code glPixelStorei} call still reaches the driver,
      * which reports the matching error. Unknown pnames are ignored.
      */
     public PixelStoreState with(int pname, int param) {
@@ -105,7 +112,21 @@ public record PixelStoreState(int alignment, int rowLength, int skipRows, int sk
     }
 
     private static void reject(int pname, int param, String requirement) {
-        LOGGER.warn("glPixelStorei(0x{}, {}) keeps the tracked pixel store state unchanged: {}", Integer.toHexString(pname), param, requirement);
+        if (WARNED_REJECTION_PNAMES.add(pname)) {
+            LOGGER.warn("glPixelStorei(0x{}, {}) keeps the tracked pixel store state unchanged: {}"
+                    + " (further rejections for this pname are not logged)",
+                    Integer.toHexString(pname), param, requirement);
+        }
+    }
+
+    /** How many pnames have had a rejection warned about. For tests. */
+    static int warnedRejectionPnameCount() {
+        return WARNED_REJECTION_PNAMES.size();
+    }
+
+    /** Clears the warned-rejection set. For tests only. */
+    static void resetWarnedRejectionsForTest() {
+        WARNED_REJECTION_PNAMES.clear();
     }
 
     /**
