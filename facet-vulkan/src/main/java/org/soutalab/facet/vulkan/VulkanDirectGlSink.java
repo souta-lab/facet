@@ -1075,8 +1075,8 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
         return publishedImage != 0L && mainColorImage != 0L && publishedImage != mainColorImage;
     }
 
-    /** The cache key of one sampled image's VkSampler: its guest parameters, its LOD cap, and the device fact. */
-    record SamplerKey(SamplerParams params, int maxLodLevel, boolean filterLinearSupported) {
+    /** The cache key of one sampled image's VkSampler: its guest parameters, its LOD cap and base level, and the device fact. */
+    record SamplerKey(SamplerParams params, int maxLodLevel, int baseLevel, boolean filterLinearSupported) {
     }
 
     private static int SAMPLER1_IMAGE_LINES;
@@ -1159,18 +1159,20 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
      * so the rule is pinned without a device.
      */
     static SamplerKey facet$reuseSamplerKey(SamplerKey prev, SamplerParams params, int maxLodLevel,
-            boolean filterLinearSupported) {
+            int baseLevel, boolean filterLinearSupported) {
         if (prev != null && prev.params().equals(params) && prev.maxLodLevel() == maxLodLevel
+                && prev.baseLevel() == baseLevel
                 && prev.filterLinearSupported() == filterLinearSupported) {
             return prev;
         }
-        return new SamplerKey(params, maxLodLevel, filterLinearSupported);
+        return new SamplerKey(params, maxLodLevel, baseLevel, filterLinearSupported);
     }
 
     /**
      * The VkSampler a sampled image is sampled with, from the sink's cache: the guest's
      * parameters as the store last pushed them, with the LOD clamped to the levels the
-     * guest actually wrote (and to its GL_TEXTURE_MAX_LEVEL where it set one), so an
+     * guest actually wrote (and to its GL_TEXTURE_MAX_LEVEL where it set one) and
+     * floored at its GL_TEXTURE_BASE_LEVEL, so an
      * unwritten level's undefined texels are never addressed. Sampler objects are
      * shared by key and destroyed with the sink, so a 2D-only guest - which never
      * creates a sampled image - never pays for one.
@@ -1185,7 +1187,7 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
         // call's returns the memoised sampler with no key allocation and no map
         // lookup; only a changed component allocates a fresh key and pays the lookup.
         SamplerKey key = facet$reuseSamplerKey(this.samplerKeyMemo, rec.samplerParams,
-                maxLodLevel, image.filterLinearSupported());
+                maxLodLevel, Math.max(0, rec.guestBaseLevel), image.filterLinearSupported());
         if (key == this.samplerKeyMemo) {
             return this.samplerMemo;
         }
@@ -1208,6 +1210,15 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
         SamplerBorderColor.Resolved border = SamplerBorderColor.resolve(params.borderRed(),
                 params.borderGreen(), params.borderBlue(), params.borderAlpha(),
                 this.context.customBorderColorEnabled());
+        // The guest's GL_TEXTURE_BASE_LEVEL floors the range (see SamplerLodRange):
+        // a non-mipmap min filter samples the base level only, a mipmap filter
+        // samples from the base level to the written-level cap. The recorded
+        // LOD range/bias seat (#2960) resolves through this same call when it lands.
+        int lodReach = params.mipmapEnabled() ? key.maxLodLevel()
+                : Math.min(key.baseLevel(), key.maxLodLevel());
+        SamplerLodRange.Resolved lod = SamplerLodRange.resolve(lodReach,
+                SamplerLodRange.MIN_LOD_DEFAULT, SamplerLodRange.MAX_LOD_DEFAULT,
+                SamplerLodRange.LOD_BIAS_DEFAULT, 0.0f, key.baseLevel());
         try (MemoryStack stack = MemoryStack.stackPush()) {
             var info = org.lwjgl.vulkan.VkSamplerCreateInfo.calloc(stack).sType$Default()
                     .magFilter(params.magLinear() && linear ? VK10.VK_FILTER_LINEAR : VK10.VK_FILTER_NEAREST)
@@ -1222,8 +1233,8 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
                             this.context.samplerMirrorClampToEdgeEnabled()))
                     .addressModeW(facet$addressModeOf(params.wrapR(),
                             this.context.samplerMirrorClampToEdgeEnabled()))
-                    .minLod(0.0f)
-                    .maxLod(params.mipmapEnabled() ? (float) key.maxLodLevel() : 0.0f)
+                    .minLod(lod.minLod())
+                    .maxLod(lod.maxLod())
                     .borderColor(border.borderColor())
                     .unnormalizedCoordinates(false);
             if (border.custom()) {
@@ -3435,6 +3446,20 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
         }
 
         @Override
+        public void setTextureBaseLevel(long textureId, int baseLevel) {
+            BackendCallCounters.noteLane3SinkCall(BackendCallCounters.Lane3Op.TEXTURE);
+            TextureRec rec = textureRecs.get(textureId);
+            if (rec != null && rec.sampled != null) {
+                rec.guestBaseLevel = baseLevel;
+                return;
+            }
+            VulkanGlTexture texture = textures.existing((int) textureId);
+            if (texture != null) {
+                texture.setGuestBaseLevel(baseLevel);
+            }
+        }
+
+        @Override
         public void destroyTexture(long textureId) {
             BackendCallCounters.noteLane3SinkCall(BackendCallCounters.Lane3Op.TEXTURE);
             TextureRec rec = textureRecs.remove(textureId);
@@ -5338,6 +5363,8 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
         SamplerParams samplerParams = SamplerParams.DEFAULT;
         /** The guest's GL_TEXTURE_MAX_LEVEL for a sampled image; -1 while it never set one. */
         int guestMaxLevel = -1;
+        /** The guest's GL_TEXTURE_BASE_LEVEL for a sampled image; 0 is GL's initial value. */
+        int guestBaseLevel;
     }
 
     private static final class FboRec {
