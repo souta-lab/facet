@@ -163,6 +163,31 @@ class BindlessTextureBindingTest {
     }
 
     @Test
+    void registrationWithANegativeNameIsRefusedAndCounted() {
+        Writes writes = new Writes();
+        BindlessTextureBinding binding = binding(writes, new AtomicLong(0L));
+        // A negative name's slot could never resolve (the table's free-slot sentinel is
+        // -1), so registering it used to reach the descriptor array as writeSlot(-1, ...)
+        // and throw, with the slot left consumed. It is refused like the dead/overflow
+        // registrations instead: nothing written, no slot consumed, counted separately.
+        assertEquals(BindlessTextureTable.INVALID_HANDLE,
+                binding.onTextureRegistered(-1, 111L, 222L));
+        assertEquals(BindlessTextureTable.INVALID_HANDLE,
+                binding.onTextureRegistered(-5, 111L, 222L, 999L));
+        assertEquals(BindlessTextureTable.INVALID_HANDLE, binding.handleOf(-1));
+        assertEquals(0, binding.registeredCount());
+        assertEquals(0, writes.calls.size());
+        assertEquals(2, binding.invalidRegistrations());
+        assertEquals(0, binding.deadRegistrations());
+        assertEquals(0, binding.overflowRegistrations());
+        // A later valid registration still takes slot 0.
+        int handle = binding.onTextureRegistered(7, 111L, 222L);
+        assertEquals(0, binding.slotOf(handle));
+        assertEquals(1, writes.calls.size());
+        assertEquals(0L, writes.calls.get(0)[0]);
+    }
+
+    @Test
     void aFullTableRefusesAndCountsTheOverflow() {
         Writes writes = new Writes();
         BindlessTextureBinding binding = binding(writes, new AtomicLong(0L));

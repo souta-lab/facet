@@ -33,6 +33,13 @@ public class AbsolutePackPath {
 	}
 
 	public AbsolutePackPath resolve(String path) {
+		// Windows-authored packs spell includes with backslashes
+		// ("..\lib\common.glsl"); fold them onto '/' so both spellings
+		// are one path and ".." segments normalise (and clamp at the
+		// pack root) instead of staying a literal segment that only
+		// the host filesystem would interpret.
+		path = path.replace('\\', '/');
+
 		if (path.startsWith("/")) {
 			return fromAbsolutePath(path);
 		}
@@ -57,6 +64,8 @@ public class AbsolutePackPath {
 	}
 
 	private static String normalizeAbsolutePath(String path) {
+		path = path.replace('\\', '/');
+
 		if (!path.startsWith("/")) {
 			throw new IllegalArgumentException("Not an absolute path: " + path);
 		}

@@ -18,6 +18,8 @@ import org.soutalab.facet.core.mcpatcher.PackResourceSource;
  * and int fields (textureSize, textureOffset) saturated out-of-range values, both
  * silently. Non-finite and out-of-range numbers are now refused at load with the field
  * named, the rest of the pack keeps loading, and ordinary and boundary values still load.
+ * A zero or negative {@code textureSize} dimension was likewise stored as declared;
+ * it is now refused the same way, while negative {@code textureOffset} stays legal.
  */
 class CemJsonNumberRangeContractTest {
 
@@ -59,6 +61,49 @@ class CemJsonNumberRangeContractTest {
     }
 
     @Test
+    void zeroOrNegativeRootTextureSizeIsRefused() {
+        for (String jem : new String[] {
+                "{\"textureSize\":[0,64]}",
+                "{\"textureSize\":[64,0]}",
+                "{\"textureSize\":[-64,32]}",
+                "{\"textureSize\":[64,-1]}",
+                "{\"textureSize\":[0,0]}",
+                // Fractional below 1 truncates to a stored 0 dimension.
+                "{\"textureSize\":[0.9,64]}",
+                "{\"textureSize\":[64,-0.9]}"}) {
+            CemParseException e = refused(jem);
+            assertTrue(e.getMessage().contains("'textureSize'"), jem + ": " + e.getMessage());
+            assertTrue(e.getMessage().contains("positive"), jem + ": " + e.getMessage());
+        }
+    }
+
+    @Test
+    void zeroOrNegativePartAndSubmodelTextureSizeIsRefused() {
+        CemParseException e = refused(model("\"textureSize\":[0,32]"));
+        assertTrue(e.getMessage().contains("'textureSize'"), e.getMessage());
+        CemParseException e2 = refused(model(
+                "\"textureSize\":[64,32],\"submodels\":[{\"id\":\"s\",\"textureSize\":[64,-32]}]"));
+        assertTrue(e2.getMessage().contains("'textureSize'"), e2.getMessage());
+    }
+
+    @Test
+    void positiveTextureSizeAndDefaultsStillLoad() {
+        CemProgram p = CemModelParser.parse("test",
+                "{\"textureSize\":[1,1],\"models\":[{\"part\":\"head\",\"id\":\"h\","
+                        + "\"submodels\":[{\"id\":\"s\"}]}]}");
+        assertEquals(1, p.textureWidth());
+        assertEquals(1, p.textureHeight());
+        CemPart part = p.models().get(0).customPart();
+        assertEquals(1, part.textureWidth());
+        assertEquals(1, part.submodels().get(0).textureHeight());
+
+        CemProgram absent = CemModelParser.parse("test",
+                "{\"models\":[{\"part\":\"head\",\"id\":\"h\"}]}");
+        assertEquals(64, absent.textureWidth());
+        assertEquals(32, absent.textureHeight());
+    }
+
+    @Test
     void textureOffsetOutOfIntRangeIsRefused() {
         CemParseException e = refused(model(
                 "\"boxes\":[{\"coordinates\":[0,0,0,1,1,1],\"textureOffset\":[0,1e20]}]"));
@@ -67,14 +112,16 @@ class CemJsonNumberRangeContractTest {
 
     @Test
     void intLimitsAndFiniteFloatLimitStillLoad() {
-        // -2147483648 / 2147483647 sit exactly on the accepted int range and 3.4e38
-        // narrows to a finite float, so all of these are legal and must keep loading.
+        // 2147483647 sits exactly on the accepted int range for textureSize (whose
+        // dimensions must also be positive), -2147483648 / 2147483647 are legal
+        // textureOffset values, and 3.4e38 narrows to a finite float, so all of
+        // these must keep loading.
         CemProgram p = CemModelParser.parse("test",
-                "{\"textureSize\":[-2147483648,2147483647],\"models\":[{"
+                "{\"textureSize\":[2147483647,2147483647],\"models\":[{"
                         + "\"part\":\"head\",\"id\":\"h\",\"scale\":3.4e38,"
                         + "\"boxes\":[{\"coordinates\":[0,0,0,1,1,1],"
                         + "\"textureOffset\":[-2147483648,2147483647]}]}]}");
-        assertEquals(-2147483648, p.textureWidth());
+        assertEquals(2147483647, p.textureWidth());
         assertEquals(2147483647, p.textureHeight());
         CemPart part = p.models().get(0).customPart();
         assertTrue(part.scale() > 3.3e38f && Float.isFinite(part.scale()),

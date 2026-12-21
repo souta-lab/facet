@@ -123,6 +123,7 @@ Facet is verified end-to-end (launch, world entry, and basic play) against these
 - **Nomifactory CEu** 1.7.7
 - **All the Mods 3** 6.1.1
 - **Enigmatica 2: Expert - Extended** 1.93a
+- **Sky Factory 4** 4.2.4
 
 ## Building from Source
 

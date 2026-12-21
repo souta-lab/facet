@@ -367,7 +367,7 @@ public final class SkyLayer {
             return ParseResult.rejected("invalid blend '" + props.get("blend") + "'", warnings);
         }
 
-        boolean rotate = props.getBoolean("rotate", true);
+        boolean rotate = parseBoolean(props.get("rotate"), "rotate", warnings);
         float speed = parseFloat(props.get("speed"), 1.0f, "speed", warnings);
         // Non-finite speed is garbled in both profiles (Float.parseFloat accepts
         // NaN/Infinity forms; a NaN rotation would be silent). Negative speed
@@ -506,7 +506,7 @@ public final class SkyLayer {
             float speed,
             Axis axis,
             List<String> warnings) {
-        boolean fade = props.getBoolean("fade", true);
+        boolean fade = parseBoolean(props.get("fade"), "fade", warnings);
         int s0Ticks = -1;
         int s1Ticks = -1;
         int e0Ticks = -1;
@@ -912,6 +912,33 @@ public final class SkyLayer {
         } catch (NumberFormatException e) {
             return null;
         }
+    }
+
+    /**
+     * Parses a {@code rotate=}/{@code fade=} boolean. The grammar is
+     * {@code true}/{@code 1}/{@code on}/{@code yes} and
+     * {@code false}/{@code 0}/{@code off}/{@code no} (case-insensitive):
+     * the word forms {@code McPatcherProperties.getBoolean} already
+     * accepted, plus the numeric forms it silently read as the fallback,
+     * so {@code rotate=0} turned rotation on. An absent or blank key is
+     * the silent default {@code true}, as with {@code axis=}/
+     * {@code speed=}/{@code transition=}; a present garbled value warns
+     * once per layer naming key and value and uses that default,
+     * mirroring {@code axis=}/{@code transition=} instead of applying
+     * as {@code true} unnamed.
+     */
+    private static boolean parseBoolean(String raw, String key, List<String> warnings) {
+        if (raw == null || raw.isBlank()) {
+            return true;
+        }
+        return switch (raw.trim().toLowerCase(Locale.ROOT)) {
+            case "true", "1", "on", "yes" -> true;
+            case "false", "0", "off", "no" -> false;
+            default -> {
+                warnings.add("invalid " + key + " '" + raw.trim() + "'; using default true");
+                yield true;
+            }
+        };
     }
 
     private static float parseFloat(String raw, float fallback, String key, List<String> warnings) {

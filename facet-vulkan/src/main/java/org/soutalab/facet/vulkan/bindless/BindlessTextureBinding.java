@@ -44,6 +44,7 @@ public final class BindlessTextureBinding {
     private final LongSupplier retireValueSource;
     private int overflowRegistrations;
     private int deadRegistrations;
+    private int invalidRegistrations;
 
     // ------------------------------------------------------------------
     // Slot-content dump instrument (panel-background array-form defect,
@@ -153,9 +154,16 @@ public final class BindlessTextureBinding {
      * A registration naming a released view or sampler (either handle zero) is refused and
      * counted in {@link #deadRegistrations()}: nothing is written and no name is registered,
      * and a refused rewrite of a standing registration leaves its slot untouched and returns
-     * its handle.
+     * its handle. A negative name is refused the same way and counted in
+     * {@link #invalidRegistrations()}: GL names are unsigned, and a negative registration's
+     * slot could never resolve (the table's free-slot sentinel is -1), so writing it would
+     * reach the descriptor array as {@code writeSlot(-1, ...)}.
      */
     public int onTextureRegistered(int glId, long imageView, long sampler, long image) {
+        if (glId < 0) {
+            this.invalidRegistrations++;
+            return BindlessTextureTable.INVALID_HANDLE;
+        }
         int existing = this.table.handleOf(glId);
         if (imageView == VK_NULL_HANDLE || sampler == VK_NULL_HANDLE) {
             // The freed-image guard (audit row X8): a registration whose view or sampler has
@@ -279,6 +287,11 @@ public final class BindlessTextureBinding {
     /** Registrations refused because the view or sampler was already released (row X8). */
     public int deadRegistrations() {
         return this.deadRegistrations;
+    }
+
+    /** Registrations refused because the GL texture name was negative. */
+    public int invalidRegistrations() {
+        return this.invalidRegistrations;
     }
 
     public long descriptorSet() {

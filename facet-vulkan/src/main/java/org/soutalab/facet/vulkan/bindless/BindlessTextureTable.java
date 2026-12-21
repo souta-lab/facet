@@ -76,9 +76,15 @@ public final class BindlessTextureTable {
 
     /**
      * Registers a GL texture name, returning its handle. Registering the same name twice returns
-     * the existing handle. Returns {@link #INVALID_HANDLE} when the table is full.
+     * the existing handle. Returns {@link #INVALID_HANDLE} when the table is full, and for a
+     * negative name: GL names are unsigned and -1 is this table's free-slot sentinel, so a
+     * negative registration could never resolve through {@link #slotOf(int)} and must not
+     * consume a slot.
      */
     public int register(int glId) {
+        if (glId < 0) {
+            return INVALID_HANDLE;
+        }
         int existing = this.slotByGlId.get(glId);
         if (existing >= 0) {
             return handle(existing);
@@ -171,6 +177,9 @@ public final class BindlessTextureTable {
 
     /** The current handle for a GL texture name, or {@link #INVALID_HANDLE}. */
     public int handleOf(int glId) {
+        if (glId < 0) {
+            return INVALID_HANDLE;
+        }
         int slot = this.slotByGlId.get(glId);
         return slot < 0 ? INVALID_HANDLE : handle(slot);
     }

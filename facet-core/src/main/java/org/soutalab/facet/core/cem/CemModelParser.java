@@ -133,7 +133,7 @@ public final class CemModelParser {
 
         CemProgram parseRoot(CemJson.Obj root) {
             String texturePath = optionalString(root, "texture");
-            int[] rootTexSize = optionalIntPair(root, "textureSize", 64, 32);
+            int[] rootTexSize = optionalTextureSize(root, 64, 32);
             float shadowSize = optionalFloat(root, "shadowSize", 1.0f);
 
             if (validVanillaParts != null) {
@@ -267,7 +267,7 @@ public final class CemModelParser {
             String id = optionalString(obj, "id");
             String ownTexture = optionalString(obj, "texture");
             String texture = ownTexture == null || ownTexture.isBlank() ? parentTexture : ownTexture;
-            int[] texSize = optionalIntPair(obj, "textureSize", parentTexW, parentTexH);
+            int[] texSize = optionalTextureSize(obj, parentTexW, parentTexH);
             String invertAxis = optionalString(obj, "invertAxis");
             if (invertAxis == null) {
                 invertAxis = "";
@@ -713,6 +713,23 @@ public final class CemModelParser {
                 return new int[] { intRange(key, n0), intRange(key, n1) };
             }
             throw new CemParseException("Field '" + key + "' must be a 2-number array");
+        }
+
+        /**
+         * A texture dimension of zero or less has no valid meaning, yet it was stored
+         * as declared (and inherited by submodels); a fractional value below 1 also
+         * truncated to a stored 0. Refuse the whole .jem naming the field, like the
+         * sibling garbled/out-of-range CEM fields, instead of clamping or defaulting.
+         * {@code textureOffset} keeps using {@link #optionalIntPair}: a negative UV
+         * offset is legitimate.
+         */
+        private static int[] optionalTextureSize(CemJson.Obj obj, int def0, int def1) {
+            int[] size = optionalIntPair(obj, "textureSize", def0, def1);
+            if (size[0] <= 0 || size[1] <= 0) {
+                throw new CemParseException("Field 'textureSize' dimensions must be positive, got ["
+                        + size[0] + ", " + size[1] + "]");
+            }
+            return size;
         }
 
         private static float[] optionalFloatTriple(CemJson.Obj obj, String key, float d0, float d1, float d2) {

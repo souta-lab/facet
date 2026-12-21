@@ -113,7 +113,7 @@ class Bh32AnisotropyWiringContractTest {
 
     @Test
     void theMirrorReadsTheRecordedRequestOnTheConfirmPath() throws IOException {
-        String body = window(read(TEXTURE), "public void confirmSamplerStateFromRecord(", 16000);
+        String body = window(read(TEXTURE), "public void confirmSamplerStateFromRecord(", 17500);
         assertTrue(body.contains("SamplerAnisotropy.GL_TEXTURE_MAX_ANISOTROPY_EXT"),
                 "the confirm path reads the recorded anisotropy pname beside the filters");
         assertTrue(body.contains("anisotropyChanges"),

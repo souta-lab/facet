@@ -52,6 +52,20 @@ class BindlessTextureTableTest {
     }
 
     @Test
+    void negativeNamesAreRefusedAndConsumeNoSlot() {
+        BindlessTextureTable table = new BindlessTextureTable();
+        // GL names are unsigned and -1 is the free-slot sentinel: a negative registration
+        // could never resolve through slotOf, so it must not consume a slot.
+        assertEquals(BindlessTextureTable.INVALID_HANDLE, table.register(-1));
+        assertEquals(BindlessTextureTable.INVALID_HANDLE, table.register(-5));
+        assertEquals(BindlessTextureTable.INVALID_HANDLE, table.handleOf(-1));
+        assertEquals(0, table.size());
+        // The first valid registration still takes slot 0, and name 0 stays valid.
+        assertEquals(0, table.slotOf(table.register(0)));
+        assertEquals(1, table.slotOf(table.register(7)));
+    }
+
+    @Test
     void fullTableRefusesNewTexturesButKeepsExistingOnes() {
         BindlessTextureTable table = new BindlessTextureTable();
         int last = BindlessTextureTable.INVALID_HANDLE;

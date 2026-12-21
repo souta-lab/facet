@@ -98,6 +98,36 @@ class FileNodeIncludeParsingContractTest {
     }
 
     @Test
+    void backslashRelativeIncludeResolvesLikeSlashForm() {
+        FileNode node = node("#include \"lib\\common.glsl\"");
+        assertEquals(AbsolutePackPath.fromAbsolutePath("/shaders/lib/common.glsl"),
+                node.getIncludes().get(0));
+        assertEquals(0, node.getMalformedIncludeLines());
+    }
+
+    @Test
+    void backslashParentIncludeNormalisesDotDot() {
+        FileNode node = node("#include \"..\\common.glsl\"");
+        assertEquals(AbsolutePackPath.fromAbsolutePath("/common.glsl"),
+                node.getIncludes().get(0));
+    }
+
+    @Test
+    void backslashAbsoluteIncludeResolvesFromPackRoot() {
+        FileNode node = node("#include \"\\shaders\\lib.glsl\"");
+        assertEquals(LIB, node.getIncludes().get(0));
+    }
+
+    @Test
+    void backslashDotDotClampsAtPackRootLikeSlashForm() {
+        FileNode node = node("#include \"..\\..\\outside.glsl\"");
+        assertEquals(AbsolutePackPath.fromAbsolutePath("/outside.glsl"),
+                node.getIncludes().get(0));
+        assertEquals(node("#include \"../../outside.glsl\"").getIncludes().get(0),
+                node.getIncludes().get(0));
+    }
+
+    @Test
     void malformedLineDoesNotDisturbNeighbouringIncludes() {
         FileNode node = node(
                 "#include \"lib.glsl\"",
