@@ -20,6 +20,15 @@ package org.soutalab.facet.vulkan;
  * {@code minLod <= maxLod} and a minimum beyond the reach would otherwise name an undefined
  * level. Negative LODs clamp to 0, the base level.
  * <p>
+ * {@code GL_TEXTURE_BASE_LEVEL} names the first level sampling may read, and GL's LOD
+ * (the recorded range included) is relative to it, while Vulkan's LOD is absolute
+ * against the image view's level 0. The range therefore shifts by the base level -
+ * {@code minLod} floors at the base level itself, so magnification and a shallow
+ * minification read the base level and never a level below it - and the bias does
+ * not shift, because the absolute LOD it is added to already counts from level 0.
+ * A base level past the reach (a texture GL would call incomplete) clamps both ends
+ * to the reach, the deepest level the mirror actually holds.
+ * <p>
  * The bias is clamped to the device's {@code maxSamplerLodBias} (see
  * {@link VulkanContext#maxSamplerLodBias()}), as Vulkan requires; a limit that was never
  * read (0, or not a number) serves no bias at all, which is the historical value.
@@ -32,6 +41,8 @@ public final class SamplerLodRange {
     public static final int GL_TEXTURE_MAX_LOD = 0x813B;
     /** {@code GL_TEXTURE_LOD_BIAS}: the pname the LOD bias is recorded under. */
     public static final int GL_TEXTURE_LOD_BIAS = 0x8501;
+    /** {@code GL_TEXTURE_BASE_LEVEL}: the pname the base level is recorded under. */
+    public static final int GL_TEXTURE_BASE_LEVEL = 0x813C;
 
     /** GL's initial {@code GL_TEXTURE_MIN_LOD}; resolves to minLod 0. */
     public static final float MIN_LOD_DEFAULT = -1000.0f;
@@ -39,6 +50,8 @@ public final class SamplerLodRange {
     public static final float MAX_LOD_DEFAULT = 1000.0f;
     /** GL's initial {@code GL_TEXTURE_LOD_BIAS}, and this engine's historical sampler bias. */
     public static final float LOD_BIAS_DEFAULT = 0.0f;
+    /** GL's initial {@code GL_TEXTURE_BASE_LEVEL}; resolves to the historical range. */
+    public static final int BASE_LEVEL_DEFAULT = 0;
 
     /**
      * The resolved sampler triple.
@@ -65,9 +78,24 @@ public final class SamplerLodRange {
      */
     public static Resolved resolve(int reach, float minLodRequest, float maxLodRequest, float lodBiasRequest,
             float deviceMaxLodBias) {
+        return resolve(reach, minLodRequest, maxLodRequest, lodBiasRequest, deviceMaxLodBias,
+                BASE_LEVEL_DEFAULT);
+    }
+
+    /**
+     * Resolves one request with a recorded {@code GL_TEXTURE_BASE_LEVEL}: the range
+     * shifts by the base level as the class doc states, everything else as above.
+     *
+     * @param baseLevel the recorded {@code GL_TEXTURE_BASE_LEVEL}; negative is treated as 0
+     */
+    public static Resolved resolve(int reach, float minLodRequest, float maxLodRequest, float lodBiasRequest,
+            float deviceMaxLodBias, int baseLevel) {
         float reachLod = Math.max(reach, 0);
-        float maxLod = Float.isNaN(maxLodRequest) ? reachLod : Math.min(reachLod, Math.max(0.0f, maxLodRequest));
-        float minLod = Float.isNaN(minLodRequest) ? 0.0f : Math.min(Math.max(0.0f, minLodRequest), maxLod);
+        float base = Math.max(baseLevel, 0);
+        float maxLod = Float.isNaN(maxLodRequest) ? reachLod
+                : Math.min(reachLod, base + Math.max(0.0f, maxLodRequest));
+        float minLod = Float.isNaN(minLodRequest) ? Math.min(base, maxLod)
+                : Math.min(base + Math.max(0.0f, minLodRequest), maxLod);
         float bias;
         if (Float.isNaN(lodBiasRequest) || !(deviceMaxLodBias > 0.0f)) {
             bias = LOD_BIAS_DEFAULT;
