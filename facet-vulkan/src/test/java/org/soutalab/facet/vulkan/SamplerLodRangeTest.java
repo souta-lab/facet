@@ -102,6 +102,53 @@ class SamplerLodRangeTest {
         assertEquals(0.0f, bias(-2.0f, -1.0f).mipLodBias());
     }
 
+    private static SamplerLodRange.Resolved baseRange(int reach, float min, float max, int baseLevel) {
+        return SamplerLodRange.resolve(reach, min, max, SamplerLodRange.LOD_BIAS_DEFAULT, DEVICE_BIAS,
+                baseLevel);
+    }
+
+    @Test
+    void aBaseLevelFloorsTheRangeAtTheBaseLevel() {
+        SamplerLodRange.Resolved resolved = baseRange(4, SamplerLodRange.MIN_LOD_DEFAULT,
+                SamplerLodRange.MAX_LOD_DEFAULT, 2);
+        assertEquals(2.0f, resolved.minLod(),
+                "magnification reads the base level, never a level below it");
+        assertEquals(4.0f, resolved.maxLod(), "the reach stays the absolute ceiling");
+    }
+
+    @Test
+    void theRecordedRangeShiftsByTheBaseLevel() {
+        SamplerLodRange.Resolved resolved = baseRange(4, 1.0f, 1.5f, 2);
+        assertEquals(3.0f, resolved.minLod(), "GL_TEXTURE_MIN_LOD is relative to the base level");
+        assertEquals(3.5f, resolved.maxLod(), "GL_TEXTURE_MAX_LOD is relative to the base level");
+
+        SamplerLodRange.Resolved baseOnly = baseRange(4, SamplerLodRange.MIN_LOD_DEFAULT, 0.0f, 2);
+        assertEquals(2.0f, baseOnly.minLod());
+        assertEquals(2.0f, baseOnly.maxLod(), "GL_TEXTURE_MAX_LOD 0 samples the base level only");
+    }
+
+    @Test
+    void aBaseLevelPastTheReachClampsToTheReach() {
+        SamplerLodRange.Resolved resolved = baseRange(1, SamplerLodRange.MIN_LOD_DEFAULT,
+                SamplerLodRange.MAX_LOD_DEFAULT, 3);
+        assertEquals(1.0f, resolved.minLod(), "an incomplete texture reads the deepest held level");
+        assertEquals(1.0f, resolved.maxLod());
+    }
+
+    @Test
+    void aNegativeBaseLevelIsTreatedAsZeroAndTheBiasDoesNotShift() {
+        SamplerLodRange.Resolved resolved = SamplerLodRange.resolve(4, SamplerLodRange.MIN_LOD_DEFAULT,
+                SamplerLodRange.MAX_LOD_DEFAULT, 1.0f, DEVICE_BIAS, -2);
+        assertEquals(0.0f, resolved.minLod());
+        assertEquals(4.0f, resolved.maxLod());
+        assertEquals(1.0f, resolved.mipLodBias());
+
+        SamplerLodRange.Resolved based = SamplerLodRange.resolve(4, SamplerLodRange.MIN_LOD_DEFAULT,
+                SamplerLodRange.MAX_LOD_DEFAULT, 1.0f, DEVICE_BIAS, 2);
+        assertEquals(1.0f, based.mipLodBias(),
+                "Vulkan LOD is absolute, so the bias is not shifted by the base level");
+    }
+
     @Test
     void theBiasDoesNotMoveTheRange() {
         SamplerLodRange.Resolved resolved = bias(3.0f, DEVICE_BIAS);
