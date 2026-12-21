@@ -56,6 +56,11 @@ public final class ClipControlState {
     private int depthMode = NEGATIVE_ONE_TO_ONE;
     private long accepted;
     private long refused;
+    // Refusal kinds already warned about (bounded: upper-left, unknown origin,
+    // unknown depth mode). A mod repeating a refused call every frame must not
+    // spam the log; the first example of each kind is logged and every refusal
+    // still counts in refusedCount().
+    private final java.util.Set<String> warnedRefusalKinds = new java.util.HashSet<>();
 
     private ClipControlState() {
     }
@@ -76,21 +81,31 @@ public final class ClipControlState {
         return this.refused;
     }
 
+    /** How many distinct refusal kinds have been warned about (at most three). */
+    public synchronized int warnedRefusalKindCount() {
+        return this.warnedRefusalKinds.size();
+    }
+
     /**
      * Applies one {@code glClipControl} call.
      *
      * @return true when the state took the call; false when the call was refused (counted,
-     * warned, state unchanged) because the origin contradicts the converter's row order or an
-     * enum value is not one GL defines
+     * warned once per refusal kind, state unchanged) because the origin contradicts the
+     * converter's row order or an enum value is not one GL defines
      */
     public boolean clipControl(int origin, int depthMode) {
         String refusal = null;
+        String refusalKind = null;
+        boolean warn;
         synchronized (this) {
             if (origin == UPPER_LEFT) {
+                refusalKind = "upper-left";
                 refusal = "GL_UPPER_LEFT contradicts the converter's GL row order";
             } else if (origin != LOWER_LEFT) {
+                refusalKind = "unknown-origin";
                 refusal = "unknown clip origin 0x" + Integer.toHexString(origin);
             } else if (depthMode != NEGATIVE_ONE_TO_ONE && depthMode != ZERO_TO_ONE) {
+                refusalKind = "unknown-depth-mode";
                 refusal = "unknown clip depth mode 0x" + Integer.toHexString(depthMode);
             }
             if (refusal == null) {
@@ -100,9 +115,13 @@ public final class ClipControlState {
                 return true;
             }
             this.refused++;
+            warn = this.warnedRefusalKinds.add(refusalKind);
         }
-        GlCompatLog.LOGGER.warn("glClipControl refused ({}): origin=0x{} depthMode=0x{}; state unchanged",
-                refusal, Integer.toHexString(origin), Integer.toHexString(depthMode));
+        if (warn) {
+            GlCompatLog.LOGGER.warn("glClipControl refused ({}): origin=0x{} depthMode=0x{}; state unchanged"
+                            + " (further refusals of this kind are counted, not logged)",
+                    refusal, Integer.toHexString(origin), Integer.toHexString(depthMode));
+        }
         return false;
     }
 
@@ -120,5 +139,6 @@ public final class ClipControlState {
         this.depthMode = NEGATIVE_ONE_TO_ONE;
         this.accepted = 0;
         this.refused = 0;
+        this.warnedRefusalKinds.clear();
     }
 }
