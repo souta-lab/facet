@@ -172,6 +172,13 @@ public interface DirectGlVulkanSink {
         default void setTextureMaxLevel(long textureId, int maxLevel) {
         }
 
+        /**
+         * Records the guest's GL_TEXTURE_BASE_LEVEL for the texture, the first
+         * level its sampler may read. The default serves nothing.
+         */
+        default void setTextureBaseLevel(long textureId, int baseLevel) {
+        }
+
         void destroyTexture(long textureId);
     }
 
