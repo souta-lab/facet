@@ -450,6 +450,9 @@ public class IrisFunctions {
 				// GLSL mod(genType, genType) and mod(genType, float).
 				IrisFunctions.addVecVecBinary("mod", (a, b) -> (float) (a - b * Math.floor(a / b)));
 				IrisFunctions.addVecScalarBinary("mod", (a, b) -> (float) (a - b * Math.floor(a / b)));
+				// The int mirror of mod(genType, float) was missing, so
+				// mod(eyeBrightness, 16) over a declared ivec2 dropped.
+				IrisFunctions.addIntVecScalarBinary("mod", (a, b) -> b == 0 ? 0 : Math.floorMod(a, b));
 				IrisFunctions.<FFF2FFunction>add("smoothstep", (edge0, edge1, x) -> {
 					// GLSL leaves edge0 == edge1 undefined; Facet defines it as
 					// step(edge0, x) so packs get a deterministic boundary value.
@@ -635,6 +638,10 @@ public class IrisFunctions {
 					IrisFunctions.addIntVecBinary("fmod", (a, b) -> b == 0 ? 0 : Math.floorMod(a, b));
 					IrisFunctions.<FF2FFunction>add("fmod", (a, b) -> (a % b + b) % b);
 					IrisFunctions.addVecVecBinary("fmod", (a, b) -> (a % b + b) % b);
+					// Scalar-divisor mirrors, as mod above: without them
+					// fmod(sunVec, 2.0) and fmod(cell, 4) dropped.
+					IrisFunctions.addVecScalarBinary("fmod", (a, b) -> (a % b + b) % b);
+					IrisFunctions.addIntVecScalarBinary("fmod", (a, b) -> b == 0 ? 0 : Math.floorMod(a, b));
 				}
 				{
 					Random random = new Random();
