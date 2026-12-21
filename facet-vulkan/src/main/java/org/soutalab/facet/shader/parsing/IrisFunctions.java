@@ -645,6 +645,10 @@ public class IrisFunctions {
 					(edge0, edge1, x) -> edge0 == edge1
 						? (x < edge0 ? 0.0f : 1.0f)
 						: smoothstepComponent(edge0, edge1, x));
+				IrisFunctions.addVecVecScalarTernary("smoothstep",
+					(edge0, edge1, x) -> edge0 == edge1
+						? (x < edge0 ? 0.0f : 1.0f)
+						: smoothstepComponent(edge0, edge1, x));
 
 				// OptiFine vararg min/max (3-16 args) is registered below as a
 				// fake vararg; the GLSL vecn min/max(vecn, float) forms follow
