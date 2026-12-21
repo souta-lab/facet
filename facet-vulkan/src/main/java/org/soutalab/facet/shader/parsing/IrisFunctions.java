@@ -477,6 +477,13 @@ public class IrisFunctions {
 
 				IrisFunctions.<F2FFunction>add("sign", Math::signum);
 				IrisFunctions.addFloatVecUnary("sign", Math::signum);
+				// GLSL sign(genIType) returns -1, 0 or 1 as an
+				// int/ivec; only the float/vec forms above were
+				// registered, so sign(eyeBrightness) over a
+				// declared ivec2 dropped, unlike abs which has
+				// int/ivec forms.
+				IrisFunctions.<I2IFunction>addVectorizable("sign", Integer::signum);
+				IrisFunctions.addIntVecUnary("sign", Integer::signum);
 
 				// optifine
 				IrisFunctions.<F2FFunction>add("signum", Math::signum);
