@@ -263,10 +263,24 @@ public class ShaderProperties {
 
 			if ("weather".equals(key)) {
 				handledKeys.add(key);
+				// Same boolean grammar as every sibling toggle
+				// (handleBooleanDirective): true/1 and false/0 land, a
+				// garbled token warns and leaves that toggle at its
+				// default instead of silently turning the weather (or
+				// its particles) off.
 				String[] parts = value.strip().split("\\s+");
-				weather = parts[0].equals("true") ? OptionalBoolean.TRUE : OptionalBoolean.FALSE;
+				OptionalBoolean parsedWeather = parseBooleanToken(key, parts[0]);
+				if (parsedWeather != null) {
+					weather = parsedWeather;
+				}
 				if (parts.length > 1) {
-					weatherParticles = parts[1].equals("true") ? OptionalBoolean.TRUE : OptionalBoolean.FALSE;
+					OptionalBoolean parsedParticles = parseBooleanToken(key, parts[1]);
+					if (parsedParticles != null) {
+						weatherParticles = parsedParticles;
+					}
+				}
+				if (parts.length > 2) {
+					ShaderLogger.LOGGER.warn("Unexpected extra values for boolean key " + key + " in shaders.properties: got " + value + ", but expected weather and optionally weatherParticles");
 				}
 			}
 
@@ -418,12 +432,47 @@ public class ShaderProperties {
 			});
 
 			handlePassDirective("indirect.", key, value, pass -> {
-				try {
-					String[] locations = value.strip().split("\\s+");
-					indirectPointers.put(pass, new IndirectPointer(Integer.parseInt(locations[0]), Long.parseLong(locations[1])));
-				} catch (NumberFormatException | ArrayIndexOutOfBoundsException e) {
-					ShaderLogger.LOGGER.fatal("Failed to parse indirect command for " + pass + "! " + value);
+				// The pointer reaches vkCmdDispatchIndirect unchecked downstream
+				// (PackSsboArena.fill passes the offset through and even creates a
+				// scratch slot for an undeclared buffer index), so validate here:
+				// exactly "<buffer> <offset>", buffer in the SSBO range
+				// parseBufferObject accepts (0-8; 9+ are reserved), and an offset
+				// that can name a VkDispatchIndirectCommand (non-negative,
+				// 4-byte aligned). Anything else log-and-drops like the
+				// neighbouring size.buffer/blend handlers - one line per
+				// directive, at parse time only.
+				final String[] locations = value.strip().split("\\s+");
+
+				if (locations.length != 2) {
+					ShaderLogger.LOGGER.error("Unable to parse indirect directive for " + pass
+							+ ", expected '<buffer> <offset>': " + value);
+					return;
 				}
+
+				final int buffer;
+				final long offset;
+
+				try {
+					buffer = Integer.parseInt(locations[0]);
+					offset = Long.parseLong(locations[1]);
+				} catch (NumberFormatException e) {
+					ShaderLogger.LOGGER.error("Unable to parse indirect directive for " + pass + ": " + value, e);
+					return;
+				}
+
+				if (buffer < 0 || buffer > 8) {
+					ShaderLogger.LOGGER.error("Unable to use indirect directive for " + pass
+							+ ": SSBO index " + buffer + " is outside 0-8, buffers 9+ are reserved: " + value);
+					return;
+				}
+
+				if (offset < 0 || offset % 4 != 0) {
+					ShaderLogger.LOGGER.error("Unable to use indirect directive for " + pass
+							+ ": offset " + offset + " must be non-negative and 4-byte aligned: " + value);
+					return;
+				}
+
+				indirectPointers.put(pass, new IndirectPointer(buffer, offset));
 			});
 
 			handleTwoArgDirective("texture.", key, value, (stageName, samplerName) -> {
@@ -644,6 +693,19 @@ public class ShaderProperties {
 		return true;
 	}
 
+	// One boolean token under the sibling-toggle grammar, or null (with
+	// the sibling warning) when the token is neither true/1 nor false/0.
+	private static OptionalBoolean parseBooleanToken(String key, String token) {
+		if ("true".equals(token) || "1".equals(token)) {
+			return OptionalBoolean.TRUE;
+		}
+		if ("false".equals(token) || "0".equals(token)) {
+			return OptionalBoolean.FALSE;
+		}
+		ShaderLogger.LOGGER.warn("Unexpected value for boolean key " + key + " in shaders.properties: got " + token + ", but expected either true or false");
+		return null;
+	}
+
 	private static void handleBooleanValue(String key, String value, BooleanConsumer handler) {
 		if ("true".equals(value) || "1".equals(value)) {
 			handler.accept(true);
@@ -752,13 +814,15 @@ public class ShaderProperties {
 		handler.accept(program);
 	}
 
-	// "".split(" +") is [""] and a leading space yields a leading "",
+	// "".split("\\s+") is [""] and leading whitespace yields a leading "",
 	// so empty tokens are dropped: an empty directive means an empty
 	// list (an empty screen, no phantom feature flag), not one phantom
-	// empty element.
+	// empty element. Lists are whitespace-separated like every
+	// neighbouring directive, so a tab separates two options instead of
+	// joining them into one phantom token that never matches.
 	private static List<String> splitWhitespacedList(String value) {
 		final List<String> elements = new ArrayList<>();
-		for (String element : value.split(" +")) {
+		for (String element : value.split("\\s+")) {
 			if (!element.isEmpty()) {
 				elements.add(element);
 			}
@@ -881,8 +945,18 @@ public class ShaderProperties {
 			}
 			final PixelType pixelType = pixelTypeOpt.get();
 
-			final boolean clear = Boolean.parseBoolean(parts[4]);
-			final boolean relative = Boolean.parseBoolean(parts[5]);
+			// The sibling boolean grammar (handleBooleanValue): true/1 and
+			// false/0, anything else is garbage. Boolean.parseBoolean read
+			// every other spelling - "1" included - as false, so a typo
+			// silently disabled clearing and a garbled relative flag
+			// reinterpreted the dimension tail instead of naming the field.
+			final Boolean clear = parseBooleanField(parts[4]);
+			final Boolean relative = parseBooleanField(parts[5]);
+			if (clear == null || relative == null) {
+				ShaderLogger.LOGGER.error("Invalid boolean field for custom image {}: clear={} relative={} (expected true/1 or false/0), ignoring",
+						imageName, parts[4], parts[5]);
+				return;
+			}
 
 			ImageInformation imageInfo;
 
@@ -1170,6 +1244,17 @@ public class ShaderProperties {
 		} catch (IOException | IllegalArgumentException e) {
 			ShaderLogger.LOGGER.error("Error loading shaders.properties!", e);
 		}
+	}
+
+	/** The shaders.properties boolean grammar: {@code true}/{@code 1} and {@code false}/{@code 0}, else null. */
+	private static Boolean parseBooleanField(String value) {
+		if ("true".equals(value) || "1".equals(value)) {
+			return Boolean.TRUE;
+		}
+		if ("false".equals(value) || "0".equals(value)) {
+			return Boolean.FALSE;
+		}
+		return null;
 	}
 
 	private static boolean inUnitRange(float value) {

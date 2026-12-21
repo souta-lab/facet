@@ -3712,10 +3712,19 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
         boxCullCounts[slot] = boxCount;
 
         boolean twoStageForGate = twoStageCullArmed();
+        // The gate key carries the fogCull words exactly as written into hiZParams
+        // above (112 fog-end bits = tuple[6], 116 fog mode = tuple[8], 120 fog
+        // shape = tuple[4], all zero while the tuple is invalid): they are cull
+        // inputs, so a fog-only change must not reuse the prior dispatch.
         if (cullRecorded[slot]
                 && !org.soutalab.facet.vulkan.SectionQuadCensus.hasWatchedSections()
                 && staticCullGate.canReuse(slot, store.generation(), descCount,
-                        cameraSection, frustum, twoStageForGate, hiZActive, boxCount)) {
+                        cameraSection, frustum, twoStageForGate, hiZActive,
+                        fogTupleValid,
+                        fogTupleValid ? lastFogTuple[6] : 0,
+                        fogTupleValid ? lastFogTuple[8] : 0,
+                        fogTupleValid ? lastFogTuple[4] : 0,
+                        boxCount)) {
             // Reusing the slot's already-completed indirect commands & counters on a bit-identical
             // static camera (and zero-occluded Hi-Z when Hi-Z is active). Keep feeding the adaptive
             // vanilla Hi-Z gate with 0 occluded so it can still enter backoff cleanly.
@@ -3849,7 +3858,11 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
             cullRecordedFrame[slot] = frameId;
             clusterCullDrained[slot] = false;
             staticCullGate.recordDispatch(slot, store.generation(), descCount,
-                    cameraSection, frustum, twoStage, hiZActive);
+                    cameraSection, frustum, twoStage, hiZActive,
+                    fogTupleValid,
+                    fogTupleValid ? lastFogTuple[6] : 0,
+                    fogTupleValid ? lastFogTuple[8] : 0,
+                    fogTupleValid ? lastFogTuple[4] : 0);
 
             if (boxCount > 0) {
                 if (boxCullImages[slot] != source) {
@@ -4341,6 +4354,13 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
             cullRecorded[slot] = true;
             cullRecordedFrame[slot] = frameId;
             clusterCullDrained[slot] = false;
+            // This dual dispatch just overwrote the slot's cullCommands/counters
+            // without recording a static-reuse key, and this path's drain does not
+            // call staticCullGate.onHiZDrain, so any key/zero-occluded verification
+            // from an earlier recordCullDispatch no longer describes the slot.
+            // Invalidate it: the next recordCullDispatch must dispatch fresh (and
+            // re-key the slot) instead of reusing these pack-path results.
+            staticCullGate.invalidate(slot);
 
             if (boxCount > 0) {
                 if (boxCullImages[slot] != source) {

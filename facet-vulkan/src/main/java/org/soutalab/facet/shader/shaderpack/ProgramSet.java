@@ -333,6 +333,11 @@ public class ProgramSet {
 			// them, and without this pass those registrations never saw input
 			// (hunt H3-09).
 			source.getFragmentSource().ifPresent(packDirectiveHolder::processCommentDirectives);
+
+			// The uniform directives (a declared gdepth uniform upgrading
+			// colortex1) ride the same sources for the same reason: the
+			// registration was a TODO stub, so the upgrade never happened.
+			source.getFragmentSource().ifPresent(packDirectiveHolder::processUniformDirectives);
 		}
 
 		packDirectives.getRenderTargetDirectives().getRenderTargetSettings().forEach((index, settings) ->

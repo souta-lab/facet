@@ -103,6 +103,11 @@ final class DirectGlResourceStore {
     private static final int GL_TEXTURE_WRAP_S = 0x2802;
     private static final int GL_TEXTURE_WRAP_T = 0x2803;
     private static final int GL_TEXTURE_WRAP_R = 0x8072;
+    /** The float-valued sampler pnames: recorded exact, forwarded like the filters. */
+    private static final int GL_TEXTURE_MIN_LOD = 0x813A;
+    private static final int GL_TEXTURE_MAX_LOD = 0x813B;
+    private static final int GL_TEXTURE_LOD_BIAS = 0x8501;
+    private static final int GL_TEXTURE_MAX_ANISOTROPY_EXT = 0x84FE;
     private static final int GL_NEAREST = 0x2600;
     private static final int GL_LINEAR = 0x2601;
     private static final int GL_NEAREST_MIPMAP_LINEAR = 0x2702;
@@ -1339,6 +1344,11 @@ final class DirectGlResourceStore {
         DirectGlRecords.Texture rec = boundTexture(target);
         if (rec != null) {
             rec.intParams.put(pname, param);
+            if (isFloatSamplerParam(pname)) {
+                // The int spelling is a write of the same float state: both seats move,
+                // so the last write wins across spellings (the mirror record's rule).
+                rec.floatParams.put(pname, param);
+            }
             if (pname == GL_TEXTURE_MAX_LEVEL) {
                 forwardMaxLevel(rec);
             }
@@ -1352,6 +1362,12 @@ final class DirectGlResourceStore {
         DirectGlRecords.Texture rec = boundTexture(target);
         if (rec != null) {
             rec.floatParams.put(pname, param);
+            if (isFloatSamplerParam(pname)) {
+                rec.intParams.put(pname, Math.round(param));
+            }
+            if (isSamplerParam(pname)) {
+                forwardSamplerParams(rec);
+            }
         }
     }
 
@@ -1398,6 +1414,9 @@ final class DirectGlResourceStore {
         DirectGlRecords.Texture rec = this.textures.get(texture);
         if (rec != null) {
             rec.intParams.put(pname, param);
+            if (isFloatSamplerParam(pname)) {
+                rec.floatParams.put(pname, param);
+            }
             if (pname == GL_TEXTURE_MAX_LEVEL) {
                 forwardMaxLevel(rec);
             }
@@ -1411,6 +1430,12 @@ final class DirectGlResourceStore {
         DirectGlRecords.Texture rec = this.textures.get(texture);
         if (rec != null) {
             rec.floatParams.put(pname, param);
+            if (isFloatSamplerParam(pname)) {
+                rec.intParams.put(pname, Math.round(param));
+            }
+            if (isSamplerParam(pname)) {
+                forwardSamplerParams(rec);
+            }
         }
     }
 
@@ -1539,7 +1564,16 @@ final class DirectGlResourceStore {
                 rec.intParams.getOrDefault(GL_TEXTURE_WRAP_T, GL_REPEAT),
                 rec.intParams.getOrDefault(GL_TEXTURE_WRAP_R, GL_REPEAT),
                 border != null ? border[0] : 0.0f, border != null ? border[1] : 0.0f,
-                border != null ? border[2] : 0.0f, border != null ? border[3] : 0.0f);
+                border != null ? border[2] : 0.0f, border != null ? border[3] : 0.0f,
+                floatParamOr(rec, GL_TEXTURE_MIN_LOD, -1000.0f),
+                floatParamOr(rec, GL_TEXTURE_MAX_LOD, 1000.0f),
+                floatParamOr(rec, GL_TEXTURE_LOD_BIAS, 0.0f),
+                floatParamOr(rec, GL_TEXTURE_MAX_ANISOTROPY_EXT, 1.0f));
+    }
+
+    /** The exact recorded float for a pname, or GL's initial value when never set. */
+    private static float floatParamOr(DirectGlRecords.Texture rec, int pname, float fallback) {
+        return rec.floatParams.containsKey(pname) ? rec.floatParams.get(pname) : fallback;
     }
 
     /** Pushes a sampled image's sampler parameters to the sink, when they change or land. */
@@ -1554,7 +1588,13 @@ final class DirectGlResourceStore {
     private static boolean isSamplerParam(int pname) {
         return pname == GL_TEXTURE_MAG_FILTER || pname == GL_TEXTURE_MIN_FILTER
                 || pname == GL_TEXTURE_WRAP_S || pname == GL_TEXTURE_WRAP_T
-                || pname == GL_TEXTURE_WRAP_R;
+                || pname == GL_TEXTURE_WRAP_R || isFloatSamplerParam(pname);
+    }
+
+    /** Whether a pname is one of GL's float-valued sampler parameters. */
+    private static boolean isFloatSamplerParam(int pname) {
+        return pname == GL_TEXTURE_MIN_LOD || pname == GL_TEXTURE_MAX_LOD
+                || pname == GL_TEXTURE_LOD_BIAS || pname == GL_TEXTURE_MAX_ANISOTROPY_EXT;
     }
 
     /**

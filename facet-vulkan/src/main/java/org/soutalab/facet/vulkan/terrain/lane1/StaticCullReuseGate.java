@@ -9,7 +9,9 @@ import org.soutalab.facet.core.frame.FrustumPlanes;
  * <p>Each ring slot owns its own {@code cullCommands[slot]} and {@code cullCounters[slot]}
  * buffers. When a frame re-acquires a completed slot whose prior cull dispatch ran for the
  * exact bit-identical {@code (storeGeneration, descCount, cameraSection, frustum, twoStage,
- * hiZActive)} state — and either Hi-Z was inactive (frustum-only) or the prior Hi-Z drain
+ * hiZActive, fogCull)} state — the fogCull words (tuple validity, fog-end bits, fog mode,
+ * fog shape) are cull-shader inputs, so a fog change alone can change which sections the
+ * dispatch keeps — and either Hi-Z was inactive (frustum-only) or the prior Hi-Z drain
  * occluded zero sections (every frustum-visible section survived, so no section can be hidden
  * behind a moved entity) — the slot's existing indirect command and counter buffers are
  * mathematically identical to re-running the compute cull and can be reused directly.
@@ -31,6 +33,10 @@ final class StaticCullReuseGate {
         final int[] frustumBits = new int[FRUSTUM_FLOATS];
         boolean twoStage;
         boolean hiZActive;
+        boolean fogValid;
+        int fogEndBits;
+        int fogMode;
+        int fogShape;
         boolean zeroOccludedVerified;
     }
 
@@ -62,7 +68,9 @@ final class StaticCullReuseGate {
      */
     boolean canReuse(int slot, long storeGeneration, int descCount,
                      CameraSection cameraSection, FrustumPlanes frustum,
-                     boolean twoStage, boolean hiZActive, int boxCount) {
+                     boolean twoStage, boolean hiZActive,
+                     boolean fogValid, int fogEndBits, int fogMode, int fogShape,
+                     int boxCount) {
         if (slot < 0 || slot >= slots.length || boxCount > 0
                 || cameraSection == null || frustum == null || descCount <= 0) {
             return false;
@@ -78,6 +86,10 @@ final class StaticCullReuseGate {
                 || s.descCount != descCount
                 || s.twoStage != twoStage
                 || s.hiZActive != hiZActive
+                || s.fogValid != fogValid
+                || s.fogEndBits != fogEndBits
+                || s.fogMode != fogMode
+                || s.fogShape != fogShape
                 || s.camSecX != cameraSection.x()
                 || s.camSecY != cameraSection.y()
                 || s.camSecZ != cameraSection.z()
@@ -101,7 +113,8 @@ final class StaticCullReuseGate {
     /** Records that {@code slot} just dispatched a fresh GPU cull for the given key. */
     void recordDispatch(int slot, long storeGeneration, int descCount,
                         CameraSection cameraSection, FrustumPlanes frustum,
-                        boolean twoStage, boolean hiZActive) {
+                        boolean twoStage, boolean hiZActive,
+                        boolean fogValid, int fogEndBits, int fogMode, int fogShape) {
         if (slot < 0 || slot >= slots.length || cameraSection == null || frustum == null) {
             return;
         }
@@ -123,9 +136,27 @@ final class StaticCullReuseGate {
         }
         s.twoStage = twoStage;
         s.hiZActive = hiZActive;
+        s.fogValid = fogValid;
+        s.fogEndBits = fogEndBits;
+        s.fogMode = fogMode;
+        s.fogShape = fogShape;
         // Frustum-only culls never depend on Hi-Z depth; Hi-Z culls must be verified on drain.
         s.zeroOccludedVerified = !hiZActive;
         dispatchesRecorded++;
+    }
+
+    /**
+     * Invalidates one slot: its buffers were overwritten by a dispatch this gate did not
+     * record (e.g. the pack dual cull), so the recorded key and any zero-occluded
+     * verification no longer describe the slot's contents and reuse must not be granted
+     * until a fresh {@link #recordDispatch} re-keys the slot.
+     */
+    void invalidate(int slot) {
+        if (slot < 0 || slot >= slots.length) {
+            return;
+        }
+        slots[slot].valid = false;
+        slots[slot].zeroOccludedVerified = false;
     }
 
     /** Invalidates all slots (e.g., on world reset or store switch). */

@@ -170,13 +170,12 @@ public final class McPatcherProperties {
                 case 't' -> out.append('\t');
                 case 'r' -> out.append('\r');
                 case 'u' -> {
-                    if (i + 4 < s.length()) {
-                        try {
-                            out.append((char) Integer.parseInt(s.substring(i + 1, i + 5), 16));
-                            i += 4;
-                        } catch (NumberFormatException e) {
-                            out.append('u');
-                        }
+                    // Exactly four hex digits: Integer.parseInt would also
+                    // accept a leading sign, decoding a garbled escape to a
+                    // character the pack never wrote.
+                    if (i + 4 < s.length() && isHex(s, i + 1, i + 5)) {
+                        out.append((char) Integer.parseInt(s.substring(i + 1, i + 5), 16));
+                        i += 4;
                     } else {
                         out.append('u');
                     }
@@ -185,6 +184,17 @@ public final class McPatcherProperties {
             }
         }
         return out.toString();
+    }
+
+    private static boolean isHex(String s, int from, int to) {
+        for (int i = from; i < to; i++) {
+            char c = s.charAt(i);
+            boolean ok = c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F';
+            if (!ok) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /** Last value wins, mirroring how the grammar's own loaders resolve duplicates. */

@@ -1181,7 +1181,7 @@ public final class VulkanTextureRegistry {
         boolean compareEnable = textureParameter(glTextureId,
                 org.lwjgl.opengl.GL14.GL_TEXTURE_COMPARE_MODE)
                 == org.lwjgl.opengl.GL30.GL_COMPARE_REF_TO_TEXTURE;
-        int compareOp = vkCompareOpForGl(textureParameter(glTextureId,
+        int compareOp = VulkanGlTexture.vkCompareOpForGl(textureParameter(glTextureId,
                 org.lwjgl.opengl.GL14.GL_TEXTURE_COMPARE_FUNC));
         int minFilter = textureParameter(glTextureId, org.lwjgl.opengl.GL11.GL_TEXTURE_MIN_FILTER);
         boolean nearestMin = minFilter == org.lwjgl.opengl.GL11.GL_NEAREST
@@ -1224,24 +1224,6 @@ public final class VulkanTextureRegistry {
                     + " shared depth store's)");
         }
         return shared;
-    }
-
-    /**
-     * {@return the Vulkan comparison for a recorded GL compare function}. The unrecorded answer is 0, which is
-     * not a GL function value: GL's own default is {@code GL_LEQUAL}, and it is also the answer for a recorded
-     * {@code GL_LEQUAL}, so the default branch is both.
-     */
-    private static int vkCompareOpForGl(int glFunc) {
-        switch (glFunc) {
-            case org.lwjgl.opengl.GL11.GL_NEVER: return org.lwjgl.vulkan.VK10.VK_COMPARE_OP_NEVER;
-            case org.lwjgl.opengl.GL11.GL_LESS: return org.lwjgl.vulkan.VK10.VK_COMPARE_OP_LESS;
-            case org.lwjgl.opengl.GL11.GL_EQUAL: return org.lwjgl.vulkan.VK10.VK_COMPARE_OP_EQUAL;
-            case org.lwjgl.opengl.GL11.GL_GREATER: return org.lwjgl.vulkan.VK10.VK_COMPARE_OP_GREATER;
-            case org.lwjgl.opengl.GL11.GL_NOTEQUAL: return org.lwjgl.vulkan.VK10.VK_COMPARE_OP_NOT_EQUAL;
-            case org.lwjgl.opengl.GL11.GL_GEQUAL: return org.lwjgl.vulkan.VK10.VK_COMPARE_OP_GREATER_OR_EQUAL;
-            case org.lwjgl.opengl.GL11.GL_ALWAYS: return org.lwjgl.vulkan.VK10.VK_COMPARE_OP_ALWAYS;
-            default: return org.lwjgl.vulkan.VK10.VK_COMPARE_OP_LESS_OR_EQUAL;
-        }
     }
 
     /**
@@ -3537,6 +3519,13 @@ public final class VulkanTextureRegistry {
         // from either would be a second image under a name that already stands for the frame's own.
         VulkanGlTexture external = this.externalImages.get(glTextureId);
         if (external != null) {
+            // A published depth wrapper re-confirms its sampler parameters here, as the memoised
+            // lookup already does: returning it past the confirm path left a compare mode or
+            // function set after publication unseen for the wrapper's whole life. Colour
+            // publications keep their publication sampler and are not consulted.
+            if (external.isDepthExternal()) {
+                external.confirmSamplerStateFromRecord(glTextureId);
+            }
             HIT_CALLS++;
             traceSamplingResolve("get-external", glTextureId, external);
             return external;

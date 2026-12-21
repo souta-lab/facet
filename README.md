@@ -114,6 +114,16 @@ Facet supports Iris-format shader packs natively without any addon mod. Pack pro
   - **Lighting engines:** Phosphor (refused at startup) and Alfheim (unsupported; warns at startup). Use [Pulsar Lighting Engine](https://modrinth.com/mod/pulsar-lighting-engine) instead.
 
 
+## Verified Modpacks
+
+Facet is verified end-to-end (launch, world entry, and basic play) against these modpacks:
+
+- **SevTech: Ages** 3.2.3
+- **Project Ozone 3** 3.4.11F
+- **Nomifactory CEu** 1.7.7
+- **All the Mods 3** 6.1.1
+- **Enigmatica 2: Expert - Extended** 1.93a
+
 ## Building from Source
 
 Building requires **JDK 25** to run Gradle (the build also uses JDK 21 for mod compilation and JDK 8 for Minecraft preparation):

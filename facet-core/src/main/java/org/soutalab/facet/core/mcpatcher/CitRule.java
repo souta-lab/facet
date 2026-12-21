@@ -287,7 +287,12 @@ public record CitRule(
             }
         }
         String mask = props.get("damageMask");
-        if (mask != null && !mask.isBlank() && !validMask(mask)) {
+        if (mask != null && mask.isBlank()) {
+            // Present but empty parsed to a null mask (no masking), widening
+            // the rule to every damage value instead of refusing whole.
+            return "damageMask= has no value, so the rule would match unmasked damage";
+        }
+        if (mask != null && !validMask(mask)) {
             return "damageMask=" + mask.trim() + " is not a decimal or 0x hex number";
         }
         String weight = props.get("weight");
@@ -334,6 +339,14 @@ public record CitRule(
             // (#2765) phase 2 and this refusal is lifted in that change.
             return "model= is not supported (custom item models land with the "
                     + "type=item seat)";
+        }
+        if (props.contains("enchantmentIDs") && props.tokens("enchantmentIDs").isEmpty()) {
+            // Present but empty left no id condition, so the rule matched
+            // unenchanted items; the enchantments= alias already refused this.
+            return "enchantmentIDs= has no ids, so the rule would match unenchanted items";
+        }
+        if (props.contains("enchantmentLevels") && props.tokens("enchantmentLevels").isEmpty()) {
+            return "enchantmentLevels= has no levels, so the rule would match any level";
         }
         for (String token : props.tokens("enchantmentIDs")) {
             if (vanillaEnchantmentId(token) != null

@@ -12,6 +12,13 @@ public class PackShadowDirectives {
 	public static final int MAX_SHADOW_COLOR_BUFFERS_IRIS = 8;
 	public static final int MAX_SHADOW_COLOR_BUFFERS_OF = 2;
 
+	/**
+	 * The largest shadow resolution a declaration may install: the device
+	 * 2D image dimension fallback the runtime already assumes, so a larger
+	 * declared extent could never be allocated as declared.
+	 */
+	static final int MAX_SHADOW_RESOLUTION = 16384;
+
 	private final OptionalBoolean shadowEnabled;
 
 	private int resolution;
@@ -216,27 +223,41 @@ public class PackShadowDirectives {
 	}
 
 	public void acceptDirectives(DirectiveHolder directives) {
-		directives.acceptCommentIntDirective("SHADOWRES", resolution -> this.resolution = resolution);
-		directives.acceptConstIntDirective("shadowMapResolution", resolution -> this.resolution = resolution);
+		directives.acceptCommentIntDirective("SHADOWRES",
+				resolution -> acceptResolution("SHADOWRES", resolution));
+		directives.acceptConstIntDirective("shadowMapResolution",
+				resolution -> acceptResolution("shadowMapResolution", resolution));
 
-		directives.acceptCommentFloatDirective("SHADOWFOV", fov -> this.fov = fov);
-		directives.acceptConstFloatDirective("shadowMapFov", fov -> this.fov = fov);
+		directives.acceptCommentFloatDirective("SHADOWFOV", fov -> acceptFov("SHADOWFOV", fov));
+		directives.acceptConstFloatDirective("shadowMapFov", fov -> acceptFov("shadowMapFov", fov));
 
-		directives.acceptCommentFloatDirective("SHADOWHPL", distance -> this.distance = distance);
-		directives.acceptConstFloatDirective("shadowDistance", distance -> this.distance = distance);
-		directives.acceptConstFloatDirective("shadowNearPlane", nearPlane -> this.nearPlane = nearPlane);
-		directives.acceptConstFloatDirective("shadowFarPlane", farPlane -> this.farPlane = farPlane);
-		directives.acceptConstFloatDirective("entityShadowDistanceMul", distance -> this.entityShadowDistanceMul = distance);
+		directives.acceptCommentFloatDirective("SHADOWHPL",
+				distance -> acceptPositiveFinite("SHADOWHPL", distance, value -> this.distance = value));
+		directives.acceptConstFloatDirective("shadowDistance",
+				distance -> acceptPositiveFinite("shadowDistance", distance, value -> this.distance = value));
+		directives.acceptConstFloatDirective("shadowNearPlane",
+				nearPlane -> acceptPositiveFinite("shadowNearPlane", nearPlane, value -> this.nearPlane = value));
+		directives.acceptConstFloatDirective("shadowFarPlane",
+				farPlane -> acceptPositiveFinite("shadowFarPlane", farPlane, value -> this.farPlane = value));
+		directives.acceptConstFloatDirective("entityShadowDistanceMul",
+				distance -> acceptFinite("entityShadowDistanceMul", distance,
+						value -> this.entityShadowDistanceMul = value));
 
-		directives.acceptConstFloatDirective("shadowDistanceRenderMul", distanceRenderMul -> {
-			this.distanceRenderMul = distanceRenderMul;
-			this.explicitRenderDistance = true;
-		});
+		directives.acceptConstFloatDirective("shadowDistanceRenderMul",
+				distanceRenderMul -> acceptFinite("shadowDistanceRenderMul", distanceRenderMul, value -> {
+					this.distanceRenderMul = value;
+					this.explicitRenderDistance = true;
+				}));
 
+		// Zero stays valid for both: an interval of zero is snapping off and
+		// a voxel distance of zero is the undeclared safe-zone radius.
 		directives.acceptConstFloatDirective("shadowIntervalSize",
-				intervalSize -> this.intervalSize = intervalSize);
+				intervalSize -> acceptNonNegativeFinite("shadowIntervalSize", intervalSize,
+						value -> this.intervalSize = value));
 
-		directives.acceptConstFloatDirective("voxelDistance", distance -> this.voxelDistance = distance);
+		directives.acceptConstFloatDirective("voxelDistance",
+				distance -> acceptNonNegativeFinite("voxelDistance", distance,
+						value -> this.voxelDistance = value));
 
 		acceptHardwareFilteringSettings(directives, depthSamplingSettings);
 		acceptDepthMipmapSettings(directives, depthSamplingSettings);
@@ -244,6 +265,68 @@ public class PackShadowDirectives {
 		acceptDepthFilteringSettings(directives, depthSamplingSettings);
 		acceptColorFilteringSettings(directives, colorSamplingSettings);
 		acceptBufferDirectives(directives, colorSamplingSettings);
+	}
+
+	/**
+	 * A rejected scalar declaration keeps the current value (the default, or
+	 * an earlier valid declaration) and warns once, naming the directive:
+	 * the consumers of these values (the shadow extent, the ortho/perspective
+	 * projection, the cull distances) have no usable reading of a
+	 * non-positive, non-finite, or oversized declaration.
+	 */
+	private void acceptResolution(String name, int value) {
+		if (value < 1 || value > MAX_SHADOW_RESOLUTION) {
+			ShaderLogger.LOGGER.warn(
+					"Dropping shadow directive '{}': {} is outside 1..{}, keeping {}",
+					name, value, MAX_SHADOW_RESOLUTION, this.resolution);
+			return;
+		}
+		this.resolution = value;
+	}
+
+	private void acceptFov(String name, float value) {
+		if (!Float.isFinite(value) || value <= 0.0f || value >= 180.0f) {
+			ShaderLogger.LOGGER.warn(
+					"Dropping shadow directive '{}': {} is not a finite fov in (0, 180), keeping {}",
+					name, value, this.fov);
+			return;
+		}
+		this.fov = value;
+	}
+
+	private static void acceptPositiveFinite(String name, float value, FloatConsumer setter) {
+		if (!Float.isFinite(value) || value <= 0.0f) {
+			ShaderLogger.LOGGER.warn(
+					"Dropping shadow directive '{}': {} is not positive and finite, keeping the current value",
+					name, value);
+			return;
+		}
+		setter.accept(value);
+	}
+
+	private static void acceptNonNegativeFinite(String name, float value, FloatConsumer setter) {
+		if (!Float.isFinite(value) || value < 0.0f) {
+			ShaderLogger.LOGGER.warn(
+					"Dropping shadow directive '{}': {} is not non-negative and finite, keeping the current value",
+					name, value);
+			return;
+		}
+		setter.accept(value);
+	}
+
+	/**
+	 * The distance multipliers keep every finite value, including the
+	 * negative/zero gate-off states; only a non-finite declaration, which
+	 * would resolve to a non-finite cull distance, is dropped.
+	 */
+	private static void acceptFinite(String name, float value, FloatConsumer setter) {
+		if (!Float.isFinite(value)) {
+			ShaderLogger.LOGGER.warn(
+					"Dropping shadow directive '{}': {} is not finite, keeping the current value",
+					name, value);
+			return;
+		}
+		setter.accept(value);
 	}
 
 	/**

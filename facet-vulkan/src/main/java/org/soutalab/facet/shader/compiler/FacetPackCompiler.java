@@ -2674,7 +2674,8 @@ public final class FacetPackCompiler {
             return new OrderedPass.ComputeDispatch.Absolute(absolute.x, absolute.y, absolute.z);
         }
         org.joml.Vector2f relative = cs.getWorkGroupRelative();
-        if (relative != null && relative.x > 0.0f && relative.y > 0.0f) {
+        if (relative != null && Float.isFinite(relative.x) && Float.isFinite(relative.y)
+                && relative.x > 0.0f && relative.y > 0.0f) {
             return new OrderedPass.ComputeDispatch.Relative(relative.x, relative.y);
         }
         return new OrderedPass.ComputeDispatch.Cover();

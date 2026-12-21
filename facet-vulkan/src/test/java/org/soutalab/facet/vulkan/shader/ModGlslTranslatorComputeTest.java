@@ -1,6 +1,7 @@
 package org.soutalab.facet.vulkan.shader;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
@@ -85,6 +86,98 @@ final class ModGlslTranslatorComputeTest {
         assertEquals("img", result.images().get(0).name());
         assertEquals("image2D", result.images().get(0).type());
         assertEquals(0, result.images().get(0).binding());
+    }
+
+    /**
+     * The reserved-word rename must not unmake keyword positions: {@code shared}
+     * compute memory at a declaration head and the {@code sampler} object type
+     * behind a precision or parameter qualifier are grammar, not chosen names.
+     * Renaming either left invalid 450 ({@code facet_r_shared float tile[64];},
+     * {@code uniform highp facet_r_sampler s;}) for shaderc to refuse.
+     */
+    @Test
+    void sharedMemoryAndPrecisionQualifiedSamplerSurviveTheRename() {
+        Result result = ModGlslTranslator.translateComputeDirect("""
+                #version 450
+                layout(local_size_x = 64) in;
+                shared float tile[64];
+                shared highp vec4 acc;
+                #ifdef FACET_TILE
+                shared float other[4];
+                #endif
+                uniform highp sampler s;
+                uniform sampler2D tex;
+                float pick(in sampler smp) { return 1.0; }
+                float pickPrecise(in highp sampler smp) { return 2.0; }
+                layout(std430, binding = 0) buffer Out {
+                    float data[];
+                } outBuf;
+                void main() {
+                    tile[gl_LocalInvocationIndex] = texelFetch(tex, ivec2(0), 0).x;
+                    acc = vec4(tile[0]);
+                    barrier();
+                    outBuf.data[0] = tile[63] + acc.x + pick(s) + pickPrecise(s);
+                }
+                """);
+        assertTrue(result.ok(), () -> "compute lowering refused: " + result.failure());
+        String lowered = result.vertex();
+        assertTrue(lowered.contains("shared float tile[64];"),
+                () -> "shared declaration renamed:\n" + lowered);
+        assertTrue(lowered.contains("shared highp vec4 acc;"),
+                () -> "precision shared declaration renamed:\n" + lowered);
+        assertTrue(lowered.contains("shared float other[4];"),
+                () -> "shared declaration after a preprocessor line renamed:\n" + lowered);
+        assertTrue(lowered.contains("in sampler smp"),
+                () -> "in sampler parameter renamed:\n" + lowered);
+        assertTrue(lowered.contains("in highp sampler smp"),
+                () -> "precision sampler parameter renamed:\n" + lowered);
+        assertFalse(lowered.contains("facet_r_shared"), lowered);
+        assertFalse(lowered.contains("facet_r_sampler"), lowered);
+        // The precision-qualified sampler object is a sampler binding like any other.
+        assertEquals(2, result.samplers().size());
+        assertEquals("s", result.samplers().get(0).name());
+        assertEquals("sampler", result.samplers().get(0).type());
+        assertCompiles(lowered, Shaderc.shaderc_compute_shader);
+
+        // `inout sampler` is grammar-shaped even though shaderc refuses opaque
+        // output parameters: the guard keeps the token for the compiler to
+        // judge, instead of renaming it into a different error. Text only.
+        Result inout = ModGlslTranslator.translateComputeDirect("""
+                #version 450
+                layout(local_size_x = 1) in;
+                void touch(inout sampler smp) { }
+                void main() { }
+                """);
+        assertTrue(inout.ok(), () -> "compute lowering refused: " + inout.failure());
+        assertTrue(inout.vertex().contains("inout sampler smp"), inout.vertex());
+        assertFalse(inout.vertex().contains("facet_r_sampler"), inout.vertex());
+    }
+
+    /** Name-position {@code shared}/{@code sampler} still rename: 450 reserves both. */
+    @Test
+    void variablesNamedSharedAndSamplerStillRename() {
+        Result result = ModGlslTranslator.translateComputeDirect("""
+                #version 450
+                layout(local_size_x = 1) in;
+                uniform sampler2D sampler;
+                layout(std430, binding = 0) buffer Out {
+                    float data[];
+                } outBuf;
+                void main() {
+                    float shared = texelFetch(sampler, ivec2(0), 0).x;
+                    shared += 1.0;
+                    outBuf.data[0] = shared;
+                }
+                """);
+        assertTrue(result.ok(), () -> "compute lowering refused: " + result.failure());
+        String lowered = result.vertex();
+        assertTrue(lowered.contains("float facet_r_shared ="), lowered);
+        assertTrue(lowered.contains("facet_r_shared += 1.0;"), lowered);
+        assertTrue(lowered.contains("uniform sampler2D facet_r_sampler;"), lowered);
+        assertFalse(lowered.contains("float shared"), lowered);
+        // The reported interface keeps the GL name the caller asks for.
+        assertEquals("sampler", result.samplers().get(0).name());
+        assertCompiles(lowered, Shaderc.shaderc_compute_shader);
     }
 
     private static void assertCompiles(String source, int kind) {

@@ -30,6 +30,16 @@ public record PixelStoreState(int alignment, int rowLength, int skipRows, int sk
 
     private static final Logger LOGGER = LogManager.getLogger("GLSM");
 
+    /**
+     * Pnames whose rejection has already been warned about. Only the twelve integer
+     * pnames in {@link #with} can reach a rejection, so this set is bounded; a caller
+     * repeating an invalid {@code glPixelStorei} per upload warns once per pname (first
+     * example logged) instead of spamming the log, while every call still leaves the
+     * tracked state unchanged exactly as before.
+     */
+    private static final java.util.Set<Integer> REJECTION_WARNED =
+        java.util.concurrent.ConcurrentHashMap.newKeySet();
+
     /** The eight pnames of the pack family, held as a set so classification is a membership test. */
     private static final java.util.Set<Integer> PACK_PNAMES = java.util.Set.of(
         GL11.GL_PACK_ALIGNMENT, GL11.GL_PACK_ROW_LENGTH, GL11.GL_PACK_SKIP_ROWS, GL11.GL_PACK_SKIP_PIXELS,
@@ -54,7 +64,7 @@ public record PixelStoreState(int alignment, int rowLength, int skipRows, int sk
      *
      * <p>Returns {@code this} when the value is already in effect or rejected: alignment must be 1, 2,
      * 4 or 8, and every remaining integer parameter must be non-negative. A rejected value is logged
-     * and leaves the tracked state untouched; the {@code glPixelStorei} call still reaches the driver,
+     * once per pname and leaves the tracked state untouched; the {@code glPixelStorei} call still reaches the driver,
      * which reports the matching error. Unknown pnames are ignored.
      */
     public PixelStoreState with(int pname, int param) {
@@ -105,7 +115,21 @@ public record PixelStoreState(int alignment, int rowLength, int skipRows, int sk
     }
 
     private static void reject(int pname, int param, String requirement) {
-        LOGGER.warn("glPixelStorei(0x{}, {}) keeps the tracked pixel store state unchanged: {}", Integer.toHexString(pname), param, requirement);
+        if (rejectionWarnOnce(pname)) {
+            LOGGER.warn("glPixelStorei(0x{}, {}) keeps the tracked pixel store state unchanged: {}"
+                            + " (further rejections for this pname are not warned)",
+                    Integer.toHexString(pname), param, requirement);
+        }
+    }
+
+    /** Whether this pname's rejection still owes its one warning; marks it warned. */
+    static boolean rejectionWarnOnce(int pname) {
+        return REJECTION_WARNED.add(pname);
+    }
+
+    /** Clears the warned-pname set. For tests only. */
+    static void resetRejectionWarningsForTest() {
+        REJECTION_WARNED.clear();
     }
 
     /**

@@ -37,8 +37,8 @@ import java.util.Arrays;
  * verdict stands, and when the per-frame budget ({@link #MAX_OCCLUSION_BOXES}) is exhausted a
  * due subject simply keeps its previous verdict and retries on the next frame - the cadence
  * never turns an untested subject invisible. A block change in a section pulls the occluded
- * block entities inside it due immediately ({@link #noteNeighborhoodChanged}), because the
- * change may have removed their occluder.
+ * block entities in that section and its neighbouring sections due immediately
+ * ({@link #noteNeighborhoodChanged}), because the change may have removed their occluder.
  */
 public final class OcclusionCullManager {
 
@@ -359,12 +359,13 @@ public final class OcclusionCullManager {
 
     /**
      * A block change inside section {@code (sx, sy, sz)} may have removed the occluder of a
-     * block entity currently reported occluded there, so those subjects are pulled due for a
-     * retest on the current frame instead of waiting out the doubled occluded cadence
-     * (issue #429 section 1: block entities retest on nearby block changes as well as on their
-     * interval). Only occluded block-entity records are scanned - a visible subject's verdict
-     * cannot be revealed stale by a removed occluder - and no verdict itself is changed here;
-     * the retest decides.
+     * block entity currently reported occluded in that section or a neighbouring one - an
+     * occluder at a section border hides subjects just across it - so those subjects are
+     * pulled due for a retest on the current frame instead of waiting out the doubled
+     * occluded cadence (issue #429 section 1: block entities retest on nearby block changes
+     * as well as on their interval). Only occluded block-entity records are scanned - a
+     * visible subject's verdict cannot be revealed stale by a removed occluder - and no
+     * verdict itself is changed here; the retest decides.
      */
     public void noteNeighborhoodChanged(int sx, int sy, int sz) {
         if (!occlusionActive || occludedTrackedBoxes == 0) {
@@ -380,7 +381,9 @@ public final class OcclusionCullManager {
             int bx = signExtend26(pos >> 38);
             int by = (int) ((pos >> 26) & 0xFFFL);
             int bz = signExtend26(pos);
-            if ((bx >> 4) == sx && (by >> 4) == sy && (bz >> 4) == sz) {
+            if (Math.abs((bx >> 4) - sx) <= 1
+                    && Math.abs((by >> 4) - sy) <= 1
+                    && Math.abs((bz >> 4) - sz) <= 1) {
                 boxNextTest[i] = currentFrameId;
             }
         }
@@ -498,7 +501,17 @@ public final class OcclusionCullManager {
                     }
                 } else {
                     censusBoxGpuOccluded++;
-                    int idx = getOrCreateBox(slotBoxKeys[i]);
+                    // Existing subjects only, like the visible arm: a subject removed
+                    // while its test was in flight (near-camera exemption, TTL prune,
+                    // guard/world clear) must not be resurrected by the verdict - a
+                    // recreated entry carries lastSeen=Long.MIN_VALUE, which prune
+                    // skips, so it would stay tracked forever and a later same-key
+                    // subject would inherit its streak. queryBoxVisible creates the
+                    // subject before staging, so a live subject is always present.
+                    int idx = boxIndex.get(slotBoxKeys[i]);
+                    if (idx < 0) {
+                        continue;
+                    }
                     byte prev = boxStreak[idx];
                     if (prev == 0) {
                         occludedTrackedBoxes++;

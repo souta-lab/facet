@@ -99,14 +99,12 @@ class CustomSkyContractTest {
         SkyLayer rainOnly = parseValid(base + "weather=rain\n", G5_PATH, SkyLayer.Profile.OPTIFINE_G5);
         SkyLayer thunderOnly = parseValid(base + "weather=thunder\n", G5_PATH, SkyLayer.Profile.OPTIFINE_G5);
         SkyLayer clearAndRain = parseValid(base + "weather=clear rain\n", G5_PATH, SkyLayer.Profile.OPTIFINE_G5);
-        SkyLayer emptyWeather = parseValid(base + "weather=\n", G5_PATH, SkyLayer.Profile.OPTIFINE_G5);
 
         // rain=0.8, thunder=0.4 => thunderNorm = 0.5, clear=0.2, rain=0.3, thunder=0.5
         assertEquals(0.2f, SkyEvaluator.weatherWeight(clearOnly, 0.8f, 0.4f), 1e-4f);
         assertEquals(0.3f, SkyEvaluator.weatherWeight(rainOnly, 0.8f, 0.4f), 1e-4f);
         assertEquals(0.5f, SkyEvaluator.weatherWeight(thunderOnly, 0.8f, 0.4f), 1e-4f);
         assertEquals(0.5f, SkyEvaluator.weatherWeight(clearAndRain, 0.8f, 0.4f), 1e-4f);
-        assertEquals(0.0f, SkyEvaluator.weatherWeight(emptyWeather, 0.0f, 0.0f), 1e-4f);
 
         // Unknown weather token produces a warning and is ignored
         SkyLayer.ParseResult withUnknown = SkyLayer.parse(
@@ -124,7 +122,9 @@ class CustomSkyContractTest {
     @Test
     void presentButUnparseableHeightsOrDaysRejectTheLayer() {
         String base = "startFadeIn=6:00\nendFadeIn=7:00\nendFadeOut=18:00\n";
-        for (String bad : new String[]{"heights=high low\n", "days=a-b x\n", "heights=-\n"}) {
+        // Present-but-blank widens exactly like all-garbled, mirroring weather=/biomes=.
+        for (String bad : new String[]{"heights=high low\n", "days=a-b x\n", "heights=-\n",
+                "heights=\n", "days=\n", "heights=   \n", "days= \n"}) {
             SkyLayer.ParseResult r = SkyLayer.parse(McPatcherProperties.parse(base + bad),
                     G5_PATH, SkyLayer.Profile.OPTIFINE_G5);
             assertFalse(r.isValid(), bad + " must not widen the layer to every height or day");
@@ -144,6 +144,57 @@ class CustomSkyContractTest {
         // An absent key stays unconstrained.
         SkyLayer none = parseValid(base, G5_PATH, SkyLayer.Profile.OPTIFINE_G5);
         assertEquals(1.0f, SkyEvaluator.rawPositionWeight(none, frame(8000, 8000.0, 0f, 0f, 0f, null, 10)));
+    }
+
+    @Test
+    void presentButNoValidWeatherOrBiomesRejectTheLayer() {
+        String base = "startFadeIn=6:00\nendFadeIn=7:00\nendFadeOut=18:00\n";
+        // weather= with no valid token was an empty set: weight 0 in every weather, silently dead.
+        for (String bad : new String[]{"weather=banana\n", "weather=\n", "weather=hail snow\n"}) {
+            SkyLayer.ParseResult r = SkyLayer.parse(McPatcherProperties.parse(base + bad),
+                    G5_PATH, SkyLayer.Profile.OPTIFINE_G5);
+            assertFalse(r.isValid(), bad + " must not leave a silently dead layer");
+            assertTrue(r.rejectionReason().contains("weather"), r.rejectionReason());
+        }
+        SkyLayer.ParseResult banana = SkyLayer.parse(McPatcherProperties.parse(base + "weather=banana\n"),
+                G5_PATH, SkyLayer.Profile.OPTIFINE_G5);
+        assertTrue(banana.warnings().stream().anyMatch(w -> w.contains("banana")), banana.warnings().toString());
+        // biomes= with no valid token was an empty set: unconstrained, silently widened to every biome.
+        for (String bad : new String[]{"biomes=___\n", "biomes=\n", "biomes=--- ___\n"}) {
+            SkyLayer.ParseResult r = SkyLayer.parse(McPatcherProperties.parse(base + bad),
+                    G5_PATH, SkyLayer.Profile.OPTIFINE_G5);
+            assertFalse(r.isValid(), bad + " must not widen the layer to every biome");
+            assertTrue(r.rejectionReason().contains("biomes"), r.rejectionReason());
+        }
+        // One valid token among bad ones still narrows the layer, and the bad token warns by name.
+        SkyLayer.ParseResult some = SkyLayer.parse(
+                McPatcherProperties.parse(base + "weather=rain banana\nbiomes=plains ___\n"),
+                G5_PATH, SkyLayer.Profile.OPTIFINE_G5);
+        assertTrue(some.isValid(), String.valueOf(some.rejectionReason()));
+        assertTrue(some.warnings().stream().anyMatch(w -> w.contains("___")), some.warnings().toString());
+        assertEquals(java.util.Set.of("plains"), some.layer().biomes());
+        assertEquals(1.0f, SkyEvaluator.rawPositionWeight(some.layer(),
+                frame(8000, 8000.0, 0f, 0f, 0f, "plains", 64)));
+        assertEquals(0.0f, SkyEvaluator.rawPositionWeight(some.layer(),
+                frame(8000, 8000.0, 0f, 0f, 0f, "desert", 64)));
+        // More distinct biomes than the cap would silently lose the tail, so it is refused too,
+        // mirroring heights=/days=; duplicates past the cap lose nothing and stay valid.
+        StringBuilder many = new StringBuilder("biomes=");
+        for (int i = 0; i <= SkyLayer.MAX_LIST_ENTRIES; i++) {
+            many.append("biome").append(i).append(' ');
+        }
+        assertFalse(SkyLayer.parse(McPatcherProperties.parse(base + many + "\n"),
+                G5_PATH, SkyLayer.Profile.OPTIFINE_G5).isValid());
+        StringBuilder capped = new StringBuilder("biomes=");
+        for (int i = 0; i < SkyLayer.MAX_LIST_ENTRIES; i++) {
+            capped.append("biome").append(i).append(' ');
+        }
+        SkyLayer atCap = parseValid(base + capped + "biome0 ___\n", G5_PATH, SkyLayer.Profile.OPTIFINE_G5);
+        assertEquals(SkyLayer.MAX_LIST_ENTRIES, atCap.biomes().size());
+        // Absent keys keep their defaults: clear-only weather, unconstrained biomes.
+        SkyLayer none = parseValid(base, G5_PATH, SkyLayer.Profile.OPTIFINE_G5);
+        assertEquals(java.util.Set.of(SkyLayer.Weather.CLEAR), none.weather());
+        assertTrue(none.biomes().isEmpty());
     }
 
     @Test

@@ -966,6 +966,10 @@ public final class DirectGlStateTracker {
     }
 
     public void blendFunc(int sfactor, int dfactor) {
+        if (!isBlendFactor(sfactor) || !isBlendFactor(dfactor)) {
+            recordError(0x0500); // GL_INVALID_ENUM
+            return;
+        }
         // The unindexed form sets every draw buffer, so any per-buffer deviation ends here.
         this.blendFuncPerBuffer.clear();
         this.blendSrcRgb = sfactor;
@@ -975,8 +979,25 @@ public final class DirectGlStateTracker {
     }
 
     public void blendFuncSeparate(int srcRGB, int dstRGB, int srcAlpha, int dstAlpha) {
+        if (!isBlendFactor(srcRGB) || !isBlendFactor(dstRGB)
+                || !isBlendFactor(srcAlpha) || !isBlendFactor(dstAlpha)) {
+            recordError(0x0500); // GL_INVALID_ENUM
+            return;
+        }
         this.blendFuncPerBuffer.clear();
         setBlendFuncSeparate(srcRGB, dstRGB, srcAlpha, dstAlpha);
+    }
+
+    private static boolean isBlendFactor(int factor) {
+        // The fifteen classic factors plus the four SRC1 dual-source
+        // factors only; anything else is GL_INVALID_ENUM and leaves
+        // every recorded factor unchanged.
+        return switch (factor) {
+            case 0, 1, 0x0300, 0x0301, 0x0302, 0x0303, 0x0304, 0x0305,
+                    0x0306, 0x0307, 0x0308, 0x8001, 0x8002, 0x8003, 0x8004,
+                    0x88F9, 0x88FA, 0x8589, 0x88FB -> true;
+            default -> false;
+        };
     }
 
     private void setBlendFuncSeparate(int srcRGB, int dstRGB, int srcAlpha, int dstAlpha) {
@@ -987,6 +1008,11 @@ public final class DirectGlStateTracker {
     }
 
     public void blendFuncSeparatei(int buf, int srcRGB, int dstRGB, int srcAlpha, int dstAlpha) {
+        if (!isBlendFactor(srcRGB) || !isBlendFactor(dstRGB)
+                || !isBlendFactor(srcAlpha) || !isBlendFactor(dstAlpha)) {
+            recordError(0x0500); // GL_INVALID_ENUM
+            return;
+        }
         if (buf == 0) {
             // Buffer 0 alone: the other buffers' recorded sets must survive this call, and
             // so must the unrecorded ones - they follow the live fields this call moves, so
@@ -1037,14 +1063,32 @@ public final class DirectGlStateTracker {
     }
 
     public void blendEquation(int mode) {
+        if (!isBlendEquation(mode)) {
+            recordError(0x0500); // GL_INVALID_ENUM
+            return;
+        }
         this.blendEquationPerBuffer.clear();
         this.blendEquationRgb = mode;
         this.blendEquationAlpha = mode;
     }
 
     public void blendEquationSeparate(int modeRGB, int modeAlpha) {
+        if (!isBlendEquation(modeRGB) || !isBlendEquation(modeAlpha)) {
+            recordError(0x0500); // GL_INVALID_ENUM
+            return;
+        }
         this.blendEquationPerBuffer.clear();
         setBlendEquationSeparate(modeRGB, modeAlpha);
+    }
+
+    private static boolean isBlendEquation(int mode) {
+        // GL_FUNC_ADD/GL_FUNC_SUBTRACT/GL_FUNC_REVERSE_SUBTRACT/
+        // GL_MIN/GL_MAX only; anything else is GL_INVALID_ENUM and
+        // leaves every recorded equation unchanged.
+        return switch (mode) {
+            case 0x8006, 0x800A, 0x800B, 0x8007, 0x8008 -> true;
+            default -> false;
+        };
     }
 
     private void setBlendEquationSeparate(int modeRGB, int modeAlpha) {
@@ -1053,6 +1097,10 @@ public final class DirectGlStateTracker {
     }
 
     public void blendEquationSeparatei(int buf, int modeRGB, int modeAlpha) {
+        if (!isBlendEquation(modeRGB) || !isBlendEquation(modeAlpha)) {
+            recordError(0x0500); // GL_INVALID_ENUM
+            return;
+        }
         if (buf == 0) {
             // Buffer 0 alone: unrecorded buffers are pinned before the live pair moves,
             // as in blendFuncSeparatei.
@@ -1104,7 +1152,17 @@ public final class DirectGlStateTracker {
     }
 
     public void depthFunc(int func) {
+        // GL_NEVER..GL_ALWAYS (0x0200-0x0207) only; anything else is
+        // GL_INVALID_ENUM and leaves the recorded func unchanged.
+        if (!isCompareFunc(func)) {
+            recordError(0x0500); // GL_INVALID_ENUM
+            return;
+        }
         this.depthFunc = func;
+    }
+
+    private static boolean isCompareFunc(int func) {
+        return func >= 0x0200 && func <= 0x0207;
     }
 
     public void depthMask(boolean flag) {
@@ -1164,14 +1222,43 @@ public final class DirectGlStateTracker {
     }
 
     public void cullFace(int mode) {
+        // GL_FRONT / GL_BACK / GL_FRONT_AND_BACK only; anything else is
+        // GL_INVALID_ENUM and leaves the recorded mode unchanged.
+        if (mode != 0x0404 && mode != 0x0405 && mode != 0x0408) {
+            recordError(0x0500); // GL_INVALID_ENUM
+            return;
+        }
         this.cullFaceMode = mode;
     }
 
     public void frontFace(int mode) {
+        // GL_CW / GL_CCW only; anything else is GL_INVALID_ENUM and leaves
+        // the recorded winding unchanged.
+        if (mode != 0x0900 && mode != 0x0901) {
+            recordError(0x0500); // GL_INVALID_ENUM
+            return;
+        }
         this.frontFaceMode = mode;
     }
 
     public void polygonMode(int face, int mode) {
+        if (face != 0x0404 && face != 0x0405 && face != 0x0408) {
+            // GL_INVALID_ENUM: face must be GL_FRONT, GL_BACK or
+            // GL_FRONT_AND_BACK; anything else is an error and leaves
+            // both faces' recorded state unchanged (it used to fall
+            // into the GL_FRONT_AND_BACK branch and move both).
+            recordError(0x0500); // GL_INVALID_ENUM
+            return;
+        }
+        // Only GL_POINT/GL_LINE/GL_FILL (0x1B00-0x1B02) are modes;
+        // anything else is GL_INVALID_ENUM and leaves both faces'
+        // recorded modes untouched, rather than being answered back
+        // by GL_POLYGON_MODE and consumed by the raster sync. The
+        // face argument itself is guarded separately.
+        if (mode < 0x1B00 || mode > 0x1B02) {
+            recordError(0x0500); // GL_INVALID_ENUM
+            return;
+        }
         // The face argument routes the value: GL_FRONT (0x0404) moves only the front's
         // mode, GL_BACK (0x0405) only the back's, GL_FRONT_AND_BACK (0x0408) both. The
         // state key consumes the front's (see the field's note).
@@ -1191,6 +1278,10 @@ public final class DirectGlStateTracker {
     }
 
     public void stencilFunc(int func, int ref, int mask) {
+        if (!isCompareFunc(func)) {
+            recordError(0x0500); // GL_INVALID_ENUM
+            return;
+        }
         // The common form addresses both faces (GL_FRONT_AND_BACK semantics).
         this.stencilFunc = func;
         this.stencilRef = ref;
@@ -1201,6 +1292,18 @@ public final class DirectGlStateTracker {
     }
 
     public void stencilFuncSeparate(int face, int func, int ref, int mask) {
+        if (face != 0x0404 && face != 0x0405 && face != 0x0408) {
+            // GL_INVALID_ENUM: face must be GL_FRONT, GL_BACK or
+            // GL_FRONT_AND_BACK; anything else is an error and leaves
+            // both faces' recorded state unchanged (it used to fall
+            // into the GL_FRONT_AND_BACK branch and move both).
+            recordError(0x0500); // GL_INVALID_ENUM
+            return;
+        }
+        if (!isCompareFunc(func)) {
+            recordError(0x0500); // GL_INVALID_ENUM
+            return;
+        }
         if (face == 0x0405) { // GL_BACK
             this.stencilBackFunc = func;
             this.stencilBackRef = ref;
@@ -1215,6 +1318,10 @@ public final class DirectGlStateTracker {
     }
 
     public void stencilOp(int sfail, int dpfail, int dppass) {
+        if (!isStencilAction(sfail) || !isStencilAction(dpfail) || !isStencilAction(dppass)) {
+            recordError(0x0500); // GL_INVALID_ENUM
+            return;
+        }
         this.stencilFail = sfail;
         this.stencilDepthFail = dpfail;
         this.stencilPass = dppass;
@@ -1224,6 +1331,21 @@ public final class DirectGlStateTracker {
     }
 
     public void stencilOpSeparate(int face, int sfail, int dpfail, int dppass) {
+        if (face != 0x0404 && face != 0x0405 && face != 0x0408) {
+            // GL_INVALID_ENUM: face must be GL_FRONT, GL_BACK or
+            // GL_FRONT_AND_BACK; anything else is an error and leaves
+            // both faces' recorded state unchanged (it used to fall
+            // into the GL_FRONT_AND_BACK branch and move both).
+            recordError(0x0500); // GL_INVALID_ENUM
+            return;
+        }
+        // GL_KEEP/GL_ZERO/GL_REPLACE/GL_INCR/GL_INCR_WRAP/GL_DECR/
+        // GL_DECR_WRAP/GL_INVERT only; anything else is GL_INVALID_ENUM
+        // and leaves every recorded action unchanged.
+        if (!isStencilAction(sfail) || !isStencilAction(dpfail) || !isStencilAction(dppass)) {
+            recordError(0x0500); // GL_INVALID_ENUM
+            return;
+        }
         if (face == 0x0405) { // GL_BACK
             this.stencilBackFail = sfail;
             this.stencilBackDepthFail = dpfail;
@@ -1237,12 +1359,27 @@ public final class DirectGlStateTracker {
         }
     }
 
+    private static boolean isStencilAction(int action) {
+        return switch (action) {
+            case 0, 0x1E00, 0x1E01, 0x1E02, 0x1E03, 0x150A, 0x8507, 0x8508 -> true;
+            default -> false;
+        };
+    }
+
     public void stencilMask(int mask) {
         this.stencilWriteMask = mask;
         this.stencilBackWriteMask = mask;
     }
 
     public void stencilMaskSeparate(int face, int mask) {
+        if (face != 0x0404 && face != 0x0405 && face != 0x0408) {
+            // GL_INVALID_ENUM: face must be GL_FRONT, GL_BACK or
+            // GL_FRONT_AND_BACK; anything else is an error and leaves
+            // both faces' recorded state unchanged (it used to fall
+            // into the GL_FRONT_AND_BACK branch and move both).
+            recordError(0x0500);
+            return;
+        }
         if (face == 0x0405) { // GL_BACK
             this.stencilBackWriteMask = mask;
         } else if (face == 0x0404) { // GL_FRONT
@@ -1253,6 +1390,12 @@ public final class DirectGlStateTracker {
     }
 
     public void viewport(int x, int y, int width, int height) {
+        if (width < 0 || height < 0) {
+            // GL_INVALID_VALUE: a negative viewport dimension is an error and
+            // leaves the recorded viewport unchanged.
+            recordError(0x0501);
+            return;
+        }
         this.viewport[0] = x;
         this.viewport[1] = y;
         this.viewport[2] = width;
@@ -1265,6 +1408,12 @@ public final class DirectGlStateTracker {
     }
 
     public void scissor(int x, int y, int width, int height) {
+        if (width < 0 || height < 0) {
+            // GL_INVALID_VALUE: a negative scissor dimension is an error and
+            // leaves the recorded box (and its explicitly-set flag) unchanged.
+            recordError(0x0501);
+            return;
+        }
         this.scissor[0] = x;
         this.scissor[1] = y;
         this.scissor[2] = width;
@@ -1543,6 +1692,19 @@ public final class DirectGlStateTracker {
     // -- sync objects ---------------------------------------------------------------------
 
     public long fenceSync(int condition, int flags) {
+        // GL accepts exactly one condition, GL_SYNC_GPU_COMMANDS_COMPLETE, and no
+        // flags: anything else generates GL_INVALID_ENUM (condition) or
+        // GL_INVALID_VALUE (flags) and returns NULL, minting no sync object.
+        // This seat minted a live sync for any garbage, which glIsSync then
+        // answered true for and waits reported signaled.
+        if (condition != GL_SYNC_GPU_COMMANDS_COMPLETE) {
+            recordError(0x0500); // GL_INVALID_ENUM
+            return 0L;
+        }
+        if (flags != 0) {
+            recordError(0x0501); // GL_INVALID_VALUE
+            return 0L;
+        }
         // Sync ids come from the one shared window (GlsmNameLedger): this tracker used to
         // run a private counter from 1, so its fences shared numbers with the capture
         // entry's syncs while the existence answers (glIsSync, SEM_IS_OBJECT) consulted
@@ -1683,14 +1845,34 @@ public final class DirectGlStateTracker {
     }
 
     public void lineWidth(float width) {
+        if (!(width > 0.0f)) {
+            // GL_INVALID_VALUE: a non-positive line width is an error and
+            // leaves the recorded width unchanged.
+            recordError(0x0501);
+            return;
+        }
         this.lineWidth = width;
     }
 
     public void pointSize(float size) {
+        if (!(size > 0.0f)) {
+            // GL_INVALID_VALUE: a non-positive point size is an error and
+            // leaves the recorded size unchanged.
+            recordError(0x0501);
+            return;
+        }
         this.pointSize = size;
     }
 
     public void logicOp(int opcode) {
+        // The sixteen logic ops are the contiguous GL_CLEAR..GL_SET block;
+        // anything else is GL_INVALID_ENUM and leaves the recorded op
+        // untouched, rather than being answered back by GL_LOGIC_OP_MODE
+        // and silently mapped to COPY by logicOpVk.
+        if (opcode < 0x1500 || opcode > 0x150F) {
+            recordError(0x0500); // GL_INVALID_ENUM
+            return;
+        }
         this.logicOp = opcode;
     }
 

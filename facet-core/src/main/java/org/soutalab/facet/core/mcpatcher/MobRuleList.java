@@ -35,13 +35,20 @@ import java.util.TreeSet;
  * the entity's live profession, and only entities that have one can
  * match). A skin range spanning more than 65536 collapses
  * to one {@link TileRange#SKIP} slot, mirroring {@link TileRange}, instead
- * of expanding unboundedly during pack scan.</p>
+ * of expanding unboundedly during pack scan; repeated legal ranges are
+ * counted before expanding and refused whole past
+ * {@link TileRange#MAX_EXPANDED_SLOTS} slots per entry (#2773 budget).</p>
  *
  * <p>Parsing fails closed: an entry carrying a condition Facet cannot
  * evaluate (any {@code *.N} key outside the allowlist above, e.g.
  * {@code name.N}), a present-but-unparseable
- * condition, or conditions with no {@code skins.N}/{@code textures.N}
- * at all, is retained as a never-matching entry. Retaining it matters:
+ * condition, conditions with no {@code skins.N}/{@code textures.N}
+ * at all, or a supported key with a garbled entry index
+ * ({@code skins.1a}, {@code biomes.-1}, bare {@code skins=}: the leading
+ * number, when there is one, names the entry it refuses, and a key with
+ * no number at all retains one never-matching entry like an index past
+ * {@link Integer#MAX_VALUE}), is retained as a never-matching entry.
+ * Retaining it matters:
  * keeping it without the flag would broaden it to every mob and shadow
  * later entries, while dropping a sole entry would fall back to uniform
  * selection across all variants. When a rule list has zero entries,
@@ -228,7 +235,31 @@ public final class MobRuleList {
         // reads below go through the key the pack wrote instead of orphaning it.
         Map<Integer, Map<String, String>> actualKeys = new LinkedHashMap<>();
         Map<Integer, List<String>> duplicateSpellings = new LinkedHashMap<>();
+        // Supported keys with a garbled entry index (skins.1a, biomes.-1, bare
+        // skins=). Dropping one read a sole entry as EMPTY (uniform selection)
+        // and widened a numbered entry whose condition it was. A leading
+        // number names the entry it refuses; a key with no number at all is
+        // retained beside the overflow-index entry below. Multi-dot keys keep
+        // the existing handling further down (nbt.N.TAG and friends).
+        Map<Integer, List<String>> garbledKeys = new LinkedHashMap<>();
+        List<String> unnumberedGarbledKeys = new ArrayList<>();
         for (String key : props.asMap().keySet()) {
+            int headDot = key.indexOf('.');
+            String head = headDot < 0 ? key : key.substring(0, headDot);
+            if (SUPPORTED_PREFIXES.contains(head)
+                    && (headDot < 0 || key.indexOf('.', headDot + 1) < 0)) {
+                String suffix = headDot < 0 ? "" : key.substring(headDot + 1);
+                if (parseNonNegativeInt(suffix) == null && !isOverflowIndex(suffix)) {
+                    Integer named = leadingIndex(suffix);
+                    if (named == null) {
+                        unnumberedGarbledKeys.add(key);
+                    } else {
+                        indices.add(named);
+                        garbledKeys.computeIfAbsent(named, k -> new ArrayList<>()).add(key);
+                    }
+                    continue;
+                }
+            }
             int dot = key.lastIndexOf('.');
             if (dot <= 0 || dot + 1 >= key.length()) {
                 continue;
@@ -278,7 +309,7 @@ public final class MobRuleList {
                 }
             }
         }
-        if (indices.isEmpty() && overflowIndices.isEmpty()) {
+        if (indices.isEmpty() && overflowIndices.isEmpty() && unnumberedGarbledKeys.isEmpty()) {
             return EMPTY;
         }
 
@@ -294,20 +325,36 @@ public final class MobRuleList {
             for (String key : unsupported.getOrDefault(n, List.of())) {
                 reasons.add("unsupported condition key '" + key + "'");
             }
+            for (String key : garbledKeys.getOrDefault(n, List.of())) {
+                reasons.add("garbled key '" + key + "' has no parseable entry index");
+            }
             boolean neverMatches = !reasons.isEmpty();
             // skins.N takes precedence over textures.N when both are present.
-            List<String> skinTokens = props.tokens(actualKey.apply("skins"));
+            String skinKey = actualKey.apply("skins");
+            List<String> skinTokens = props.tokens(skinKey);
             if (skinTokens.isEmpty()) {
-                skinTokens = props.tokens(actualKey.apply("textures"));
+                skinKey = actualKey.apply("textures");
+                skinTokens = props.tokens(skinKey);
             }
+            // Count before expanding (#2773 budget, Random seat): the
+            // per-token span cap does not bound repeated legal tokens.
+            String skinBudgetRefusal = skinBudgetRefusal(skinKey, skinTokens);
             boolean allSkins = false;
             boolean skinsUnparseable = false;
             List<Integer> skins = new ArrayList<>();
-            for (String token : skinTokens) {
+            for (String token : skinBudgetRefusal == null ? skinTokens : List.<String>of()) {
                 String lower = token.toLowerCase(Locale.ROOT);
                 if (lower.equals("*") || lower.equals("all") || lower.equals("any")) {
-                    allSkins = true;
-                    break;
+                    // The wildcard is only valid as the sole token: beside
+                    // anything else it would swallow a garbage token (or a
+                    // real index whose weights slot then shifts), so the
+                    // entry fails closed like every sibling key.
+                    if (skinTokens.size() > 1) {
+                        skinsUnparseable = true;
+                    } else {
+                        allSkins = true;
+                    }
+                    continue;
                 }
                 if (!parseSkinToken(token, skins)) {
                     // A dropped token would shift every later weights.N slot onto
@@ -317,8 +364,15 @@ public final class MobRuleList {
             }
             if (!allSkins && skinsUnparseable) {
                 neverMatches = true;
+                if (!skins.isEmpty()) {
+                    reasons.add("'" + actualKey.apply("skins")
+                            + "' has an unparseable skin token or a wildcard beside other tokens");
+                }
             }
-            if (!allSkins && skins.isEmpty()) {
+            if (skinBudgetRefusal != null) {
+                neverMatches = true;
+                reasons.add(skinBudgetRefusal);
+            } else if (!allSkins && skins.isEmpty()) {
                 // No skins at all (condition-only entry) or present but
                 // unparseable skins: retain as never-matching rather than
                 // dropping the entry (a dropped sole entry would fall
@@ -326,7 +380,9 @@ public final class MobRuleList {
                 neverMatches = true;
                 if (props.contains(actualKey.apply("skins")) || props.contains(actualKey.apply("textures"))) {
                     reasons.add("'" + actualKey.apply("skins") + "' has no parseable skin index");
-                } else {
+                } else if (!garbledKeys.containsKey(n)) {
+                    // An entry that exists only through a garbled key is
+                    // already named by that key's reason above.
                     reasons.add("no '" + actualKey.apply("skins") + "'/'"
                             + actualKey.apply("textures") + "' for its conditions");
                 }
@@ -436,14 +492,19 @@ public final class MobRuleList {
                 diagnostics.add("entry " + suffix + " never matches: " + reason);
             }
         }
-        if (!overflowIndices.isEmpty()) {
-            // One never-matching entry stands for every entry whose index overflows an int, after
-            // the numbered ones; it matches nothing but keeps the pack from reading as uniform.
+        if (!overflowIndices.isEmpty() || !unnumberedGarbledKeys.isEmpty()) {
+            // One never-matching entry stands for every entry whose index overflows an int and
+            // every garbled supported key with no number to name an entry, after the numbered
+            // ones; it matches nothing but keeps the pack from reading as uniform.
             parsed.add(new Entry(Integer.MAX_VALUE, false, List.of(), List.of(), Set.of(), Set.of(),
                     List.of(), null, Set.of(), true));
             for (String index : overflowIndices) {
                 diagnostics.add("entry ." + index + " never matches: the index is larger than "
                         + Integer.MAX_VALUE);
+            }
+            for (String key : unnumberedGarbledKeys) {
+                diagnostics.add("garbled key '" + key
+                        + "' never matches: it has no parseable entry index");
             }
         }
         return new MobRuleList(parsed, diagnostics);
@@ -461,6 +522,27 @@ public final class MobRuleList {
             }
         }
         return parseSignedInt(t) == null;
+    }
+
+    /**
+     * The entry a garbled index suffix names by its leading number
+     * ({@code 1a}, {@code -1}, {@code +1a} all name entry 1), or
+     * {@code null} when it carries no number that fits an int
+     * ({@code abc}, the empty suffix of {@code skins.}, a digit run past
+     * {@link Integer#MAX_VALUE}).
+     */
+    private static Integer leadingIndex(String suffix) {
+        String t = suffix.trim();
+        int i = t.startsWith("-") || t.startsWith("+") ? 1 : 0;
+        int start = i;
+        while (i < t.length() && t.charAt(i) >= '0' && t.charAt(i) <= '9') {
+            i++;
+        }
+        if (i == start) {
+            return null;
+        }
+        String digits = t.substring(start, i).replaceFirst("^0+(?!$)", "");
+        return digits.length() > 10 ? null : parseNonNegativeInt(digits);
     }
 
     /** Sentinel for a present-but-unparseable minHeight/maxHeight pair. */
@@ -496,6 +578,36 @@ public final class MobRuleList {
             }
         }
         return out;
+    }
+
+    /**
+     * The named total-expansion refusal for {@code key}'s tokens, or
+     * {@code null} when they fit {@link TileRange#MAX_EXPANDED_SLOTS}.
+     * Counted in the skins grammar without expanding: a range inside the
+     * per-token cap contributes its span plus one, every other token
+     * (single, wildcard, unparseable, or a range wider than the cap
+     * collapsing to one SKIP) contributes one.
+     */
+    private static String skinBudgetRefusal(String key, List<String> tokens) {
+        long total = 0;
+        for (String token : tokens) {
+            long contribution = 1;
+            int dash = token.indexOf('-');
+            if (dash > 0 && dash + 1 < token.length()) {
+                Integer start = parsePositiveInt(token.substring(0, dash));
+                Integer end = parsePositiveInt(token.substring(dash + 1));
+                if (start != null && end != null) {
+                    long span = Math.abs((long) end - (long) start);
+                    contribution = span > TileRange.MAX_RANGE_SPAN ? 1 : span + 1;
+                }
+            }
+            total += contribution;
+        }
+        if (total <= TileRange.MAX_EXPANDED_SLOTS) {
+            return null;
+        }
+        return key + "= expands to " + total + " slots, exceeding the per-rule budget of "
+                + TileRange.MAX_EXPANDED_SLOTS + " slots";
     }
 
     private static boolean parseSkinToken(String token, List<Integer> out) {

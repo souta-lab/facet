@@ -19,6 +19,7 @@ public class DispatchingDirectiveHolder implements DirectiveHolder {
 	private final Map<String, Consumer<Vector2f>> vec2ConstVariables;
 	private final Map<String, Consumer<Vector3i>> ivec3ConstVariables;
 	private final Map<String, Consumer<Vector4f>> vec4ConstVariables;
+	private final Map<String, Runnable> uniformVariables;
 	private final Map<String, Consumer<String>> stringCommentVariables;
 	private final Map<String, IntConsumer> intCommentVariables;
 	private final Map<String, FloatConsumer> floatCommentVariables;
@@ -31,6 +32,7 @@ public class DispatchingDirectiveHolder implements DirectiveHolder {
 		vec2ConstVariables = new HashMap<>();
 		ivec3ConstVariables = new HashMap<>();
 		vec4ConstVariables = new HashMap<>();
+		uniformVariables = new HashMap<>();
 		stringCommentVariables = new HashMap<>();
 		intCommentVariables = new HashMap<>();
 		floatCommentVariables = new HashMap<>();
@@ -117,7 +119,7 @@ public class DispatchingDirectiveHolder implements DirectiveHolder {
 
 			if (intConsumer != null) {
 				try {
-					intConsumer.accept(Integer.parseInt(value));
+					intConsumer.accept(ConstDirectiveParser.parseGlslInt(value));
 				} catch (NumberFormatException e) {
 					ShaderLogger.LOGGER.error("Failed to process " + directive, e);
 				}
@@ -247,9 +249,9 @@ public class DispatchingDirectiveHolder implements DirectiveHolder {
 
 				try {
 					consumer.accept(new Vector3i(
-						Integer.parseInt(parts[0]),
-						Integer.parseInt(parts[1]),
-						Integer.parseInt(parts[2])
+						ConstDirectiveParser.parseGlslInt(parts[0]),
+						ConstDirectiveParser.parseGlslInt(parts[1]),
+						ConstDirectiveParser.parseGlslInt(parts[2])
 					));
 				} catch (NumberFormatException e) {
 					ShaderLogger.LOGGER.error("Failed to process " + directive, e);
@@ -328,10 +330,193 @@ public class DispatchingDirectiveHolder implements DirectiveHolder {
 
 	@Override
 	public void acceptUniformDirective(String name, Runnable onDetected) {
-		// TODO
-		if (ShaderLogger.ENABLE_DEBUG) {
-			ShaderLogger.LOGGER.warn("Not looking for a uniform directive with the name " + name + " since this type of directive is not currently supported.");
+		uniformVariables.put(name, onDetected);
+	}
+
+	/**
+	 * Feeds one shader source's uniform declarations to the consumers
+	 * registered for their names. A name counts only as a declarator in a
+	 * global-scope {@code uniform} declaration (multi-declarator and array
+	 * forms included): a use of the name, a longer name it prefixes
+	 * ({@code gdepthtex}), a struct or uniform-block member, and spellings
+	 * inside comments or preprocessor lines do not count. Conditional
+	 * branches are not evaluated, matching the const and comment passes
+	 * beside this call, so a declaration in an inactive branch still
+	 * counts. The callback is idempotent by contract (the one registered
+	 * consumer upgrades a format only from its default), so feeding
+	 * several sources that declare the same name is safe.
+	 */
+	public void processUniformDirectives(String source) {
+		if (uniformVariables.isEmpty()) {
+			return;
 		}
+
+		String blanked = blankCommentsAndPreprocessorLines(source);
+
+		for (Map.Entry<String, Runnable> entry : uniformVariables.entrySet()) {
+			if (declaresUniform(blanked, entry.getKey())) {
+				entry.getValue().run();
+			}
+		}
+	}
+
+	private static boolean declaresUniform(String source, String name) {
+		int depth = 0;
+		int i = 0;
+
+		while (i < source.length()) {
+			char c = source.charAt(i);
+
+			if (c == '{') {
+				depth++;
+				i++;
+				continue;
+			}
+
+			if (c == '}') {
+				depth = Math.max(0, depth - 1);
+				i++;
+				continue;
+			}
+
+			if (!isIdentifierStart(c)) {
+				i++;
+				continue;
+			}
+
+			int end = identifierEnd(source, i);
+			String token = source.substring(i, end);
+			i = end;
+
+			if (depth != 0 || !"uniform".equals(token)) {
+				continue;
+			}
+
+			// One global uniform declaration: scan its declarators up to
+			// the terminating semicolon. A brace opens a uniform block;
+			// its members are not declarators of the block, only an
+			// instance name after the closing brace is.
+			while (i < source.length()) {
+				char d = source.charAt(i);
+
+				if (d == ';') {
+					i++;
+					break;
+				}
+
+				if (d == '{') {
+					i = skipBlock(source, i);
+					continue;
+				}
+
+				if (!isIdentifierStart(d)) {
+					i++;
+					continue;
+				}
+
+				int tokenEnd = identifierEnd(source, i);
+
+				if (name.equals(source.substring(i, tokenEnd))) {
+					return true;
+				}
+
+				i = tokenEnd;
+			}
+		}
+
+		return false;
+	}
+
+	private static int skipBlock(String source, int openBrace) {
+		int depth = 0;
+		int i = openBrace;
+
+		while (i < source.length()) {
+			char c = source.charAt(i);
+			i++;
+
+			if (c == '{') {
+				depth++;
+			} else if (c == '}' && --depth == 0) {
+				break;
+			}
+		}
+
+		return i;
+	}
+
+	private static boolean isIdentifierStart(char c) {
+		return Character.isLetter(c) || c == '_';
+	}
+
+	private static int identifierEnd(String source, int start) {
+		int i = start;
+
+		while (i < source.length()) {
+			char c = source.charAt(i);
+
+			if (!Character.isLetterOrDigit(c) && c != '_') {
+				break;
+			}
+
+			i++;
+		}
+
+		return i;
+	}
+
+	private static String blankCommentsAndPreprocessorLines(String source) {
+		StringBuilder blanked = new StringBuilder(source.length());
+		int i = 0;
+		boolean lineStart = true;
+
+		while (i < source.length()) {
+			char c = source.charAt(i);
+			char next = i + 1 < source.length() ? source.charAt(i + 1) : '\0';
+
+			if (lineStart && c == '#') {
+				while (i < source.length() && source.charAt(i) != '\n') {
+					blanked.append(' ');
+					i++;
+				}
+
+				continue;
+			}
+
+			if (c == '/' && next == '/') {
+				while (i < source.length() && source.charAt(i) != '\n') {
+					blanked.append(' ');
+					i++;
+				}
+
+				continue;
+			}
+
+			if (c == '/' && next == '*') {
+				blanked.append("  ");
+				i += 2;
+
+				while (i < source.length()
+						&& !(source.charAt(i) == '*' && i + 1 < source.length() && source.charAt(i + 1) == '/')) {
+					blanked.append(source.charAt(i) == '\n' ? '\n' : ' ');
+					i++;
+				}
+
+				if (i < source.length()) {
+					blanked.append("  ");
+					i += 2;
+				}
+
+				lineStart = false;
+				continue;
+			}
+
+			blanked.append(c);
+			lineStart = c == '\n' || (lineStart && (c == ' ' || c == '\t' || c == '\r'));
+			i++;
+		}
+
+		return blanked.toString();
 	}
 
 	@Override

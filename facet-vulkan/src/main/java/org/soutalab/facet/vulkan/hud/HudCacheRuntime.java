@@ -103,6 +103,16 @@ public final class HudCacheRuntime {
     private static int refreshHz = 20;
     private static VulkanContext context;
     private static HudCacheTarget target;
+    /**
+     * The allocation generation ({@link HudCacheTarget#allocationsMade()}) the completed front
+     * face was captured into, or -1 when no completed front face stands. A resize or format
+     * change reallocates both faces as undefined images, so a front face completed against an
+     * older generation no longer exists even though the scheduler still counts its cycle and
+     * the target stands allocated; {@link #presentable()} therefore requires the generation to
+     * still match. Recorded when a cycle completes in {@link #onFrameEnd(long)} and cleared
+     * whenever the faces are released or replaced.
+     */
+    private static long presentableGeneration = -1L;
     private static HudScheduler scheduler;
     private static CompositeSeat compositeSeat;
     private static boolean passInFlight;
@@ -142,6 +152,7 @@ public final class HudCacheRuntime {
             }
             redirectActive = false;
             backFaceNeedsClear = false;
+            presentableGeneration = -1L;
             if (target != null) {
                 target.releaseImages();
             }
@@ -172,6 +183,7 @@ public final class HudCacheRuntime {
         scheduler = testScheduler;
         context = null;
         target = null;
+        presentableGeneration = -1L;
     }
 
     /** Test seat: installs a scheduler and a device-free target (e.g. backed by a recording fake). */
@@ -179,6 +191,9 @@ public final class HudCacheRuntime {
         scheduler = testScheduler;
         context = null;
         target = testTarget;
+        // The fake may already stand allocated; its generation is only recorded when a cycle
+        // completes into it, never assumed from the bind.
+        presentableGeneration = -1L;
     }
 
     /**
@@ -315,7 +330,15 @@ public final class HudCacheRuntime {
         }
         passInFlight = false;
         backFaceNeedsClear = false;
+        long cyclesBefore = scheduler.cyclesCompleted();
         scheduler.completePass(guiNanos);
+        if (scheduler.cyclesCompleted() != cyclesBefore) {
+            // The faces just flipped: the new front face belongs to the target's current
+            // allocation generation. A later realloc replaces it with undefined images and
+            // moves the generation on, which is what closes presentable() again.
+            presentableGeneration = target != null && target.allocated()
+                    ? target.allocationsMade() : -1L;
+        }
         passesCompleted++;
     }
 
@@ -530,11 +553,24 @@ public final class HudCacheRuntime {
         return ridingBypassFrames;
     }
 
-    /** Immediate invalidation from the forge control point (structural or fingerprint). */
+    /**
+     * Immediate invalidation from the forge control point (structural or fingerprint).
+     * Structural invalidation abandons any in-flight cycle at once: a resize, world, screen or
+     * pack change invalidates the passes already captured. A vanilla-fingerprint invalidation
+     * coalesces behind an in-flight cycle instead ({@link HudScheduler#invalidateCoalesced()}):
+     * fingerprint fields such as air and hurt time change on consecutive ticks, and abandoning a
+     * multi-pass cycle per tick starves it whenever a tick spans fewer frames than the cycle has
+     * passes. With no cycle in flight the fingerprint path still restarts at the next frame head,
+     * so the zero-delay guarantee holds wherever a single pass can honour it.
+     */
     public static synchronized void invalidate(Invalidation kind) {
         count(kind);
         if (scheduler != null) {
-            scheduler.invalidate();
+            if (kind == Invalidation.VANILLA) {
+                scheduler.invalidateCoalesced();
+            } else {
+                scheduler.invalidate();
+            }
         }
     }
 
@@ -550,10 +586,17 @@ public final class HudCacheRuntime {
         INVALIDATIONS.merge(kind, 1L, Long::sum);
     }
 
-    /** {@return whether a completed front face exists and stands allocated}. */
+    /**
+     * {@return whether a completed front face exists in the target's current allocation}.
+     * The generation match is load-bearing: after a resize/format realloc the scheduler still
+     * counts the completed cycle and the new faces stand allocated, but their contents are
+     * undefined, so neither the composite nor element skipping may treat them as a front face
+     * until a fresh cycle completes into them.
+     */
     public static synchronized boolean presentable() {
         return scheduler != null && scheduler.cyclesCompleted() > 0
-                && target != null && target.allocated();
+                && target != null && target.allocated()
+                && presentableGeneration == target.allocationsMade();
     }
 
     /**
@@ -576,7 +619,21 @@ public final class HudCacheRuntime {
             target = new HudCacheTarget(new HudCacheTarget.VulkanImages(context.device()), slab,
                     context.facet$frameColorFormat(), VulkanDepthFormat.chosen());
         }
+        long generationBefore = target.allocationsMade();
         target.allocate(width, height, context.facet$frameColorFormat(), VulkanDepthFormat.chosen());
+        if (target.allocationsMade() != generationBefore && scheduler != null
+                && (presentableGeneration != -1L || scheduler.cyclesCompleted() > 0
+                        || scheduler.cycleActive())) {
+            // The faces were replaced (resize, format change, or realloc after a release):
+            // both now hold undefined contents. Abandon any cycle captured against the old
+            // faces and drop the completed front face's generation so nothing composites or
+            // skips against the new images until a fresh cycle completes into them. The
+            // first-ever allocation skips this: no cycle has run against any faces yet, and
+            // the scheduler's pending first cycle is already the fresh capture.
+            presentableGeneration = -1L;
+            count(Invalidation.STRUCTURAL);
+            scheduler.invalidate();
+        }
     }
 
     public static synchronized Snapshot snapshot() {
@@ -640,6 +697,7 @@ public final class HudCacheRuntime {
         refreshHz = 20;
         context = null;
         target = null;
+        presentableGeneration = -1L;
         scheduler = null;
         compositeSeat = null;
         passInFlight = false;

@@ -512,9 +512,10 @@ public record PackExecutionPlan(
              */
             record Relative(float scaleX, float scaleY) implements ComputeDispatch {
                 public Relative {
-                    if (!(scaleX > 0.0f) || !(scaleY > 0.0f)) {
+                    if (!Float.isFinite(scaleX) || !Float.isFinite(scaleY)
+                            || !(scaleX > 0.0f) || !(scaleY > 0.0f)) {
                         throw new IllegalArgumentException(
-                                "workGroupsRender scales must be positive: " + scaleX + ", " + scaleY);
+                                "workGroupsRender scales must be finite and positive: " + scaleX + ", " + scaleY);
                     }
                 }
             }

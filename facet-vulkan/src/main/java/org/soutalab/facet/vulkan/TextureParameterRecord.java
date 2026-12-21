@@ -57,14 +57,41 @@ public final class TextureParameterRecord {
      * texture whose parameters nobody touched costs one array read.
      */
     private int[] texParamVersions = new int[1024];
+    /**
+     * Names at or above this bound keep their version in the sparse seat below instead of
+     * sizing the array to the name: the name a guest passes is not validated against
+     * allocated textures, so one call naming texture 100,000,000 must not allocate a
+     * ~400 MB version array (and {@code Integer.MAX_VALUE} overflowed the growth
+     * arithmetic outright). Ordinary allocated names stay on the one-array-read hot path.
+     */
+    private static final int VERSION_ARRAY_LIMIT = 1 << 16;
+    /** Versions of large texture names, one entry per distinct name ever recorded. Bounded by the record cap. */
+    private final it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap sparseTexParamVersions =
+            new it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap();
+
+    /**
+     * {@return whether recording this name would need a new sparse version seat past the
+     * bound} - the setters count such a call as overflow and record nothing, so the sparse
+     * seat cannot grow without limit across forget/record cycles of distinct large names.
+     */
+    private boolean sparseVersionSeatRefused(int textureName) {
+        return textureName >= VERSION_ARRAY_LIMIT
+                && !this.sparseTexParamVersions.containsKey(textureName)
+                && this.sparseTexParamVersions.size() >= TEX_PARAM_RECORD_LIMIT;
+    }
 
     /** Bumps the recorded-parameter version of this texture name, growing the table as names appear. */
     private void facet$bumpTextureParameterVersion(int textureName) {
         if (textureName <= 0) {
             return;
         }
+        if (textureName >= VERSION_ARRAY_LIMIT) {
+            this.sparseTexParamVersions.addTo(textureName, 1);
+            return;
+        }
         if (textureName >= this.texParamVersions.length) {
-            int grown = Math.max(textureName + 1, this.texParamVersions.length * 2);
+            int grown = Math.min(VERSION_ARRAY_LIMIT,
+                    Math.max(textureName + 1, this.texParamVersions.length * 2));
             this.texParamVersions = java.util.Arrays.copyOf(this.texParamVersions, grown);
         }
         this.texParamVersions[textureName]++;
@@ -72,7 +99,13 @@ public final class TextureParameterRecord {
 
     /** {@return how many times this texture's recorded parameters changed}, 0 when the game never set one. */
     public int version(int textureName) {
-        if (textureName <= 0 || textureName >= this.texParamVersions.length) {
+        if (textureName <= 0) {
+            return 0;
+        }
+        if (textureName >= VERSION_ARRAY_LIMIT) {
+            return this.sparseTexParamVersions.get(textureName);
+        }
+        if (textureName >= this.texParamVersions.length) {
             return 0;
         }
         return this.texParamVersions[textureName];
@@ -170,8 +203,11 @@ public final class TextureParameterRecord {
             return;
         }
         long key = texParamKey(textureName, pname);
-        if (!this.texParams.containsKey(key)
-                && this.texParams.size() >= TEX_PARAM_RECORD_LIMIT) {
+        if ((!this.texParams.containsKey(key)
+                && this.texParams.size() >= TEX_PARAM_RECORD_LIMIT)
+                || (isFloatPname(pname) && !this.texParamsFloat.containsKey(key)
+                && this.texParamsFloat.size() >= TEX_PARAM_RECORD_LIMIT)
+                || sparseVersionSeatRefused(textureName)) {
             this.texParamOverflow.incrementAndGet();
             return;
         }
@@ -204,8 +240,9 @@ public final class TextureParameterRecord {
             this.texParamUnbound.incrementAndGet();
             return;
         }
-        if (!this.borderColors.containsKey(textureName)
-                && this.borderColors.size() >= TEX_PARAM_RECORD_LIMIT) {
+        if ((!this.borderColors.containsKey(textureName)
+                && this.borderColors.size() >= TEX_PARAM_RECORD_LIMIT)
+                || sparseVersionSeatRefused(textureName)) {
             this.texParamOverflow.incrementAndGet();
             return;
         }
@@ -243,8 +280,11 @@ public final class TextureParameterRecord {
             return;
         }
         long key = texParamKey(textureName, pname);
-        if (!this.texParamsFloat.containsKey(key)
-                && this.texParamsFloat.size() >= TEX_PARAM_RECORD_LIMIT) {
+        if ((!this.texParamsFloat.containsKey(key)
+                && this.texParamsFloat.size() >= TEX_PARAM_RECORD_LIMIT)
+                || (!this.texParams.containsKey(key)
+                && this.texParams.size() >= TEX_PARAM_RECORD_LIMIT)
+                || sparseVersionSeatRefused(textureName)) {
             this.texParamOverflow.incrementAndGet();
             return;
         }
@@ -365,6 +405,9 @@ public final class TextureParameterRecord {
     public void forget(int name) {
         if (name > 0 && name < this.texParamVersions.length) {
             this.texParamVersions[name]++;
+        } else if (name >= VERSION_ARRAY_LIMIT
+                && this.sparseTexParamVersions.containsKey(name)) {
+            this.sparseTexParamVersions.addTo(name, 1);
         }
         this.borderColors.remove(name);
         long keySpace = ((long) name) << 32;

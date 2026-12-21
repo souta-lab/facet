@@ -144,6 +144,43 @@ class EverythingCullingContractTest {
     }
 
     @Test
+    void drainDoesNotResurrectBoxRemovedWhileTestInFlight() {
+        OcclusionCullManager mgr = new OcclusionCullManager();
+        mgr.onFrameBegin(1L, true, false, 0.0, 64.0, 0.0);
+        long key = 4242L;
+        // Distant subject is queued and staged for the GPU test.
+        assertTrue(mgr.queryBoxVisible(key, 20.0, 64.0, 0.0, 21.0, 66.0, 1.0, 0.0, 0.0, 0.0));
+        long[] slotKeys = new long[4];
+        MemorySegment dstBoxes = directSegment(OcclusionCullManager.BOX_RECORD_BYTES * 4);
+        int staged = mgr.stageBoxQueries(dstBoxes, slotKeys, 0.0, 64.0, 0.0);
+        assertEquals(1, staged);
+        // Before the verdict drains, the subject comes near the camera and the
+        // exemption removes it.
+        assertTrue(mgr.queryBoxVisible(key, 2.0, 64.0, 0.0, 3.0, 66.0, 1.0, 0.0, 0.0, 0.0));
+        // The in-flight occluded verdict must not resurrect the removed subject:
+        // a recreated entry carries lastSeen=Long.MIN_VALUE, which prune skips,
+        // so it would stay tracked/occluded forever.
+        MemorySegment zeroBits = directSegment(16);
+        mgr.drainBoxVisibility(zeroBits, slotKeys, staged);
+        assertTrue(mgr.censusSummary().contains("trackedBoxes=0"), mgr.censusSummary());
+        assertTrue(mgr.censusSummary().contains("occludedBoxes=0"), mgr.censusSummary());
+        // A later subject with the same key starts visible and needs the full
+        // hysteresis again; it inherits no streak from the dropped verdict.
+        mgr.onFrameBegin(2L, true, false, 0.0, 64.0, 0.0);
+        assertTrue(mgr.queryBoxVisible(key, 20.0, 64.0, 0.0, 21.0, 66.0, 1.0, 0.0, 0.0, 0.0));
+        mgr.stageBoxQueries(dstBoxes, slotKeys, 0.0, 64.0, 0.0);
+        mgr.drainBoxVisibility(zeroBits, slotKeys, 1);
+        mgr.onFrameBegin(3L, true, false, 0.0, 64.0, 0.0);
+        assertTrue(mgr.queryBoxVisible(key, 20.0, 64.0, 0.0, 21.0, 66.0, 1.0, 0.0, 0.0, 0.0),
+                "one occluded verdict after reappearing must not cull (no inherited streak)");
+        mgr.stageBoxQueries(dstBoxes, slotKeys, 0.0, 64.0, 0.0);
+        mgr.drainBoxVisibility(zeroBits, slotKeys, 1);
+        mgr.onFrameBegin(4L, true, false, 0.0, 64.0, 0.0);
+        assertFalse(mgr.queryBoxVisible(key, 20.0, 64.0, 0.0, 21.0, 66.0, 1.0, 0.0, 0.0, 0.0),
+                "two consecutive occluded verdicts still cull (normal hysteresis intact)");
+    }
+
+    @Test
     void removeSectionAndTtlPrunePreventStaleStateLeak() {
         OcclusionCullManager mgr = new OcclusionCullManager();
         mgr.onFrameBegin(1L, true, false, 0.0, 64.0, 0.0);

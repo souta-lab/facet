@@ -64,6 +64,36 @@ class SamplerBorderColorTest {
     }
 
     @Test
+    void nonFiniteComponentsResolveToZeroBeforeAnyDecision() {
+        for (boolean featureEnabled : new boolean[] {true, false}) {
+            SamplerBorderColor.Resolved resolved = SamplerBorderColor.resolve(
+                    Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY, Float.NaN,
+                    featureEnabled);
+            assertEquals(SamplerBorderColor.VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK,
+                    resolved.borderColor(),
+                    "a colour with no finite component is transparent black, not a custom colour");
+            assertFalse(resolved.custom(),
+                    "no NaN or infinity may reach the custom border colour chain");
+            assertFalse(resolved.wantedButUnsupported(),
+                    "nothing finite was asked for, so nothing went unserved");
+        }
+
+        SamplerBorderColor.Resolved mixed = SamplerBorderColor.resolve(
+                Float.NaN, 0.5f, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY, true);
+        assertTrue(mixed.custom(), "the finite component is still a colour to serve");
+        assertEquals(0.0f, mixed.red());
+        assertEquals(0.5f, mixed.green());
+        assertEquals(0.0f, mixed.blue());
+        assertEquals(0.0f, mixed.alpha());
+
+        SamplerBorderColor.Resolved mixedUnsupported = SamplerBorderColor.resolve(
+                Float.NaN, 0.5f, Float.POSITIVE_INFINITY, 0.0f, false);
+        assertFalse(mixedUnsupported.custom());
+        assertTrue(mixedUnsupported.wantedButUnsupported(),
+                "the finite component was wanted even though its neighbours were not finite");
+    }
+
+    @Test
     void enumValuesAreTheSpecLiterals() {
         assertEquals(0x1004, SamplerBorderColor.GL_TEXTURE_BORDER_COLOR);
         assertEquals(0, SamplerBorderColor.VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK);

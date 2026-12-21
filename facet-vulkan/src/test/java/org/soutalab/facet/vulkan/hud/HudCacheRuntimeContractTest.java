@@ -69,13 +69,84 @@ class HudCacheRuntimeContractTest {
     @Test
     void invalidateRestartsAndIsCounted() {
         HudCacheRuntime.configure(true, 20);
+        // Complete the first cycle so no cycle is in flight when the fingerprint fires.
         assertNotNull(HudCacheRuntime.onFrameHead(854, 480, 4));
+        HudCacheRuntime.onFrameEnd(4_000L);
         HudCacheRuntime.invalidate(HudCacheRuntime.Invalidation.VANILLA);
         HudCacheRuntime.Snapshot snapshot = HudCacheRuntime.snapshot();
         assertEquals(1L, snapshot.invalidations());
         assertEquals(HudScheduler.StartReason.INVALIDATED, snapshot.lastStartReason());
         // The next head starts a fresh cycle immediately (zero frames of delay).
         assertNotNull(HudCacheRuntime.onFrameHead(854, 480, 4));
+    }
+
+    @Test
+    void perTickVanillaInvalidationDoesNotStarveAMultiPassCycle() {
+        // Fingerprint fields such as air (underwater) and hurt time change on consecutive
+        // ticks. At one tick per frame - any frame rate below 20 fps per pass - a hard
+        // invalidation per tick abandons a multi-pass cycle before its last pass, every
+        // time: pass 0 recaptures forever and the front face never flips.
+        HudCacheRuntime.bindForTest(new HudScheduler(1_000L, 1_500_000L, 4));
+        HudCacheRuntime.configure(true, 20);
+        // Complete an initial cycle; 2000 groups against the 1.5 ms budget then need 2 passes.
+        // Each pass is filed at 1 ms for its 1000 groups, so the measured per-group cost
+        // (and therefore the 2-pass partition) is stable across restarts.
+        assertNotNull(HudCacheRuntime.onFrameHead(854, 480, 4));
+        HudCacheRuntime.onFrameEnd(4_000L);
+        long completedBefore = HudCacheRuntime.snapshot().cyclesCompleted();
+
+        int frames = 0;
+        while (HudCacheRuntime.snapshot().cyclesCompleted() == completedBefore && frames < 8) {
+            HudCacheRuntime.invalidate(HudCacheRuntime.Invalidation.VANILLA);
+            assertNotNull(HudCacheRuntime.onFrameHead(854, 480, 2000),
+                    "a rebuilding pass is due on every frame while state keeps changing");
+            HudCacheRuntime.onFrameEnd(1_000_000L);
+            frames++;
+        }
+        assertEquals(completedBefore + 1L, HudCacheRuntime.snapshot().cyclesCompleted(),
+                "the multi-pass cycle completes despite a fingerprint change every frame");
+        assertEquals(2, frames, "two passes, two frames: no pass was recaptured");
+        assertEquals(0L, HudCacheRuntime.snapshot().cyclesAbandoned(),
+                "coalesced fingerprint invalidation abandons nothing");
+
+        // The changes that landed mid-cycle queue exactly one fresh cycle behind the flip:
+        // it starts with no further invalidation, and once it completes a HIT frame opens
+        // instead of the restart repeating.
+        long completedAfterFlip = HudCacheRuntime.snapshot().cyclesCompleted();
+        int restartFrames = 0;
+        while (HudCacheRuntime.snapshot().cyclesCompleted() == completedAfterFlip
+                && restartFrames < 8) {
+            assertNotNull(HudCacheRuntime.onFrameHead(854, 480, 2000),
+                    "one fresh cycle follows the flip to capture the newest state");
+            HudCacheRuntime.onFrameEnd(1_000_000L);
+            restartFrames++;
+        }
+        assertEquals(completedAfterFlip + 1L, HudCacheRuntime.snapshot().cyclesCompleted(),
+                "the queued restart cycle completes with no further invalidation");
+        assertNull(HudCacheRuntime.onFrameHead(854, 480, 2000),
+                "no perpetual restart: the frame after that cycle is a HIT frame");
+    }
+
+    @Test
+    void structuralInvalidationStillAbandonsAMultiPassCycle() {
+        // The coalescing above is fingerprint-only: a structural change invalidates the
+        // passes already captured, so it must still abandon the cycle at once.
+        HudCacheRuntime.bindForTest(new HudScheduler(1_000L, 1_500_000L, 4));
+        HudCacheRuntime.configure(true, 20);
+        assertNotNull(HudCacheRuntime.onFrameHead(854, 480, 4));
+        HudCacheRuntime.onFrameEnd(4_000L);
+        HudCacheRuntime.invalidate(HudCacheRuntime.Invalidation.VANILLA);
+        HudPassPartition.Range first = HudCacheRuntime.onFrameHead(854, 480, 2000);
+        assertNotNull(first);
+        assertEquals(0, first.startInclusive());
+        HudCacheRuntime.onFrameEnd(9_000L);
+
+        HudCacheRuntime.invalidate(HudCacheRuntime.Invalidation.STRUCTURAL);
+        assertEquals(1L, HudCacheRuntime.snapshot().cyclesAbandoned());
+        HudPassPartition.Range restarted = HudCacheRuntime.onFrameHead(854, 480, 2000);
+        assertNotNull(restarted);
+        assertEquals(0, restarted.startInclusive(),
+                "structural invalidation restarts from pass 0, not the next pass");
     }
 
     @Test
@@ -328,6 +399,71 @@ class HudCacheRuntimeContractTest {
         HudCacheRuntime.compositeFrontIfReady();
         assertEquals(rebuildBack, HudCacheRuntime.snapshot().frontFace());
         assertEquals(List.of(stableFront, rebuildBack), seat.compositedFaces);
+    }
+
+    @Test
+    void reallocatingTheTargetClosesPresentableUntilAFreshCycleCompletes() {
+        HudCacheTarget target = allocatedFakeTarget(854, 480);
+        HudCacheRuntime.bindForTest(new HudScheduler(1_000L, 10_000_000L, 4), target);
+        RecordingCompositeSeat seat = new RecordingCompositeSeat();
+        HudCacheRuntime.registerCompositeSeat(seat);
+        HudCacheRuntime.configure(true, 20);
+
+        // Complete one cycle into the already-allocated fake: the front face is presentable,
+        // the next frame is a HIT frame, and the composite presents it.
+        assertNotNull(HudCacheRuntime.onFrameHead(854, 480, 4));
+        HudCacheRuntime.onFrameEnd(4_000L);
+        assertTrue(HudCacheRuntime.presentable());
+        assertNull(HudCacheRuntime.onFrameHead(854, 480, 4));
+        assertTrue(HudCacheRuntime.canSkipCachedElements());
+        HudCacheRuntime.compositeFrontIfReady();
+        assertEquals(1, seat.compositedFaces.size());
+
+        // Re-allocating the shape and formats already held is a no-op: the same faces stand,
+        // so the completed front face stays presentable.
+        target.allocate(854, 480, 44, 130);
+        assertTrue(HudCacheRuntime.presentable(),
+                "same-shape allocate must not invalidate the completed front face");
+
+        // A resize replaces both faces with undefined images. The scheduler still counts the
+        // completed cycle and the target stands allocated, but there is no front face to
+        // present: presentable and the skip gate close and the composite is a no-op. The
+        // realloc is driven directly on the target here (ensureTarget needs a live context),
+        // so the generation gate is what has to catch it.
+        target.allocate(1280, 720, 44, 130);
+        assertTrue(target.allocated());
+        assertFalse(HudCacheRuntime.presentable(),
+                "a resized target holds undefined faces, not the completed front face");
+        assertFalse(HudCacheRuntime.canSkipCachedElements(),
+                "element skip must close until a fresh cycle completes at the new size");
+        HudCacheRuntime.compositeFrontIfReady();
+        assertEquals(1, seat.compositedFaces.size(),
+                "composite must not present the undefined resized faces");
+
+        // A fresh cycle into the resized faces restores presentation.
+        HudCacheRuntime.invalidate(HudCacheRuntime.Invalidation.STRUCTURAL);
+        assertNotNull(HudCacheRuntime.onFrameHead(1280, 720, 4));
+        HudCacheRuntime.onFrameEnd(4_000L);
+        assertTrue(HudCacheRuntime.presentable());
+        assertNull(HudCacheRuntime.onFrameHead(1280, 720, 4));
+        assertTrue(HudCacheRuntime.canSkipCachedElements());
+        HudCacheRuntime.compositeFrontIfReady();
+        assertEquals(2, seat.compositedFaces.size());
+
+        // A format change at the same size reallocates just the same, and closes it again
+        // until the next fresh cycle completes.
+        target.allocate(1280, 720, 50, 130);
+        assertFalse(HudCacheRuntime.presentable(),
+                "a format change replaces the faces just as a resize does");
+        assertFalse(HudCacheRuntime.canSkipCachedElements());
+        HudCacheRuntime.compositeFrontIfReady();
+        assertEquals(2, seat.compositedFaces.size());
+        HudCacheRuntime.invalidate(HudCacheRuntime.Invalidation.STRUCTURAL);
+        assertNotNull(HudCacheRuntime.onFrameHead(1280, 720, 4));
+        HudCacheRuntime.onFrameEnd(4_000L);
+        assertTrue(HudCacheRuntime.presentable());
+        HudCacheRuntime.compositeFrontIfReady();
+        assertEquals(3, seat.compositedFaces.size());
     }
 
     @Test

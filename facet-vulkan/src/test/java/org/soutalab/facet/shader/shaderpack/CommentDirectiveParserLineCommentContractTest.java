@@ -64,4 +64,28 @@ class CommentDirectiveParserLineCommentContractTest {
         assertTrue(drawbuffers("// DRAWBUFFERS:12\n").isEmpty(),
                 "the bare line-comment form stays skipped, as before");
     }
+
+    @Test
+    void crSeparatedLiveDirectiveIsNotSwallowed() {
+        // Shader sources are read raw, so a CR-only file reaches this scan
+        // with no '\n' at all: the line comment must still end at the CR,
+        // the same terminator set ConstDirectiveParser uses.
+        assertEquals(Optional.of("0"), drawbuffers(
+                "// /* DRAWBUFFERS:12 */\r/* DRAWBUFFERS:0 */\r"),
+                "a live directive after a CR is not commented out");
+        assertEquals(Optional.of("12"), drawbuffers(
+                "/* DRAWBUFFERS:0 */\r// prose\r/* DRAWBUFFERS:12 */\r"),
+                "the last live occurrence still wins across CRs");
+        assertEquals(Optional.of("0"), drawbuffers(
+                "/* DRAWBUFFERS:0 */\r// /* DRAWBUFFERS:12 */\r"),
+                "a commented-out directive stays out across CRs");
+        assertTrue(drawbuffers("// /* DRAWBUFFERS:12 */\r").isEmpty(),
+                "a lone commented-out directive is not a directive");
+        assertEquals(Optional.of("0"), drawbuffers(
+                "// /* DRAWBUFFERS:12 */\r\n/* DRAWBUFFERS:0 */\r\n"),
+                "CRLF keeps working");
+        assertEquals(Optional.of("1024"), CommentDirectiveParser.findCommentValue(
+                "// /* SHADOWRES:4096 */\r/* SHADOWRES:1024 */\r", "SHADOWRES"),
+                "the key-lookup scan shares the same rule");
+    }
 }

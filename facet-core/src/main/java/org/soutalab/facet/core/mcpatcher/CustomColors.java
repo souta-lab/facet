@@ -131,11 +131,14 @@ public final class CustomColors {
         if (t.length() != 6) {
             return null;
         }
-        try {
-            return Integer.parseInt(t, 16);
-        } catch (NumberFormatException e) {
-            return null;
+        // Digits only: parseInt would otherwise accept a leading
+        // sign ("-12345") as a signed colour instead of garbled.
+        for (int i = 0; i < t.length(); i++) {
+            if (Character.digit(t.charAt(i), 16) < 0) {
+                return null;
+            }
         }
+        return Integer.parseInt(t, 16);
     }
 
     /** The colormap path a pack declared for a channel, or null. */

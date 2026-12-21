@@ -100,4 +100,27 @@ class PackFlipDirectivesContractTest {
 
         assertEquals(ImmutableMap.of(), directives.getExplicitFlips("deferred"));
     }
+
+    @Test
+    void nonCanonicalFlipTargetsAreDroppedAsUnknown(@TempDir Path tempDir) throws IOException {
+        PackDirectives directives = directives(tempDir, """
+                flip.composite.colortex01 = true
+                flip.composite.colortex+1 = true
+                flip.composite.colortex-1 = true
+                flip.composite.colortex999 = true
+                flip.composite.colortex15 = true
+                flip.shadowcomp.shadowcolor01 = true
+                flip.shadowcomp.shadowcolor-1 = true
+                flip.shadowcomp.shadowcolor1 = false
+                """);
+
+        assertEquals(ImmutableMap.of("colortex15", true),
+                directives.getExplicitFlips("composite"),
+                "leading-zero, signed and out-of-range colortex spellings denote "
+                        + "no target and are dropped instead of stored verbatim "
+                        + "where no lookup ever matches them");
+        assertEquals(ImmutableMap.of("shadowcolor1", false),
+                directives.getExplicitFlips("shadowcomp"),
+                "the canonical-spelling rule applies to shadowcolor too");
+    }
 }

@@ -16,6 +16,7 @@ import org.soutalab.facet.shader.model.Tri;
 import org.soutalab.facet.shader.shaderpack.texture.TextureStage;
 import org.joml.Vector2i;
 
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
@@ -64,6 +65,10 @@ public class PackDirectives {
 
 	@Getter private final PackRenderTargetDirectives renderTargetDirectives;
 	@Getter private final PackShadowDirectives shadowDirectives;
+	// Directive names already warned about in acceptDirectivesFrom: the
+	// same garbage declaration rides every program that repeats it, so
+	// the rejection warning is bounded to once per name per pack.
+	private final Set<String> warnedInvalidScalarDirectives = new HashSet<>();
 
 	private PackDirectives(Set<Integer> supportedRenderTargets, PackShadowDirectives packShadowDirectives) {
 		this(new PackRenderTargetDirectives(supportedRenderTargets), packShadowDirectives);
@@ -172,6 +177,7 @@ public class PackDirectives {
 		particleRenderingSettings = directives.particleRenderingSettings;
 		textureMap = directives.textureMap;
 		bufferObjects = directives.bufferObjects;
+		warnedInvalidScalarDirectives.addAll(directives.warnedInvalidScalarDirectives);
 	}
 
     public boolean underwaterOverlay() {
@@ -288,21 +294,85 @@ public class PackDirectives {
 		renderTargetDirectives.acceptDirectives(directives);
 		shadowDirectives.acceptDirectives(directives);
 
-		directives.acceptConstIntDirective("noiseTextureResolution", noiseTextureResolution -> this.noiseTextureResolution = noiseTextureResolution);
-		directives.acceptConstFloatDirective("sunPathRotation", sunPathRotation -> this.sunPathRotation = sunPathRotation);
-		directives.acceptConstFloatDirective("ambientOcclusionLevel", ambientOcclusionLevel -> this.ambientOcclusionLevel = clamp(ambientOcclusionLevel, 0.0f, 1.0f));
+		// The const scalars are validated against what their consumers
+		// can mean: an invalid declaration is dropped, keeping the
+		// current value (the default, or the last valid declaration),
+		// instead of being stored for a consumer to silently reinterpret
+		// (a non-positive noise side substituted with 256, a NaN sun
+		// angle poisoning the sun direction, clamp(NaN) staying NaN, a
+		// negative half-life snapping instead of smoothing).
+		directives.acceptConstIntDirective("noiseTextureResolution", noiseTextureResolution -> {
+			// A texture side: positive. The allocation consumer caps
+			// the side at 4096, so no upper bound is imposed here.
+			if (noiseTextureResolution > 0) {
+				this.noiseTextureResolution = noiseTextureResolution;
+			} else {
+				warnInvalidScalarDirective("noiseTextureResolution", noiseTextureResolution);
+			}
+		});
+		directives.acceptConstFloatDirective("sunPathRotation", sunPathRotation -> {
+			// An angle in degrees: any finite value.
+			if (Float.isFinite(sunPathRotation)) {
+				this.sunPathRotation = sunPathRotation;
+			} else {
+				warnInvalidScalarDirective("sunPathRotation", sunPathRotation);
+			}
+		});
+		directives.acceptConstFloatDirective("ambientOcclusionLevel", ambientOcclusionLevel -> {
+			// Finite, then clamped to 0..1 as before.
+			if (Float.isFinite(ambientOcclusionLevel)) {
+				this.ambientOcclusionLevel = clamp(ambientOcclusionLevel, 0.0f, 1.0f);
+			} else {
+				warnInvalidScalarDirective("ambientOcclusionLevel", ambientOcclusionLevel);
+			}
+		});
 		// Both spellings land on the same field: the legacy Halflife form the
 		// old packs declare and the modern HalfLife form Iris documents. A
 		// pack declaring both resolves by declaration order, last wins,
 		// exactly as a repeated declaration of one spelling does.
-		directives.acceptConstFloatDirective("wetnessHalflife", wetnessHalfLife -> this.wetnessHalfLife = wetnessHalfLife);
-		directives.acceptConstFloatDirective("wetnessHalfLife", wetnessHalfLife -> this.wetnessHalfLife = wetnessHalfLife);
-		directives.acceptConstFloatDirective("drynessHalflife", drynessHalfLife -> this.drynessHalfLife = drynessHalfLife);
-		directives.acceptConstFloatDirective("drynessHalfLife", drynessHalfLife -> this.drynessHalfLife = drynessHalfLife);
-		directives.acceptConstFloatDirective("eyeBrightnessHalflife", eyeBrightnessHalfLife -> this.eyeBrightnessHalfLife = eyeBrightnessHalfLife);
-		directives.acceptConstFloatDirective("eyeBrightnessHalfLife", eyeBrightnessHalfLife -> this.eyeBrightnessHalfLife = eyeBrightnessHalfLife);
-		directives.acceptConstFloatDirective("centerDepthHalflife", centerDepthHalfLife -> this.centerDepthHalfLife = centerDepthHalfLife);
-		directives.acceptConstFloatDirective("centerDepthHalfLife", centerDepthHalfLife -> this.centerDepthHalfLife = centerDepthHalfLife);
+		directives.acceptConstFloatDirective("wetnessHalflife",
+				wetnessHalfLife -> acceptHalfLife("wetnessHalflife", wetnessHalfLife,
+						value -> this.wetnessHalfLife = value));
+		directives.acceptConstFloatDirective("wetnessHalfLife",
+				wetnessHalfLife -> acceptHalfLife("wetnessHalfLife", wetnessHalfLife,
+						value -> this.wetnessHalfLife = value));
+		directives.acceptConstFloatDirective("drynessHalflife",
+				drynessHalfLife -> acceptHalfLife("drynessHalflife", drynessHalfLife,
+						value -> this.drynessHalfLife = value));
+		directives.acceptConstFloatDirective("drynessHalfLife",
+				drynessHalfLife -> acceptHalfLife("drynessHalfLife", drynessHalfLife,
+						value -> this.drynessHalfLife = value));
+		directives.acceptConstFloatDirective("eyeBrightnessHalflife",
+				eyeBrightnessHalfLife -> acceptHalfLife("eyeBrightnessHalflife", eyeBrightnessHalfLife,
+						value -> this.eyeBrightnessHalfLife = value));
+		directives.acceptConstFloatDirective("eyeBrightnessHalfLife",
+				eyeBrightnessHalfLife -> acceptHalfLife("eyeBrightnessHalfLife", eyeBrightnessHalfLife,
+						value -> this.eyeBrightnessHalfLife = value));
+		directives.acceptConstFloatDirective("centerDepthHalflife",
+				centerDepthHalfLife -> acceptHalfLife("centerDepthHalflife", centerDepthHalfLife,
+						value -> this.centerDepthHalfLife = value));
+		directives.acceptConstFloatDirective("centerDepthHalfLife",
+				centerDepthHalfLife -> acceptHalfLife("centerDepthHalfLife", centerDepthHalfLife,
+						value -> this.centerDepthHalfLife = value));
+	}
+
+	private void acceptHalfLife(String name, float halfLife, FloatConsumer setter) {
+		// A duration in deciseconds: finite and non-negative. Zero
+		// stays legal - the smoothing consumers define a non-positive
+		// half-life as "no smoothing, snap to the target", which a
+		// pack may declare on purpose.
+		if (Float.isFinite(halfLife) && halfLife >= 0.0f) {
+			setter.accept(halfLife);
+		} else {
+			warnInvalidScalarDirective(name, halfLife);
+		}
+	}
+
+	private void warnInvalidScalarDirective(String name, Object value) {
+		if (warnedInvalidScalarDirectives.add(name)) {
+			ShaderLogger.LOGGER.warn("Ignoring invalid " + name + " directive value " + value
+					+ ", keeping the current value");
+		}
 	}
 
 	public ImmutableMap<String, Boolean> getExplicitFlips(String pass) {
@@ -359,12 +429,22 @@ public class PackDirectives {
 
 		for (String prefix : new String[]{"colortex", "shadowcolor"}) {
 			if (buffer.startsWith(prefix)) {
+				int index;
+
 				try {
-					Integer.parseInt(buffer.substring(prefix.length()));
-					return buffer;
+					index = Integer.parseInt(buffer.substring(prefix.length()));
 				} catch (NumberFormatException e) {
 					return null;
 				}
+
+				// Only canonically spelled names denote a target, mirroring
+				// the blend-directive rule: colortex01 or colortex+1 would
+				// otherwise be stored verbatim, never match the colortex1
+				// lookup, and silently no-op instead of warning as unknown;
+				// colortex16 and beyond have no buffer at all.
+				boolean inRange = !"colortex".equals(prefix) || index < IrisLimits.MAX_COLOR_BUFFERS;
+
+				return index >= 0 && inRange && buffer.equals(prefix + index) ? buffer : null;
 			}
 		}
 

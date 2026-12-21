@@ -66,6 +66,34 @@ class ClipControlStateTest {
     }
 
     @Test
+    void repeatedRefusalsWarnOncePerKindButCountEveryCall() {
+        ClipControlState state = ClipControlState.current();
+        for (int i = 0; i < 5; i++) {
+            assertFalse(state.clipControl(ClipControlState.UPPER_LEFT, ClipControlState.ZERO_TO_ONE));
+        }
+        assertEquals(5, state.refusedCount(), "every refused call is still counted");
+        assertTrue(state.clipControlSummary().contains("clipControlRefusalWarnings=1"),
+                state.clipControlSummary());
+        assertEquals(ClipControlState.LOWER_LEFT, state.origin());
+        assertEquals(ClipControlState.NEGATIVE_ONE_TO_ONE, state.depthMode());
+
+        // A different refusal kind still gets its own first warning, even with a
+        // different unknown value each time (the kind is bounded, the value is not).
+        assertFalse(state.clipControl(0x1234, ClipControlState.ZERO_TO_ONE));
+        assertFalse(state.clipControl(0x5678, ClipControlState.ZERO_TO_ONE));
+        assertFalse(state.clipControl(ClipControlState.LOWER_LEFT, 0x1234));
+        assertFalse(state.clipControl(ClipControlState.LOWER_LEFT, 0x5678));
+        assertEquals(9, state.refusedCount());
+        assertTrue(state.clipControlSummary().contains("clipControlRefusalWarnings=3"),
+                state.clipControlSummary());
+
+        // Accepted neighbours are unaffected by the warned kinds.
+        assertTrue(state.clipControl(ClipControlState.LOWER_LEFT, ClipControlState.ZERO_TO_ONE));
+        assertEquals(1, state.acceptedCount());
+        assertEquals(ClipControlState.ZERO_TO_ONE, state.depthMode());
+    }
+
+    @Test
     void summaryCarriesTheStateAndTheCounts() {
         ClipControlState state = ClipControlState.current();
         state.clipControl(ClipControlState.LOWER_LEFT, ClipControlState.ZERO_TO_ONE);

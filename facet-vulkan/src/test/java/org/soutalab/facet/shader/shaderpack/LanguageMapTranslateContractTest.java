@@ -1,6 +1,7 @@
 package org.soutalab.facet.shader.shaderpack;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -66,5 +67,32 @@ class LanguageMapTranslateContractTest {
         ShaderPackRuntime runtime = new ShaderPackRuntime(dir);
         assertTrue(!runtime.packActive());
         assertEquals("SHADOWS", runtime.translate("en_us", "option.SHADOWS", "SHADOWS"));
+    }
+
+    @Test
+    void hyphenatedLangFilesAreReachable(@TempDir Path dir) throws IOException {
+        Path lang = Files.createDirectory(dir.resolve("lang"));
+        Files.writeString(lang.resolve("en-us.lang"), "option.SHADOWS=Shadows\n", StandardCharsets.UTF_8);
+        Files.writeString(lang.resolve("de-de.lang"), "option.SHADOWS=Schatten\n", StandardCharsets.UTF_8);
+        LanguageMap map = new LanguageMap(lang);
+        // the file side is normalised like the request side, fallback included
+        assertEquals(Optional.of("Schatten"), map.translate("de_DE", "option.SHADOWS"));
+        assertEquals(Optional.of("Schatten"), map.translate("de-de", "option.SHADOWS"));
+        assertEquals(Optional.of("Shadows"), map.translate("fr_FR", "option.SHADOWS"));
+        assertEquals(Optional.of("Shadows"), map.translate(null, "option.SHADOWS"));
+        assertEquals(java.util.Set.of("en_us", "de_de"), map.getLanguages());
+        // getTranslations normalises the same way
+        assertEquals("Schatten", map.getTranslations("DE-de").get("option.SHADOWS"));
+        assertNull(map.getTranslations(null));
+        assertNull(map.getTranslations("fr_FR"));
+    }
+
+    @Test
+    void canonicalUnderscoreFileWinsAHyphenCollision(@TempDir Path dir) throws IOException {
+        Path lang = Files.createDirectory(dir.resolve("lang"));
+        Files.writeString(lang.resolve("en-us.lang"), "option.SHADOWS=Hyphen\n", StandardCharsets.UTF_8);
+        Files.writeString(lang.resolve("en_US.lang"), "option.SHADOWS=Underscore\n", StandardCharsets.UTF_8);
+        LanguageMap map = new LanguageMap(lang);
+        assertEquals(Optional.of("Underscore"), map.translate("en_us", "option.SHADOWS"));
     }
 }

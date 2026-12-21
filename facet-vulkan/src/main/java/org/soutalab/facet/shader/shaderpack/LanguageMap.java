@@ -36,7 +36,11 @@ public class LanguageMap {
 		// Basically, we want the immediate files nested in the path for the langFolder
 		// There is also Files.list which can be used for similar behavior
 		try (Stream<Path> stream = Files.list(root)) {
-			stream.filter(path -> !Files.isDirectory(path)).forEach(path -> {
+			// Sorted so that when both en-us.lang and en_us.lang ship, the canonical
+			// underscore spelling wins deterministically ('-' sorts before '_').
+			stream.filter(path -> !Files.isDirectory(path))
+					.sorted(java.util.Comparator.comparing(path -> path.getFileName().toString().toLowerCase(Locale.ROOT)))
+					.forEach(path -> {
 				// Also note that OptiFine uses a property scheme for loading language entries to keep parity with other
 				// OptiFine features
 				final String currentFileName = path.getFileName().toString().toLowerCase(Locale.ROOT);
@@ -46,7 +50,9 @@ public class LanguageMap {
 					return;
 				}
 
-				final String currentLangCode = currentFileName.substring(0, currentFileName.lastIndexOf("."));
+				// Normalise the file side too: en-us.lang must be reachable as en_us,
+				// the spelling translate() normalises every request to.
+				final String currentLangCode = normaliseLanguage(currentFileName.substring(0, currentFileName.lastIndexOf(".")));
 				final Properties properties = new Properties();
 
 				// Use InputStreamReader to avoid the default charset of ISO-8859-1.
@@ -104,6 +110,6 @@ public class LanguageMap {
 
 	public Map<String, String> getTranslations(String language) {
 		// We're returning an immutable map, so the caller can't modify it.
-		return translationMaps.get(language);
+		return language == null ? null : translationMaps.get(normaliseLanguage(language));
 	}
 }

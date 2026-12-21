@@ -18,7 +18,11 @@ import java.util.List;
  * Invalidation is immediate and cheap: {@link #invalidate()} abandons the in-progress cycle (the
  * front face keeps presenting the last complete image) and the next {@link #beginFrame()} starts a
  * fresh cycle on the next frame - there is no frame of delay, because the redraw starts at once and
- * the stale-but-complete front face is what covers the frames the rebuild spans.
+ * the stale-but-complete front face is what covers the frames the rebuild spans. The one exception
+ * is {@link #invalidateCoalesced()}, for state that can change again on the very next tick: it lets
+ * the in-flight cycle finish and queues exactly one fresh cycle behind the flip, because abandoning
+ * a multi-pass cycle on every tick restarts it at pass 0 forever whenever a tick spans fewer frames
+ * than the cycle has passes.
  * <p>
  * The scheduler is pure state and arithmetic: the caller owns the clock and the drawing. It reports
  * which face to build into and which pass range to draw; it never touches Vulkan itself, which is
@@ -49,6 +53,8 @@ public final class HudScheduler {
     private long cyclesAbandoned;
     private StartReason lastStartReason = StartReason.FIRST;
     private boolean startPending = true;
+    /** A coalesced invalidation landed mid-cycle: restart once, right after this cycle flips. */
+    private boolean restartAfterCycle;
 
     /**
      * @param fallbackGroupNanos the per-group cost used before any measurement exists (the census'
@@ -107,7 +113,33 @@ public final class HudScheduler {
         }
         this.cycleActive = false;
         this.startPending = true;
+        this.restartAfterCycle = false;
         this.lastStartReason = StartReason.INVALIDATED;
+    }
+
+    /**
+     * Marks the cached image stale without abandoning a cycle already in flight: the cycle runs
+     * to its flip (the front face presents the last complete image throughout either way, so no
+     * presentation delay is added), and exactly one fresh cycle starts at the next
+     * {@link #beginFrame()} after the flip, capturing the newest state. Repeated calls during one
+     * cycle still queue only that one restart. With no cycle in flight this is
+     * {@link #invalidate()}: the fresh cycle starts at the next frame, zero frames of delay.
+     * <p>
+     * This is the fingerprint path. Several fingerprint fields change on consecutive ticks in
+     * ordinary play (air while underwater, the hurt-time countdown, saturation and health drift,
+     * a ticking scoreboard), and a tick is 50 ms: at any frame rate below 20 fps per pass, a
+     * hard invalidation per tick abandons every multi-pass cycle before its last pass, so the
+     * front face never flips and pass 0 is recaptured every frame - the same starvation
+     * {@link #requestRefresh()} already guards against on the refresh path. Structural changes
+     * (resize, world, screen, pack) must keep using {@link #invalidate()}: they invalidate the
+     * passes already captured, not just their freshness.
+     */
+    public void invalidateCoalesced() {
+        if (!this.cycleActive) {
+            invalidate();
+            return;
+        }
+        this.restartAfterCycle = true;
     }
 
     /** Changes the per-frame budget; the next cycle is planned against the new budget. */
@@ -119,6 +151,7 @@ public final class HudScheduler {
             }
             this.cycleActive = false;
             this.startPending = true;
+            this.restartAfterCycle = false;
             this.lastStartReason = StartReason.BUDGET_CHANGED;
         }
     }
@@ -139,6 +172,7 @@ public final class HudScheduler {
             this.cyclesAbandoned++;
             this.cycleActive = false;
             this.startPending = true;
+            this.restartAfterCycle = false;
             this.lastStartReason = StartReason.SEQUENCE_CHANGED;
         }
         if (!this.cycleActive) {
@@ -155,7 +189,11 @@ public final class HudScheduler {
             this.nextPass = 0;
             this.cycleActive = true;
             this.startPending = false;
-            if (this.cyclesCompleted == 0L && this.cyclesAbandoned == 0L) {
+            if (this.restartAfterCycle) {
+                // The restart a coalesced invalidation queued behind the previous flip.
+                this.restartAfterCycle = false;
+                this.lastStartReason = StartReason.INVALIDATED;
+            } else if (this.cyclesCompleted == 0L && this.cyclesAbandoned == 0L) {
                 this.lastStartReason = StartReason.FIRST;
             }
         }
@@ -181,6 +219,12 @@ public final class HudScheduler {
             this.cycleActive = false;
             this.cyclesCompleted++;
             this.lastStartReason = StartReason.COMPLETED_CYCLE;
+            if (this.restartAfterCycle) {
+                // State changed again while this cycle captured: one fresh cycle follows the
+                // flip at once. The flag stays set until beginFrame consumes it, so the census
+                // names the restart INVALIDATED rather than the completion before it.
+                this.startPending = true;
+            }
         }
     }
 

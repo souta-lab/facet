@@ -196,8 +196,10 @@ public final class Lane4LodFrontend implements PackLodDriver, AutoCloseable {
     private boolean lastBoundLightmapIsReal;
     /** noteVisibleSet calls so far; drives the FACET_LANE4_CENSUS print cadence. */
     private long censusCalls;
-    /** Last FACET_LOD_FOG line printed; the fog line prints on change only. */
-    private String lastFogLine;
+    /** Quantized key of the last FACET_LOD_FOG line printed; see fogLogKey. */
+    private String lastFogKey;
+    /** noteEffectiveFog calls since the last fog line printed; caps boundary oscillation. */
+    private long fogCallsSincePrint;
 
     private final Matrix4f tmpProj = new Matrix4f();
     private final Matrix4f tmpMv = new Matrix4f();
@@ -439,9 +441,9 @@ public final class Lane4LodFrontend implements PackLodDriver, AutoCloseable {
         float effFogEnd = effFog.end();
         float effFogDensity = effFog.density();
         int effFogMode = effFog.mode();
-        noteEffectiveFog(fogLine(fogMode, fogStart, fogEnd, fogDensity,
+        noteEffectiveFog(fogMode, fogStart, fogEnd, fogDensity,
                 effFogMode, effFogStart, effFogEnd, effFogDensity,
-                farEnd, lodDistanceChunks, renderDistanceChunks));
+                farEnd, lodDistanceChunks, renderDistanceChunks);
 
         boolean zeroToOne = zeroToOneInForce();
         int frontFace = PresentFlip.frontFace(Lane1TerrainFrontend.FRONT_FACE, presentFlip);
@@ -819,12 +821,72 @@ public final class Lane4LodFrontend implements PackLodDriver, AutoCloseable {
                 LodCullStage.dispositionName(disp), opaqueQuads, darkOpaqueQuads);
     }
 
-    /** Prints the FACET_LOD_FOG line when the effective fog tuple changes. */
-    private void noteEffectiveFog(String line) {
-        if (!line.equals(this.lastFogLine)) {
-            this.lastFogLine = line;
-            System.out.println(line);
+    /** Minimum noteEffectiveFog calls between continuous-change fog lines. */
+    static final long FOG_LOG_MIN_INTERVAL_CALLS = 120L;
+
+    /**
+     * Prints the FACET_LOD_FOG line when the fog tuple changes materially. The
+     * raw/effective values animate continuously (weather, time of day, medium
+     * transitions), so comparing the formatted line printed a new line on
+     * nearly every frame of a transition, and a value hovering on a rounding
+     * boundary alternated lines frame to frame: change-only was not a bound.
+     * The comparison key quantizes distances to a chunk and densities to
+     * 0.0005, continuous changes print at most once per
+     * {@link #FOG_LOG_MIN_INTERVAL_CALLS} calls, and a suppressed change keeps
+     * the old key so the next due print carries the then-current exact line
+     * (the final-state reading is delayed, never dropped). A discrete change
+     * (raw/effective mode or either distance setting) prints immediately.
+     */
+    private void noteEffectiveFog(int rawMode, float rawStart, float rawEnd, float rawDensity,
+                                  int effMode, float effStart, float effEnd, float effDensity,
+                                  float farEnd, int lodDistanceChunks, int renderDistanceChunks) {
+        this.fogCallsSincePrint++;
+        String key = fogLogKey(rawMode, rawStart, rawEnd, rawDensity,
+                effMode, effStart, effEnd, effDensity,
+                farEnd, lodDistanceChunks, renderDistanceChunks);
+        if (fogLineDue(this.lastFogKey, key, this.fogCallsSincePrint)) {
+            this.lastFogKey = key;
+            this.fogCallsSincePrint = 0L;
+            System.out.println(fogLine(rawMode, rawStart, rawEnd, rawDensity,
+                    effMode, effStart, effEnd, effDensity,
+                    farEnd, lodDistanceChunks, renderDistanceChunks));
         }
+    }
+
+    /**
+     * Quantized comparison key for the fog line: the discrete part (modes and
+     * distance settings) before the {@code |}, then chunk-bucketed distances
+     * and 0.0005-bucketed densities. Package-private and static so the bound
+     * is pinned by a contract test without a device.
+     */
+    static String fogLogKey(int rawMode, float rawStart, float rawEnd, float rawDensity,
+                            int effMode, float effStart, float effEnd, float effDensity,
+                            float farEnd, int lodDistanceChunks, int renderDistanceChunks) {
+        return rawMode + "," + effMode + "," + lodDistanceChunks + "," + renderDistanceChunks
+                + "|" + Math.round(rawStart / 16.0f) + "," + Math.round(rawEnd / 16.0f)
+                + "," + Math.round(rawDensity * 2000.0f)
+                + "," + Math.round(effStart / 16.0f) + "," + Math.round(effEnd / 16.0f)
+                + "," + Math.round(effDensity * 2000.0f)
+                + "," + Math.round(farEnd / 16.0f);
+    }
+
+    /**
+     * Whether a fog line prints now: the first line and any discrete change
+     * print immediately; a continuous (quantized-key) change prints only once
+     * {@link #FOG_LOG_MIN_INTERVAL_CALLS} calls have passed since the last
+     * print, so boundary oscillation cannot print per frame.
+     */
+    static boolean fogLineDue(String lastKey, String key, long callsSincePrint) {
+        if (lastKey == null) {
+            return true;
+        }
+        if (key.equals(lastKey)) {
+            return false;
+        }
+        String lastDiscrete = lastKey.substring(0, lastKey.indexOf('|'));
+        String discrete = key.substring(0, key.indexOf('|'));
+        return !discrete.equals(lastDiscrete)
+                || callsSincePrint >= FOG_LOG_MIN_INTERVAL_CALLS;
     }
 
     /**
@@ -833,7 +895,8 @@ public final class Lane4LodFrontend implements PackLodDriver, AutoCloseable {
      * with the far end and both distance settings they were derived from. Before this
      * promotion the effective curve existed only inside recordOptionAPrePass, so a leg
      * could not read which curve a presented frame actually used (LOD-PLAYREPORT-2026-12-07
-     * section 6.3 instrument hole). Prints on change only, so the log stays bounded.
+     * section 6.3 instrument hole). Prints on material change only (see
+     * noteEffectiveFog), so the log stays bounded.
      */
     static String fogLine(int rawMode, float rawStart, float rawEnd, float rawDensity,
                           int effMode, float effStart, float effEnd, float effDensity,

@@ -369,7 +369,10 @@ public final class SkyLayer {
 
         boolean rotate = props.getBoolean("rotate", true);
         float speed = parseFloat(props.get("speed"), 1.0f, "speed", warnings);
-        if (profile == Profile.OPTIFINE_G5 && (Float.isNaN(speed) || Float.isInfinite(speed) || speed < 0.0f)) {
+        // Non-finite speed is garbled in both profiles (Float.parseFloat accepts
+        // NaN/Infinity forms; a NaN rotation would be silent). Negative speed
+        // stays MCPatcher-legal (reverse rotation) and G5-invalid.
+        if (!Float.isFinite(speed) || (profile == Profile.OPTIFINE_G5 && speed < 0.0f)) {
             return ParseResult.rejected("invalid speed: " + speed, warnings);
         }
 
@@ -438,12 +441,18 @@ public final class SkyLayer {
         }
 
         Set<Weather> weather = parseWeather(props, warnings);
+        if (weather == null) {
+            return ParseResult.rejected("weather has no valid token", warnings);
+        }
         Set<String> biomes = parseBiomes(props, warnings);
-        List<IntRange> heights = parseRangeList(props.tokens("heights"), "heights", warnings);
+        if (biomes == null) {
+            return ParseResult.rejected("biomes has no valid biome or is truncated", warnings);
+        }
+        List<IntRange> heights = parseRangeList(props, "heights", warnings);
         if (heights == null) {
             return ParseResult.rejected("heights has no valid range or is truncated", warnings);
         }
-        List<IntRange> days = parseRangeList(props.tokens("days"), "days", warnings);
+        List<IntRange> days = parseRangeList(props, "days", warnings);
         if (days == null) {
             return ParseResult.rejected("days has no valid range or is truncated", warnings);
         }
@@ -783,6 +792,13 @@ public final class SkyLayer {
         }
     }
 
+    /**
+     * Parses {@code weather=}. An absent key defaults to clear-only. A key that is present but
+     * yields no valid token returns null, mirroring {@code heights=}/{@code days=}: the empty set
+     * would give the layer a weather weight of 0 in every weather, so it would silently never
+     * draw, and the caller rejects the layer instead. An unknown token beside a valid one only
+     * warns.
+     */
     private static Set<Weather> parseWeather(McPatcherProperties props, List<String> warnings) {
         if (!props.contains("weather")) {
             return Collections.unmodifiableSet(EnumSet.of(Weather.CLEAR));
@@ -796,26 +812,35 @@ public final class SkyLayer {
                 default -> warnings.add("unknown weather token '" + token + "' ignored");
             }
         }
-        return Collections.unmodifiableSet(set);
+        return set.isEmpty() ? null : Collections.unmodifiableSet(set);
     }
 
+    /**
+     * Parses {@code biomes=}. An absent key is an empty (unconstrained) set. A key that is present
+     * but yields no valid biome, or that names more than {@link #MAX_LIST_ENTRIES} distinct valid
+     * biomes, returns null, mirroring {@code heights=}/{@code days=}: an empty set would silently
+     * widen the layer to every biome and a truncated one would silently drop the tail the pack
+     * asked for, so the caller rejects the layer instead. An unparseable token beside a valid one
+     * only warns, by name; duplicates past the cap lose nothing and do not reject.
+     */
     private static Set<String> parseBiomes(McPatcherProperties props, List<String> warnings) {
-        List<String> tokens = props.tokens("biomes");
-        if (tokens.isEmpty()) {
+        if (!props.contains("biomes")) {
             return Set.of();
         }
         Set<String> out = new LinkedHashSet<>();
-        for (String token : tokens) {
-            if (out.size() >= MAX_LIST_ENTRIES) {
-                warnings.add("biomes list truncated at " + MAX_LIST_ENTRIES);
-                break;
-            }
+        for (String token : props.tokens("biomes")) {
             String norm = normalizeBiomeName(token);
-            if (norm != null) {
+            if (norm == null) {
+                warnings.add("invalid biomes token '" + token + "' ignored");
+            } else if (!out.contains(norm)) {
+                if (out.size() >= MAX_LIST_ENTRIES) {
+                    warnings.add("biomes list truncated at " + MAX_LIST_ENTRIES);
+                    return null;
+                }
                 out.add(norm);
             }
         }
-        return Collections.unmodifiableSet(out);
+        return out.isEmpty() ? null : Collections.unmodifiableSet(out);
     }
 
     /**
@@ -826,10 +851,11 @@ public final class SkyLayer {
      * {@code heights=} end may be parenthesised as the grammar writes a negative height
      * ({@code (-3)-64}), mirroring CTM; {@code days=} keeps the plain form.
      */
-    private static List<IntRange> parseRangeList(List<String> tokens, String key, List<String> warnings) {
-        if (tokens.isEmpty()) {
+    private static List<IntRange> parseRangeList(McPatcherProperties props, String key, List<String> warnings) {
+        if (!props.contains(key)) {
             return List.of();
         }
+        List<String> tokens = props.tokens(key);
         boolean parenthesisedEnds = "heights".equals(key);
         List<IntRange> out = new ArrayList<>();
         for (String token : tokens) {

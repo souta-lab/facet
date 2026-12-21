@@ -3784,12 +3784,18 @@ public final class FacetGllessHint {
         org.lwjgl.system.MemoryUtil.memPutFloat(params, (float) value);
     }
 
-    /** Named float level-parameter query (e232): written zero answer, like the other named getters. */
+    /**
+     * Named float level-parameter query (e232): the recorded level extent as a float, mirroring the
+     * named int form. It used to write zero unconditionally, so a caller measuring a mip level
+     * through the DSA float spelling divided by zero where the int spelling answered the record.
+     */
     public static void glGetTextureLevelParameterfv(int texture, int level, int pname, long params) {
         if (params == 0L) {
             return;
         }
-        org.lwjgl.system.MemoryUtil.memPutFloat(params, 0.0f);
+        int measured = org.soutalab.facet.glcompat.capture.DirectGlCaptureEntry
+                .texLevelSizeNamed(texture, level, pname);
+        org.lwjgl.system.MemoryUtil.memPutFloat(params, (float) measured);
     }
 
     /** Double generic-attrib query (e232): written zero answer (no LPointer seat exists). */
@@ -5992,9 +5998,9 @@ public final class FacetGllessHint {
      * 256 is right for the two callers that motivated it (the light map and Forge's cloud texture are 256 square) but
      * wrong for every other texture whose callers divide by it: CustomMainMenu's title screen draws its background
      * with {@code MODE.FILL}, whose cover rectangle and texture coordinates both come from this query, and a 1920x1080
-     * slide asked to be 256x256 is drawn at the wrong size. A texture with no record (a proxy target, a level above 0,
-     * a name the uploads never saw) keeps the 256, because a wrong-but-usable divisor is what those callers assume and
-     * a zero is not.
+     * slide asked to be 256x256 is drawn at the wrong size. A texture with no record for the queried level (a proxy
+     * target, a level the uploads never specified, a name they never saw) keeps the 256, because a wrong-but-usable
+     * divisor is what those callers assume and a zero is not.
      */
     public static int glGetTexLevelParameteri(int target, int level, int pname) {
         int measured = org.soutalab.facet.glcompat.capture.DirectGlCaptureEntry.texLevelSize(target, level, pname);

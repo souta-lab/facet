@@ -283,8 +283,9 @@ public final class VulkanGlTexture {
     private boolean directGlAttachment;
     /**
      * Whether this wrapper's sampler compares against a reference value (hardware shadow filtering), taken from
-     * the source GL texture's recorded {@code GL_TEXTURE_COMPARE_MODE} at publication. Only a depth wrapper is
-     * ever created with this set.
+     * the source GL texture's recorded {@code GL_TEXTURE_COMPARE_MODE} at publication and re-confirmed from the
+     * record like every other sampler parameter, so a mode or function set after publication is seen. Only a
+     * depth wrapper is ever created with this set, and only a depth wrapper re-confirms it.
      */
     private boolean samplerCompareEnable;
     /** The comparison the sampler applies when {@link #samplerCompareEnable} is set. */
@@ -2946,14 +2947,42 @@ public final class VulkanGlTexture {
         // reads GL's initial transparent black, which resolves to the historical sampler.
         float[] recordedBorder = new float[4];
         VulkanTextureRegistry.captureStore().textureBorderColor(glTextureId, recordedBorder);
+        // Compare and store the colour SamplerBorderColor.resolve will build, not the raw
+        // recording: a non-finite component resolves to 0 there, and a raw NaN here would
+        // read as changed (NaN != NaN) on every later parameter version bump, rebuilding
+        // the sampler each time for a colour that never moved.
+        recordedBorder[0] = SamplerBorderColor.finiteOrZero(recordedBorder[0]);
+        recordedBorder[1] = SamplerBorderColor.finiteOrZero(recordedBorder[1]);
+        recordedBorder[2] = SamplerBorderColor.finiteOrZero(recordedBorder[2]);
+        recordedBorder[3] = SamplerBorderColor.finiteOrZero(recordedBorder[3]);
         boolean borderChanges = recordedBorder[0] != this.samplerBorderRed
                 || recordedBorder[1] != this.samplerBorderGreen
                 || recordedBorder[2] != this.samplerBorderBlue
                 || recordedBorder[3] != this.samplerBorderAlpha;
+        // The compare pair, for a published depth wrapper only: publication read it once and
+        // re-publishing the same handles returns this wrapper, so a compare mode or function the
+        // mod set after publication was never seen again - hardware shadow filtering silently
+        // stayed off, stayed on, or kept the wrong function. Colour mirrors and publications
+        // never carry compare state and stay untouched. While comparison is off the recorded
+        // function is not applied by GL either, so it does not move the sampler on its own;
+        // turning comparison on reads the function then in force.
+        boolean recordedCompareEnable = this.samplerCompareEnable;
+        int recordedCompareOp = this.samplerCompareOp;
+        if (isDepthExternal()) {
+            recordedCompareEnable = VulkanTextureRegistry.captureStore().textureParameter(glTextureId,
+                    org.lwjgl.opengl.GL14.GL_TEXTURE_COMPARE_MODE)
+                    == org.lwjgl.opengl.GL30.GL_COMPARE_REF_TO_TEXTURE;
+            if (recordedCompareEnable) {
+                recordedCompareOp = vkCompareOpForGl(VulkanTextureRegistry.captureStore().textureParameter(
+                        glTextureId, org.lwjgl.opengl.GL14.GL_TEXTURE_COMPARE_FUNC));
+            }
+        }
+        boolean compareChanges = recordedCompareEnable != this.samplerCompareEnable
+                || recordedCompareOp != this.samplerCompareOp;
         if (modeU == this.addressModeU && modeV == this.addressModeV
                 && magNearest == this.nearestFilter && minNearest == this.nearestMinFilter
                 && mipmapNearest == this.mipmapNearest && !reachChanges && !anisotropyChanges && !lodChanges
-                && !borderChanges) {
+                && !borderChanges && !compareChanges) {
             holdReach(nonMipmapMinFilter, this.samplerMaxLod);
             this.confirmedParameterVersion = parameterVersion;
             return;
@@ -2980,6 +3009,8 @@ public final class VulkanGlTexture {
         float prevMinLodRequest = this.samplerMinLodRequest;
         float prevMaxLodRequest = this.samplerMaxLodRequest;
         float prevLodBiasRequest = this.samplerLodBiasRequest;
+        boolean prevCompareEnable = this.samplerCompareEnable;
+        int prevCompareOp = this.samplerCompareOp;
         int reachWas = this.samplerMaxLod;
         int prevReachHeldByMinFilter = this.reachHeldByMinFilter;
         SamplerConfig replaced = samplerConfig();
@@ -2996,6 +3027,8 @@ public final class VulkanGlTexture {
         this.samplerMinLodRequest = recordedMinLod;
         this.samplerMaxLodRequest = recordedMaxLod;
         this.samplerLodBiasRequest = recordedLodBias;
+        this.samplerCompareEnable = recordedCompareEnable;
+        this.samplerCompareOp = recordedCompareOp;
         if (reachChanges) {
             this.samplerMaxLod = desiredReach;
         }
@@ -3019,6 +3052,8 @@ public final class VulkanGlTexture {
             this.samplerMinLodRequest = prevMinLodRequest;
             this.samplerMaxLodRequest = prevMaxLodRequest;
             this.samplerLodBiasRequest = prevLodBiasRequest;
+            this.samplerCompareEnable = prevCompareEnable;
+            this.samplerCompareOp = prevCompareOp;
             this.samplerMaxLod = reachWas;
             this.reachHeldByMinFilter = prevReachHeldByMinFilter;
             throw failure;
@@ -3059,6 +3094,7 @@ public final class VulkanGlTexture {
                 + " min=" + (this.nearestMinFilter ? "NEAREST" : "LINEAR")
                 + " mipmapMode=" + (this.mipmapNearest ? "NEAREST" : "LINEAR") + " maxLod=" + this.samplerMaxLod
                 + " aniso=" + this.samplerAnisotropy
+                + " compare=" + (this.samplerCompareEnable ? String.valueOf(this.samplerCompareOp) : "off")
                 + " lod=" + lod.minLod() + ".." + lod.maxLod() + " bias=" + lod.mipLodBias()
                 + " (requested " + recordedMinLod + ".." + recordedMaxLod + " bias " + recordedLodBias + ")"
                 + (reachChanges ? " (maxLod was " + reachWas + ", now " + desiredReach
@@ -3117,14 +3153,35 @@ public final class VulkanGlTexture {
     /** Everything a texture-parameter change can move in {@link #createSamplerHandle}. */
     private record SamplerConfig(int addressModeU, int addressModeV, boolean magNearest, boolean minNearest,
             boolean mipmapNearest, float anisotropy, int maxLod, float minLodRequest, float maxLodRequest,
-            float lodBiasRequest, float borderRed, float borderGreen, float borderBlue, float borderAlpha) {
+            float lodBiasRequest, float borderRed, float borderGreen, float borderBlue, float borderAlpha,
+            boolean compareEnable, int compareOp) {
     }
 
     private SamplerConfig samplerConfig() {
         return new SamplerConfig(this.addressModeU, this.addressModeV, this.nearestFilter, this.nearestMinFilter,
                 this.mipmapNearest, this.samplerAnisotropy, this.samplerMaxLod, this.samplerMinLodRequest,
                 this.samplerMaxLodRequest, this.samplerLodBiasRequest, this.samplerBorderRed,
-                this.samplerBorderGreen, this.samplerBorderBlue, this.samplerBorderAlpha);
+                this.samplerBorderGreen, this.samplerBorderBlue, this.samplerBorderAlpha,
+                this.samplerCompareEnable, this.samplerCompareOp);
+    }
+
+    /**
+     * {@return the Vulkan comparison for a recorded GL compare function}. The unrecorded answer is 0, which is
+     * not a GL function value: GL's own default is {@code GL_LEQUAL}, and it is also the answer for a recorded
+     * {@code GL_LEQUAL}, so the default branch is both. Shared by publication
+     * ({@code VulkanTextureRegistry}) and the confirm path above, so the two seats cannot drift.
+     */
+    static int vkCompareOpForGl(int glFunc) {
+        switch (glFunc) {
+            case org.lwjgl.opengl.GL11.GL_NEVER: return VK_COMPARE_OP_NEVER;
+            case org.lwjgl.opengl.GL11.GL_LESS: return VK_COMPARE_OP_LESS;
+            case org.lwjgl.opengl.GL11.GL_EQUAL: return VK_COMPARE_OP_EQUAL;
+            case org.lwjgl.opengl.GL11.GL_GREATER: return VK_COMPARE_OP_GREATER;
+            case org.lwjgl.opengl.GL11.GL_NOTEQUAL: return VK_COMPARE_OP_NOT_EQUAL;
+            case org.lwjgl.opengl.GL11.GL_GEQUAL: return VK_COMPARE_OP_GREATER_OR_EQUAL;
+            case org.lwjgl.opengl.GL11.GL_ALWAYS: return VK_COMPARE_OP_ALWAYS;
+            default: return VK_COMPARE_OP_LESS_OR_EQUAL;
+        }
     }
 
     /**
@@ -5746,9 +5803,9 @@ public final class VulkanGlTexture {
     }
 
     /**
-     * {@return whether this texture's sampler compares against a reference value} - publication took the
-     * source GL texture's recorded {@code GL_TEXTURE_COMPARE_MODE}, so this answers for the sampler the
-     * descriptor will carry. A shadow sampler binding resolved to a texture whose sampler does not compare
+     * {@return whether this texture's sampler compares against a reference value} - publication and the
+     * confirm path take the source GL texture's recorded {@code GL_TEXTURE_COMPARE_MODE}, so this answers
+     * for the sampler the descriptor will carry. A shadow sampler binding resolved to a texture whose sampler does not compare
      * would run a Dref fetch through a plain sampler, whose result is undefined; the mod-program prepare
      * path asks this so it can refuse that pairing by name instead.
      */

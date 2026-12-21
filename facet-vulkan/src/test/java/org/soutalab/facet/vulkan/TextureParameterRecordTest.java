@@ -191,4 +191,45 @@ class TextureParameterRecordTest {
         record.set(1, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE, "test");
         assertEquals(GL_CLAMP_TO_EDGE, record.recordedValue(1, GL_TEXTURE_WRAP_S));
     }
+
+    @Test
+    void hugeTextureNamesRecordVersionAndForgetWithoutSizingTheTableToTheName() {
+        TextureParameterRecord record = new TextureParameterRecord();
+        int huge = Integer.MAX_VALUE;
+        assertEquals(0, record.version(huge));
+        record.forget(huge);
+        assertEquals(0, record.version(huge), "forgetting a never-recorded name creates no version seat");
+        record.set(huge, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE, "test");
+        assertEquals(GL_CLAMP_TO_EDGE, record.recordedValue(huge, GL_TEXTURE_WRAP_S));
+        assertEquals(1, record.version(huge));
+        record.setBorderColor(huge, 1.0f, 0.0f, 0.0f, 1.0f, "test");
+        assertEquals(2, record.version(huge));
+        int confirmedBeforeForget = record.version(huge);
+        record.forget(huge);
+        assertFalse(record.isRecorded(huge, GL_TEXTURE_WRAP_S));
+        assertEquals(confirmedBeforeForget + 1, record.version(huge),
+                "the sparse seat keeps the monotonic forget bump (#1178)");
+        record.set(huge, GL_TEXTURE_WRAP_T, GL_REPEAT, "test");
+        assertEquals(confirmedBeforeForget + 2, record.version(huge));
+        // Ordinary names keep their own seats beside the sparse one.
+        record.set(7, GL_TEXTURE_WRAP_S, GL_REPEAT, "test");
+        assertEquals(1, record.version(7));
+    }
+
+    @Test
+    void floatSetterCannotGrowTheIntRecordPastItsCap() {
+        TextureParameterRecord record = new TextureParameterRecord();
+        for (int name = 1; name <= (1 << 16); name++) {
+            record.set(name, GL_TEXTURE_WRAP_S, GL_REPEAT, "test");
+        }
+        record.setFloat(70000, GL_TEXTURE_LOD_BIAS, -0.5f, "test");
+        assertFalse(record.isRecorded(70000, GL_TEXTURE_LOD_BIAS),
+                "a float-spelled call must not put the int record past its cap");
+        assertEquals(0.0f, record.floatValueOr(70000, GL_TEXTURE_LOD_BIAS, 0.0f),
+                "a refused call puts neither record");
+        assertTrue(record.summary().contains("overflow=1"), record.summary());
+        // An existing key still updates at the cap, float spelling included.
+        record.setFloat(1, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE, "test");
+        assertEquals(GL_CLAMP_TO_EDGE, record.recordedValue(1, GL_TEXTURE_WRAP_S));
+    }
 }

@@ -478,6 +478,20 @@ public final class ValidationClient {
     }
 
     /**
+     * The Fly pose: the e2e fly leg's camera (x=0.5 y=100 z=0.5 yaw=270 pitch=20), high above the E2EE world
+     * looking down 20 degrees at the forest canopy around the origin. The terrain scene's flat-world floors do
+     * not describe that picture, so a terrain run resolved to this pose is judged by the Fly gate
+     * ({@link #facet$flyTerrainGate}) and calibrated against this pose constant.
+     */
+    private static final CameraPose facet$FLY_POSE = new CameraPose(0.5D, 100.0D, 0.5D, 270.0F, 20.0F);
+
+    /** Whether a resolved pose is exactly the Fly pose: every field, no tolerance - a nearby pose is another picture. */
+    private static boolean facet$isFlyPose(CameraPose pose) {
+        return pose.x == facet$FLY_POSE.x && pose.y == facet$FLY_POSE.y && pose.z == facet$FLY_POSE.z
+                && pose.yaw == facet$FLY_POSE.yaw && pose.pitch == facet$FLY_POSE.pitch;
+    }
+
+    /**
      * A scene: what is captured, from where, and what the picture has to show.
      * <p>
      * The floors are not copied from a run of the same kind as the run under test. They come from a real GL-bridge
@@ -1551,7 +1565,7 @@ public final class ValidationClient {
                 return facet$uncalibratedGate(scene);
             case TERRAIN:
             default:
-                return facet$terrainGate();
+                return facet$isFlyPose(facet$resolvePose(scene)) ? facet$flyTerrainGate() : facet$terrainGate();
         }
     }
 
@@ -1640,6 +1654,53 @@ public final class ValidationClient {
                 + " nonBackgroundFraction>=0.40, verticalBands>=250, blackFraction<=0.05; margin: " + margin;
         return new SceneGate(PRESENTED_DISTINCT_COLOUR_FLOOR, 0.40D, 250, 0.05D, 0.0D, 0.0D, 0, 0.0D, reference, runs,
                 numbers, margin, true);
+    }
+
+    /**
+     * The terrain scene's floors at the Fly pose, measured on two GL reference runs with the camera held at the
+     * pose (flight disabled, {@code flightFromTick=100000}, so the capture camera never leaves the pose - the
+     * 2420b reference was unusable for exactly that reason: its capture was taken at x=300.46 after flight).
+     * <p>
+     * References (Celeritas 2.5.0-dev as the GL reference renderer, E2EE pack, render distance 12, 1280x720,
+     * camera x=0.5 y=100 z=0.5 yaw=270 pitch=20, worldType=default seed 12345678 fixedWorldTime worldTime=6000,
+     * capture at tick 200, picture = the capture PNG, statistics computed with this class's own
+     * {@code Picture.stats()} algorithm over the PNG because the GL-reference harness verdict does not wire the
+     * tick-200 stage picture into the world-stage judge - see the 2424 lane record):
+     * <ul>
+     * <li>{@code glref-e2e-flypose-2424a} (2026-12-21 09:07-09:10 JST, run dir
+     * {@code .gv-verify/run-glref-e2e-flypose-2424a}): distinctColours=19751, nonBackgroundFraction=0.832496,
+     * verticalBands=720, blackFraction=0.004612, backgroundColour=0xB6D1FF.</li>
+     * <li>{@code glref-e2e-flypose-2424b} (2026-12-21 09:40-09:43 JST, the same scene at the same pose, for the
+     * run-to-run spread): distinctColours=18633, nonBackgroundFraction=0.826179, verticalBands=720,
+     * blackFraction=0.004628, backgroundColour=0xB6D1FF. The Facet arm's own two captures at this pose measured
+     * nonBackgroundFraction 0.895668/0.896608, verticalBands 720, blackFraction 0.005405/0.005413 - all inside
+     * these floors.</li>
+     * </ul>
+     * The floors follow the terrain factory's rule (the smaller reference with a stated margin):
+     * {@code nonBackgroundFraction >= 0.4544} is 55% of the smaller measured 0.826179 (the two runs differ by
+     * 0.006317, so the floor is 73x the measured spread); {@code verticalBands >= 280} is 39% of the smaller
+     * measured 720, truncated to an integer the way the terrain factory's 250 is; {@code blackFraction <= 0.0546}
+     * is the larger measured 0.004628 + 0.05.
+     */
+    private static SceneGate facet$flyTerrainGate() {
+        String runs = "glref-e2e-flypose-2424a (2026-12-21 09:07-09:10 JST, .gv-verify/run-glref-e2e-flypose-2424a)"
+                + " and glref-e2e-flypose-2424b (2026-12-21 09:40-09:43 JST,"
+                + " .gv-verify/run-glref-e2e-flypose-2424b), both Celeritas 2.5.0-dev GL reference, scene=terrain"
+                + " in the E2EE pack at x=0.5 y=100 z=0.5 yaw=270 pitch=20, render distance 12, 1280x720, flight"
+                + " disabled (flightFromTick=100000), capture at tick 200, statistics over the capture PNG with"
+                + " Picture.stats()' own algorithm";
+        String numbers = "glref-e2e-flypose-2424a: distinctColours=19751 nonBackgroundFraction=0.832496"
+                + " verticalBands=720 blackFraction=0.004612 backgroundColour=0xB6D1FF;"
+                + " glref-e2e-flypose-2424b: distinctColours=18633 nonBackgroundFraction=0.826179 verticalBands=720"
+                + " blackFraction=0.004628 (spread: 1118 colours, 0.006317 non-background, 0 bands, 0.000016 black)";
+        String margin = "nonBackgroundFraction floor 0.4544 = 55% of the smaller reference 0.826179 (73x the"
+                + " measured spread of 0.006317); verticalBands floor 280 = 39% of the smaller reference 720"
+                + " (280.8 truncated, the terrain factory's integer form); blackFraction ceiling 0.0546 = larger"
+                + " measured 0.004628 + 0.05";
+        String reference = "gl-reference " + runs + ": " + numbers + " -> floors distinctColours>16,"
+                + " nonBackgroundFraction>=0.4544, verticalBands>=280, blackFraction<=0.0546; margin: " + margin;
+        return new SceneGate(PRESENTED_DISTINCT_COLOUR_FLOOR, 0.4544D, 280, 0.0546D, 0.0D, 0.0D, 0, 0.0D, reference,
+                runs, numbers, margin, true);
     }
 
     /**
@@ -2022,7 +2083,13 @@ public final class ValidationClient {
         }
         StringBuilder key = new StringBuilder();
         key.append("scene=").append(scene.name);
-        key.append(" pose=").append(facet$referencePose(scene).describe());
+        // The Fly-pose variant: a terrain run resolved to the Fly pose is judged by the Fly gate, whose floors
+        // were measured at the Fly pose, so the reference key names the Fly pose constant. The pose written here
+        // is the constant's own describe(), never the candidate's live pose object (A03); the selection between
+        // the two constants follows the run's resolved pose the same way the gate factory's does.
+        CameraPose referencePose = scene == Scene.TERRAIN && facet$isFlyPose(facet$resolvePose(scene))
+                ? facet$FLY_POSE : facet$referencePose(scene);
+        key.append(" pose=").append(referencePose.describe());
         // The scene's own stack, mapped the way the run's key maps it. A scene that names its own flat world (the
         // GTCEu showcase does, so its rows do not stand in the default stack's lava) would otherwise never match its
         // own reference: the key said "default" while the run said the stack string, and a calibrated scene reported
@@ -6924,7 +6991,34 @@ public final class ValidationClient {
                 + " worstMillis=" + (this.facet$tickWorstNanos / 1_000_000L) + " samples=" + count;
     }
 
+    /**
+     * Effective deadline for the fixed-pose world capture.
+     * <p>
+     * Flight and camera sweep are defined as post-capture replays, but their default start tick (400) equals
+     * {@link #CAPTURE_DEADLINE_TICK} (400). When {@link #PIN_SECTIONS} does not settle early, waiting until tick 400
+     * collides with flight starting on the same tick, moving the camera before the fixed capture and its deferred
+     * presented-image verdict complete. Capping the deadline at {@code motionStartTick - 20} (floored at 200 and never
+     * exceeding {@code configuredDeadline}) finishes the fixed capture before scheduled motion begins.
+     */
+    static int facet$effectiveCaptureDeadlineTick(int configuredDeadline, double flightSpeed, int flightFromTick,
+            float cameraSweepRate, int cameraSweepFromTick) {
+        int deadline = configuredDeadline;
+        if (flightSpeed != 0.0D) {
+            deadline = Math.min(deadline, Math.max(200, flightFromTick - 20));
+        }
+        if (cameraSweepRate != 0.0F) {
+            deadline = Math.min(deadline, Math.max(200, cameraSweepFromTick - 20));
+        }
+        return deadline;
+    }
+
+    private int facet$effectiveCaptureDeadlineTick() {
+        return facet$effectiveCaptureDeadlineTick(CAPTURE_DEADLINE_TICK, facet$flightSpeed, facet$flightFromTick,
+                facet$cameraSweepRate, facet$cameraSweepFromTick);
+    }
+
     private boolean facet$captureDue() {
+        int captureDeadlineTick = facet$effectiveCaptureDeadlineTick();
         // Bounded trace (issue #354): a leg that ends NO_CAPTURE cannot say which gate refused, and on Intel the
         // frame rate is low enough that "the ticks advanced" is not the same as "this function ran". Off unless
         // -Dfacet.validation.captureTrace=true; 24 lines is enough for the whole pre-deadline window.
@@ -6932,7 +7026,7 @@ public final class ValidationClient {
             this.facet$captureTraceLines++;
             System.out.println("[Facet] FACET_CAPTURE_TRACE tick=" + worldTicks + " frames=" + worldFrames
                     + " frameFloor=" + (worldTicks < 200 || worldFrames < CAPTURE_MIN_WORLD_FRAMES)
-                    + " pin=" + PIN_SECTIONS + " deadline=" + CAPTURE_DEADLINE_TICK
+                    + " pin=" + PIN_SECTIONS + " deadline=" + captureDeadlineTick
                     + " condition=" + CAPTURE_CONDITION);
         }
         if (worldTicks < 200 || worldFrames < CAPTURE_MIN_WORLD_FRAMES) {
@@ -6942,7 +7036,7 @@ public final class ValidationClient {
         // Without this the held warm window (ticks 400..600) re-ran the section-count poll on every frame - in the GL
         // reference arm that poll builds and regex-parses the F3 strings (leg tickjfr-celeritas-1: 25 of 525 client
         // thread samples) - and overwrote the condition that actually fired with a deadline string.
-        if (facet$captureStarted && worldTicks >= CAPTURE_DEADLINE_TICK) {
+        if (facet$captureStarted && worldTicks >= captureDeadlineTick) {
             return true;
         }
         // A cross-leg comparison needs both legs to hold the same world, and measured they do not: two legs of the
@@ -6988,7 +7082,7 @@ public final class ValidationClient {
             // worldTicks reached 3093 - the entity probe's per-tick respawns kept the settle from ever being
             // reached, and a leg that never settles must still report the world it saw instead of ending
             // silently (issue #354). The clause that refused is named, so a leg says which one it timed out on.
-            if (worldTicks >= CAPTURE_DEADLINE_TICK) {
+            if (worldTicks >= captureDeadlineTick) {
                 String refused = listed <= 0 || listed > PIN_SECTIONS ? "listed " + listed + " of " + PIN_SECTIONS
                         : this.facet$pinnedSectionsStableFrames < PIN_SECTIONS_STABLE_FRAMES
                                 ? "stable " + this.facet$pinnedSectionsStableFrames + " of " + PIN_SECTIONS_STABLE_FRAMES
@@ -7016,7 +7110,7 @@ public final class ValidationClient {
                 facet$captureConditionFired = "sections-target (pendingP1=" + pendingP1 + ", held=" + heldBuilds + ")";
                 return true;
             }
-            if (worldTicks >= CAPTURE_DEADLINE_TICK) {
+            if (worldTicks >= captureDeadlineTick) {
                 facet$captureConditionFired = "sections-deadline (listed " + listed + " of "
                         + CAPTURE_SECTIONS + ", jeiSettled=" + this.facet$jeiSettled() + ")";
                 return true;
@@ -7044,7 +7138,7 @@ public final class ValidationClient {
                         + ", pendingP1=" + tickP1 + ", jeiSettled=" + jeiSettled + ")";
                 return true;
             }
-            if (worldTicks >= CAPTURE_DEADLINE_TICK) {
+            if (worldTicks >= captureDeadlineTick) {
                 facet$captureConditionFired = "tick-sections-deadline (listed " + tickListed + " of "
                         + CAPTURE_SECTIONS + ", jeiSettled=" + this.facet$jeiSettled() + ")";
                 return true;
@@ -7054,7 +7148,7 @@ public final class ValidationClient {
         java.util.List<String> lines = facet$rendererDebugLines();
         int listed = facet$listedSections(lines);
         if (listed < 0) {
-            if (worldTicks >= CAPTURE_DEADLINE_TICK) {
+            if (worldTicks >= captureDeadlineTick) {
                 facet$captureConditionFired = "built-deadline (no section count in the debug strings)";
                 return true;
             }
@@ -7070,7 +7164,7 @@ public final class ValidationClient {
             facet$captureConditionFired = "built-stable";
             return true;
         }
-        if (worldTicks >= CAPTURE_DEADLINE_TICK) {
+        if (worldTicks >= captureDeadlineTick) {
             facet$captureConditionFired = "built-deadline";
             return true;
         }
@@ -15633,7 +15727,10 @@ public final class ValidationClient {
      * drawn with them. See the note in {@link #frame(TickEvent.RenderTickEvent)} for why this is not in the END half.
      */
     private void facet$applyClientPoseOverride(Minecraft mc) {
-        if (facet$cameraSweepRate != 0.0F && mc.player != null && mc.world != null
+        // Post-capture motion (camera sweep and flight) must not move the camera until the fixed-pose capture and its
+        // deferred presented-image verdict have completed, otherwise facet$gateCamera observes a moved camera and fails
+        // the pose-at-capture assertion even when the capture deadline was scheduled before motionStartTick.
+        if (facet$cameraSweepRate != 0.0F && facet$pictureVerdictTaken && mc.player != null && mc.world != null
                 && worldTicks >= facet$cameraSweepFromTick) {
             float yaw = facet$pose.yaw + facet$cameraSweepRate
                     * (worldTicks - facet$cameraSweepFromTick + mc.getRenderPartialTicks()) / 20.0F;
@@ -15649,7 +15746,7 @@ public final class ValidationClient {
             facet$cameraSweepFrames++;
             facet$cameraSweepLastYaw = yaw;
         }
-        if (facet$flightSpeed != 0.0D && mc.player != null && mc.world != null
+        if (facet$flightSpeed != 0.0D && facet$pictureVerdictTaken && mc.player != null && mc.world != null
                 && worldTicks >= facet$flightFromTick) {
             // Positions are absolute in time like the sweep's yaw, so a slow frame does not shorten the path; the
             // previous-tick fields are set with it so the frame is drawn exactly here instead of interpolated back.

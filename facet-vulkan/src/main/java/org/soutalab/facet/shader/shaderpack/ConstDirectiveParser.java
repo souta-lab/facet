@@ -38,7 +38,42 @@ public class ConstDirectiveParser {
 				end++;
 			}
 
-			findDirectiveInLine(source.substring(start, end)).ifPresent(directives::add);
+			// A line may carry several directives back to back
+			// ("const int a = 1; const int b = 2;"): parse each const statement at the
+			// head of the remaining line, then continue after its semicolon. The first
+			// statement that is not a const statement ends the line, so a directive
+			// spelled inside a trailing comment or after other code stays hidden,
+			// exactly as it was when only the first directive per line was read.
+			String line = source.substring(start, end);
+			int pos = 0;
+
+			while (true) {
+				while (pos < line.length() && Character.isWhitespace(line.charAt(pos))) {
+					pos++;
+				}
+
+				String rest = line.substring(pos);
+
+				if (rest.startsWith(";")) {
+					pos++;
+					continue;
+				}
+
+				if (!rest.startsWith("const") || rest.length() == "const".length()
+						|| !Character.isWhitespace(rest.charAt("const".length()))) {
+					break;
+				}
+
+				int semicolon = rest.indexOf(';');
+
+				if (semicolon < 0) {
+					break;
+				}
+
+				findDirectiveInLine(rest).ifPresent(directives::add);
+				pos += semicolon + 1;
+			}
+
 			from = end;
 		}
 
@@ -168,6 +203,49 @@ public class ConstDirectiveParser {
 		// We make no attempt to properly parse / verify the value here, that responsibility lies with whatever code
 		// is working with the directives.
 		return Optional.of(new ConstDirective(type, key, value));
+	}
+
+	/**
+	 * Parses an integer literal as GLSL spells it, for const directive
+	 * values: decimal, octal with a leading zero ({@code 010} is 8), or
+	 * hexadecimal with a {@code 0x}/{@code 0X} prefix, with an optional
+	 * sign. {@link Integer#parseInt} alone reads {@code 010} as decimal
+	 * 10 and rejects {@code 0x800} outright, so a pack writing either
+	 * form was silently misread or dropped. An octal spelling carrying
+	 * 8 or 9 is not a valid GLSL literal and is refused, as is anything
+	 * outside the int range; callers already log and drop a
+	 * {@link NumberFormatException}.
+	 */
+	public static int parseGlslInt(String text) {
+		String digits = text.trim();
+		boolean negative = false;
+
+		if (digits.startsWith("+") || digits.startsWith("-")) {
+			negative = digits.charAt(0) == '-';
+			digits = digits.substring(1);
+		}
+
+		int radix = 10;
+
+		if (digits.startsWith("0x") || digits.startsWith("0X")) {
+			radix = 16;
+			digits = digits.substring(2);
+		} else if (digits.length() > 1 && digits.charAt(0) == '0') {
+			radix = 8;
+		}
+
+		if (digits.isEmpty()) {
+			throw new NumberFormatException("empty integer literal: " + text);
+		}
+
+		long magnitude = Long.parseLong(digits, radix);
+		long value = negative ? -magnitude : magnitude;
+
+		if (value < Integer.MIN_VALUE || value > Integer.MAX_VALUE) {
+			throw new NumberFormatException("integer literal out of range: " + text);
+		}
+
+		return (int) value;
 	}
 
 	private static boolean startsWithWhitespace(String text) {

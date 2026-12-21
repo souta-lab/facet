@@ -13,7 +13,8 @@ import org.soutalab.facet.glcompat.GlCompatLog;
  *   y is not flipped), so accepting and recording it states exactly what the draws already do.
  *   <li>{@code GL_UPPER_LEFT} contradicts that row order. Recording it would claim a flip no
  *   seat performs, so the call is refused: the state keeps its previous value, the refusal is
- *   counted and warned - never a silent no-op.
+ *   counted and warned once per refusal kind - never a silent no-op, and never log spam
+ *   from a caller repeating the refused call.
  *   <li>{@code GL_NEGATIVE_ONE_TO_ONE} is the depth convention the translator's injection
  *   ({@code gl_Position.z = (gl_Position.z + gl_Position.w) * 0.5}) already assumes.
  *   <li>{@code GL_ZERO_TO_ONE} is effective, not just recorded (R-287 F1'/F3', audit
@@ -52,10 +53,18 @@ public final class ClipControlState {
         return CURRENT;
     }
 
+    // Bounded refusal kinds, one warning each per context: a caller repeating a refused
+    // call every frame must not spam the log. The first example of each kind is warned;
+    // later refusals of that kind are still counted in refused, just not warned again.
+    private static final int WARNED_UPPER_LEFT = 1;
+    private static final int WARNED_UNKNOWN_ORIGIN = 2;
+    private static final int WARNED_UNKNOWN_DEPTH_MODE = 4;
+
     private int origin = LOWER_LEFT;
     private int depthMode = NEGATIVE_ONE_TO_ONE;
     private long accepted;
     private long refused;
+    private int warnedRefusalKinds;
 
     private ClipControlState() {
     }
@@ -85,13 +94,18 @@ public final class ClipControlState {
      */
     public boolean clipControl(int origin, int depthMode) {
         String refusal = null;
+        int refusalKind = 0;
+        boolean warn;
         synchronized (this) {
             if (origin == UPPER_LEFT) {
                 refusal = "GL_UPPER_LEFT contradicts the converter's GL row order";
+                refusalKind = WARNED_UPPER_LEFT;
             } else if (origin != LOWER_LEFT) {
                 refusal = "unknown clip origin 0x" + Integer.toHexString(origin);
+                refusalKind = WARNED_UNKNOWN_ORIGIN;
             } else if (depthMode != NEGATIVE_ONE_TO_ONE && depthMode != ZERO_TO_ONE) {
                 refusal = "unknown clip depth mode 0x" + Integer.toHexString(depthMode);
+                refusalKind = WARNED_UNKNOWN_DEPTH_MODE;
             }
             if (refusal == null) {
                 this.origin = origin;
@@ -100,9 +114,14 @@ public final class ClipControlState {
                 return true;
             }
             this.refused++;
+            warn = (this.warnedRefusalKinds & refusalKind) == 0;
+            this.warnedRefusalKinds |= refusalKind;
         }
-        GlCompatLog.LOGGER.warn("glClipControl refused ({}): origin=0x{} depthMode=0x{}; state unchanged",
-                refusal, Integer.toHexString(origin), Integer.toHexString(depthMode));
+        if (warn) {
+            GlCompatLog.LOGGER.warn("glClipControl refused ({}): origin=0x{} depthMode=0x{}; state unchanged"
+                            + " (further refusals of this kind are counted, not warned)",
+                    refusal, Integer.toHexString(origin), Integer.toHexString(depthMode));
+        }
         return false;
     }
 
@@ -111,7 +130,8 @@ public final class ClipControlState {
         return "clipOrigin=0x" + Integer.toHexString(this.origin)
                 + " clipDepthMode=0x" + Integer.toHexString(this.depthMode)
                 + " clipControlAccepted=" + this.accepted
-                + " clipControlRefused=" + this.refused;
+                + " clipControlRefused=" + this.refused
+                + " clipControlRefusalWarnings=" + Integer.bitCount(this.warnedRefusalKinds);
     }
 
     /** Restores the GL defaults and clears the counters. For tests only. */
@@ -120,5 +140,6 @@ public final class ClipControlState {
         this.depthMode = NEGATIVE_ONE_TO_ONE;
         this.accepted = 0;
         this.refused = 0;
+        this.warnedRefusalKinds = 0;
     }
 }

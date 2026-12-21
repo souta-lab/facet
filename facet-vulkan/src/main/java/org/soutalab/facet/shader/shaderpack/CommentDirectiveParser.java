@@ -145,10 +145,10 @@ public class CommentDirectiveParser {
 		private int regionEnd = -1;
 		private boolean regionInLineComment;
 		private int resumeIndex;
-		// First '\n' at or after the last position it was computed for,
-		// -1 when none remains, -2 before first use. Cached so string
+		// First line break at or after the last position it was computed
+		// for, -1 when none remains, -2 before first use. Cached so string
 		// handling does not rescan to end-of-line per quote.
-		private int nextNewline = -2;
+		private int nextLineBreak = -2;
 
 		OpenerScanner(String haystack) {
 			this.haystack = haystack;
@@ -164,7 +164,7 @@ public class CommentDirectiveParser {
 			}
 			while (index < opener) {
 				if (haystack.startsWith("//", index)) {
-					int lineEnd = newlineFrom(index);
+					int lineEnd = lineBreakFrom(index);
 					if (lineEnd == -1 || lineEnd >= opener) {
 						regionEnd = lineEnd == -1 ? haystack.length() : lineEnd;
 						regionInLineComment = true;
@@ -183,7 +183,7 @@ public class CommentDirectiveParser {
 					index = blockEnd + 2;
 				} else if (haystack.charAt(index) == '"') {
 					int stringEnd = haystack.indexOf('"', index + 1);
-					int lineEnd = newlineFrom(index);
+					int lineEnd = lineBreakFrom(index);
 					if (stringEnd == -1 || (lineEnd != -1 && lineEnd < stringEnd)) {
 						index++;
 					} else if (stringEnd + 1 > opener) {
@@ -201,11 +201,25 @@ public class CommentDirectiveParser {
 			return false;
 		}
 
-		private int newlineFrom(int from) {
-			if (nextNewline != -1 && nextNewline < from) {
-				nextNewline = haystack.indexOf('\n', from);
+		// A line comment ends at any line break, not only '\n': shader
+		// sources are read raw, so a CR-only (or CR-separated) file would
+		// otherwise swallow every directive after the first '//' as
+		// commented out. Same terminator set ConstDirectiveParser uses.
+		private int lineBreakFrom(int from) {
+			if (nextLineBreak != -1 && nextLineBreak < from) {
+				nextLineBreak = -1;
+				for (int i = from; i < haystack.length(); i++) {
+					if (isLineBreak(haystack.charAt(i))) {
+						nextLineBreak = i;
+						break;
+					}
+				}
 			}
-			return nextNewline;
+			return nextLineBreak;
+		}
+
+		private static boolean isLineBreak(char c) {
+			return c == '\n' || c == '\r' || c == '\u000B' || c == '\f' || c == '\u0085' || c == '\u2028' || c == '\u2029';
 		}
 	}
 

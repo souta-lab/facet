@@ -303,6 +303,86 @@ final class ModGlslTranslatorStructUniformTest {
         assertCompiles(result.vertex(), Shaderc.shaderc_compute_shader);
     }
 
+    /**
+     * A member declaration may carry several declarators of the one type
+     * ({@code float a, b;}): each becomes its own member, in order, with its own
+     * array size, so the layout and leaf expansion match the one-per-line spelling.
+     */
+    @Test
+    void lowersMultiDeclaratorStructMembers() {
+        Result result = ModGlslTranslator.translateDirect(VERTEX, """
+                #version 120
+                struct Pair {
+                    float a, b;
+                    vec3 c, d[2];
+                };
+                uniform Pair pair;
+                void main() {
+                    gl_FragColor = vec4(pair.c + pair.d[0] + pair.d[1], pair.a + pair.b);
+                }
+                """);
+        assertTrue(result.ok(), () -> "multi-declarator struct refused: " + result.failure());
+        Map<String, UniformMember> byName = result.uniforms().stream()
+                .collect(Collectors.toMap(UniformMember::name, Function.identity()));
+        // Pair by the std140 struct rules: a@0, b@4, c@16, d@32 (array stride 16),
+        // size 64; the struct sits after the injected standard mat4 at offset 64.
+        assertEquals(5, result.uniforms().size());
+        assertLeaf(byName, "pair.a", "float", 64);
+        assertLeaf(byName, "pair.b", "float", 64 + 4);
+        assertLeaf(byName, "pair.c", "vec3", 64 + 16);
+        assertLeaf(byName, "pair.d", "vec3", 64 + 32);
+        assertEquals(2, byName.get("pair.d").arrayLength());
+        assertEquals(128, result.uniformBlockSize());
+        assertTrue(result.fragment().contains("float a;\n    float b;"),
+                () -> "members not normalised one per line:\n" + result.fragment());
+        assertCompiles(result.fragment(), Shaderc.shaderc_fragment_shader);
+    }
+
+    @Test
+    void refusesDuplicateAndInitializedStructMembers() {
+        Result duplicate = ModGlslTranslator.translateDirect(VERTEX, """
+                #version 120
+                struct Pair {
+                    float a, a;
+                };
+                uniform Pair pair;
+                void main() {
+                    gl_FragColor = vec4(pair.a);
+                }
+                """);
+        assertFalse(duplicate.ok());
+        assertTrue(duplicate.failure().contains("declares member a twice"),
+                () -> "unexpected failure: " + duplicate.failure());
+
+        Result initialized = ModGlslTranslator.translateDirect(VERTEX, """
+                #version 120
+                struct Pair {
+                    float a = 1.0, b;
+                };
+                uniform Pair pair;
+                void main() {
+                    gl_FragColor = vec4(pair.a + pair.b);
+                }
+                """);
+        assertFalse(initialized.ok());
+        assertTrue(initialized.failure().contains("initializer"),
+                () -> "unexpected failure: " + initialized.failure());
+
+        Result garbage = ModGlslTranslator.translateDirect(VERTEX, """
+                #version 120
+                struct Pair {
+                    float a, ;
+                };
+                uniform Pair pair;
+                void main() {
+                    gl_FragColor = vec4(pair.a);
+                }
+                """);
+        assertFalse(garbage.ok());
+        assertTrue(garbage.failure().contains("not lowered"),
+                () -> "unexpected failure: " + garbage.failure());
+    }
+
     private static void assertLeaf(Map<String, UniformMember> byName, String name, String type, int offset) {
         UniformMember leaf = byName.get(name);
         assertTrue(leaf != null, () -> "leaf " + name + " missing from " + byName.keySet());

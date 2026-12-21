@@ -1208,6 +1208,20 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
         SamplerBorderColor.Resolved border = SamplerBorderColor.resolve(params.borderRed(),
                 params.borderGreen(), params.borderBlue(), params.borderAlpha(),
                 this.context.customBorderColorEnabled());
+        // The recorded LOD range/bias and anisotropy, resolved the mirror route's way
+        // (SamplerLodRange/SamplerAnisotropy): the reach is the written-level cap the
+        // key already carries (0 under a non-mipmap min filter, as before), so GL's
+        // initial values resolve to the historical minLod 0 / maxLod = cap / bias 0 /
+        // anisotropy disabled, and a recorded request can only narrow within the cap.
+        SamplerLodRange.Resolved lod = SamplerLodRange.resolve(
+                params.mipmapEnabled() ? key.maxLodLevel() : 0,
+                params.minLod(), params.maxLod(), params.lodBias(),
+                this.context.maxSamplerLodBias());
+        SamplerAnisotropy.Resolved anisotropy = SamplerAnisotropy.resolve(params.maxAnisotropy(),
+                this.context.samplerAnisotropyEnabled(), this.context.maxSamplerAnisotropy());
+        if (anisotropy.wantedButUnsupported()) {
+            SamplerAnisotropy.noteWantedButUnsupported();
+        }
         try (MemoryStack stack = MemoryStack.stackPush()) {
             var info = org.lwjgl.vulkan.VkSamplerCreateInfo.calloc(stack).sType$Default()
                     .magFilter(params.magLinear() && linear ? VK10.VK_FILTER_LINEAR : VK10.VK_FILTER_NEAREST)
@@ -1222,8 +1236,11 @@ public final class VulkanDirectGlSink implements DirectGlVulkanSink {
                             this.context.samplerMirrorClampToEdgeEnabled()))
                     .addressModeW(facet$addressModeOf(params.wrapR(),
                             this.context.samplerMirrorClampToEdgeEnabled()))
-                    .minLod(0.0f)
-                    .maxLod(params.mipmapEnabled() ? (float) key.maxLodLevel() : 0.0f)
+                    .mipLodBias(lod.mipLodBias())
+                    .anisotropyEnable(anisotropy.enabled())
+                    .maxAnisotropy(anisotropy.maxAnisotropy())
+                    .minLod(lod.minLod())
+                    .maxLod(lod.maxLod())
                     .borderColor(border.borderColor())
                     .unnormalizedCoordinates(false);
             if (border.custom()) {

@@ -272,6 +272,7 @@ public final class CemModelParser {
             if (invertAxis == null) {
                 invertAxis = "";
             }
+            validateAxisLetters(invertAxis, "invertAxis", "xyz");
             boolean invX = invertAxis.indexOf('x') >= 0 || invertAxis.indexOf('X') >= 0;
             boolean invY = invertAxis.indexOf('y') >= 0 || invertAxis.indexOf('Y') >= 0;
             boolean invZ = invertAxis.indexOf('z') >= 0 || invertAxis.indexOf('Z') >= 0;
@@ -291,6 +292,9 @@ public final class CemModelParser {
             float[] offset = optionalFloatTriple(obj, "offset", 0f, 0f, 0f);
 
             String mirrorTex = optionalString(obj, "mirrorTexture");
+            if (mirrorTex != null) {
+                validateAxisLetters(mirrorTex, "mirrorTexture", "uv");
+            }
             boolean mirrorU = mirrorTex != null && (mirrorTex.indexOf('u') >= 0 || mirrorTex.indexOf('U') >= 0);
             boolean mirrorV = mirrorTex != null && (mirrorTex.indexOf('v') >= 0 || mirrorTex.indexOf('V') >= 0);
 
@@ -380,7 +384,10 @@ public final class CemModelParser {
                 // G5 reads sizeAdd only (never sizesAdd)
                 float sizeAdd = optionalFloat(bObj, "sizeAdd", 0.0f);
 
-                if (bObj.containsKey("textureOffset")) {
+                // An explicit null is absent, as in every optional* helper: it must not
+                // switch the box out of per-face UV mode into textureOffset mode.
+                CemJson textureOffset = bObj.get("textureOffset");
+                if (textureOffset != null && !(textureOffset instanceof CemJson.Null)) {
                     int[] uv = optionalIntPair(bObj, "textureOffset", 0, 0);
                     // G5 casts width/height/depth to int in textureOffset mode
                     out.add(new CemBox(
@@ -613,6 +620,23 @@ public final class CemModelParser {
                 }
             }
             return null;
+        }
+
+        // invertAxis/mirrorTexture are letter sets ("xy", "uv"). The
+        // substring checks below would read any word containing those
+        // letters as a set - "xray" inverts x+y, "true" mirrors U - so
+        // a letter outside the set (or any other non-separator) refuses
+        // the model instead of silently flipping. Case, duplicates and
+        // separators keep their existing meaning.
+        private static void validateAxisLetters(String value, String key, String allowed) {
+            for (int i = 0; i < value.length(); i++) {
+                char c = Character.toLowerCase(value.charAt(i));
+                if (allowed.indexOf(c) >= 0 || " ,;/-_".indexOf(c) >= 0) {
+                    continue;
+                }
+                throw new CemParseException("Field '" + key + "' may only contain the letters '"
+                        + allowed + "', got '" + value + "'");
+            }
         }
 
         private static String optionalString(CemJson.Obj obj, String key) {

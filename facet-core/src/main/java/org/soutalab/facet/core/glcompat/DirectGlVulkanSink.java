@@ -104,13 +104,29 @@ public interface DirectGlVulkanSink {
      * (GL_REPEAT = 0x2901, GL_CLAMP_TO_EDGE = 0x812F, GL_MIRRORED_REPEAT = 0x8370,
      * GL_CLAMP_TO_BORDER = 0x812D) for the sink to translate. The border colour rides as
      * its four recorded float components (#2760), so it is part of the record's equality -
-     * and therefore of every sampler cache key built on it. {@link #DEFAULT} is GL's
+     * and therefore of every sampler cache key built on it. The recorded LOD range, LOD
+     * bias and anisotropy request ride the same way, as the guest's raw
+     * {@code GL_TEXTURE_MIN_LOD} / {@code GL_TEXTURE_MAX_LOD} / {@code GL_TEXTURE_LOD_BIAS} /
+     * {@code GL_TEXTURE_MAX_ANISOTROPY_EXT} values; resolving them against the image's
+     * written reach and the device limits is the sink's seat, exactly as the mirror route
+     * resolves them where its sampler is built. {@link #DEFAULT} is GL's
      * own initial state: LINEAR magnification, NEAREST_MIPMAP_LINEAR minification,
-     * REPEAT wrap on every axis, transparent-black border.
+     * REPEAT wrap on every axis, transparent-black border, LOD range -1000..1000,
+     * bias 0, anisotropy 1.
      */
     record SamplerParams(boolean magLinear, boolean minLinear, boolean mipmapEnabled,
                          boolean mipmapLinear, int wrapS, int wrapT, int wrapR,
-                         float borderRed, float borderGreen, float borderBlue, float borderAlpha) {
+                         float borderRed, float borderGreen, float borderBlue, float borderAlpha,
+                         float minLod, float maxLod, float lodBias, float maxAnisotropy) {
+
+        /** The pre-LOD-range shape: GL's initial LOD range, bias and anisotropy. */
+        public SamplerParams(boolean magLinear, boolean minLinear, boolean mipmapEnabled,
+                             boolean mipmapLinear, int wrapS, int wrapT, int wrapR,
+                             float borderRed, float borderGreen, float borderBlue, float borderAlpha) {
+            this(magLinear, minLinear, mipmapEnabled, mipmapLinear, wrapS, wrapT, wrapR,
+                    borderRed, borderGreen, borderBlue, borderAlpha,
+                    -1000.0f, 1000.0f, 0.0f, 1.0f);
+        }
 
         /** The pre-border-colour shape: GL's initial transparent-black border. */
         public SamplerParams(boolean magLinear, boolean minLinear, boolean mipmapEnabled,

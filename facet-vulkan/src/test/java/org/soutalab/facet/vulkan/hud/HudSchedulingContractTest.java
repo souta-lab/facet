@@ -124,6 +124,43 @@ class HudSchedulingContractTest {
     }
 
     @Test
+    void coalescedInvalidationLetsTheCycleFinishThenRestartsOnce() {
+        HudScheduler scheduler = new HudScheduler(100, 250, 8);
+        // 6 groups at the 100 ns fallback against a 250 ns budget: a multi-pass cycle.
+        assertNotNull(scheduler.beginFrame(6, null));
+        assertTrue(scheduler.partition().size() > 1, "the cycle under test is multi-pass");
+        int front = scheduler.frontFace();
+        // A fingerprint change on every frame of the cycle, tick-per-frame worst case.
+        while (scheduler.cycleActive()) {
+            scheduler.invalidateCoalesced();
+            scheduler.completePass(200);
+            if (scheduler.cycleActive()) {
+                assertNotNull(scheduler.beginFrame(6, null));
+            }
+        }
+        assertEquals(1, scheduler.cyclesCompleted(), "the cycle was not starved");
+        assertEquals(0, scheduler.cyclesAbandoned(), "nothing was abandoned");
+        assertNotEquals(front, scheduler.frontFace(), "the completed cycle flipped");
+        // Exactly one fresh cycle is queued behind the flip, named INVALIDATED.
+        HudPassPartition.Range restarted = scheduler.beginFrame(6, null);
+        assertNotNull(restarted);
+        assertEquals(0, restarted.startInclusive());
+        assertEquals(HudScheduler.StartReason.INVALIDATED, scheduler.lastStartReason());
+        while (scheduler.cycleActive()) {
+            scheduler.completePass(200);
+            if (scheduler.cycleActive()) {
+                assertNotNull(scheduler.beginFrame(6, null));
+            }
+        }
+        assertNull(scheduler.beginFrame(6, null),
+                "the queued restart happens once, not once per coalesced invalidation");
+        // With no cycle in flight, a coalesced invalidation is an immediate restart.
+        scheduler.invalidateCoalesced();
+        assertNotNull(scheduler.beginFrame(6, null));
+        assertEquals(HudScheduler.StartReason.INVALIDATED, scheduler.lastStartReason());
+    }
+
+    @Test
     void aChangedGroupSequenceRestartsTheCycle() {
         HudScheduler scheduler = new HudScheduler(100, 250, 8);
         assertNotNull(scheduler.beginFrame(6, null));

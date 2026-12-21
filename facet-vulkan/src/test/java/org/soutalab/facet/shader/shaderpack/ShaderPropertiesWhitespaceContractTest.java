@@ -66,6 +66,16 @@ class ShaderPropertiesWhitespaceContractTest {
     }
 
     @Test
+    void tabSeparatedListsSplitIntoTwoOptions(@TempDir Path tempDir) {
+        ShaderProperties p = properties(tempDir, "screen=FOO\tBAR\nsliders=BAZ\tQUX\n");
+        assertEquals(List.of("FOO", "BAR"), p.getMainScreenOptions().orElseThrow());
+        assertTrue(p.isSliderOption("BAZ"), "sliders, tab, first");
+        assertTrue(p.isSliderOption("QUX"), "sliders, tab, second");
+        ShaderProperties mixed = properties(tempDir, "screen=FOO \t BAR\n");
+        assertEquals(List.of("FOO", "BAR"), mixed.getMainScreenOptions().orElseThrow());
+    }
+
+    @Test
     void singleSpacedFormsAndMalformedTokenCountsAreUnchanged(@TempDir Path tempDir) {
         ShaderProperties p = properties(tempDir, """
                 weather=true false

@@ -975,6 +975,10 @@ final class PackTextures implements AutoCloseable {
                 case VK_FORMAT_R5G6B5_UNORM_PACK16 -> type == PixelType.UNSIGNED_SHORT_5_6_5;
                 case VK_FORMAT_A2B10G10R10_UNORM_PACK32, VK_FORMAT_A2B10G10R10_UINT_PACK32 ->
                         type == PixelType.UNSIGNED_INT_2_10_10_10_REV;
+                case VK_FORMAT_B10G11R11_UFLOAT_PACK32 ->
+                        type == PixelType.UNSIGNED_INT_10F_11F_11F_REV;
+                case VK_FORMAT_E5B9G9R9_UFLOAT_PACK32 ->
+                        type == PixelType.UNSIGNED_INT_5_9_9_9_REV;
                 default -> false;
             };
         }

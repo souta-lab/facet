@@ -15,6 +15,14 @@ package org.soutalab.facet.vulkan;
  * has no Vulkan 1.2 core form, so the device fact is the extension feature alone (see
  * {@link VulkanContext#customBorderColorEnabled()}).
  * <p>
+ * A non-finite component (NaN or an infinity, which a recorded colour can carry even
+ * though no GL colour means it) resolves to 0 before any of that is decided, so no
+ * NaN or infinity reaches the sampler's custom colour chain and a colour with no
+ * finite component is simply transparent black. The mirror seat compares and stores
+ * the same sanitised components ({@link #finiteOrZero(float)}), because its raw
+ * {@code !=} change detection would otherwise read a recorded NaN as changed on every
+ * later parameter version bump and rebuild the sampler each time.
+ * <p>
  * A request the device cannot serve is not silently dropped: the resolution says so
  * ({@link Resolved#wantedButUnsupported()}), and the seat that sees it counts the fact
  * through {@link #noteWantedButUnsupported()} so a run's census can show that a texture
@@ -84,6 +92,10 @@ public final class SamplerBorderColor {
      */
     public static Resolved resolve(float red, float green, float blue, float alpha,
             boolean featureEnabled) {
+        red = finiteOrZero(red);
+        green = finiteOrZero(green);
+        blue = finiteOrZero(blue);
+        alpha = finiteOrZero(alpha);
         if (red == 0.0f && green == 0.0f && blue == 0.0f && alpha == 0.0f) {
             return TRANSPARENT_BLACK;
         }
@@ -91,6 +103,15 @@ public final class SamplerBorderColor {
             return UNSUPPORTED;
         }
         return new Resolved(VK_BORDER_COLOR_FLOAT_CUSTOM_EXT, red, green, blue, alpha, false);
+    }
+
+    /**
+     * {@return one recorded component as the sampler may hold it: itself when finite,
+     * 0 when NaN or an infinity}. Shared with the mirror seat's change detection, which
+     * must compare the colour {@link #resolve} will build, not the raw recording.
+     */
+    static float finiteOrZero(float component) {
+        return Float.isFinite(component) ? component : 0.0f;
     }
 
     /** Counts one colour the device could not serve; read back by {@link #wantedButUnsupported()}. */

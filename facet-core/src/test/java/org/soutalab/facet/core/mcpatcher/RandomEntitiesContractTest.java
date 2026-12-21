@@ -93,6 +93,18 @@ class RandomEntitiesContractTest {
     }
 
     @Test
+    void wildcardBesideOtherSkinTokensRefusesTheEntry() {
+        for (String skins : List.of("* garbage", "garbage *", "2 * 3", "all 2")) {
+            MobRuleList rules = MobRuleList.parse(McPatcherProperties.parse("skins.1=" + skins + "\n"));
+            assertTrue(rules.entries().get(0).neverMatches(), skins);
+            assertFalse(rules.diagnostics().isEmpty(), skins);
+        }
+        MobRuleList sole = MobRuleList.parse(McPatcherProperties.parse("skins.1=*\n"));
+        assertFalse(sole.entries().get(0).neverMatches());
+        assertTrue(sole.entries().get(0).allSkins());
+    }
+
+    @Test
     void weightedSelectionRespectsCumulativeBoundariesAndDefaults() {
         MobRuleList rules = MobRuleList.parse(McPatcherProperties.parse(
                 "skins.1=1 2 3\nweights.1=1 3 2\n"));
@@ -183,6 +195,40 @@ class RandomEntitiesContractTest {
         // Boundary: span exactly 65536 still expands in full.
         MobRuleList boundary = MobRuleList.parse(McPatcherProperties.parse("skins.1=1-65537\n"));
         assertEquals(65537, boundary.entries().get(0).skins().size());
+    }
+
+    @Test
+    void repeatedSkinRangesFailClosedAtTheTotalExpansionBudget() {
+        // #2773 budget, Random seat: each token is individually legal, so
+        // only a count-first total bound stops the repeated expansion.
+        String atBudget = "1-65537 ".repeat(15) + "1-65521";
+        MobRuleList exact = MobRuleList.parse(McPatcherProperties.parse("skins.1=" + atBudget + "\n"));
+        assertFalse(exact.entries().get(0).neverMatches(), exact.diagnostics().toString());
+        assertEquals(TileRange.MAX_EXPANDED_SLOTS, exact.entries().get(0).skins().size());
+
+        MobRuleList over = MobRuleList.parse(McPatcherProperties.parse(
+                "skins.1=" + atBudget + " 1\nskins.2=2\n"));
+        assertTrue(over.entries().get(0).neverMatches());
+        assertTrue(over.entries().get(0).skins().isEmpty(),
+                "over-budget entry must not retain the expansion");
+        assertFalse(over.entries().get(1).neverMatches(), "later entries still apply");
+        assertTrue(over.diagnostics().stream().anyMatch(d -> d.contains("skins.1=")
+                        && d.contains("1048577") && d.contains("1048576")),
+                over.diagnostics().toString());
+
+        // The textures.N spelling is the same seat, named as written.
+        MobRuleList textures = MobRuleList.parse(McPatcherProperties.parse(
+                "textures.1=" + "1-65537 ".repeat(16) + "\n"));
+        assertTrue(textures.entries().get(0).neverMatches());
+        assertTrue(textures.diagnostics().stream().anyMatch(d -> d.contains("textures.1=")),
+                textures.diagnostics().toString());
+
+        // A range past the per-token cap still collapses to one SKIP slot,
+        // so repeating it does not trip the total budget.
+        MobRuleList skips = MobRuleList.parse(McPatcherProperties.parse(
+                "skins.1=" + "1-200000 ".repeat(16) + "\n"));
+        assertFalse(skips.entries().get(0).neverMatches(), skips.diagnostics().toString());
+        assertEquals(16, skips.entries().get(0).skins().size());
     }
 
     @Test
@@ -599,10 +645,74 @@ class RandomEntitiesContractTest {
         assertEquals(1, mixed.entries().get(0).index());
         assertTrue(mixed.entries().get(1).neverMatches());
         assertEquals(2, mixed.diagnostics().size());
-        // the largest int is still an ordinary entry, and a non-digit suffix is still ignored
+        // the largest int is still an ordinary entry; a non-digit suffix beside
+        // it is a refused garbled key (see below), not a dropped one
         MobRuleList ok = MobRuleList.parse(McPatcherProperties.parse("skins.2147483647=2\nskins.abc=2\n"));
-        assertEquals(1, ok.entries().size());
+        assertEquals(2, ok.entries().size());
         assertFalse(ok.entries().get(0).neverMatches());
+        assertTrue(ok.entries().get(1).neverMatches());
+        assertEquals(List.of("garbled key 'skins.abc' never matches: it has no parseable entry index"),
+                ok.diagnostics());
+    }
+
+    @Test
+    void garbledIndexKeysFailClosedInsteadOfWideningOrGoingUniform() {
+        // A supported key whose entry index is garbled (skins.1a, skins.-1,
+        // biomes.1a, bare skins=) used to hit continue with no entry and no
+        // diagnostic: a sole garbled entry read as EMPTY and fell back to
+        // uniform selection, and a garbled condition beside skins.1 widened
+        // that entry to every mob. Every supported prefix, sole:
+        for (String key : List.of(
+                "skins.1a=2", "textures.1a=2", "weights.1a=1", "biomes.1a=desert",
+                "heights.1a=64", "minHeight.1a=0", "maxHeight.1a=64", "baby.1a=true",
+                "professions.1a=farmer", "skins.-1=2", "skins.abc=2", "skins.=2", "skins=2")) {
+            MobRuleList sole = MobRuleList.parse(McPatcherProperties.parse(key + "\n"));
+            assertEquals(1, sole.entries().size(), key + ": entry retained, not dropped");
+            assertTrue(sole.entries().get(0).neverMatches(), key);
+            assertEquals(1, sole.diagnostics().size(), key);
+            assertTrue(sole.diagnostics().get(0).contains("'" + key.substring(0, key.indexOf('=')) + "'"),
+                    key + ": diagnostic names the key, got " + sole.diagnostics());
+            // Seed 1 would pick v2 under uniform fallback; base proves the
+            // retained entry suppresses it.
+            assertEquals("base.png", resolve(sole, 1, 64, "minecraft:plains"), key);
+        }
+        MobRuleList named = MobRuleList.parse(McPatcherProperties.parse("skins.1a=2\n"));
+        assertEquals(List.of("entry .1 never matches: garbled key 'skins.1a'"
+                + " has no parseable entry index"), named.diagnostics());
+
+        // The widening shape: the garbled condition names entry 1, so entry 1
+        // refuses instead of matching in the plains, and the later plain
+        // entry still applies everywhere.
+        MobRuleList widened = MobRuleList.parse(McPatcherProperties.parse(
+                "skins.1=2\nbiomes.1a=desert\nskins.2=3\n"));
+        assertEquals(2, widened.entries().size());
+        assertTrue(widened.entries().get(0).neverMatches());
+        assertFalse(widened.entries().get(1).neverMatches());
+        assertEquals(List.of("entry .1 never matches: garbled key 'biomes.1a'"
+                + " has no parseable entry index"), widened.diagnostics());
+        assertEquals("v3.png", resolve(widened, 0, 64, "minecraft:plains"));
+        assertEquals("v3.png", resolve(widened, 0, 64, "minecraft:desert"));
+
+        // A garbled skins key beside its garbled condition is one refused
+        // entry with both keys named; the later entry still applies.
+        MobRuleList pair = MobRuleList.parse(McPatcherProperties.parse(
+                "skins.1a=2\nbiomes.1a=desert\nskins.2=3\n"));
+        assertEquals(2, pair.entries().size());
+        assertTrue(pair.entries().get(0).neverMatches());
+        assertEquals(2, pair.diagnostics().size());
+        assertEquals("v3.png", resolve(pair, 0, 64, "minecraft:desert"));
+
+        // A bare supported key names no entry at all: it retains one
+        // never-matching entry with a diagnostic (like the overflow index)
+        // instead of vanishing, and numbered entries are unchanged.
+        MobRuleList bare = MobRuleList.parse(McPatcherProperties.parse(
+                "skins.1=2\nskins=3\nskins.2=3\n"));
+        assertEquals(3, bare.entries().size());
+        assertFalse(bare.entries().get(0).neverMatches());
+        assertTrue(bare.entries().get(2).neverMatches());
+        assertEquals(List.of("garbled key 'skins' never matches: it has no parseable entry index"),
+                bare.diagnostics());
+        assertEquals("v2.png", resolve(bare, 0, 64, "minecraft:plains"));
     }
 
     @Test

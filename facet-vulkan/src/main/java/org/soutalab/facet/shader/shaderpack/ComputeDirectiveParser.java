@@ -41,9 +41,9 @@ public class ComputeDirectiveParser {
 
 		try {
 			source.setWorkGroups(new Vector3i(
-				Integer.parseInt(parts[0]),
-				Integer.parseInt(parts[1]),
-				Integer.parseInt(parts[2])));
+				ConstDirectiveParser.parseGlslInt(parts[0]),
+				ConstDirectiveParser.parseGlslInt(parts[1]),
+				ConstDirectiveParser.parseGlslInt(parts[2])));
 		} catch (NumberFormatException e) {
 			ShaderLogger.LOGGER.error("Failed to process " + directive, e);
 		}
@@ -84,10 +84,20 @@ public class ComputeDirectiveParser {
 		}
 
 		try {
-			source.setWorkGroupRelative(new Vector2f(
-				Float.parseFloat(parts[0]),
-				Float.parseFloat(parts[1])
-			));
+			float scaleX = Float.parseFloat(parts[0]);
+			float scaleY = Float.parseFloat(parts[1]);
+			// Float.parseFloat also accepts Infinity/NaN spellings and
+			// overflowing literals (1e40) yield Infinity. A non-finite or
+			// non-positive fraction of the extent is not a dispatch shape:
+			// Infinity would cast to Integer.MAX_VALUE workgroups at
+			// dispatch. Refuse it like a malformed directive, leaving the
+			// cover default, instead of storing it.
+			if (!Float.isFinite(scaleX) || !Float.isFinite(scaleY) || scaleX <= 0.0f || scaleY <= 0.0f) {
+				ShaderLogger.LOGGER.error("Failed to process " + directive +
+					": workGroupsRender scales must be finite and positive, got " + scaleX + ", " + scaleY);
+				return;
+			}
+			source.setWorkGroupRelative(new Vector2f(scaleX, scaleY));
 		} catch (NumberFormatException e) {
 			ShaderLogger.LOGGER.error("Failed to process " + directive, e);
 		}

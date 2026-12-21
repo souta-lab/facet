@@ -71,6 +71,26 @@ class CtmHeightsContractTest {
     }
 
     @Test
+    void presentButBlankHeightsRefuseTheRuleAtScan() throws IOException {
+        // heights= blank read as absent, so the rule installed widened to
+        // the legacy pair / unbounded instead of refusing like faces=/biomes=.
+        var result = scan(Map.of(
+                "blank.properties", "method=fixed\ntiles=blank\nmatchBlocks=stone\nheights=\n",
+                "legacy.properties", "method=fixed\ntiles=legacy\nmatchBlocks=stone\n"
+                        + "heights= \nminHeight=0\nmaxHeight=10\n",
+                "ok.properties", "method=fixed\ntiles=ok\nmatchBlocks=stone\nheights=0-255\n"));
+        assertEquals(1, result.index().ctmRules().size(),
+                "only the valid heights= rule installs: " + result.refusals());
+        assertEquals("heights= has no height range",
+                result.refusals().get("assets/minecraft/mcpatcher/ctm/blank.properties"));
+        assertEquals("heights= has no height range",
+                result.refusals().get("assets/minecraft/mcpatcher/ctm/legacy.properties"),
+                "blank heights= must not fall back to the legacy pair it replaces");
+        assertEquals("assets/minecraft/mcpatcher/ctm/ok.png",
+                resolveAt(new CtmResolver(result.index()), 64).orElseThrow().tile().path());
+    }
+
+    @Test
     void unparseableHeightsDropTheRuleAtScan() throws IOException {
         var result = scan(Map.of(
                 "bad.properties", "method=fixed\ntiles=bad\nmatchBlocks=stone\nheights=high-up\n",

@@ -184,6 +184,171 @@ public record CtmRule(
     }
 
     /**
+     * Why a present {@code heights=} value refuses the rule, or {@code null}
+     * when it is absent or carries a token. A blank value tokenises to the
+     * empty list that means "absent", so the rule installed widened to the
+     * legacy {@code minHeight}/{@code maxHeight} pair (or unbounded) that
+     * {@code heights=} replaces; a garbled token already drops the rule via
+     * the {@code null} list from {@link #parseHeights}.
+     */
+    public static String heightsRefusal(McPatcherProperties props) {
+        if (props.contains("heights") && props.tokens("heights").isEmpty()) {
+            return "heights= has no height range";
+        }
+        return null;
+    }
+
+    /**
+     * Why a present {@code faces=} / {@code biomes=} value refuses the rule, or
+     * {@code null} when both are absent or valid. An unrecognised face token
+     * silently never matched, an empty value read as unrestricted, and an
+     * inverted {@code biomes=!garbage} list matched every biome, so the rule
+     * rendered narrowed or widened instead of as written. Valid faces are the
+     * names {@link CtmResolver#faceMatches} honours; valid biomes mirror the
+     * Random Entities grammar ({@code !} only as the whole-list inversion on
+     * the first token, then a registry-style name).
+     */
+    public static String facesBiomesRefusal(McPatcherProperties props) {
+        if (props.contains("faces")) {
+            List<String> faces = props.tokens("faces");
+            if (faces.isEmpty()) {
+                return "faces= has no face name";
+            }
+            for (String face : faces) {
+                switch (face.toLowerCase(Locale.ROOT)) {
+                    case "all", "sides", "top", "bottom", "up", "down",
+                            "north", "south", "east", "west" -> { }
+                    default -> {
+                        return "faces= has an unrecognised face '" + face + "'";
+                    }
+                }
+            }
+        }
+        if (props.contains("biomes")) {
+            List<String> biomes = props.tokens("biomes");
+            if (biomes.isEmpty()) {
+                return "biomes= has no biome name";
+            }
+            boolean inverted = biomes.get(0).startsWith("!");
+            for (String token : biomes) {
+                boolean negated = token.startsWith("!");
+                if (negated && !inverted) {
+                    return "biomes= has a misplaced '!' (only the first token may start with '!')";
+                }
+                String name = negated ? token.substring(1) : token;
+                if (name.startsWith("!") || !isBiomeName(name)) {
+                    return "biomes= has an unparseable biome name '" + token + "'";
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Why a present {@code weights=} value refuses the rule, or {@code null}
+     * when it is absent or every token is a non-negative whole number.
+     * {@link TileRange#weights} reads a garbled token as 1 and clamps a
+     * negative one to 0, so {@code weights=banana 1} picked uniformly and
+     * {@code weights=-5 1} made the first tile unpickable, both silently;
+     * a present-but-empty value read as all 1s. The Random Entities
+     * {@code weights.N} seat already refuses its entry for exactly these
+     * spellings (an explicit 0 stays valid: that tile is never picked),
+     * so the CTM seat mirrors it instead of applying different shares
+     * than the pack asked for.
+     */
+    public static String weightsRefusal(McPatcherProperties props) {
+        if (!props.contains("weights")) {
+            return null;
+        }
+        List<String> weights = props.tokens("weights");
+        if (weights.isEmpty()) {
+            return "weights= has no weight";
+        }
+        for (String token : weights) {
+            try {
+                if (Integer.parseInt(token.trim()) < 0) {
+                    return "weights= has a negative weight '" + token + "'";
+                }
+            } catch (NumberFormatException e) {
+                return "weights= has a weight '" + token
+                        + "' that is not a non-negative whole number";
+            }
+        }
+        return null;
+    }
+
+    /** A registry-style biome name: optional {@code namespace:} plus {@code [A-Za-z0-9_.-]}. */
+    private static boolean isBiomeName(String name) {
+        int colon = name.indexOf(':');
+        if (colon == 0 || colon == name.length() - 1 || name.indexOf(':', colon + 1) >= 0) {
+            return false;
+        }
+        boolean anyAlnum = false;
+        for (int i = 0; i < name.length(); i++) {
+            char c = name.charAt(i);
+            if (Character.isLetterOrDigit(c)) {
+                anyAlnum = true;
+            } else if (c != '_' && c != '-' && c != '.' && c != ':') {
+                return false;
+            }
+        }
+        return anyAlnum;
+    }
+
+    /**
+     * The first known key whose value is present but garbled, as
+     * {@code key=value}, or {@code null} when every present key parses.
+     * {@link McPatcherProperties#getInt}/{@code getBoolean} read a garbled
+     * value as the default — a garbled {@code tintIndex=} reads as untinted,
+     * {@code width=}/{@code height=} as 1, {@code weight=} as 0,
+     * {@code innerSeams=}/{@code linked=} as false, and an unknown
+     * {@code symmetry=} keeps faces distinct — so the rule would apply with
+     * different matching than the pack asked for. The scanner refuses such
+     * a rule whole, like {@link #randomLoopsInvalid}; absent keys keep
+     * their defaults. {@code height=} is the identical dimension pair to
+     * {@code width=} and is checked with it.
+     */
+    public static String garbledKnownKey(McPatcherProperties props) {
+        for (String key : new String[] {"width", "height", "tintIndex", "weight"}) {
+            String value = props.get(key);
+            if (value == null) {
+                continue;
+            }
+            try {
+                Integer.parseInt(value.trim());
+            } catch (NumberFormatException e) {
+                return key + "=" + value;
+            }
+        }
+        for (String key : new String[] {"innerSeams", "linked"}) {
+            String value = props.get(key);
+            if (value == null) {
+                continue;
+            }
+            switch (value.trim().toLowerCase(Locale.ROOT)) {
+                case "true", "on", "yes", "false", "off", "no" -> {
+                }
+                default -> {
+                    return key + "=" + value;
+                }
+            }
+        }
+        String symmetry = props.get("symmetry");
+        if (symmetry != null) {
+            switch (symmetry.trim().toLowerCase(Locale.ROOT)) {
+                case "none", "opposite", "all" -> {
+                }
+                default -> {
+                    return "symmetry=" + symmetry;
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+
+    /**
      * The {@code symmetry=} divisor of the grammar: {@code opposite} groups
      * the six faces into the three opposite pairs (divisor 2), {@code all}
      * collapses every face into one group (divisor 6), anything else keeps

@@ -2432,13 +2432,39 @@ public final class DirectGlCaptureEntry implements FunctionProvider {
         return 0;
     }
 
-    /** The bound texture's recorded level-0 extent answer for a level query name, or 0. */
+    /**
+     * The bound texture's recorded extent answer for the queried level, or 0.
+     * <p>
+     * The uploads record every level they specify, so a mip level above 0 answers its own recorded
+     * size; answering 0 there made the caller substitute the fixed 256 fallback, which is the wrong
+     * divisor for any texture whose level 1 is not 256 square. A level with no record still answers
+     * 0 (the caller's fallback seat), and level 0 keeps the recorded-extent route it always used.
+     */
     public static int texLevelSize(int target, int level, int pname) {
-        if (target != 0x0DE1 || level != 0) { // GL_TEXTURE_2D
+        if (target != 0x0DE1 || level < 0) { // GL_TEXTURE_2D
             return 0;
         }
-        int[] extent = VulkanTextureRegistry.captureStore()
-                .textureExtent(NativeTextureBindings.current().texture2d());
+        int name = NativeTextureBindings.current().texture2d();
+        int recorded = texLevelSizeNamed(name, level, pname);
+        if (recorded > 0 || level != 0) {
+            return recorded;
+        }
+        int[] extent = VulkanTextureRegistry.captureStore().textureExtent(name);
+        return extent == null ? 0
+                : org.soutalab.facet.vulkan.TextureLevelAnswer.answer(extent[0], extent[1], pname);
+    }
+
+    /**
+     * The named texture's recorded extent answer for the queried level, or 0 when that level was
+     * never specified. This is the DSA spelling's answer: like the named int form, it reports the
+     * record and invents no fallback.
+     */
+    public static int texLevelSizeNamed(int texture, int level, int pname) {
+        if (texture <= 0 || level < 0) {
+            return 0;
+        }
+        int[] extent = VulkanTextureRegistry.captureStore().texLevels()
+                .get(CaptureUploadContext.texLevelKey(texture, level));
         return extent == null ? 0
                 : org.soutalab.facet.vulkan.TextureLevelAnswer.answer(extent[0], extent[1], pname);
     }
