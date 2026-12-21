@@ -359,23 +359,6 @@ public final class HudCacheController {
             return;
         }
         HudCacheRuntime.noteNotRiding();
-        // #2547: while a screen is open the screen supersedes the HUD, so the cache
-        // bypasses entirely (the riding-bypass shape): no capture redirect, no slot
-        // gating, no front-face composite, and every HUD/Post(ALL) element draws live.
-        // Measured on AMD exact conditions: HUD-on first inventory open alternated
-        // partial-GUI frames, HUD-off was steady; running capture/composite cycles
-        // behind a screen is what the flash needs. The structural invalidation on
-        // the open transition (and the existing one on close) rebuilds a fresh cycle
-        // once the HUD is the presentation again.
-        if (mc.currentScreen != null) {
-            if (!this.lastScreenOpen) {
-                HudCacheRuntime.invalidate(HudCacheRuntime.Invalidation.STRUCTURAL);
-            }
-            this.lastScreenOpen = true;
-            HudCacheRuntime.onScreenBypass();
-            return;
-        }
-        HudCacheRuntime.noteScreenClosed();
         this.active = true;
         ScaledResolution resolution = new ScaledResolution(mc);
         int width = resolution.getScaledWidth();
@@ -393,6 +376,7 @@ public final class HudCacheController {
             structural = true;
         }
         boolean screenOpen = mc.currentScreen != null;
+        HudCacheRuntime.noteScreenOpen(screenOpen);
         if (screenOpen != this.lastScreenOpen || mc.gameSettings.hideGUI != this.lastHideGui) {
             structural = true;
         }
