@@ -19,29 +19,41 @@ class SamplerReachMinFilterContractTest {
 
     @Test
     void aNonMipmapMinFilterForcesBaseLevelOnly() {
-        assertEquals(0, VulkanGlTexture.desiredSamplerReach(1, true, false, -1, 9, -1),
+        assertEquals(0, VulkanGlTexture.desiredSamplerReach(1, true, false, -1, 9, -1, 0),
                 "GL_NEAREST/GL_LINEAR minification reads level 0 only, whatever chain the mirror generated");
-        assertEquals(0, VulkanGlTexture.desiredSamplerReach(4, true, true, 4, 11, -1),
+        assertEquals(0, VulkanGlTexture.desiredSamplerReach(4, true, true, 4, 11, -1, 0),
                 "the non-mipmap filter wins over a recorded GL_TEXTURE_MAX_LEVEL");
     }
 
     @Test
+    void aNonMipmapMinFilterSamplesTheRecordedBaseLevelOnly() {
+        assertEquals(2, VulkanGlTexture.desiredSamplerReach(4, true, false, -1, 9, -1, 2),
+                "GL_NEAREST with GL_TEXTURE_BASE_LEVEL 2 reads level 2 only, not level 0");
+        assertEquals(1, VulkanGlTexture.desiredSamplerReach(4, true, true, 1, 9, -1, 2),
+                "a recorded MAX_LEVEL below the base level caps the forced reach");
+        assertEquals(2, VulkanGlTexture.desiredSamplerReach(4, true, false, -1, 3, -1, 5),
+                "the forced reach never exceeds the levels the mirror image actually has");
+        assertEquals(4, VulkanGlTexture.desiredSamplerReach(4, false, false, -1, 9, -1, 2),
+                "a mipmap filter keeps the content reach; the base level floors the range instead");
+    }
+
+    @Test
     void aRecordedMaxLevelCapsTheReachAtTheGamesChain() {
-        assertEquals(4, VulkanGlTexture.desiredSamplerReach(1, false, true, 4, 11, -1),
+        assertEquals(4, VulkanGlTexture.desiredSamplerReach(1, false, true, 4, 11, -1, 0),
                 "the block atlas records MAX_LEVEL 4 and keeps exactly that reach");
-        assertEquals(0, VulkanGlTexture.desiredSamplerReach(1, false, true, 0, 9, -1),
+        assertEquals(0, VulkanGlTexture.desiredSamplerReach(1, false, true, 0, 9, -1, 0),
                 "a level-0-only allocation records MAX_LEVEL 0");
-        assertEquals(2, VulkanGlTexture.desiredSamplerReach(1, false, true, 4, 3, -1),
+        assertEquals(2, VulkanGlTexture.desiredSamplerReach(1, false, true, 4, 3, -1, 0),
                 "the reach never exceeds the levels the mirror image actually has");
     }
 
     @Test
     void aLaterMipmapFilterRestoresTheHeldReach() {
-        assertEquals(1, VulkanGlTexture.desiredSamplerReach(0, false, false, -1, 9, 1),
+        assertEquals(1, VulkanGlTexture.desiredSamplerReach(0, false, false, -1, 9, 1, 0),
                 "when the filter that forced 0 becomes a mipmap filter, the reach it held returns");
-        assertEquals(4, VulkanGlTexture.desiredSamplerReach(0, false, true, 4, 11, 1),
+        assertEquals(4, VulkanGlTexture.desiredSamplerReach(0, false, true, 4, 11, 1, 0),
                 "a recorded MAX_LEVEL is the restored reach when the game stated one");
-        assertEquals(4, VulkanGlTexture.desiredSamplerReach(0, false, false, -1, 13, 4),
+        assertEquals(4, VulkanGlTexture.desiredSamplerReach(0, false, false, -1, 13, 4, 0),
                 "the block atlas, whose MAX_LEVEL is not recorded, gets its own four levels back and not the default");
     }
 
@@ -129,9 +141,9 @@ class SamplerReachMinFilterContractTest {
 
     @Test
     void nothingRecordedKeepsTheCurrentReach() {
-        assertEquals(1, VulkanGlTexture.desiredSamplerReach(1, false, false, -1, 9, -1),
+        assertEquals(1, VulkanGlTexture.desiredSamplerReach(1, false, false, -1, 9, -1, 0),
                 "a texture whose parameters were never recorded keeps its historical sampler");
-        assertEquals(3, VulkanGlTexture.desiredSamplerReach(3, false, false, -1, 9, -1),
+        assertEquals(3, VulkanGlTexture.desiredSamplerReach(3, false, false, -1, 9, -1, 0),
                 "a reach raised by game-written content is not lowered by silence");
     }
 }
