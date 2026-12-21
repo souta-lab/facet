@@ -491,6 +491,15 @@ public final class VulkanGlTexture {
     private float samplerBorderGreen;
     private float samplerBorderBlue;
     private float samplerBorderAlpha;
+    /**
+     * The base level this texture's sampler is asked for - the value the game recorded
+     * in {@code GL_TEXTURE_BASE_LEVEL}, read by {@link #confirmSamplerStateFromRecord}
+     * like the LOD range above, or pushed by a DirectGL guest through
+     * {@link #setGuestBaseLevel} (which wins while it stands, -1 while none did).
+     * GL's initial value is 0, which resolves to the historical sampler.
+     */
+    private int samplerBaseLevel = SamplerLodRange.BASE_LEVEL_DEFAULT;
+    private int guestBaseLevel = -1;
     private float samplerMinLodRequest = SamplerLodRange.MIN_LOD_DEFAULT;
     private float samplerMaxLodRequest = SamplerLodRange.MAX_LOD_DEFAULT;
     private float samplerLodBiasRequest = SamplerLodRange.LOD_BIAS_DEFAULT;
@@ -2081,6 +2090,42 @@ public final class VulkanGlTexture {
     }
 
     /**
+     * Records the guest's GL_TEXTURE_BASE_LEVEL for this texture's sampler: the
+     * first level it may read. Unlike the MAX_LEVEL cap, which only bounds a
+     * future reach raise, the base level moves the live sampler's floor, so a
+     * change rebuilds the sampler the way {@link #setSamplerReach} does -
+     * replacement first, so a failed vkCreateSampler leaves the old sampler
+     * and the old base level standing for the next call to retry.
+     */
+    public void setGuestBaseLevel(int baseLevel) {
+        int wanted = Math.max(0, baseLevel);
+        if (wanted == this.guestBaseLevel) {
+            return;
+        }
+        int was = this.guestBaseLevel;
+        this.guestBaseLevel = wanted;
+        if (this.sampler == 0L) {
+            return;
+        }
+        long createdSampler;
+        try {
+            createdSampler = createSamplerHandle();
+        } catch (RuntimeException failure) {
+            this.guestBaseLevel = was;
+            throw failure;
+        }
+        retireSampler();
+        this.sampler = createdSampler;
+        this.generation++;
+        facet$noteHandlesChanged();
+    }
+
+    /** The base level the sampler is built with: the guest's while one stands, else the record's. */
+    private int effectiveBaseLevel() {
+        return this.guestBaseLevel >= 0 ? this.guestBaseLevel : this.samplerBaseLevel;
+    }
+
+    /**
      * Writes one region of one mip level above 0 from a DirectGL guest's own
      * pixels, in that level's own coordinates (BH11-5).
      * <p>
@@ -2790,6 +2835,7 @@ public final class VulkanGlTexture {
                 + " mipmap=" + (this.mipmapNearest ? "NEAREST" : "LINEAR")
                 + " wrap=" + SamplerWrapMode.nameOf(this.addressModeU) + "/" + SamplerWrapMode.nameOf(this.addressModeV)
                 + " maxLod=" + this.samplerMaxLod
+                + " baseLevel=" + effectiveBaseLevel()
                 + " aniso=" + this.samplerAnisotropy;
     }
 
@@ -2826,7 +2872,7 @@ public final class VulkanGlTexture {
     private SamplerLodRange.Resolved lodResolved() {
         return SamplerLodRange.resolve(FORCE_SAMPLER_MAX_LOD_0 ? 0 : this.samplerMaxLod,
                 this.samplerMinLodRequest, this.samplerMaxLodRequest, this.samplerLodBiasRequest,
-                context.maxSamplerLodBias());
+                context.maxSamplerLodBias(), effectiveBaseLevel());
     }
 
     /** {@return the exact recorded float of {@code pname} for {@code glTextureId}, or {@code fallback} when unrecorded}. */
@@ -2914,6 +2960,17 @@ public final class VulkanGlTexture {
                 GL_TEXTURE_MAX_LEVEL);
         int recordedMaxLevel = maxLevelRecorded
                 ? VulkanTextureRegistry.captureStore().textureParameter(glTextureId, GL_TEXTURE_MAX_LEVEL) : -1;
+        // The base level, from the same record: the first level sampling may read.
+        // Unrecorded is GL's initial 0, the historical sampler. A DirectGL guest's
+        // pushed base level stands over the record's (effectiveBaseLevel), so the
+        // record's value is still tracked for when no guest value stands.
+        boolean baseLevelRecorded = VulkanTextureRegistry.captureStore().textureParameterRecorded(glTextureId,
+                SamplerLodRange.GL_TEXTURE_BASE_LEVEL);
+        int recordedBaseLevel = baseLevelRecorded ? Math.max(0,
+                VulkanTextureRegistry.captureStore().textureParameter(glTextureId,
+                        SamplerLodRange.GL_TEXTURE_BASE_LEVEL))
+                : SamplerLodRange.BASE_LEVEL_DEFAULT;
+        boolean baseLevelChanges = recordedBaseLevel != this.samplerBaseLevel;
         // A recorded non-mipmap min filter (GL_NEAREST/GL_LINEAR) is GL's own statement that only the base level is
         // sampled, whatever chain the mirror generated: the panorama faces and viewport texture are the measured
         // case (default reach 1 blended generated mip 1 into the menu background). It wins over MAX_LEVEL, and a
@@ -2922,7 +2979,8 @@ public final class VulkanGlTexture {
                 && (recordedMinFilter == org.lwjgl.opengl.GL11.GL_NEAREST
                         || recordedMinFilter == org.lwjgl.opengl.GL11.GL_LINEAR);
         int desiredReach = desiredSamplerReach(this.samplerMaxLod, nonMipmapMinFilter, maxLevelRecorded,
-                recordedMaxLevel, this.mipLevels, this.reachHeldByMinFilter);
+                recordedMaxLevel, this.mipLevels, this.reachHeldByMinFilter,
+                this.guestBaseLevel >= 0 ? this.guestBaseLevel : recordedBaseLevel);
         boolean reachChanges = desiredReach != this.samplerMaxLod;
         // BH-32: the anisotropy request, from the same record as the filters above. The float
         // side-record carries the exact request (1.5 stays 1.5); an unrecorded parameter is GL's
@@ -2953,7 +3011,7 @@ public final class VulkanGlTexture {
         if (modeU == this.addressModeU && modeV == this.addressModeV
                 && magNearest == this.nearestFilter && minNearest == this.nearestMinFilter
                 && mipmapNearest == this.mipmapNearest && !reachChanges && !anisotropyChanges && !lodChanges
-                && !borderChanges) {
+                && !baseLevelChanges && !borderChanges) {
             holdReach(nonMipmapMinFilter, this.samplerMaxLod);
             this.confirmedParameterVersion = parameterVersion;
             return;
@@ -2977,6 +3035,7 @@ public final class VulkanGlTexture {
         float prevBorderGreen = this.samplerBorderGreen;
         float prevBorderBlue = this.samplerBorderBlue;
         float prevBorderAlpha = this.samplerBorderAlpha;
+        int prevBaseLevel = this.samplerBaseLevel;
         float prevMinLodRequest = this.samplerMinLodRequest;
         float prevMaxLodRequest = this.samplerMaxLodRequest;
         float prevLodBiasRequest = this.samplerLodBiasRequest;
@@ -2993,6 +3052,7 @@ public final class VulkanGlTexture {
         this.samplerBorderGreen = recordedBorder[1];
         this.samplerBorderBlue = recordedBorder[2];
         this.samplerBorderAlpha = recordedBorder[3];
+        this.samplerBaseLevel = recordedBaseLevel;
         this.samplerMinLodRequest = recordedMinLod;
         this.samplerMaxLodRequest = recordedMaxLod;
         this.samplerLodBiasRequest = recordedLodBias;
@@ -3016,6 +3076,7 @@ public final class VulkanGlTexture {
             this.samplerBorderGreen = prevBorderGreen;
             this.samplerBorderBlue = prevBorderBlue;
             this.samplerBorderAlpha = prevBorderAlpha;
+            this.samplerBaseLevel = prevBaseLevel;
             this.samplerMinLodRequest = prevMinLodRequest;
             this.samplerMaxLodRequest = prevMaxLodRequest;
             this.samplerLodBiasRequest = prevLodBiasRequest;
@@ -3059,6 +3120,7 @@ public final class VulkanGlTexture {
                 + " min=" + (this.nearestMinFilter ? "NEAREST" : "LINEAR")
                 + " mipmapMode=" + (this.mipmapNearest ? "NEAREST" : "LINEAR") + " maxLod=" + this.samplerMaxLod
                 + " aniso=" + this.samplerAnisotropy
+                + " baseLevel=" + effectiveBaseLevel()
                 + " lod=" + lod.minLod() + ".." + lod.maxLod() + " bias=" + lod.mipLodBias()
                 + " (requested " + recordedMinLod + ".." + recordedMaxLod + " bias " + recordedLodBias + ")"
                 + (reachChanges ? " (maxLod was " + reachWas + ", now " + desiredReach
@@ -3078,15 +3140,20 @@ public final class VulkanGlTexture {
 
     /**
      * The sampler reach the recorded parameters justify. Pure, so the contract test drives it without a device.
-     * A non-mipmap min filter samples the base level only in GL, so it forces reach 0 even when the mirror
-     * generated a chain; a recorded {@code GL_TEXTURE_MAX_LEVEL} otherwise caps the reach at the game's chain;
-     * and when a min filter that forced 0 later becomes a mipmap filter, the reach it held ({@code heldReach},
-     * -1 when none) returns.
+     * A non-mipmap min filter samples the base level only in GL, so it forces the reach to
+     * {@code baseLevel} (the recorded {@code GL_TEXTURE_BASE_LEVEL}, 0 by default) even when
+     * the mirror generated a chain; a recorded {@code GL_TEXTURE_MAX_LEVEL} otherwise caps
+     * the reach at the game's chain; and when a min filter that forced the base level later
+     * becomes a mipmap filter, the reach it held ({@code heldReach}, -1 when none) returns.
      */
     static int desiredSamplerReach(int currentReach, boolean nonMipmapMinFilter, boolean maxLevelRecorded,
-            int recordedMaxLevel, int mipLevels, int heldReach) {
+            int recordedMaxLevel, int mipLevels, int heldReach, int baseLevel) {
         if (nonMipmapMinFilter) {
-            return 0;
+            int base = Math.max(0, baseLevel);
+            if (maxLevelRecorded && recordedMaxLevel >= 0) {
+                base = Math.min(base, recordedMaxLevel);
+            }
+            return Math.min(base, Math.max(1, mipLevels) - 1);
         }
         if (maxLevelRecorded && recordedMaxLevel >= 0) {
             return Math.max(0, Math.min(recordedMaxLevel, Math.max(1, mipLevels) - 1));
@@ -3116,15 +3183,16 @@ public final class VulkanGlTexture {
 
     /** Everything a texture-parameter change can move in {@link #createSamplerHandle}. */
     private record SamplerConfig(int addressModeU, int addressModeV, boolean magNearest, boolean minNearest,
-            boolean mipmapNearest, float anisotropy, int maxLod, float minLodRequest, float maxLodRequest,
-            float lodBiasRequest, float borderRed, float borderGreen, float borderBlue, float borderAlpha) {
+            boolean mipmapNearest, float anisotropy, int maxLod, int baseLevel, float minLodRequest,
+            float maxLodRequest, float lodBiasRequest, float borderRed, float borderGreen, float borderBlue,
+            float borderAlpha) {
     }
 
     private SamplerConfig samplerConfig() {
         return new SamplerConfig(this.addressModeU, this.addressModeV, this.nearestFilter, this.nearestMinFilter,
-                this.mipmapNearest, this.samplerAnisotropy, this.samplerMaxLod, this.samplerMinLodRequest,
-                this.samplerMaxLodRequest, this.samplerLodBiasRequest, this.samplerBorderRed,
-                this.samplerBorderGreen, this.samplerBorderBlue, this.samplerBorderAlpha);
+                this.mipmapNearest, this.samplerAnisotropy, this.samplerMaxLod, effectiveBaseLevel(),
+                this.samplerMinLodRequest, this.samplerMaxLodRequest, this.samplerLodBiasRequest,
+                this.samplerBorderRed, this.samplerBorderGreen, this.samplerBorderBlue, this.samplerBorderAlpha);
     }
 
     /**
