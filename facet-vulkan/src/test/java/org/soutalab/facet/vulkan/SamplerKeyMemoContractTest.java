@@ -57,41 +57,44 @@ class SamplerKeyMemoContractTest {
 
     @Test
     void emptyMemoAllocatesTheResolvedValues() {
-        var made = VulkanDirectGlSink.facet$reuseSamplerKey(null, PARAMS, LOD, true);
-        var fresh = VulkanDirectGlSink.facet$reuseSamplerKey(null, PARAMS, LOD, true);
+        var made = VulkanDirectGlSink.facet$reuseSamplerKey(null, PARAMS, LOD, 0, true);
+        var fresh = VulkanDirectGlSink.facet$reuseSamplerKey(null, PARAMS, LOD, 0, true);
         assertEquals(fresh, made);
         assertNotSame(fresh, made, "an empty memo must allocate a fresh key");
     }
 
     @Test
     void unchangedSeatKeepsItsKey() {
-        var prev = VulkanDirectGlSink.facet$reuseSamplerKey(null, PARAMS, LOD, true);
-        var kept = VulkanDirectGlSink.facet$reuseSamplerKey(prev, PARAMS, LOD, true);
+        var prev = VulkanDirectGlSink.facet$reuseSamplerKey(null, PARAMS, LOD, 0, true);
+        var kept = VulkanDirectGlSink.facet$reuseSamplerKey(prev, PARAMS, LOD, 0, true);
         assertSame(prev, kept, "an unchanged seat must not allocate a fresh key");
     }
 
     @Test
     void equalByValueParamsKeepTheKey() {
-        var prev = VulkanDirectGlSink.facet$reuseSamplerKey(null, PARAMS, LOD, false);
+        var prev = VulkanDirectGlSink.facet$reuseSamplerKey(null, PARAMS, LOD, 0, false);
         SamplerParams equalCopy = new SamplerParams(PARAMS.magLinear(), PARAMS.minLinear(),
                 PARAMS.mipmapEnabled(), PARAMS.mipmapLinear(), PARAMS.wrapS(), PARAMS.wrapT(),
                 PARAMS.wrapR());
-        var kept = VulkanDirectGlSink.facet$reuseSamplerKey(prev, equalCopy, LOD, false);
+        var kept = VulkanDirectGlSink.facet$reuseSamplerKey(prev, equalCopy, LOD, 0, false);
         assertSame(prev, kept, "record equality is by value, so an equal copy keeps the key");
     }
 
     @Test
     void anyChangedComponentAllocatesAFreshKey() {
-        var prev = VulkanDirectGlSink.facet$reuseSamplerKey(null, PARAMS, LOD, true);
-        var byParams = VulkanDirectGlSink.facet$reuseSamplerKey(prev, OTHER_PARAMS, LOD, true);
+        var prev = VulkanDirectGlSink.facet$reuseSamplerKey(null, PARAMS, LOD, 0, true);
+        var byParams = VulkanDirectGlSink.facet$reuseSamplerKey(prev, OTHER_PARAMS, LOD, 0, true);
         assertNotSame(prev, byParams, "changed params must allocate a fresh key");
-        assertEquals(VulkanDirectGlSink.facet$reuseSamplerKey(null, OTHER_PARAMS, LOD, true), byParams);
-        var byLod = VulkanDirectGlSink.facet$reuseSamplerKey(prev, PARAMS, LOD + 1, true);
+        assertEquals(VulkanDirectGlSink.facet$reuseSamplerKey(null, OTHER_PARAMS, LOD, 0, true), byParams);
+        var byLod = VulkanDirectGlSink.facet$reuseSamplerKey(prev, PARAMS, LOD + 1, 0, true);
         assertNotSame(prev, byLod, "a changed LOD cap must allocate a fresh key");
-        assertEquals(VulkanDirectGlSink.facet$reuseSamplerKey(null, PARAMS, LOD + 1, true), byLod);
-        var byLinear = VulkanDirectGlSink.facet$reuseSamplerKey(prev, PARAMS, LOD, false);
+        assertEquals(VulkanDirectGlSink.facet$reuseSamplerKey(null, PARAMS, LOD + 1, 0, true), byLod);
+        var byBase = VulkanDirectGlSink.facet$reuseSamplerKey(prev, PARAMS, LOD, 2, true);
+        assertNotSame(prev, byBase, "a changed base level must allocate a fresh key");
+        assertEquals(VulkanDirectGlSink.facet$reuseSamplerKey(null, PARAMS, LOD, 2, true), byBase);
+        var byLinear = VulkanDirectGlSink.facet$reuseSamplerKey(prev, PARAMS, LOD, 0, false);
         assertNotSame(prev, byLinear, "a changed device fact must allocate a fresh key");
-        assertEquals(VulkanDirectGlSink.facet$reuseSamplerKey(null, PARAMS, LOD, false), byLinear);
+        assertEquals(VulkanDirectGlSink.facet$reuseSamplerKey(null, PARAMS, LOD, 0, false), byLinear);
     }
 
     @Test
