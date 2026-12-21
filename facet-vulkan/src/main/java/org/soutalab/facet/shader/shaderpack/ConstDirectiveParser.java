@@ -8,6 +8,13 @@ public class ConstDirectiveParser {
 	public static List<ConstDirective> findDirectives(String source) {
 		List<ConstDirective> directives = new ArrayList<>();
 
+		// A const directive inside a comment is not a directive: blank comment
+		// contents (keeping line breaks, so line boundaries survive) before the
+		// scan, or a commented-out value is counted and can override the live
+		// one. A /* inside a // comment starts no block, and a // inside a
+		// block ends nothing.
+		source = blankComments(source);
+
 		// Walk the "const" occurrences and widen each to its containing line, instead of splitting the whole
 		// source into a string per line.
 		int from = 0;
@@ -36,6 +43,36 @@ public class ConstDirectiveParser {
 		}
 
 		return directives;
+	}
+
+
+	private static String blankComments(String source) {
+		char[] chars = source.toCharArray();
+		int i = 0;
+		while (i + 1 < chars.length) {
+			if (chars[i] == '/' && chars[i + 1] == '/') {
+				while (i < chars.length && !isLineBreak(chars[i])) {
+					chars[i++] = ' ';
+				}
+			} else if (chars[i] == '/' && chars[i + 1] == '*') {
+				chars[i++] = ' ';
+				chars[i++] = ' ';
+				while (i < chars.length
+						&& !(chars[i] == '*' && i + 1 < chars.length && chars[i + 1] == '/')) {
+					if (!isLineBreak(chars[i])) {
+						chars[i] = ' ';
+					}
+					i++;
+				}
+				if (i < chars.length) {
+					chars[i++] = ' ';
+					chars[i++] = ' ';
+				}
+			} else {
+				i++;
+			}
+		}
+		return new String(chars);
 	}
 
 	private static boolean isLineBreak(char c) {
