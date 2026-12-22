@@ -32,6 +32,23 @@ public class OptionMenuProfileElement extends OptionMenuElement {
 	}
 
 	/**
+	 * Whether applying {@code pendingValues} would change any option this
+	 * element's profile set constrains from the value the pack currently
+	 * runs with: the profile row's "changed" marker, which used to be
+	 * hardcoded off, so cycling the profile never showed as a change. An
+	 * edit outside the set is that option row's change, not this row's.
+	 */
+	public boolean isChanged(java.util.Map<String, String> pendingValues) {
+		PendingOptionValues values = new PendingOptionValues(packAppliedValues, pendingValues);
+		for (String name : profiles.constrainedOptionNames()) {
+			if (values.isChanged(name)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
 	 * Applies a profile to the pending values with replacement semantics
 	 * scoped to this element's own profile set: every option any profile in
 	 * the set constrains first returns to its default (its pending entry is
