@@ -26,6 +26,8 @@ final class RawSectionNeighborhood {
     int sectionY;
     int sectionZ;
     WorldType worldType = WorldType.DEFAULT;
+    /** Whether the captured world's provider has sky light (false in the nether/end). */
+    boolean hasSkyLight = true;
 
     final boolean[][] chunkPresent = new boolean[3][3];
     final int[][][] heightMaps = new int[3][3][256];
@@ -108,7 +110,9 @@ final class RawSectionNeighborhood {
         @Override
         public int getCombinedLight(BlockPos pos, int lightValue) {
             int wy = pos.getY();
-            int sky = 15;
+            // No provider sky light: vanilla answers sky 0, never the
+            // height/out-of-world 15 the sky dimension reads.
+            int sky = hasSkyLight ? 15 : 0;
             int block = 0;
             if (wy >= 0 && wy <= 255) {
                 int wx = pos.getX();
@@ -121,7 +125,8 @@ final class RawSectionNeighborhood {
                     int ly = wy & 15;
                     int lz = wz & 15;
                     if (!storagePresent[cx][cz][sy]) {
-                        sky = chunkPresent[cx][cz] && wy >= heightAt(cx, cz, lx, lz) ? 15 : 0;
+                        sky = hasSkyLight && chunkPresent[cx][cz]
+                                && wy >= heightAt(cx, cz, lx, lz) ? 15 : 0;
                     } else {
                         byte[] sData = skyLight[cx][cz][sy];
                         byte[] bData = blockLight[cx][cz][sy];

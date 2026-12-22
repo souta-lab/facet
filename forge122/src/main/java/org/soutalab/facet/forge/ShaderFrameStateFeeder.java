@@ -212,7 +212,7 @@ public final class ShaderFrameStateFeeder {
         state.viewWidth = mc.displayWidth;
         state.viewHeight = mc.displayHeight;
         state.worldTime = world.getWorldTime();
-        state.worldDay = (int) (state.worldTime / 24000L);
+        state.worldDay = worldDayOf(state.worldTime);
         state.moonPhase = world.provider.getMoonPhase(state.worldTime);
         // The smoothed time supplies (Euphoria S2, 2026-12-16): eased toward
         // this frame's interpolated targets - the day time along the shortest
@@ -221,7 +221,7 @@ public final class ShaderFrameStateFeeder {
         // worldAgeSmooth derivations. The easing itself is the frame state's
         // pure step; this feeder only supplies the targets and the frame dt.
         state.worldTimeSmooth = ShaderFrameState.smoothDayTimeTicks(
-                state.worldTimeSmooth, (state.worldTime % 24000L) + partialTicks, frameTime);
+                state.worldTimeSmooth, Math.floorMod(state.worldTime, 24000L) + partialTicks, frameTime);
         state.worldAgeSmooth = ShaderFrameState.smoothAgeTicks(
                 state.worldAgeSmooth, state.worldTime + partialTicks, frameTime);
         // The dimension's own cloud-plane Y, for the packs' cloudHeight:
@@ -540,6 +540,15 @@ public final class ShaderFrameStateFeeder {
      * convention the time derivations are written against reads 0.25 at noon
      * and 0.75 at midnight.
      */
+    /**
+     * The world day of a total world time: floor division, so the pair
+     * (worldDay, day tick) reconstructs the total for negative times too
+     * (worldTime -1 is day -1 at tick 23999, not day 0 at tick -1).
+     */
+    static int worldDayOf(long worldTime) {
+        return (int) Math.floorDiv(worldTime, 24000L);
+    }
+
     static float packScalarAngle(float celestialAngle) {
         float shifted = celestialAngle + 0.25f;
         return shifted - (float) Math.floor(shifted);
@@ -1633,21 +1642,24 @@ public final class ShaderFrameStateFeeder {
     }
 
     private static void writePlane(float[] out, int plane, float[] flat, int row3, int rowN, float sign) {
-        float a = flat[row3] + sign * flat[rowN];
-        float b = flat[4 + row3] + sign * flat[4 + rowN];
-        float c = flat[8 + row3] + sign * flat[8 + rowN];
-        float d = flat[12 + row3] + sign * flat[12 + rowN];
-        float length = (float) Math.sqrt(a * a + b * b + c * c);
-        if (length > 0.0f) {
+        // Normalise in double precision: a tiny shadowDistance makes the
+        // ortho scale huge, and squaring it in float overflowed to Infinity,
+        // collapsing the side planes to zero planes that cull nothing.
+        double a = flat[row3] + sign * flat[rowN];
+        double b = flat[4 + row3] + sign * flat[4 + rowN];
+        double c = flat[8 + row3] + sign * flat[8 + rowN];
+        double d = flat[12 + row3] + sign * flat[12 + rowN];
+        double length = Math.sqrt(a * a + b * b + c * c);
+        if (length > 0.0) {
             a /= length;
             b /= length;
             c /= length;
             d /= length;
         }
         int offset = plane * 4;
-        out[offset] = a;
-        out[offset + 1] = b;
-        out[offset + 2] = c;
-        out[offset + 3] = d;
+        out[offset] = (float) a;
+        out[offset + 1] = (float) b;
+        out[offset + 2] = (float) c;
+        out[offset + 3] = (float) d;
     }
 }

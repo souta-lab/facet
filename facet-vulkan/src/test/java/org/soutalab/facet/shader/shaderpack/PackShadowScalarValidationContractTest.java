@@ -169,6 +169,21 @@ class PackShadowScalarValidationContractTest {
     }
 
     @Test
+    void tinyDistanceWithInfiniteOrthoScaleKeepsCurrent(@TempDir Path tempDir) {
+        // The ortho shadow projection's scale is 1 / shadowDistance; a
+        // positive finite distance below ~2.9e-39 makes that scale
+        // Infinity, so the declaration is refused like the other unusable
+        // scalars instead of installing a non-finite projection.
+        assertEquals(160.0f, feed(tempDir,
+                "const float shadowDistance = 1e-39;\n").getDistance());
+        assertEquals(160.0f, feed(tempDir,
+                "/* SHADOWHPL:1e-39 */\n").getDistance());
+        // A tiny distance whose scale stays finite still applies.
+        assertEquals(1.0e-30f, feed(tempDir,
+                "const float shadowDistance = 1e-30;\n").getDistance());
+    }
+
+    @Test
     void invalidIntervalAndVoxelKeepDefaultsButZeroApplies(@TempDir Path tempDir) {
         for (String value : List.of("-1.0", "NaN", "Infinity")) {
             PackShadowDirectives shadow = feed(tempDir,
@@ -372,4 +387,5 @@ class PackShadowScalarValidationContractTest {
         assertEquals(100.0f, shadow.getNearPlane());
         assertEquals(256.0f, shadow.getFarPlane());
     }
+
 }

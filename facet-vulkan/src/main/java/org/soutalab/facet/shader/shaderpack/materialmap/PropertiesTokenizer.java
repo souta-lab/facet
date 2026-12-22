@@ -49,6 +49,26 @@ public final class PropertiesTokenizer {
 		return c == ' ' || c == '\t' || c == '\n' || c == '\u000B' || c == '\f' || c == '\r';
 	}
 
+
+	/**
+	 * Trim ASCII whitespace only (the {@code \s} set). {@code String.trim}
+	 * also removes every control at or below space, so a control-padded
+	 * block entry or NBT name/value landed as canonical even though
+	 * properties whitespace is ASCII; an em-space pad already stayed in
+	 * the id/name.
+	 */
+	private static String asciiTrim(String text) {
+		int start = 0;
+		int end = text.length();
+		while (start < end && isAsciiWhitespace(text.charAt(start))) {
+			start++;
+		}
+		while (end > start && isAsciiWhitespace(text.charAt(end - 1))) {
+			end--;
+		}
+		return text.substring(start, end);
+	}
+
 	private static List<String> tokenizeFull(String input, char delimiter) {
 		boolean whitespaceDelimiter = Character.isWhitespace(delimiter);
 		List<String> result = new ArrayList<>();
@@ -207,7 +227,7 @@ public final class PropertiesTokenizer {
 			flushNbtPair(nbtKey, nbtValue, readingValue, valueLiteral, nbt);
 		}
 
-		String baseEntry = blockIdBuilder.toString().trim();
+		String baseEntry = asciiTrim(blockIdBuilder.toString());
 		Map<String, NbtValue> nbtProperties = nbt.isEmpty() ? Collections.emptyMap() : nbt;
 		return splitBaseEntry(entry, baseEntry, nbtProperties);
 	}
@@ -348,7 +368,7 @@ public final class PropertiesTokenizer {
 
 	private static void flushNbtPair(StringBuilder key, StringBuilder value, boolean readingValue,
 	                                 boolean valueLiteral, Map<String, NbtValue> nbt) {
-		String name = key.toString().trim();
+		String name = asciiTrim(key.toString());
 		if (name.isEmpty()) {
 			// Dropping it would leave the bracket with no predicate, so
 			// stick[=16] / stick[] would register as the plain mapping
@@ -363,7 +383,7 @@ public final class PropertiesTokenizer {
 			return;
 		}
 
-		nbt.put(name, new NbtValue(value.toString().trim(), valueLiteral));
+		nbt.put(name, new NbtValue(asciiTrim(value.toString()), valueLiteral));
 	}
 
 	public static String stripQuotes(String value) {

@@ -1,6 +1,7 @@
 package org.soutalab.facet.vulkan.pack;
 
 import org.junit.jupiter.api.Test;
+import org.lwjgl.vulkan.VK10;
 import org.lwjgl.vulkan.VK13;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -22,5 +23,20 @@ class PackAttachmentsMipFilterTest {
     @Test
     void colourChainsBlitWithLinear() {
         assertEquals(VK13.VK_FILTER_LINEAR, PackAttachments.mipFilterFor(false));
+    }
+
+    @Test
+    void integerColourChainsBlitWithNearest() {
+        // shadowcolor0Format = RGBA8UI / RGBA16I with generateShadowColorMipmap:
+        // integer formats have no linear filtering, so the mip blit must not
+        // ask for LINEAR over them.
+        assertEquals(VK13.VK_FILTER_NEAREST,
+                PackAttachments.mipFilterFor(false, VK10.VK_FORMAT_R8G8B8A8_UINT));
+        assertEquals(VK13.VK_FILTER_NEAREST,
+                PackAttachments.mipFilterFor(false, VK10.VK_FORMAT_R16G16B16A16_SINT));
+        assertEquals(VK13.VK_FILTER_LINEAR,
+                PackAttachments.mipFilterFor(false, VK10.VK_FORMAT_R16G16B16A16_SFLOAT));
+        assertEquals(VK13.VK_FILTER_NEAREST,
+                PackAttachments.mipFilterFor(true, VK10.VK_FORMAT_R16G16B16A16_SFLOAT));
     }
 }

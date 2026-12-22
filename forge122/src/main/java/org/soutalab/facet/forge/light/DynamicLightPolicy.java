@@ -112,8 +112,21 @@ public final class DynamicLightPolicy {
      * entry wins over the item-wide one.
      */
     public int itemOverride(String itemKey, int meta) {
-        if (this.itemOverrides.isEmpty() && this.itemMetaOverrides.isEmpty()) {
+        if (itemKey == null
+                || (this.itemOverrides.isEmpty() && this.itemMetaOverrides.isEmpty())) {
             return -1;
+        }
+        // Names are case-insensitive and parse stored them lowercased, so
+        // the lookup lowercases too - but only when the key actually
+        // carries an uppercase letter: registry names arrive lowercase
+        // and the gather asks this per carried stack per frame, so the
+        // common path must stay allocation-free.
+        for (int i = 0; i < itemKey.length(); i++) {
+            char c = itemKey.charAt(i);
+            if (c >= 'A' && c <= 'Z') {
+                itemKey = itemKey.toLowerCase(Locale.ROOT);
+                break;
+            }
         }
         Map<Integer, Integer> byMeta = this.itemMetaOverrides.get(itemKey);
         if (byMeta != null) {

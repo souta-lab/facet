@@ -389,6 +389,7 @@ public final class ForgeSectionScanner {
         raw.sectionY = sectionY;
         raw.sectionZ = sectionZ;
         raw.worldType = realWorld.getWorldType();
+        raw.hasSkyLight = realWorld.provider == null || realWorld.provider.hasSkyLight();
 
         if (cache == null) {
             // The uncached capture form is deleted (final-form Step 1); the only caller
@@ -818,6 +819,10 @@ public final class ForgeSectionScanner {
      */
     static void unpackRaw(RawSectionNeighborhood raw, WorldSectionSnapshot snapshot,
                           ForgeBlockFaceData table) {
+        // The fill path sets this from the provider; the worker path must
+        // carry the captured fact over, or fill()'s reset leaves it true
+        // in dimensions without sky light.
+        snapshot.setHasSkyLight(raw.hasSkyLight);
         WorkerUnpackScratch scratch = WORKER_SCRATCH.get();
         scratch.resetTintCache();
         BlockPos.MutableBlockPos pos = scratch.pos;

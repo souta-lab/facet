@@ -482,7 +482,20 @@ public final class GLSMLighting {
         }
     }
 
+    /** Whether {@code mode} names a material parameter colour tracking can drive. */
+    public static boolean validColorMaterialMode(int mode) {
+        return mode == GL11.GL_AMBIENT || mode == GL11.GL_DIFFUSE || mode == GL11.GL_SPECULAR
+                || mode == GL11.GL_EMISSION || mode == GL11.GL_AMBIENT_AND_DIFFUSE;
+    }
+
     public static void glColorMaterial(int face, int mode) {
+        // An invalid face or mode is GL_INVALID_ENUM with state unchanged, the
+        // same answer glMaterial gives for an invalid face. Storing it left
+        // enableColorMaterial tracking nothing (its switches match no case),
+        // and recording it made display-list replay install the bad pair again.
+        if (!validMaterialFace(face) || !validColorMaterialMode(mode)) {
+            return;
+        }
         ctx().exitCapture.write(ExitStateCapture.COLOR_MATERIAL_SETTINGS);
         final RecordMode recordMode = DisplayListManager.getRecordMode();
         if (recordMode != RecordMode.NONE) {

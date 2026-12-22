@@ -168,6 +168,31 @@ class TerrainBuildSchedulerTest {
     }
 
     @Test
+    void noSkyLightDimensionKeepsNoSkyLight() {
+        // A provider without sky light (nether/end): Chunk.getLightFor answers
+        // sky 0, but the scanner's null-storage height rule and out-of-world
+        // rule write sky 15 into air cells (above the nether ceiling, above
+        // end islands). The render-light rule must drop that sky before the
+        // mesher samples it, while block light stands.
+        WorldSectionSnapshot snap = new WorldSectionSnapshot();
+        snap.fill(0, 0, 0);
+        snap.setHasSkyLight(false);
+        int cell = WorldSectionSnapshot.index(8, 8, 8);
+        snap.setCell(cell, 0, 7, 15, WorldSectionSnapshot.NO_TINT);
+        snap.applyRenderLightRule();
+        assertEquals(0, snap.skyLightAt(cell),
+                "sky light is zero where the provider has none");
+        assertEquals(7, snap.blockLightAt(cell), "block light is untouched");
+
+        WorldSectionSnapshot overworld = new WorldSectionSnapshot();
+        overworld.fill(0, 0, 0);
+        overworld.setCell(cell, 0, 7, 15, WorldSectionSnapshot.NO_TINT);
+        overworld.applyRenderLightRule();
+        assertEquals(15, overworld.skyLightAt(cell),
+                "a sky-light dimension keeps its sky light");
+    }
+
+    @Test
     void buildTimeLightRuleMatchesTheOldFillTimeApplication() {
         // The equivalence the move has to keep: meshing a snapshot whose rule was applied
         // by hand (the old fill-time form) and one whose rule the build applies must

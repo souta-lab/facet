@@ -198,8 +198,13 @@ public class ShaderProperties {
 				// instead of no noise texture. Strip it and refuse an
 				// empty one log-and-drop, like the empty profile/
 				// screen/image names; named paths are unchanged.
-				final String noisePath = value.strip();
-				if (noisePath.isEmpty()) {
+				// ASCII strip only, like the single-token neighbours:
+				// String.strip also removes Unicode whitespace and
+				// FS-GS-RS-US, so a padded path landed as the canonical
+				// noise texture. Padding that survives the ASCII strip
+				// refuses whole through the same warn-and-drop.
+				final String noisePath = asciiStrip(value);
+				if (noisePath.isEmpty() || hasNonAsciiPadding(noisePath)) {
 					ShaderLogger.LOGGER.warn("Ignoring malformed texture.noise directive \"" + key
 							+ "\" in shaders.properties: expected texture.noise=<path>");
 					return;
@@ -656,7 +661,7 @@ public class ShaderProperties {
 			});
 
 			handleTwoArgDirective("texture.", key, value, true, (stageName, samplerName) -> {
-				String[] parts = value.strip().split("\\s+");
+				String[] parts = asciiStrip(value).split("\\s+");
 				// Handle sampler names with dots by taking only the first part
 				samplerName = samplerName.split("\\.")[0];
 
@@ -694,7 +699,18 @@ public class ShaderProperties {
 				// spending a custom-texture cap slot. Refuse
 				// log-and-drop like the empty texture.noise path,
 				// before the slot is spent.
-				if (value.strip().isEmpty()) {
+				if (asciiStrip(value).isEmpty()) {
+					ShaderLogger.LOGGER.warn("Ignoring malformed texture directive \"" + key
+							+ "\" in shaders.properties: expected a texture path");
+					return;
+				}
+				// A path still carrying Unicode/control edge padding
+				// (String.strip used to remove it and land the canonical
+				// texture) refuses whole here, before any cap slot is
+				// spent; the raw form is judged again in
+				// parseTextureDefinition. Interior-Unicode path names
+				// are unchanged.
+				if (hasNonAsciiPadding(parts[0])) {
 					ShaderLogger.LOGGER.warn("Ignoring malformed texture directive \"" + key
 							+ "\" in shaders.properties: expected a texture path");
 					return;
@@ -866,7 +882,7 @@ public class ShaderProperties {
 				// acceptCustomTexture below spends a capped slot on it
 				// before the value is judged. Refuse log-and-drop like
 				// the empty texture.noise path, before the slot is spent.
-				if (value.strip().isEmpty()) {
+				if (asciiStrip(value).isEmpty()) {
 					ShaderLogger.LOGGER.warn("Ignoring malformed customTexture directive \"" + key
 							+ "\" in shaders.properties: expected a texture path");
 					return;
@@ -1102,6 +1118,20 @@ public class ShaderProperties {
 
 	private static boolean isAsciiWhitespace(char c) {
 		return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == 0x0b || c == '\f';
+	}
+
+	// Edge padding the ASCII strip/split left behind: Unicode
+	// whitespace or a control at either end of a token. Interior
+	// characters are not judged, so a path name containing a
+	// Unicode space still lands.
+	private static boolean hasNonAsciiPadding(String token) {
+		if (token.isEmpty()) {
+			return false;
+		}
+		char first = token.charAt(0);
+		char last = token.charAt(token.length() - 1);
+		return Character.isWhitespace(first) || first < 0x20 || first == 0x7f
+				|| Character.isWhitespace(last) || last < 0x20 || last == 0x7f;
 	}
 
 	// The multi-token directives (the pass directives scale,
@@ -1870,7 +1900,18 @@ public class ShaderProperties {
 	private TextureDefinition parseTextureDefinition(String key, String value) {
 		// Any run of whitespace separates the tokens, as in parseCustomImage and
 		// parseBufferObject: a double space or a tab no longer shifts the fields.
-		final String[] parts = value.strip().split("\\s+");
+		final String[] parts = asciiStrip(value).split("\\s+");
+
+		// A token still carrying Unicode/control edge padding
+		// (String.strip used to remove it from the value ends and
+		// land the canonical definition) refuses whole; interior-
+		// Unicode path names are unchanged.
+		for (String part : parts) {
+			if (hasNonAsciiPadding(part)) {
+				ShaderLogger.LOGGER.warn("Ignoring texture directive for {}: expected a texture path", key);
+				return null;
+			}
+		}
 
 		if (parts.length == 1) {
 			// PNG texture - just a path. The stripped token, as the

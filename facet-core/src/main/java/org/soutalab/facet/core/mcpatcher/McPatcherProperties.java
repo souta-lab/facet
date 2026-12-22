@@ -62,7 +62,7 @@ public final class McPatcherProperties {
             }
             String piece = continuing ? stripLeading(line) : line;
             if (!continuing) {
-                String trimmed = piece.trim();
+                String trimmed = trimUnescapedPadding(piece);
                 if (trimmed.isEmpty() || trimmed.charAt(0) == '#' || trimmed.charAt(0) == '!') {
                     continue;
                 }
@@ -137,19 +137,23 @@ public final class McPatcherProperties {
     }
 
     /**
-     * Trims plain padding like {@link String#trim()}, but an escaped
+     * Trims plain ASCII padding, but an escaped
      * trailing space is part of the key or value (the standard
      * .properties grammar preserves it), so trimming stops at a
      * whitespace character preceded by an odd number of backslashes
      * instead of dropping it and leaving the backslash behind.
      */
     private static String trimUnescapedPadding(String s) {
+        // ASCII whitespace only: a control pad (FS/GS/...) is not
+        // properties padding, so it stays in the key/value and the
+        // entry does not land as the canonical spelling, like an
+        // em-space pad already does.
         int start = 0;
-        while (start < s.length() && s.charAt(start) <= ' ') {
+        while (start < s.length() && isAsciiWhitespace(s.charAt(start))) {
             start++;
         }
         int end = s.length();
-        while (end > start && s.charAt(end - 1) <= ' ' && !isEscaped(s, end - 1)) {
+        while (end > start && isAsciiWhitespace(s.charAt(end - 1)) && !isEscaped(s, end - 1)) {
             end--;
         }
         return s.substring(start, end);
@@ -256,10 +260,10 @@ public final class McPatcherProperties {
     /** Whitespace-split tokens of the (last) value; empty list when absent/blank. */
     public List<String> tokens(String key) {
         String v = get(key);
-        if (v == null || v.isBlank()) {
+        if (v == null || trimUnescapedPadding(v).isEmpty()) {
             return List.of();
         }
-        return List.of(v.trim().split("\\s+"));
+        return List.of(trimUnescapedPadding(v).split("\\s+"));
     }
 
     public int getInt(String key, int fallback) {
@@ -268,7 +272,7 @@ public final class McPatcherProperties {
             return fallback;
         }
         try {
-            return Integer.parseInt(v.trim());
+            return Integer.parseInt(trimUnescapedPadding(v));
         } catch (NumberFormatException e) {
             return fallback;
         }
@@ -279,7 +283,7 @@ public final class McPatcherProperties {
         if (v == null) {
             return fallback;
         }
-        return switch (v.trim().toLowerCase(java.util.Locale.ROOT)) {
+        return switch (trimUnescapedPadding(v).toLowerCase(java.util.Locale.ROOT)) {
             case "true", "on", "yes" -> true;
             case "false", "off", "no" -> false;
             default -> fallback;

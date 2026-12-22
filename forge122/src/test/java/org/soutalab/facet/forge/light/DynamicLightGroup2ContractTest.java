@@ -299,6 +299,16 @@ class DynamicLightGroup2ContractTest {
     }
 
     @Test
+    void intrinsicLightDoesNotMaskABrighterCarriedStack() {
+        EntityMagmaCube cube = new EntityMagmaCube(null);
+        assertEquals(3, MinecraftDynamicLightService.lightLevel(cube),
+                "a size-1 magma cube is a level-3 source on its own");
+        cube.setItemStackToSlot(EntityEquipmentSlot.HEAD, new ItemStack(Blocks.LIT_PUMPKIN));
+        assertEquals(15, MinecraftDynamicLightService.lightLevel(cube),
+                "a brighter worn stack wins over the intrinsic level, not under it");
+    }
+
+    @Test
     void itemFrameShinesAtItsDisplayedStack() {
         EntityItemFrame frame = new EntityItemFrame(null, new BlockPos(0, 0, 0), EnumFacing.NORTH);
         assertEquals(0, MinecraftDynamicLightService.lightLevel(frame),

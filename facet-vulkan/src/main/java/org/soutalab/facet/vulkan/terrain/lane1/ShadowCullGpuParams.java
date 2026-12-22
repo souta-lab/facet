@@ -181,6 +181,13 @@ final class ShadowCullGpuParams {
 
         float safeZoneSq = mainPose != null && effective.hasSafeZone()
                 ? effective.safeZoneRadius() * effective.safeZoneRadius() : 0.0f;
+        // A tiny armed radius squares below the float range; the packed
+        // zero would read as bypass-off while the CPU predicate still
+        // keeps the section containing the player, so floor the square
+        // at the smallest positive float.
+        if (safeZoneSq == 0.0f && mainPose != null && effective.hasSafeZone()) {
+            safeZoneSq = Float.MIN_VALUE;
+        }
         ubo.set(ValueLayout.JAVA_FLOAT, OFFSET_MAIN_CAM_FRAC, mainOrigin.fracX());
         ubo.set(ValueLayout.JAVA_FLOAT, OFFSET_MAIN_CAM_FRAC + 4L, mainOrigin.fracY());
         ubo.set(ValueLayout.JAVA_FLOAT, OFFSET_MAIN_CAM_FRAC + 8L, mainOrigin.fracZ());

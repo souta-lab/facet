@@ -251,9 +251,9 @@ public class PackShadowDirectives {
 		directives.acceptConstFloatDirective("shadowMapFov", fov -> acceptFov("shadowMapFov", fov));
 
 		directives.acceptCommentFloatDirective("SHADOWHPL",
-				distance -> acceptPositiveFinite("SHADOWHPL", distance, value -> this.distance = value));
+				distance -> acceptShadowDistance("SHADOWHPL", distance));
 		directives.acceptConstFloatDirective("shadowDistance",
-				distance -> acceptPositiveFinite("shadowDistance", distance, value -> this.distance = value));
+				distance -> acceptShadowDistance("shadowDistance", distance));
 		directives.acceptConstFloatDirective("shadowNearPlane",
 				nearPlane -> acceptPositiveFinite("shadowNearPlane", nearPlane,
 						value -> acceptShadowPlane("shadowNearPlane", value, true)));
@@ -284,6 +284,7 @@ public class PackShadowDirectives {
 						value -> this.voxelDistance = value));
 
 		acceptHardwareFilteringSettings(directives, depthSamplingSettings);
+		acceptDepthClearSettings(directives, depthSamplingSettings);
 		acceptDepthMipmapSettings(directives, depthSamplingSettings);
 		acceptColorMipmapSettings(directives, colorSamplingSettings);
 		acceptDepthFilteringSettings(directives, depthSamplingSettings);
@@ -320,6 +321,24 @@ public class PackShadowDirectives {
 			return;
 		}
 		this.fov = value;
+	}
+
+	/**
+	 * The ortho shadow projection's scale is {@code 1 / distance}: a
+	 * positive finite distance below ~2.9e-39 makes that scale Infinity,
+	 * so it is refused like the other unusable scalars, keeping the
+	 * current distance and warning once per directive name.
+	 */
+	private void acceptShadowDistance(String name, float value) {
+		if (!Float.isFinite(value) || value <= 0.0f || !Float.isFinite(1.0f / value)) {
+			if (rejectionWarnOnce(name)) {
+				ShaderLogger.LOGGER.warn(
+						"Dropping shadow directive '{}': {} has no finite ortho scale, keeping {}",
+						name, value, this.distance);
+			}
+			return;
+		}
+		this.distance = value;
 	}
 
 	private void acceptPositiveFinite(String name, float value, FloatConsumer setter) {
@@ -414,6 +433,28 @@ public class PackShadowDirectives {
 			String name = "shadowHardwareFiltering" + i;
 
 			directives.acceptConstBooleanDirective(name, samplers.get(i)::setHardwareFiltering);
+		}
+	}
+
+	/**
+	 * The depth counterparts of the shadowcolor clear directives: the
+	 * settings carry a clear flag and clear colour and the compiler reads
+	 * both into the shadowtex target specs, but no directive registered
+	 * them, so a declared shadowtex0Clear / ClearColor was silently
+	 * ignored. The singular spellings name sampler 0, mirroring
+	 * shadowtexMipmap / shadowtexNearest.
+	 */
+	private static void acceptDepthClearSettings(DirectiveHolder directives,
+			ImmutableList<DepthSamplingSettings> samplers) {
+		if (samplers.size() >= 1) {
+			directives.acceptConstBooleanDirective("shadowtexClear", samplers.get(0)::setClear);
+			directives.acceptConstVec4Directive("shadowtexClearColor", samplers.get(0)::setClearColor);
+		}
+
+		for (int i = 0; i < samplers.size(); i++) {
+			directives.acceptConstBooleanDirective("shadowtex" + i + "Clear", samplers.get(i)::setClear);
+			directives.acceptConstVec4Directive("shadowtex" + i + "ClearColor",
+					samplers.get(i)::setClearColor);
 		}
 	}
 

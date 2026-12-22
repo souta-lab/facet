@@ -98,7 +98,11 @@ public final class ImmediateFogState {
         this.mirrored = true;
         syncTable();
     }
-    private float alpha;
+    // GL's initial fog colour is opaque black, and the table store and
+    // FogState both start at alpha 1: this owner starting at 0 made
+    // colorAlpha() (and a table sync from this owner) read transparent
+    // fog until the first colour arrived.
+    private float alpha = 1.0f;
     private final float[] cachedFogColor = new float[] {0.0f, 0.0f, 0.0f, 1.0f};
     public void color(float r, float g, float b) { color(r, g, b, 1.0f); }
     public void color(float r, float g, float b, float a) {
@@ -139,6 +143,10 @@ public final class ImmediateFogState {
         this.cachedFogColor[0] = r;
         this.cachedFogColor[1] = g;
         this.cachedFogColor[2] = b;
+        // The cached tuple is the whole colour: leaving [3] at its initial
+        // 1.0 handed getFogColor() readers a stale opaque alpha while
+        // colorAlpha() reported the stored one.
+        this.cachedFogColor[3] = a;
         syncTable();
     }
 

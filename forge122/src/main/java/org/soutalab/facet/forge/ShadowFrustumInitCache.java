@@ -90,7 +90,15 @@ public final class ShadowFrustumInitCache {
             if (!Float.isFinite(component)) {
                 return null;
             }
-            key[i] = Math.round(component * MATRIX_QUANTUM);
+            // Math.round saturates at Integer.MAX_VALUE, so every larger
+            // component would share one key and return another matrix's
+            // planes; an unkeyable component never caches, like a
+            // non-finite one.
+            float scaled = component * MATRIX_QUANTUM;
+            if (scaled > Integer.MAX_VALUE || scaled < Integer.MIN_VALUE) {
+                return null;
+            }
+            key[i] = Math.round(scaled);
         }
         return key;
     }

@@ -121,7 +121,7 @@ public final class SkyLayer {
          * @return parsed blend, or {@code null} when rejected (MCPatcher unknown blend).
          */
         public static Blend parse(String raw, Profile profile, List<String> warnings) {
-            if (raw == null || raw.isBlank()) {
+            if (raw == null || isAsciiBlank(raw)) {
                 return of(BlendMode.ADD);
             }
             String trimmed = asciiTrim(raw);
@@ -368,7 +368,7 @@ public final class SkyLayer {
         }
 
         String source = resolveSource(value(props, "source"), propertiesPath);
-        if (source == null || source.isBlank()) {
+        if (source == null || isAsciiBlank(source)) {
             return ParseResult.rejected("missing or unsafe source path", warnings);
         }
 
@@ -432,7 +432,7 @@ public final class SkyLayer {
 
     private static List<String> tokens(McPatcherProperties props, String key) {
         String v = value(props, key);
-        if (v == null || v.isBlank()) {
+        if (v == null || isAsciiBlank(v)) {
             return List.of();
         }
         return List.of(asciiTrim(v).split("\\s+"));
@@ -482,7 +482,7 @@ public final class SkyLayer {
 
         int e0;
         String rawStartFadeOut = value(props, "startFadeOut");
-        if (rawStartFadeOut != null && !rawStartFadeOut.isBlank()) {
+        if (rawStartFadeOut != null && !isAsciiBlank(rawStartFadeOut)) {
             e0 = parseG5TimeTicks(rawStartFadeOut);
             if (e0 < 0) {
                 return ParseResult.rejected("invalid startFadeOut: " + rawStartFadeOut, warnings);
@@ -522,7 +522,7 @@ public final class SkyLayer {
 
         int daysLoop = DEFAULT_DAYS_LOOP;
         String rawDaysLoop = value(props, "daysLoop");
-        if (rawDaysLoop != null && !rawDaysLoop.isBlank()) {
+        if (rawDaysLoop != null && !isAsciiBlank(rawDaysLoop)) {
             try {
                 daysLoop = parsePlainInt(asciiTrim(rawDaysLoop));
             } catch (NumberFormatException e) {
@@ -665,7 +665,7 @@ public final class SkyLayer {
      * @return ticks in {@code [0, 23999]}, or {@code -1} if invalid.
      */
     public static int parseG5TimeTicks(String raw) {
-        if (raw == null || raw.isBlank()) {
+        if (raw == null || isAsciiBlank(raw)) {
             return -1;
         }
         // Limit -1 keeps the trailing empty field: without it "12:30:"
@@ -693,7 +693,7 @@ public final class SkyLayer {
      * @return seconds in {@code [0, 86399]}, or {@code -1} if invalid.
      */
     public static int parseMcpatcherTimeSeconds(String raw) {
-        if (raw == null || raw.isBlank()) {
+        if (raw == null || isAsciiBlank(raw)) {
             return -1;
         }
         // Limit -1 keeps the trailing empty field: without it "12:30:" and
@@ -759,7 +759,16 @@ public final class SkyLayer {
         StringBuilder sb = new StringBuilder(raw.length());
         for (int i = 0; i < raw.length(); i++) {
             char c = raw.charAt(i);
-            if (!Character.isWhitespace(c) && c != '_' && c != '-') {
+            // Character.isWhitespace also drops Unicode spaces and
+            // the FS-GS-RS-US controls anywhere in the name, so
+            // extreme<em-space>hills canonicalised to extremehills.
+            // Only ASCII whitespace drops; a control/Unicode pad
+            // makes the token invalid, like other garbled tokens.
+            if ((c <= ' ' && !isAsciiWhitespace(c))
+                    || (c > ' ' && Character.isWhitespace(c))) {
+                return null;
+            }
+            if (!isAsciiWhitespace(c) && c != '_' && c != '-') {
                 sb.append(Character.toLowerCase(c));
             }
         }
@@ -793,7 +802,7 @@ public final class SkyLayer {
         String assets = extractAssets(normalizedProps);
 
         String resolved;
-        if (rawSource == null || rawSource.isBlank()) {
+        if (rawSource == null || isAsciiBlank(rawSource)) {
             if (normalizedProps.length() >= ".properties".length()
                     && normalizedProps.regionMatches(true,
                             normalizedProps.length() - ".properties".length(),
@@ -862,7 +871,7 @@ public final class SkyLayer {
     }
 
     private static Axis parseAxis(String raw, List<String> warnings) {
-        if (raw == null || raw.isBlank()) {
+        if (raw == null || isAsciiBlank(raw)) {
             return DEFAULT_AXIS;
         }
         String[] parts = asciiTrim(raw).split("\\s+");
@@ -1056,7 +1065,7 @@ public final class SkyLayer {
      * as {@code true} unnamed.
      */
     private static boolean parseBoolean(String raw, String key, List<String> warnings) {
-        if (raw == null || raw.isBlank()) {
+        if (raw == null || isAsciiBlank(raw)) {
             return true;
         }
         return switch (asciiTrim(raw).toLowerCase(Locale.ROOT)) {
@@ -1134,8 +1143,24 @@ public final class SkyLayer {
         return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == 0x0b || c == '\f';
     }
 
+    // String.isBlank also reads Unicode whitespace and the
+    // FS-GS-RS-US controls as blank, so a value that is only an
+    // escaped control/em-space pad (source=\\u001c, blend=\\u001c,
+    // weather=\\u001c) read as absent and took the default/no-
+    // condition path. Only ASCII whitespace is blank here; a
+    // control-only value is present garbage and warns/rejects
+    // through the existing handling.
+    private static boolean isAsciiBlank(String text) {
+        for (int i = 0; i < text.length(); i++) {
+            if (!isAsciiWhitespace(text.charAt(i))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     private static float parseFloat(String raw, float fallback, String key, List<String> warnings) {
-        if (raw == null || raw.isBlank()) {
+        if (raw == null || isAsciiBlank(raw)) {
             return fallback;
         }
         try {

@@ -111,6 +111,25 @@ class ShadowFrustumInitCacheTest {
     }
 
     @Test
+    void hugeComponentNeverCachesOnASaturatedKey() {
+        // Math.round saturates at Integer.MAX_VALUE, so every component
+        // past ~8.4e6 (a tiny shadowDistance's ortho scale, say) used to
+        // share one key and distinct matrices returned the first matrix's
+        // planes. An unkeyable component must never cache, like a
+        // non-finite one.
+        assertNull(ShadowFrustumInitCache.quantizedKey(flat(1.0e10f)));
+        assertNull(ShadowFrustumInitCache.quantizedKey(flat(-1.0e10f)));
+
+        ShadowFrustumInitCache cache = new ShadowFrustumInitCache();
+        AtomicInteger builds = new AtomicInteger();
+        Supplier<FrustumPlanes> builder = countingBuilder(builds);
+        cache.frustum(flat(1.0e10f), builder);
+        cache.frustum(flat(2.0e10f), builder);
+        assertEquals(2, builds.get(), "distinct huge matrices rebuild every call");
+        assertEquals(0, cache.extractionsSkipped());
+    }
+
+    @Test
     void nonFiniteMatrixNeverCaches() {
         assertNull(ShadowFrustumInitCache.quantizedKey(flat(Float.NaN)));
         assertNull(ShadowFrustumInitCache.quantizedKey(flat(Float.POSITIVE_INFINITY)));

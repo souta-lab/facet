@@ -1,10 +1,19 @@
 package org.soutalab.facet.shader;
 
 import org.junit.jupiter.api.Test;
+import org.soutalab.facet.core.frame.FrameContext;
+import org.soutalab.facet.core.shader.PackExecutionPlan.PackUniformLayout;
 import org.soutalab.facet.shader.uniforms.ShaderFrameState;
+import org.soutalab.facet.shader.uniforms.Std140UniformPacker;
+import org.soutalab.facet.shader.uniforms.custom.CustomUniforms;
+
+import java.lang.foreign.Arena;
+import java.lang.foreign.MemorySegment;
+import java.lang.foreign.ValueLayout;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 /**
  * The Euphoria S2 smooth time supplies (2026-12-16): the pure easing steps
@@ -79,4 +88,37 @@ class ShaderFrameStateSmoothTimeTest {
         assertEquals(42.0f, copy.worldTimeSmooth);
         assertEquals(43.0f, copy.worldAgeSmooth);
     }
+
+    @Test
+    void negativeWorldTimeDecomposesIntoThePreviousDay() {
+        // A negative total world time (a /time set before day zero) must
+        // decompose the floor way the rest of the codebase reads day time
+        // (floorMod in the custom-sky and CEM seats): worldTime -1 is
+        // day -1 at tick 23999, not day 0 at tick -1. The smoothed path
+        // already wraps its target into the day, so the raw fallback and
+        // the worldTime writer disagreed with it by a full day.
+        ShaderFrameState state = new ShaderFrameState();
+        state.worldTime = -1L;
+        assertEquals(23999.0f, state.worldTimeSmoothOrRaw());
+        state.worldTime = -24001L;
+        assertEquals(23999.0f, state.worldTimeSmoothOrRaw());
+        state.worldTime = -24000L;
+        assertEquals(0.0f, state.worldTimeSmoothOrRaw());
+
+        state.worldTime = -1L;
+        CustomUniforms.Builder builder = new CustomUniforms.Builder();
+        builder.addVariable("int", "dayTimeCopy", "worldTime", true);
+        Std140UniformPacker packer = Std140UniformPacker.buildStandard(builder, state);
+        PackUniformLayout layout = packer.layout();
+        assertFalse(packer.customUniforms().getDroppedVariableNames().contains("dayTimeCopy"));
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment ubo = arena.allocate(layout.blockSizeBytes());
+            packer.writeFrame(ubo, new FrameContext(1L, 1, 0.5f), state);
+            assertEquals(23999, ubo.get(ValueLayout.JAVA_INT_UNALIGNED,
+                    layout.fieldNamed("worldTime").orElseThrow().offsetBytes()));
+            assertEquals(23999, ubo.get(ValueLayout.JAVA_INT_UNALIGNED,
+                    layout.fieldNamed("dayTimeCopy").orElseThrow().offsetBytes()));
+        }
+    }
+
 }

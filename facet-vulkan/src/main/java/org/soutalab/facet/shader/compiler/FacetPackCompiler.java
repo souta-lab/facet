@@ -528,8 +528,14 @@ public final class FacetPackCompiler {
                 writeStainedGlassDepth);
 
         // 1. Render targets.
+        // Every shadow program variant counts, not only shadow/shadowwater:
+        // a pack shipping only shadow_solid or shadow_cutout still compiles
+        // its shadow terrain kinds and plans a shadow pass, so the targets
+        // that pass writes (and gbuffers programs sample) must be built.
         boolean hasShadow = shadowEnabled
-                && (programSet.getShadow().isPresent() || programSet.getShadowWater().isPresent());
+                && (programSet.getShadow().isPresent() || programSet.getShadowSolid().isPresent()
+                        || programSet.getShadowCutout().isPresent()
+                        || programSet.getShadowWater().isPresent());
         Set<Integer> mipmappedBuffers = collectMipmappedBuffers(programSet, resolver);
         List<RenderTargetSpec> renderTargets = buildRenderTargets(directives, hasShadow, mipmappedBuffers);
 

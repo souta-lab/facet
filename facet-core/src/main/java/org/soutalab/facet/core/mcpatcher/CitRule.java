@@ -75,7 +75,7 @@ public record CitRule(
             if (s == null) {
                 return ITEM;
             }
-            return switch (s.trim().toLowerCase(Locale.ROOT)) {
+            return switch (asciiTrim(s).toLowerCase(Locale.ROOT)) {
                 case "item" -> ITEM;
                 case "armor" -> ARMOR;
                 case "enchantment" -> ENCHANTMENT;
@@ -94,15 +94,15 @@ public record CitRule(
             }
             if (hasPrefix(e.getKey(), "texture.") && !e.getValue().isEmpty()
                     && layerKey(e.getKey().substring("texture.".length())) != null) {
-                String value = e.getValue().get(e.getValue().size() - 1).trim();
-                if (!value.isBlank()) {
+                String value = asciiTrim(e.getValue().get(e.getValue().size() - 1));
+                if (!isAsciiBlank(value)) {
                     layerTextures.put(e.getKey().substring("texture.".length())
                             .toLowerCase(Locale.ROOT), value);
                 }
             }
         }
         String damageText = value(props, "damage");
-        boolean damagePercent = damageText != null && damageText.trim().endsWith("%");
+        boolean damagePercent = damageText != null && asciiTrim(damageText).endsWith("%");
         // damage=/stackSize= are lists in the era grammar (OptiFine template:
         // "List of damage values" / "List of stack sizes"), each token a value,
         // a closed range or an open a- form. Store the union as intervals;
@@ -170,12 +170,50 @@ public record CitRule(
         return false;
     }
 
+    /**
+     * ASCII whitespace only (space/tab/CR/LF/VT/FF, the {@code \s} set
+     * tokens split on). {@code String.trim} also removes every control
+     * at or below space, so a control pad that survives the properties
+     * layer as a unicode escape ({@code type=\\u001carmor},
+     * {@code weight=\\u00015}) landed as the canonical value even
+     * though properties whitespace is ASCII; an em-space pad already
+     * missed. A control-padded value now keeps its control and does
+     * not land as canonical.
+     */
+    private static boolean isAsciiWhitespace(char c) {
+        return c == ' ' || c == '\t' || c == '\n' || c == '\r'
+                || c == 0x0B || c == '\f';
+    }
+
+    private static String asciiTrim(String s) {
+        int start = 0;
+        int end = s.length();
+        while (start < end && isAsciiWhitespace(s.charAt(start))) {
+            start++;
+        }
+        while (end > start && isAsciiWhitespace(s.charAt(end - 1))) {
+            end--;
+        }
+        return s.substring(start, end);
+    }
+
+    private static boolean isAsciiBlank(String s) {
+        return asciiTrim(s).isEmpty();
+    }
+
+    /** A control (not ASCII whitespace) at either edge, after ASCII padding. */
+    private static boolean hasControlEdge(String s) {
+        String t = asciiTrim(s);
+        return !t.isEmpty()
+                && (t.charAt(0) <= ' ' || t.charAt(t.length() - 1) <= ' ');
+    }
+
     private static List<String> tokens(McPatcherProperties props, String key) {
         String v = value(props, key);
-        if (v == null || v.isBlank()) {
+        if (v == null || isAsciiBlank(v)) {
             return List.of();
         }
-        return List.of(v.trim().split("\\s+"));
+        return List.of(asciiTrim(v).split("\\s+"));
     }
 
     /** The {@code items=} tokens, for the scanner's numeric-id resolution. */
@@ -189,7 +227,7 @@ public record CitRule(
             return fallback;
         }
         try {
-            return parsePlainInt(v.trim());
+            return parsePlainInt(asciiTrim(v));
         } catch (NumberFormatException e) {
             return fallback;
         }
@@ -228,7 +266,7 @@ public record CitRule(
         if (v == null) {
             return fallback;
         }
-        return switch (v.trim().toLowerCase(Locale.ROOT)) {
+        return switch (asciiTrim(v).toLowerCase(Locale.ROOT)) {
             case "true", "on", "yes" -> true;
             case "false", "off", "no" -> false;
             default -> fallback;
@@ -273,8 +311,8 @@ public record CitRule(
         for (Map.Entry<String, List<String>> e : props.asMap().entrySet()) {
             if (hasPrefix(e.getKey(), "texture.") && !e.getValue().isEmpty()
                     && layerKey(e.getKey().substring("texture.".length())) != null) {
-                String value = e.getValue().get(e.getValue().size() - 1).trim();
-                if (!value.isBlank()) {
+                String value = asciiTrim(e.getValue().get(e.getValue().size() - 1));
+                if (!isAsciiBlank(value)) {
                     sheets.put(e.getKey().substring("texture.".length())
                             .toLowerCase(Locale.ROOT), value);
                 }
@@ -303,8 +341,11 @@ public record CitRule(
                         + "[_overlay] armor sheets are)";
             }
             if (e.getValue().isEmpty()
-                    || e.getValue().get(e.getValue().size() - 1).isBlank()) {
+                    || isAsciiBlank(e.getValue().get(e.getValue().size() - 1))) {
                 return key + "= has no sheet value";
+            }
+            if (hasControlEdge(e.getValue().get(e.getValue().size() - 1))) {
+                return key + "= has a control-padded sheet value";
             }
             String owner = seatOwner.putIfAbsent(seat, name.toLowerCase(Locale.ROOT));
             if (owner != null && !owner.equals(name.toLowerCase(Locale.ROOT))) {
@@ -316,8 +357,8 @@ public record CitRule(
     }
 
     private static String stripPercent(String s) {
-        String t = s.trim();
-        return t.substring(0, t.length() - 1).trim();
+        String t = asciiTrim(s);
+        return asciiTrim(t.substring(0, t.length() - 1));
     }
 
     /**
@@ -348,7 +389,7 @@ public record CitRule(
     public static String refusal(McPatcherProperties props) {
         Type type = Type.parse(value(props, "type"));
         if (type != Type.ARMOR) {
-            String declared = value(props, "type") == null ? "item" : value(props, "type").trim();
+            String declared = value(props, "type") == null ? "item" : asciiTrim(value(props, "type"));
             return "type=" + declared + " is not supported (only type=armor is)";
         }
         if (tokens(props, "items").isEmpty()) {
@@ -366,13 +407,16 @@ public record CitRule(
         if (layerRefusal != null) {
             return layerRefusal;
         }
-        if ((value(props, "texture") == null || value(props, "texture").isBlank())
+        if (value(props, "texture") != null && hasControlEdge(value(props, "texture"))) {
+            return "texture= has a control-padded value";
+        }
+        if ((value(props, "texture") == null || isAsciiBlank(value(props, "texture")))
                 && layerTextures(props).isEmpty()) {
             return "texture= is missing (and no texture.<material>_layer_1/2 sheet is named)";
         }
         String damage = value(props, "damage");
         if (damage != null) {
-            String d = damage.trim();
+            String d = asciiTrim(damage);
             boolean percentSuffix = d.endsWith("%");
             String body = percentSuffix ? stripPercent(d) : d;
             List<String> tokens = listTokens(body);
@@ -399,30 +443,30 @@ public record CitRule(
             List<String> tokens = listTokens(stack);
             if (tokens.isEmpty()
                     || tokens.stream().anyMatch(token -> strictRange(token) == null)) {
-                return "stackSize=" + stack.trim() + " is not a value, range or list of them";
+                return "stackSize=" + asciiTrim(stack) + " is not a value, range or list of them";
             }
             for (String token : tokens) {
                 if (outside(token, 1, Integer.MAX_VALUE)) {
-                    return "stackSize=" + stack.trim() + " is below 1, and no stack is empty";
+                    return "stackSize=" + asciiTrim(stack) + " is below 1, and no stack is empty";
                 }
             }
         }
         String mask = value(props, "damageMask");
-        if (mask != null && mask.isBlank()) {
+        if (mask != null && isAsciiBlank(mask)) {
             // Present but empty parsed to a null mask (no masking), widening
             // the rule to every damage value instead of refusing whole.
             return "damageMask= has no value, so the rule would match unmasked damage";
         }
         if (mask != null && !validMask(mask)) {
-            return "damageMask=" + mask.trim() + " is not a decimal or 0x hex number";
+            return "damageMask=" + asciiTrim(mask) + " is not a decimal or 0x hex number";
         }
         String weight = value(props, "weight");
         if (weight != null && !validInt(weight)) {
-            return "weight=" + weight.trim() + " is not a whole number";
+            return "weight=" + asciiTrim(weight) + " is not a whole number";
         }
         String percentage = value(props, "damagePercentage");
         if (percentage != null && !validBoolean(percentage)) {
-            return "damagePercentage=" + percentage.trim() + " is not true or false";
+            return "damagePercentage=" + asciiTrim(percentage) + " is not true or false";
         }
         if (contains(props, "enchantments") && contains(props, "enchantmentIDs")) {
             // enchantmentIDs is the legacy alias of enchantments=, not a second
@@ -447,7 +491,7 @@ public record CitRule(
             // grammatically is, accepted at the armor seat. main/off have no
             // honest reading for worn armor and keep refusing whole, naming
             // the value, until the item seat gives them meaning.
-            String hand = value(props, "hand") == null ? "" : value(props, "hand").trim();
+            String hand = value(props, "hand") == null ? "" : asciiTrim(value(props, "hand"));
             if (!hand.equalsIgnoreCase("any")) {
                 return "hand=" + hand + " is not supported (only hand=any is, "
                         + "until the item seat exists)";
@@ -476,7 +520,7 @@ public record CitRule(
                 // enchantmentIDs=flame minecraft:fire_aspect.
                 continue;
             }
-            if (strictRange(token) == null || token.trim().endsWith("-")) {
+            if (strictRange(token) == null || asciiTrim(token).endsWith("-")) {
                 return "enchantmentIDs token " + token + " is not a number, range or"
                         + " vanilla enchantment name";
             }
@@ -501,11 +545,17 @@ public record CitRule(
                 // A blank path or value used to be dropped or stored as "", which
                 // installs the rule for every item (or negates to match everything).
                 // Matching a true empty string is a separate feature, so refuse it.
-                if (key.substring("nbt.".length()).isBlank()) {
+                if (isAsciiBlank(key.substring("nbt.".length()))) {
                     return key + ": nbt condition has no path";
                 }
-                if (e.getValue().isEmpty() || e.getValue().get(e.getValue().size() - 1).isBlank()) {
+                if (hasControlEdge(key.substring("nbt.".length()))) {
+                    return key + ": nbt condition has a control-padded path";
+                }
+                if (e.getValue().isEmpty() || isAsciiBlank(e.getValue().get(e.getValue().size() - 1))) {
                     return key + ": nbt condition has no value";
+                }
+                if (hasControlEdge(e.getValue().get(e.getValue().size() - 1))) {
+                    return key + ": nbt condition has a control-padded value";
                 }
                 String reason = CitMatcher.nbtValueRefusal(e.getValue().get(e.getValue().size() - 1));
                 if (reason != null) {
@@ -579,7 +629,7 @@ public record CitRule(
     }
 
     private static boolean validMask(String s) {
-        String t = s.trim();
+        String t = asciiTrim(s);
         if (!plainMask(t)) {
             return false;
         }
@@ -598,7 +648,7 @@ public record CitRule(
 
     private static boolean validInt(String s) {
         try {
-            parsePlainInt(s.trim());
+            parsePlainInt(asciiTrim(s));
             return true;
         } catch (NumberFormatException e) {
             return false;
@@ -606,7 +656,7 @@ public record CitRule(
     }
 
     private static boolean validBoolean(String s) {
-        return switch (s.trim().toLowerCase(java.util.Locale.ROOT)) {
+        return switch (asciiTrim(s).toLowerCase(java.util.Locale.ROOT)) {
             case "true", "on", "yes", "false", "off", "no" -> true;
             default -> false;
         };
@@ -618,10 +668,10 @@ public record CitRule(
      * every damage value to 0, so presence is carried separately from the value.
      */
     static Integer parseMask(String s) {
-        if (s == null || s.isBlank()) {
+        if (s == null || isAsciiBlank(s)) {
             return null;
         }
-        String t = s.trim();
+        String t = asciiTrim(s);
         if (!plainMask(t)) {
             return null;
         }
@@ -636,7 +686,7 @@ public record CitRule(
 
     /** {@code a}, {@code a-b} or {@code a-} range grammar; null/garbled keeps the fallback span. */
     static int[] range(String s, int fallbackMin, int fallbackMax) {
-        if (s == null || s.isBlank()) {
+        if (s == null || isAsciiBlank(s)) {
             return new int[]{fallbackMin, fallbackMax};
         }
         int[] parsed = strictRange(s);
@@ -669,7 +719,7 @@ public record CitRule(
     }
 
     private static int[] strictRange(String s) {
-        String t = s.trim();
+        String t = asciiTrim(s);
         try {
             if (t.endsWith("-")) {
                 return new int[]{parseStrictEnd(t.substring(0, t.length() - 1)), Integer.MIN_VALUE};
@@ -696,7 +746,7 @@ public record CitRule(
      * garbled tokens already refuse the rule whole.
      */
     private static int parseStrictEnd(String s) {
-        String t = s.trim();
+        String t = asciiTrim(s);
         int start = t.startsWith("-") ? 1 : 0;
         if (start == t.length()) {
             throw new NumberFormatException(s);
@@ -781,7 +831,7 @@ public record CitRule(
 
     /** The fixed vanilla id a name token names (short or {@code minecraft:}-full), or null. */
     private static Integer vanillaEnchantmentId(String token) {
-        String name = token.trim().toLowerCase(Locale.ROOT);
+        String name = asciiTrim(token).toLowerCase(Locale.ROOT);
         if (name.startsWith("minecraft:")) {
             name = name.substring("minecraft:".length());
         }
@@ -796,7 +846,7 @@ public record CitRule(
      * that can never match instead of naming the mistake.
      */
     private static String moddedEnchantmentName(String token) {
-        String name = token.trim().toLowerCase(Locale.ROOT);
+        String name = asciiTrim(token).toLowerCase(Locale.ROOT);
         int colon = name.indexOf(':');
         if (colon <= 0 || colon != name.lastIndexOf(':')) {
             return null;
@@ -825,7 +875,7 @@ public record CitRule(
         if (LegacyNumericIdResolver.isNumericForm(token)) {
             return false;
         }
-        String name = token.trim().toLowerCase(Locale.ROOT);
+        String name = asciiTrim(token).toLowerCase(Locale.ROOT);
         if (name.endsWith(":props")) {
             String head = name.substring(0, name.length() - ":props".length());
             if (head.indexOf(':') >= 0) {
@@ -900,10 +950,10 @@ public record CitRule(
 
     /** Whitespace-split list tokens; empty when the text is absent or blank. */
     private static List<String> listTokens(String s) {
-        if (s == null || s.isBlank()) {
+        if (s == null || isAsciiBlank(s)) {
             return List.of();
         }
-        return List.of(s.trim().split("\\s+"));
+        return List.of(asciiTrim(s).split("\\s+"));
     }
 
     /**

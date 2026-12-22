@@ -76,10 +76,10 @@ public record CtmRule(
 
     public static List<String> tokens(McPatcherProperties props, String key) {
         String v = value(props, key);
-        if (v == null || v.isBlank()) {
+        if (v == null || asciiTrim(v).isEmpty()) {
             return List.of();
         }
-        return List.of(v.trim().split("\\s+"));
+        return List.of(asciiTrim(v).split("\\s+"));
     }
 
     public static int intValue(McPatcherProperties props, String key, int fallback) {
@@ -88,7 +88,7 @@ public record CtmRule(
             return fallback;
         }
         try {
-            return parsePlainInt(v.trim());
+            return parsePlainInt(asciiTrim(v));
         } catch (NumberFormatException e) {
             return fallback;
         }
@@ -122,12 +122,37 @@ public record CtmRule(
         return Integer.parseInt(t);
     }
 
+    /**
+     * Trims ASCII whitespace only (space/tab/CR/LF/VT/FF, the
+     * {@code \s} set {@link #tokens} splits on). {@link String#trim}
+     * also removes every control at or below space, so a control pad
+     * that survives the properties layer as an escape
+     * ({@code method=<FS>ctm} via a unicode escape) landed as the canonical value,
+     * while an em-space pad already missed; properties whitespace
+     * is ASCII, so the control stays in the value and does not land.
+     */
+    private static String asciiTrim(String s) {
+        int start = 0;
+        while (start < s.length() && isAsciiWhitespace(s.charAt(start))) {
+            start++;
+        }
+        int end = s.length();
+        while (end > start && isAsciiWhitespace(s.charAt(end - 1))) {
+            end--;
+        }
+        return s.substring(start, end);
+    }
+
+    private static boolean isAsciiWhitespace(char c) {
+        return c == ' ' || c == '\t' || c == '\n' || c == '\u000B' || c == '\f' || c == '\r';
+    }
+
     public static boolean booleanValue(McPatcherProperties props, String key, boolean fallback) {
         String v = value(props, key);
         if (v == null) {
             return fallback;
         }
-        return switch (v.trim().toLowerCase(Locale.ROOT)) {
+        return switch (asciiTrim(v).toLowerCase(Locale.ROOT)) {
             case "true", "on", "yes" -> true;
             case "false", "off", "no" -> false;
             default -> fallback;
@@ -161,10 +186,10 @@ public record CtmRule(
         static Method parse(String s) {
             // method= is required: a missing or blank value is a parse
             // failure the scanner refuses, not a 47-tile ctm rule.
-            if (s == null || s.isBlank()) {
+            if (s == null || asciiTrim(s).isEmpty()) {
                 return UNKNOWN;
             }
-            return switch (s.trim().toLowerCase(Locale.ROOT)) {
+            return switch (asciiTrim(s).toLowerCase(Locale.ROOT)) {
                 case "ctm" -> CTM;
                 case "ctm_compact", "compact" -> CTM_COMPACT;
                 case "overlay" -> OVERLAY;
@@ -193,7 +218,7 @@ public record CtmRule(
             if (s == null) {
                 return BLOCK;
             }
-            return switch (s.trim().toLowerCase(Locale.ROOT)) {
+            return switch (asciiTrim(s).toLowerCase(Locale.ROOT)) {
                 case "block" -> BLOCK;
                 case "material" -> MATERIAL;
                 case "state" -> STATE;
@@ -226,7 +251,7 @@ public record CtmRule(
                 continue;
             }
             try {
-                parsePlainInt(value.trim());
+                parsePlainInt(asciiTrim(value));
             } catch (NumberFormatException e) {
                 return true;
             }
@@ -270,7 +295,7 @@ public record CtmRule(
             return false;
         }
         try {
-            int loops = parsePlainInt(value.trim());
+            int loops = parsePlainInt(asciiTrim(value));
             return loops < 0 || loops > MAX_RANDOM_LOOPS;
         } catch (NumberFormatException e) {
             return true;
@@ -359,7 +384,7 @@ public record CtmRule(
             return "weights= has no weight";
         }
         for (String token : weights) {
-            String t = token.trim();
+            String t = asciiTrim(token);
             // Plain digits only: parseInt would also accept a leading
             // '+' (+5) and signed zero (-0), landing them as the plain
             // form, mirroring tiles=/heights= ends.
@@ -424,7 +449,7 @@ public record CtmRule(
                 continue;
             }
             try {
-                parsePlainInt(value.trim());
+                parsePlainInt(asciiTrim(value));
             } catch (NumberFormatException e) {
                 return key + "=" + value;
             }
@@ -434,7 +459,7 @@ public record CtmRule(
             if (value == null) {
                 continue;
             }
-            switch (value.trim().toLowerCase(Locale.ROOT)) {
+            switch (asciiTrim(value).toLowerCase(Locale.ROOT)) {
                 case "true", "on", "yes", "false", "off", "no" -> {
                 }
                 default -> {
@@ -444,7 +469,7 @@ public record CtmRule(
         }
         String symmetry = value(props, "symmetry");
         if (symmetry != null) {
-            switch (symmetry.trim().toLowerCase(Locale.ROOT)) {
+            switch (asciiTrim(symmetry).toLowerCase(Locale.ROOT)) {
                 case "none", "opposite", "all" -> {
                 }
                 default -> {
@@ -469,7 +494,7 @@ public record CtmRule(
         if (symmetry == null) {
             return 1;
         }
-        return switch (symmetry.trim().toLowerCase(Locale.ROOT)) {
+        return switch (asciiTrim(symmetry).toLowerCase(Locale.ROOT)) {
             case "all" -> 6;
             case "opposite" -> 2;
             default -> 1;
@@ -524,7 +549,7 @@ public record CtmRule(
         }
         var out = new ArrayList<HeightRange>(tokens.size());
         for (String token : tokens) {
-            HeightRange range = parseHeightRange(token.trim());
+            HeightRange range = parseHeightRange(asciiTrim(token));
             if (range == null) {
                 return null;
             }
@@ -564,7 +589,7 @@ public record CtmRule(
     }
 
     private static Integer parseHeight(String text) {
-        String t = text.trim();
+        String t = asciiTrim(text);
         boolean parenthesised = t.startsWith("(") && t.endsWith(")") && t.length() > 2;
         if (parenthesised) {
             t = t.substring(1, t.length() - 1);

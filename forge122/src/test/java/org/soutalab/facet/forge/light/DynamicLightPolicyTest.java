@@ -137,6 +137,21 @@ class DynamicLightPolicyTest {
     }
 
     @Test
+    void itemOverrideLookupIsCaseInsensitiveLikeEntityOverride() {
+        DynamicLightPolicy policy = DynamicLightPolicy.of(
+                true, true, true, true, true,
+                java.util.List.of("Minecraft:Torch=0", "examplemod:gem@3=12"),
+                java.util.List.of());
+        assertEquals(0, policy.itemOverride("minecraft:torch", 0));
+        assertEquals(0, policy.itemOverride("Minecraft:Torch", 0),
+                "the documented case-insensitive names hold at lookup, not only at parse");
+        assertEquals(12, policy.itemOverride("ExampleMod:Gem", 3),
+                "the meta-specific entry is found under any case too");
+        assertEquals(-1, policy.itemOverride(null, 0),
+                "a null item key answers no override, like the entity seat");
+    }
+
+    @Test
     void tintedEncodingNeverCollidesWithTheOtherRecordKinds() {
         // Minecraft sources ride red exactly -1 and added coloured sources
         // ride red >= 0; the tinted encoding must stay clear of both, and the

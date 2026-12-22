@@ -200,7 +200,7 @@ public final class MobRuleList {
         StringBuilder out = new StringBuilder(biome.length());
         for (int i = 0; i < biome.length(); i++) {
             char c = biome.charAt(i);
-            if (!Character.isWhitespace(c) && c != '_' && c != '-') {
+            if (!isAsciiWhitespace(c) && c != '_' && c != '-') {
                 out.append(Character.toLowerCase(c));
             }
         }
@@ -285,7 +285,7 @@ public final class MobRuleList {
             if (n == null && isOverflowIndex(key.substring(dot + 1))) {
                 // Not a skipped key: the entry exists, it just cannot be numbered. Dropping it
                 // let a sole entry widen to uniform selection everywhere.
-                overflowIndices.add(key.substring(dot + 1).trim());
+                overflowIndices.add(asciiTrim(key.substring(dot + 1)));
                 continue;
             }
             if (n == null) {
@@ -301,7 +301,7 @@ public final class MobRuleList {
                 }
                 n = parseNonNegativeInt(key.substring(firstDot + 1, secondDot));
                 if (n == null && isOverflowIndex(key.substring(firstDot + 1, secondDot))) {
-                    overflowIndices.add(key.substring(firstDot + 1, secondDot).trim());
+                    overflowIndices.add(asciiTrim(key.substring(firstDot + 1, secondDot)));
                     continue;
                 }
                 if (n == null) {
@@ -490,7 +490,7 @@ public final class MobRuleList {
             Boolean baby = null;
             if (props.contains(actualKey.apply("baby"))) {
                 String babyText = props.get(actualKey.apply("baby"));
-                String babyValue = babyText == null ? "" : babyText.trim().toLowerCase(Locale.ROOT);
+                String babyValue = babyText == null ? "" : asciiTrim(babyText).toLowerCase(Locale.ROOT);
                 if (babyValue.equals("true")) {
                     baby = Boolean.TRUE;
                 } else if (babyValue.equals("false")) {
@@ -545,7 +545,7 @@ public final class MobRuleList {
 
     /** True for non-empty ASCII digits that {@link Integer#parseInt} cannot hold. */
     private static boolean isOverflowIndex(String text) {
-        String t = text.trim();
+        String t = asciiTrim(text);
         if (t.isEmpty()) {
             return false;
         }
@@ -565,7 +565,7 @@ public final class MobRuleList {
      * {@link Integer#MAX_VALUE}).
      */
     private static Integer leadingIndex(String suffix) {
-        String t = suffix.trim();
+        String t = asciiTrim(suffix);
         int i = t.startsWith("-") || t.startsWith("+") ? 1 : 0;
         int start = i;
         while (i < t.length() && t.charAt(i) >= '0' && t.charAt(i) <= '9') {
@@ -682,7 +682,7 @@ public final class MobRuleList {
         }
         List<Integer> out = new ArrayList<>(tokens.size());
         for (String token : tokens) {
-            String t = token.trim();
+            String t = asciiTrim(token);
             // Plain digits only: parseInt would also accept a leading
             // '+' (+5) and signed zero (-0), landing them as the plain
             // form, mirroring heights.N= values.
@@ -748,7 +748,7 @@ public final class MobRuleList {
         }
         List<HeightRange> out = new ArrayList<>(tokens.size());
         for (String token : tokens) {
-            HeightRange range = parseHeightRange(token.trim());
+            HeightRange range = parseHeightRange(asciiTrim(token));
             if (range == null) {
                 return null;
             }
@@ -788,7 +788,7 @@ public final class MobRuleList {
     }
 
     private static Integer parseHeightEnd(String text) {
-        String t = text.trim();
+        String t = asciiTrim(text);
         boolean parenthesised = t.startsWith("(") && t.endsWith(")") && t.length() > 2;
         if (parenthesised) {
             t = t.substring(1, t.length() - 1);
@@ -810,7 +810,7 @@ public final class MobRuleList {
      * else returns {@code null} so the caller refuses the entry.
      */
     private static Integer parseProfession(String token) {
-        String t = token.trim().toLowerCase(Locale.ROOT);
+        String t = asciiTrim(token).toLowerCase(Locale.ROOT);
         Integer id = parseNonNegativeInt(t);
         if (id != null) {
             return id <= 5 ? id : null;
@@ -836,7 +836,7 @@ public final class MobRuleList {
      * file; garbled tokens and indices already refuse the entry.
      */
     private static Integer parsePlainDigits(String s) {
-        String t = s.trim();
+        String t = asciiTrim(s);
         if (t.isEmpty() || !t.chars().allMatch(c -> c >= '0' && c <= '9')) {
             return null;
         }
@@ -861,7 +861,7 @@ public final class MobRuleList {
      * {@code heights=} / CTM {@code heights=} ends.
      */
     private static Integer parseHeightInt(String s) {
-        String t = s.trim();
+        String t = asciiTrim(s);
         String digits = t.startsWith("-") ? t.substring(1) : t;
         if (digits.isEmpty() || !digits.chars().allMatch(c -> c >= '0' && c <= '9')
                 || (t.startsWith("-") && digits.chars().allMatch(c -> c == '0'))) {
@@ -870,9 +870,34 @@ public final class MobRuleList {
         return parseSignedInt(t);
     }
 
+    // Properties whitespace is ASCII: String.trim also strips the
+    // control characters at or below space, and Character.isWhitespace
+    // also drops Unicode whitespace and FS-GS-RS-US, so a control or
+    // Unicode pad that survives the properties layer as a unicode
+    // escape (baby.1=<FS>true, biomes.1=extreme<em-space>hills) landed
+    // as the canonical value. Trim/drop ASCII whitespace only, like
+    // the sibling CTM/CIT values; the pad stays in the value and the
+    // entry refuses whole through the existing never-matching path.
+    private static boolean isAsciiWhitespace(char c) {
+        return c == ' ' || c == '\t' || c == '\n' || c == '\r'
+                || c == 0x0B || c == '\f';
+    }
+
+    private static String asciiTrim(String s) {
+        int start = 0;
+        int end = s.length();
+        while (start < end && isAsciiWhitespace(s.charAt(start))) {
+            start++;
+        }
+        while (end > start && isAsciiWhitespace(s.charAt(end - 1))) {
+            end--;
+        }
+        return s.substring(start, end);
+    }
+
     private static Integer parseSignedInt(String s) {
         try {
-            return Integer.parseInt(s.trim());
+            return Integer.parseInt(asciiTrim(s));
         } catch (NumberFormatException e) {
             return null;
         }

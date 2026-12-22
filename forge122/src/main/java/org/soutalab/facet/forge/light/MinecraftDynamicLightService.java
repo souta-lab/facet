@@ -306,10 +306,12 @@ public final class MinecraftDynamicLightService implements DynamicLightService {
         if (!policy.isEnabled(category)) {
             return 0;
         }
-        // The intrinsic level and the carried level are both real sources at the
-        // same position, so the brighter wins: returning the intrinsic level
-        // first shed only a swelling creeper's flash (or a small magma cube's 3)
-        // even while it held a torch.
+        // The intrinsic level joins the carried maximum instead of
+        // pre-empting it, so the brighter of the two real sources at
+        // the same position wins: a size-1 magma cube (intrinsic 3)
+        // wearing a lit pumpkin sheds 15, and a swelling creeper
+        // holding a torch sheds the torch's level until its flash
+        // passes it.
         int level = intrinsicLight(entity, partialTicks);
         if (entity instanceof EntityItemFrame) {
             level = Math.max(level,

@@ -78,6 +78,46 @@ class ForgeBlockFaceDataEmissionClampTest {
     }
 
     @Test
+    /** The AO light value {@code fillRow} records for a state reporting {@code ao}. */
+    private static float capturedAo(float ao) throws ReflectiveOperationException {
+        IBlockState state = new Block(Material.AIR) {
+            @Override
+            public float getAmbientOcclusionLightValue(IBlockState state) {
+                return ao;
+            }
+        }.getDefaultState();
+        ForgeBlockFaceData.Tables tables = new ForgeBlockFaceData.Tables();
+        tables.size = 1;
+        tables.allocate();
+        Method fillRow = ForgeBlockFaceData.class.getDeclaredMethod("fillRow",
+                ForgeBlockFaceData.Tables.class, AtlasSpriteIndex.class, int.class,
+                IBlockState.class,
+                it.unimi.dsi.fastutil.floats.FloatList.class,
+                it.unimi.dsi.fastutil.ints.IntList.class,
+                it.unimi.dsi.fastutil.ints.IntList.class,
+                it.unimi.dsi.fastutil.floats.FloatList.class,
+                it.unimi.dsi.fastutil.ints.IntList.class,
+                it.unimi.dsi.fastutil.bytes.ByteList.class,
+                it.unimi.dsi.fastutil.bytes.ByteList.class,
+                org.soutalab.facet.shader.block_rendering.BlockRenderingSettings.class);
+        fillRow.setAccessible(true);
+        fillRow.invoke(null, new Object[]{tables, null, 0, state,
+                null, null, null, null, null, null, null, null});
+        return tables.aoValue[0];
+    }
+
+    @Test
+    void aoLightValueIsSanitisedAtCapture() throws ReflectiveOperationException {
+        assertEquals(1.0f, capturedAo(Float.NaN), 0.0f,
+                "a NaN AO value falls back to unoccluded instead of blacking the corner");
+        assertEquals(1.0f, capturedAo(2.0f), 0.0f, "an AO value above 1 clamps to 1");
+        assertEquals(1.0f, capturedAo(Float.POSITIVE_INFINITY), 0.0f);
+        assertEquals(0.0f, capturedAo(-0.5f), 0.0f, "a negative AO value clamps to 0");
+        assertEquals(0.2f, capturedAo(0.2f), 0.0f, "vanilla's opaque value is unchanged");
+        assertEquals(1.0f, capturedAo(1.0f), 0.0f);
+    }
+
+    @Test
     void inRangeEmissionIsCapturedUnchanged() throws ReflectiveOperationException {
         assertEquals(0, capturedEmission(0));
         assertEquals(7, capturedEmission(7));

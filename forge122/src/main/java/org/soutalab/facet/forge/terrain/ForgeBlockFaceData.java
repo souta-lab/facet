@@ -1704,6 +1704,23 @@ public final class ForgeBlockFaceData implements BlockFaceData {
         return Math.max(0, Math.min(15, emission));
     }
 
+    /**
+     * The ambient-occlusion light value a state contributes to the table,
+     * sanitised to vanilla's 0..1 scale at the same capture seat as
+     * {@link #clampedEmission}: a modded block reporting NaN otherwise
+     * poisons every corner-light AO sum it enters (the sum's
+     * {@code Math.round} collapses to step 0 and the corner renders
+     * black), and an out-of-range value rides into the sum unclamped.
+     * NaN falls back to 1.0, the unoccluded value the capture's
+     * exception path already records.
+     */
+    static float clampedAoValue(float aoValue) {
+        if (Float.isNaN(aoValue)) {
+            return 1.0f;
+        }
+        return Math.max(0.0f, Math.min(1.0f, aoValue));
+    }
+
     private static void fillRow(Tables t, AtlasSpriteIndex sprites, int id, IBlockState state,
                                 FloatList positions, IntList meta, IntList uvs,
                                 FloatList atlasUvs, IntList needsCorrection,
@@ -1716,7 +1733,7 @@ public final class ForgeBlockFaceData implements BlockFaceData {
         // The smooth-lighting inputs (R-107) are state-derived like the rest of the row and
         // are recorded for air too: corner samples read the states of air cells constantly.
         try {
-            t.aoValue[id] = state.getAmbientOcclusionLightValue();
+            t.aoValue[id] = clampedAoValue(state.getAmbientOcclusionLightValue());
             t.translucent[id] = state.isTranslucent();
             t.lightEmission[id] = (byte) clampedEmission(state.getLightValue());
         } catch (Throwable ignored) {

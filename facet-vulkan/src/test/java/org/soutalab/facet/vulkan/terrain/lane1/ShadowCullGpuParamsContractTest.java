@@ -260,6 +260,28 @@ class ShadowCullGpuParamsContractTest {
     }
 
     @Test
+    void tinySafeZoneRadiusStillBypassesOnGpuAndCpu() {
+        // voxelDistance accepts any non-negative finite radius; squaring a
+        // tiny one (1e-25) underflows to 0.0f, which the packed form reads
+        // as bypass-off, while the CPU predicate still keeps the section
+        // containing the player. The packed square must stay positive for
+        // every armed radius.
+        MemorySegment ubo = newUbo();
+        CameraPose shadowPose = new CameraPose(0, 0, 0, -90.0f, 0.0f);
+        CameraPose mainPose = new CameraPose(0, 0, 0, 0.0f, 0.0f);
+        SectionDesc containing = section(0, 0, 0);
+        ShadowCulling tiny = new ShadowCulling(1.0e-25f);
+
+        ShadowCullGpuParams.pack(ubo, tiny, box(-100.0f), shadowPose,
+                box(1000), mainPose, 200.0f, -1.0f);
+        assertTrue(cpuReference(tiny, box(-100.0f), shadowPose,
+                box(1000), mainPose, 200.0f, -1.0f, containing),
+                "CPU: the safe zone keeps the section containing the player");
+        assertTrue(ShadowCullGpuParams.evaluatePacked(ubo, containing),
+                "GPU: a tiny safe-zone radius must not underflow to bypass-off");
+    }
+
+    @Test
     void nullMainViewDegradesToShadowFrustumAlone() {
         // I-6: no main view -> permissive swept planes are packed, the safe
         // zone stays disarmed without a main pose, and nothing throws.

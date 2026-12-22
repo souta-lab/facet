@@ -501,6 +501,15 @@ public final class WorldSectionSnapshot {
      * least {@link #VOLUME} bytes; their previous contents are irrelevant.
      */
     public void applyRenderLightRule(byte[] scratchSky, byte[] scratchBlock) {
+        if (!hasSkyLight) {
+            // The provider has no sky light (nether/end): Chunk.getLightFor
+            // answers sky 0 there, but the scanner's null-storage height
+            // rule and out-of-world rule write sky 15 into air cells
+            // (above the nether ceiling, above end islands). Drop that
+            // sky here, the one seat every build passes through before
+            // meshing, so face and corner light never sample it.
+            java.util.Arrays.fill(skyLight, (byte) 0);
+        }
         System.arraycopy(skyLight, 0, scratchSky, 0, VOLUME);
         System.arraycopy(blockLight, 0, scratchBlock, 0, VOLUME);
         for (int y = 0; y < SIZE; y++) {

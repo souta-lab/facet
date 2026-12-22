@@ -1265,6 +1265,20 @@ final class PackAttachments implements AutoCloseable {
     }
 
     /**
+     * The blit filter for one target's chain: depth and integer-format
+     * chains blit with nearest. An integer shadowcolor format
+     * ({@code shadowcolor0Format = RGBA8UI} with mipmap generation on)
+     * has no linear filtering in Vulkan - the sampler seat already
+     * resolves integer targets to nearest for the same reason - so a
+     * LINEAR mip blit over it is an invalid filter for the format,
+     * not a downsample choice.
+     */
+    static int mipFilterFor(boolean depth, int format) {
+        return depth || PackCustomImages.isIntegerFormat(format)
+                ? VK_FILTER_NEAREST : VK_FILTER_LINEAR;
+    }
+
+    /**
      * Arms the frame's clears: every image of a target whose spec clears is
      * cleared by its first write of the frame. Both sides of a ping-pong pair
      * are armed - which side a pass writes first depends on the pass (ordinary
@@ -2058,7 +2072,7 @@ final class PackAttachments implements AutoCloseable {
                 VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
         flushBarriers(cmd);
         int aspectMask = isDepth(target.spec) ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
-        int filter = mipFilterFor(isDepth(target.spec));
+        int filter = mipFilterFor(isDepth(target.spec), target.spec.format());
         int width = target.width;
         int height = target.height;
         try (MemoryStack stack = MemoryStack.stackPush()) {

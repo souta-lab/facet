@@ -78,7 +78,7 @@ public final class CustomColors {
                 out.fixed.put(channel, colour);
             }
             String palette = value(props, channel.key + ".palette");
-            if (palette != null && !palette.isBlank()) {
+            if (palette != null && !isAsciiBlank(palette)) {
                 String declared = asciiTrim(palette);
                 if (!hasTraversalSegment(declared)) {
                     out.palettePaths.put(channel, declared);
@@ -167,6 +167,23 @@ public final class CustomColors {
         return text.substring(start, end);
     }
 
+
+    // Blank means ASCII-blank only: String.isBlank also reads Unicode
+    // whitespace and the FS-GS-RS-US controls as blank, so a palette
+    // path or biome segment that is only an escaped control/em-space
+    // pad read as absent (no declared palette stored, the fixed-name
+    // fallback silently winning) while the same key was recorded
+    // unsupported. A control-only value is garbled like any other
+    // non-blank token and takes the ordinary stored/refused path.
+    private static boolean isAsciiBlank(String text) {
+        for (int i = 0; i < text.length(); i++) {
+            if (!isAsciiWhitespace(text.charAt(i))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     private static boolean isAsciiWhitespace(char c) {
         return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == 0x0b || c == '\f';
     }
@@ -212,7 +229,7 @@ public final class CustomColors {
      */
     public void installFixedNamePalettes(Map<Channel, String> paths) {
         paths.forEach((channel, path) -> {
-            if (path != null && !path.isBlank()) {
+            if (path != null && !isAsciiBlank(path)) {
                 fixedNamePalettePaths.putIfAbsent(channel, path);
             }
         });
@@ -303,11 +320,11 @@ public final class CustomColors {
                 return parseHex(value) != null;
             }
             if (key.equalsIgnoreCase(channel.key + ".palette")) {
-                return value != null && !value.isBlank() && !hasTraversalSegment(asciiTrim(value));
+                return value != null && !isAsciiBlank(value) && !hasTraversalSegment(asciiTrim(value));
             }
             String prefix = channel.key + ".";
             if (key.regionMatches(true, 0, prefix, 0, prefix.length())) {
-                return !key.substring(channel.key.length() + 1).isBlank()
+                return !isAsciiBlank(key.substring(channel.key.length() + 1))
                         && parseHex(value) != null;
             }
         }
