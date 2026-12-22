@@ -41,9 +41,10 @@ public final class PendingOptionValues implements OptionValues {
 		if (option != null && value != null) {
 			boolean actualValue;
 			// Match addAll: a boolean spelling in any case (TRUE/False,
-			// padded) is that boolean, so the pending view cannot read
-			// as the default what materialize() applies as the value.
-			String token = value.trim();
+			// ASCII-padded) is that boolean, so the pending view cannot
+			// read as the default what materialize() applies as the
+			// value; a control pad resets in both.
+			String token = MutableOptionValues.stripAsciiWhitespace(value);
 			if (token.equalsIgnoreCase("true") || token.equals("1")) {
 				actualValue = true;
 			} else if (token.equalsIgnoreCase("false") || token.equals("0")) {
