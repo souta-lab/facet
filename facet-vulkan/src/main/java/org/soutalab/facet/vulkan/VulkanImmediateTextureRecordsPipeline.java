@@ -445,22 +445,6 @@ public final class VulkanImmediateTextureRecordsPipeline {
         return new int[] {512, 512};
     }
 
-    private static String asciiTrim(String value) {
-        int start = 0;
-        int end = value.length();
-        while (start < end && isAsciiWhitespace(value.charAt(start))) {
-            start++;
-        }
-        while (end > start && isAsciiWhitespace(value.charAt(end - 1))) {
-            end--;
-        }
-        return value.substring(start, end);
-    }
-
-    private static boolean isAsciiWhitespace(char c) {
-        return c == ' ' || c == '\t' || c == '\n' || c == '\u000b' || c == '\f' || c == '\r';
-    }
-
     /** {@code POSITION_TEX_COLOR}: 3 floats position, 2 floats texture coordinates, 4 unsigned bytes colour. */
     public static final int VERTEX_BYTES = 24;
 
