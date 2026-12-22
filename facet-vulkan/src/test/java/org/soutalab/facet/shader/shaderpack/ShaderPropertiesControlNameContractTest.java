@@ -31,20 +31,20 @@ class ShaderPropertiesControlNameContractTest {
     @Test
     void controlBearingNamesRefuse(@TempDir Path tempDir) {
         assertTrue(properties(tempDir,
-                "image.foo\u0001bar = none rgba rgba16f float false false 64 32\n")
+                "image.foo\u0001bar = mySampler rgba rgba16f float false false 64 64\n")
                 .getCustomImages().isEmpty(), "control-bearing image name");
-        assertTrue(properties(tempDir, "customTexture.foo\u0001bar = foo.png\n")
+        assertTrue(properties(tempDir, "customTexture.foo\u0001bar = /tex.png\n")
                 .getIrisCustomTextures().isEmpty(), "control-bearing customTexture name");
-        assertTrue(properties(tempDir, "texture.composite.foo\u0001bar = foo.png\n")
+        assertTrue(properties(tempDir, "texture.composite.foo\u0001bar = /tex.png\n")
                 .getCustomTexturePatching().isEmpty(), "control-bearing texture sampler name");
     }
 
     @Test
     void canonicalNamesAreUnchanged(@TempDir Path tempDir) {
         assertEquals(1, properties(tempDir,
-                "image.foobar = none rgba rgba16f float false false 64 32\n")
+                "image.foobar = mySampler rgba rgba16f float false false 64 64\n")
                 .getCustomImages().size());
-        assertEquals(1, properties(tempDir, "customTexture.foobar = foo.png\n")
+        assertEquals(1, properties(tempDir, "customTexture.foobar = /tex.png\n")
                 .getIrisCustomTextures().size());
     }
 }
