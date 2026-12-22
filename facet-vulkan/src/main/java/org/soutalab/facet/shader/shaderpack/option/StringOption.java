@@ -247,6 +247,35 @@ public class StringOption extends BaseOption {
 			return format(next);
 		}
 
+		/**
+		 * The value one step below {@code currentValue}, wrapping back to the maximum
+		 * below the minimum - the mirror of {@link #nextValue}, so right-clicking a
+		 * slider row steps down the same cycle left-click steps up. An unparseable
+		 * current value is treated as the minimum (as in {@code nextValue}), so
+		 * stepping down from it wraps to the maximum; a current value above the
+		 * maximum steps down onto the maximum, never past it.
+		 */
+		public String prevValue(String currentValue) {
+			double current;
+
+			try {
+				current = Double.parseDouble(currentValue);
+			} catch (NumberFormatException | NullPointerException notNumeric) {
+				current = min;
+			}
+
+			long steps = Math.round((current - min) / step);
+			double prev = min + (steps - 1) * step;
+
+			if (prev < min - 1e-9) {
+				prev = max;
+			} else if (prev > max) {
+				prev = max;
+			}
+
+			return format(prev);
+		}
+
 		public String format(double value) {
 			String text = java.math.BigDecimal.valueOf(value)
 					.setScale(decimals, java.math.RoundingMode.HALF_UP)
