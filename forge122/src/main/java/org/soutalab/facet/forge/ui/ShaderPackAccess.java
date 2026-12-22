@@ -256,12 +256,12 @@ public final class ShaderPackAccess {
             // Unknown keys stay (see PendingOptionValues.prunedOverrides).
             // The pending map itself is untouched, so a failed save below
             // still retries with the same edits.
-            org.soutalab.facet.shader.shaderpack.option.values.OptionValues applied =
+            org.soutalab.facet.shader.shaderpack.option.values.OptionValues appliedValues =
                     rt.appliedOptionValues();
-            java.util.Map<String, String> toPersist = applied == null
+            java.util.Map<String, String> toPersist = appliedValues == null
                     ? rt.pendingOptionValues()
                     : new org.soutalab.facet.shader.shaderpack.option.values.PendingOptionValues(
-                            applied, rt.pendingOptionValues()).prunedOverrides();
+                            appliedValues, rt.pendingOptionValues()).prunedOverrides();
             if (packName != null && !packName.isEmpty()
                     && !persistOptionOverrides(config(), packName, toPersist)) {
                 // The recompile already happened and the runtime runs the new
