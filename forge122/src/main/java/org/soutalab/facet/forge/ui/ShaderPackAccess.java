@@ -250,8 +250,20 @@ public final class ShaderPackAccess {
             // only that pack's entry: writing them into a pack-independent map
             // replays them into every other pack on its next activation (BH8-2).
             String packName = rt.activePackName();
+            // Persist the pruned map, not the raw pending one: entries equal
+            // to the pack default (and null entries) used to be re-saved
+            // forever and then read back as "changed" on the next open.
+            // Unknown keys stay (see PendingOptionValues.prunedOverrides).
+            // The pending map itself is untouched, so a failed save below
+            // still retries with the same edits.
+            org.soutalab.facet.shader.shaderpack.option.values.OptionValues applied =
+                    rt.appliedOptionValues();
+            java.util.Map<String, String> toPersist = applied == null
+                    ? rt.pendingOptionValues()
+                    : new org.soutalab.facet.shader.shaderpack.option.values.PendingOptionValues(
+                            applied, rt.pendingOptionValues()).prunedOverrides();
             if (packName != null && !packName.isEmpty()
-                    && !persistOptionOverrides(config(), packName, rt.pendingOptionValues())) {
+                    && !persistOptionOverrides(config(), packName, toPersist)) {
                 // The recompile already happened and the runtime runs the new
                 // values, but they could not be saved: the previous saved
                 // overrides stay in force, the pending values stay pending for
