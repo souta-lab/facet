@@ -18,7 +18,7 @@ import com.google.common.collect.ImmutableList;
  * The image/customTexture/texture/variable/uniform name guards refuse
  * whitespace-bearing names as phantoms no GLSL identifier lookup can
  * match, but {@code Character.isWhitespace} does not cover controls:
- * a name carrying {@code \u0001} landed as a phantom entry, spending
+ * a name carrying DEL ({@code \u007f}) landed as a phantom entry, spending
  * a capped custom-image/texture slot. Controls refuse the same way.
  */
 class ShaderPropertiesControlNameContractTest {
@@ -31,11 +31,11 @@ class ShaderPropertiesControlNameContractTest {
     @Test
     void controlBearingNamesRefuse(@TempDir Path tempDir) {
         assertTrue(properties(tempDir,
-                "image.foo\u0001bar = mySampler rgba rgba16f float false false 64 64\n")
+                "image.foo\u007fbar = mySampler rgba rgba16f float false false 64 64\n")
                 .getCustomImages().isEmpty(), "control-bearing image name");
-        assertTrue(properties(tempDir, "customTexture.foo\u0001bar = /tex.png\n")
+        assertTrue(properties(tempDir, "customTexture.foo\u007fbar = /tex.png\n")
                 .getIrisCustomTextures().isEmpty(), "control-bearing customTexture name");
-        assertTrue(properties(tempDir, "texture.composite.foo\u0001bar = /tex.png\n")
+        assertTrue(properties(tempDir, "texture.composite.foo\u007fbar = /tex.png\n")
                 .getCustomTexturePatching().isEmpty(), "control-bearing texture sampler name");
     }
 
