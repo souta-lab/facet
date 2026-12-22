@@ -23,6 +23,7 @@ import org.soutalab.facet.shader.shaderpack.ShaderPack;
 import org.soutalab.facet.shader.texture.AtlasPbrCompanionSource;
 import org.soutalab.facet.shader.shaderpack.discovery.ShaderpackDirectoryManager;
 import org.soutalab.facet.shader.shaderpack.option.menu.OptionMenuContainer;
+import org.soutalab.facet.shader.shaderpack.option.values.OptionValues;
 import org.soutalab.facet.vulkan.VulkanContext;
 
 import java.io.IOException;
@@ -422,6 +423,17 @@ public final class ShaderPackRuntime {
     /** The active pack's option menu tree, or null when no pack is active. */
     public OptionMenuContainer optionMenu() {
         return compiledPack == null ? null : compiledPack.sourcePack().getMenuContainer();
+    }
+
+    /**
+     * The option values the active pack was compiled with, or null when no
+     * pack is active: the applied side of the pending diff the config screen
+     * marks changed rows by and the save path prunes default-equal
+     * overrides against.
+     */
+    public OptionValues appliedOptionValues() {
+        return compiledPack == null ? null
+                : compiledPack.sourcePack().getShaderPackOptions().getOptionValues();
     }
 
     /**
