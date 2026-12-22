@@ -13,6 +13,7 @@ import org.soutalab.facet.shader.shaderpack.option.menu.OptionMenuProfileElement
 import org.soutalab.facet.shader.shaderpack.option.menu.OptionMenuStringOptionElement;
 import org.soutalab.facet.shader.shaderpack.option.menu.ProfileElementTracker;
 import org.soutalab.facet.shader.shaderpack.option.values.OptionValues;
+import org.soutalab.facet.shader.shaderpack.option.values.PendingOptionValues;
 import org.soutalab.facet.vulkan.pack.PackActivationMachine;
 import org.soutalab.facet.vulkan.pack.ShaderPackRuntime;
 
@@ -181,10 +182,17 @@ public class FacetShaderPackScreen extends GuiScreen {
 
         // The active pack's option menu.
         OptionMenuContainer menu = runtime().optionMenu();
+        boolean dirty = false;
         if (menu != null) {
             y += 6;
             OptionMenuElementScreen screen = screenStack.isEmpty() ? menu.mainScreen : screenStack.peek();
             Map<String, String> pending = runtime().pendingOptionValues();
+            // Apply follows the real diff against the applied values: pending
+            // is seeded with the saved overrides, so a non-empty pending map
+            // is not an edit, and Apply with zero edits used to pay a full
+            // pack recompile.
+            OptionValues applied = runtime().appliedOptionValues();
+            dirty = applied != null && new PendingOptionValues(applied, pending).hasChanges();
             for (OptionMenuElement element : screen.elements) {
                 y = addElementRow(px, pw, y, contentBottom, element, menu, pending);
             }
@@ -199,12 +207,12 @@ public class FacetShaderPackScreen extends GuiScreen {
         int footerY = bottom - FOOTER_HEIGHT + 6;
         int buttonW = 90;
         int doneX = px + pw - 12 - buttonW;
-        drawButton(doneX, footerY, buttonW, I18n.format("gui.done"), mouseX, mouseY);
+        drawButton(doneX, footerY, buttonW, I18n.format("gui.done"), mouseX, mouseY, true);
         int applyX = doneX - 8 - buttonW;
-        boolean canApply = active != null;
-        drawButton(applyX, footerY, buttonW, I18n.format("facet.options.shaders.apply"), mouseX, mouseY);
+        boolean canApply = active != null && dirty;
+        drawButton(applyX, footerY, buttonW, I18n.format("facet.options.shaders.apply"), mouseX, mouseY, canApply);
         if (!screenStack.isEmpty()) {
-            drawButton(px + 12, footerY, buttonW, I18n.format("facet.options.shaders.back"), mouseX, mouseY);
+            drawButton(px + 12, footerY, buttonW, I18n.format("facet.options.shaders.back"), mouseX, mouseY, true);
         }
         rows.add(new Row(doneX, footerY, buttonW, 18, "", "", false, false,
                 () -> mc.displayGuiScreen(parent)));
@@ -223,18 +231,18 @@ public class FacetShaderPackScreen extends GuiScreen {
             return y + 6;
         }
         if (element instanceof OptionMenuBooleanOptionElement bool) {
-            OptionValues values = bool.getPendingOptionValues(pending);
+            PendingOptionValues values = bool.getPendingOptionValues(pending);
             boolean on = values.getBooleanValueOrDefault(bool.optionId);
-            boolean changed = pending.containsKey(bool.optionId);
+            boolean changed = values.isChanged(bool.optionId);
             return addRow(px, pw, y, contentBottom, packText("option." + bool.optionId, bool.option.getName()),
                     I18n.format(on ? "options.on" : "options.off"),
                     false, changed,
                     () -> pending.put(bool.optionId, Boolean.toString(!on)));
         }
         if (element instanceof OptionMenuStringOptionElement str) {
-            OptionValues values = str.getPendingOptionValues(pending);
+            PendingOptionValues values = str.getPendingOptionValues(pending);
             String current = values.getStringValueOrDefault(str.optionId);
-            boolean changed = pending.containsKey(str.optionId);
+            boolean changed = values.isChanged(str.optionId);
             return addRow(px, pw, y, contentBottom, packText("option." + str.optionId, str.option.getName()),
                     current, false, changed,
                     () -> {
@@ -266,7 +274,8 @@ public class FacetShaderPackScreen extends GuiScreen {
             return addRow(px, pw, y, contentBottom,
                     I18n.format(ProfileElementTracker.isSecondProfileSet(profile)
                             ? "facet.options.shaders.profile2"
-                            : "facet.options.shaders.profile"), currentName, false, false,
+                            : "facet.options.shaders.profile"), currentName, false,
+                    profile.isChanged(pending),
                     () -> {
                         if (result.next != null) {
                             profile.applyProfile(result.next, pending);
@@ -302,10 +311,12 @@ public class FacetShaderPackScreen extends GuiScreen {
         return y + ROW_HEIGHT;
     }
 
-    private void drawButton(int x, int y, int w, String label, int mouseX, int mouseY) {
-        boolean hover = mouseX >= x && mouseX < x + w && mouseY >= y && mouseY < y + 18;
+    private void drawButton(int x, int y, int w, String label, int mouseX, int mouseY,
+                            boolean enabled) {
+        boolean hover = enabled && mouseX >= x && mouseX < x + w && mouseY >= y && mouseY < y + 18;
         drawRect(x, y, x + w, y + 18, hover ? BG_ROW_HOVER : BG_ROW);
-        drawCenteredString(fontRenderer, label, x + w / 2, y + 5, TEXT_PRIMARY);
+        drawCenteredString(fontRenderer, label, x + w / 2, y + 5,
+                enabled ? TEXT_PRIMARY : TEXT_MUTED);
     }
 
     @Override
