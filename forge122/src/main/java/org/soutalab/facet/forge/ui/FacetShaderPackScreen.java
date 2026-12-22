@@ -157,7 +157,8 @@ public class FacetShaderPackScreen extends GuiScreen {
         int y = top + HEADER_HEIGHT - scrollOffset;
         int contentBottom = bottom - FOOTER_HEIGHT;
 
-        y = addRow(px, pw, y, contentBottom, I18n.format("facet.options.shaders.files.open"), "",
+        y = addRow(px, pw, y, contentBottom, mouseX, mouseY,
+                I18n.format("facet.options.shaders.files.open"), "",
                 false, false, this.shaderPackFiles::openFolder);
         for (String line : fontRenderer.listFormattedStringToWidth(this.shaderPackFiles.message(), pw - 32)) {
             if (y >= top + HEADER_HEIGHT && y + 10 <= contentBottom) {
@@ -167,11 +168,13 @@ public class FacetShaderPackScreen extends GuiScreen {
         }
 
         // Pack list.
-        y = addRow(px, pw, y, contentBottom, I18n.format("facet.options.shaders.off"), "",
+        y = addRow(px, pw, y, contentBottom, mouseX, mouseY,
+                I18n.format("facet.options.shaders.off"), "",
                 active == null, false, () -> ShaderPackAccess.selectPack(""));
         List<String> packs = runtime().availablePacks();
         for (String pack : packs) {
-            y = addRow(px, pw, y, contentBottom, pack, "", pack.equals(active), false,
+            y = addRow(px, pw, y, contentBottom, mouseX, mouseY, pack, "",
+                    pack.equals(active), false,
                     () -> ShaderPackAccess.selectPack(pack));
         }
         if (packs.isEmpty()) {
@@ -190,7 +193,7 @@ public class FacetShaderPackScreen extends GuiScreen {
             OptionMenuElementScreen screen = screenStack.isEmpty() ? menu.mainScreen : screenStack.peek();
             Map<String, String> pending = runtime().pendingOptionValues();
             for (OptionMenuElement element : screen.elements) {
-                y = addElementRow(px, pw, y, contentBottom, element, menu, pending);
+                y = addElementRow(px, pw, y, contentBottom, mouseX, mouseY, element, menu, pending);
             }
         }
 
@@ -222,7 +225,8 @@ public class FacetShaderPackScreen extends GuiScreen {
         }
     }
 
-    private int addElementRow(int px, int pw, int y, int contentBottom, OptionMenuElement element,
+    private int addElementRow(int px, int pw, int y, int contentBottom, int mouseX, int mouseY,
+                              OptionMenuElement element,
                               OptionMenuContainer menu, Map<String, String> pending) {
         if (element == OptionMenuElement.EMPTY) {
             return y + 6;
@@ -231,7 +235,8 @@ public class FacetShaderPackScreen extends GuiScreen {
             OptionValues values = bool.getPendingOptionValues(pending);
             boolean on = values.getBooleanValueOrDefault(bool.optionId);
             boolean changed = pending.containsKey(bool.optionId);
-            return addRow(px, pw, y, contentBottom, packText("option." + bool.optionId, bool.option.getName()),
+            return addRow(px, pw, y, contentBottom, mouseX, mouseY,
+                    packText("option." + bool.optionId, bool.option.getName()),
                     I18n.format(on ? "options.on" : "options.off"),
                     false, changed,
                     delta -> clickBooleanOption(pending, bool.optionId, on,
@@ -241,12 +246,13 @@ public class FacetShaderPackScreen extends GuiScreen {
             OptionValues values = str.getPendingOptionValues(pending);
             String current = values.getStringValueOrDefault(str.optionId);
             boolean changed = pending.containsKey(str.optionId);
-            // A sliders= option steps through its [min max step] range;
-            // cycling the bracket tokens themselves (the previous
-            // behavior) offered only min, max and the step as values
-            // and no value in between (BH8-1).
-            return addRow(px, pw, y, contentBottom, packText("option." + str.optionId, str.option.getName()),
+            return addRow(px, pw, y, contentBottom, mouseX, mouseY,
+                    packText("option." + str.optionId, str.option.getName()),
                     current, false, changed,
+                    // A sliders= option steps through its [min max step] range;
+                    // cycling the bracket tokens themselves (the previous
+                    // behavior) offered only min, max and the step as values
+                    // and no value in between (BH8-1).
                     delta -> clickStringOption(pending, str.optionId, current,
                             str.option.getDefaultValue(), str.option.getAllowedValues(),
                             str.slider ? str.option.sliderRange().orElse(null) : null, delta));
@@ -257,7 +263,7 @@ public class FacetShaderPackScreen extends GuiScreen {
             String currentName = result.current
                     .map(p -> packText("profile." + p.name, p.name))
                     .orElse(I18n.format("facet.options.shaders.custom"));
-            return addRow(px, pw, y, contentBottom,
+            return addRow(px, pw, y, contentBottom, mouseX, mouseY,
                     I18n.format(ProfileElementTracker.isSecondProfileSet(profile)
                             ? "facet.options.shaders.profile2"
                             : "facet.options.shaders.profile"), currentName, false, false,
@@ -275,13 +281,28 @@ public class FacetShaderPackScreen extends GuiScreen {
         if (element instanceof OptionMenuLinkElement link) {
             OptionMenuElementScreen target = menu.subScreens.get(link.targetScreenId);
             if (target != null) {
-                return addRow(px, pw, y, contentBottom,
+                return addRow(px, pw, y, contentBottom, mouseX, mouseY,
                         packText("screen." + link.targetScreenId, link.targetScreenId), ">", false, false,
                         () -> screenStack.push(target));
             }
             return y;
         }
         return y;
+    }
+
+    /** The row background: selected wins over hover, as in the video settings pack list. */
+    static int rowBackground(boolean selected, boolean hovered) {
+        return selected ? BG_ROW_SELECTED : hovered ? BG_ROW_HOVER : BG_ROW;
+    }
+
+    /** Whether the mouse is over the drawn row, with the same bounds as its click target. */
+    static boolean rowHovered(int mouseX, int mouseY, int x, int y, int w, int h) {
+        return mouseX >= x && mouseX < x + w && mouseY >= y && mouseY < y + h;
+    }
+
+    /** The width a label may use: the row minus padding, and minus the value and its gap. */
+    static int labelMaxWidth(int rowW, int valueW) {
+        return Math.max(0, rowW - 16 - (valueW > 0 ? valueW + 8 : 0));
     }
 
     /** A plain row's action: left-click only, right/shift clicks do nothing. */
@@ -355,24 +376,29 @@ public class FacetShaderPackScreen extends GuiScreen {
         }
     }
 
-    private int addRow(int px, int pw, int y, int contentBottom, String label, String value,
+    private int addRow(int px, int pw, int y, int contentBottom, int mouseX, int mouseY,
+                       String label, String value,
                        boolean selected, boolean changed, Runnable action) {
-        return addRow(px, pw, y, contentBottom, label, value, selected, changed,
+        return addRow(px, pw, y, contentBottom, mouseX, mouseY, label, value, selected, changed,
                 leftClickOnly(action));
     }
 
-    private int addRow(int px, int pw, int y, int contentBottom, String label, String value,
+    private int addRow(int px, int pw, int y, int contentBottom, int mouseX, int mouseY,
+                       String label, String value,
                        boolean selected, boolean changed,
                        java.util.function.IntConsumer action) {
         if (y >= HEADER_HEIGHT + 12 && y + ROW_HEIGHT <= contentBottom) {
             int x = px + 8;
             int w = pw - 16;
-            drawRect(x, y, x + w, y + ROW_HEIGHT - 2, selected ? BG_ROW_SELECTED : BG_ROW);
+            drawRect(x, y, x + w, y + ROW_HEIGHT - 2,
+                    rowBackground(selected, rowHovered(mouseX, mouseY, x, y, w, ROW_HEIGHT - 2)));
             int labelColor = changed ? TEXT_CHANGED : TEXT_PRIMARY;
-            drawString(fontRenderer, label, x + 8, y + 5, labelColor);
+            int valueW = value.isEmpty() ? 0 : fontRenderer.getStringWidth(value);
+            drawString(fontRenderer,
+                    fontRenderer.trimStringToWidth(label, labelMaxWidth(w, valueW)),
+                    x + 8, y + 5, labelColor);
             if (!value.isEmpty()) {
-                drawString(fontRenderer, value,
-                        x + w - 8 - fontRenderer.getStringWidth(value), y + 5, TEXT_MUTED);
+                drawString(fontRenderer, value, x + w - 8 - valueW, y + 5, TEXT_MUTED);
             }
             rows.add(new Row(x, y, w, ROW_HEIGHT - 2, label, value, selected, changed, action));
         }
