@@ -499,7 +499,7 @@ public class ShaderProperties {
 				// dimension-qualified (world0/composite), per-buffer and
 				// any-case prefix forms carry no whitespace and are
 				// unchanged.
-				if (pass.chars().anyMatch(Character::isWhitespace)) {
+				if (pass.chars().anyMatch(c -> Character.isWhitespace(c) || c < 0x20 || c == 0x7f)) {
 					ShaderLogger.LOGGER.warn("Ignoring directive \"" + key
 							+ "\" in shaders.properties: whitespace blend name \"" + pass + "\"");
 					return;
@@ -679,7 +679,7 @@ public class ShaderProperties {
 				// log-and-drop here only, so the flip. two-arg
 				// sibling stays untouched, before any slot is spent.
 				if (samplerName.indexOf('/') >= 0
-						|| samplerName.chars().anyMatch(Character::isWhitespace)) {
+						|| samplerName.chars().anyMatch(c -> Character.isWhitespace(c) || c < 0x20 || c == 0x7f)) {
 					ShaderLogger.LOGGER.warn("Ignoring malformed texture directive \"" + key
 							+ "\" in shaders.properties: expected texture.<stage>.<sampler>");
 					return;
@@ -809,8 +809,8 @@ public class ShaderProperties {
 				// here only, so texture.<stage>.<sampler> in the shared
 				// two-arg handler stays untouched; plain,
 				// dimension-qualified and any-case forms unchanged.
-				if (pass.chars().anyMatch(Character::isWhitespace)
-						|| buffer.chars().anyMatch(Character::isWhitespace)) {
+				if (pass.chars().anyMatch(c -> Character.isWhitespace(c) || c < 0x20 || c == 0x7f)
+						|| buffer.chars().anyMatch(c -> Character.isWhitespace(c) || c < 0x20 || c == 0x7f)) {
 					ShaderLogger.LOGGER.warn("Ignoring malformed flip directive \"" + key
 							+ "\" in shaders.properties: expected flip.<pass>.<buffer>");
 					return;
@@ -840,7 +840,7 @@ public class ShaderProperties {
 				// and the dotted program. name, before the slot is spent.
 				if (imageName.isEmpty() || imageName.indexOf('.') >= 0
 						|| imageName.indexOf('/') >= 0
-						|| imageName.chars().anyMatch(Character::isWhitespace)) {
+						|| imageName.chars().anyMatch(c -> Character.isWhitespace(c) || c < 0x20 || c == 0x7f)) {
 					ShaderLogger.LOGGER.warn("Ignoring malformed image directive \"" + key
 							+ "\" in shaders.properties: expected image.<name>");
 					return;
@@ -872,7 +872,7 @@ public class ShaderProperties {
 				// different: it truncates to the first sampler segment.)
 				if (samplerName.isEmpty() || samplerName.indexOf('.') >= 0
 						|| samplerName.indexOf('/') >= 0
-						|| samplerName.chars().anyMatch(Character::isWhitespace)) {
+						|| samplerName.chars().anyMatch(c -> Character.isWhitespace(c) || c < 0x20 || c == 0x7f)) {
 					ShaderLogger.LOGGER.warn("Ignoring malformed customTexture directive \"" + key
 							+ "\" in shaders.properties: expected customTexture.<name>");
 					return;
@@ -925,7 +925,7 @@ public class ShaderProperties {
                 // log-and-drop like the slash image/customTexture
                 // names.
                 if (parts[1].isEmpty() || parts[1].indexOf('/') >= 0
-                        || parts[1].chars().anyMatch(Character::isWhitespace)) {
+                        || parts[1].chars().anyMatch(c -> Character.isWhitespace(c) || c < 0x20 || c == 0x7f)) {
                     ShaderLogger.LOGGER.warn("Custom variables should take the form of `variable.<type>.<name> = <expression>. Ignoring " + key);
                     return;
                 }
@@ -948,7 +948,7 @@ public class ShaderProperties {
 				// uniform no GLSL identifier lookup can match. Refuse
 				// log-and-drop; named and any-case forms unchanged.
 				if (parts[1].isEmpty() || parts[1].indexOf('/') >= 0
-						|| parts[1].chars().anyMatch(Character::isWhitespace)) {
+						|| parts[1].chars().anyMatch(c -> Character.isWhitespace(c) || c < 0x20 || c == 0x7f)) {
 					ShaderLogger.LOGGER.warn("Custom uniforms should take the form of `uniform.<type>.<name> = <expression>. Ignoring " + key);
 					return;
 				}
@@ -1296,7 +1296,7 @@ public class ShaderProperties {
 			// unchanged.
 			if (affixStrippedKey.indexOf('.') >= 0
 					|| affixStrippedKey.indexOf('/') >= 0
-					|| affixStrippedKey.chars().anyMatch(Character::isWhitespace)) {
+					|| affixStrippedKey.chars().anyMatch(c -> Character.isWhitespace(c) || c < 0x20 || c == 0x7f)) {
 				ShaderLogger.LOGGER.warn("Ignoring malformed screen columns directive \"" + key
 						+ "\" in shaders.properties: expected screen.<name>.columns");
 				return true;
@@ -1436,7 +1436,7 @@ public class ShaderProperties {
 		if (program.isEmpty() || program.indexOf('.') >= 0
 				|| program.startsWith("/") || program.endsWith("/")
 				|| program.contains("//")
-				|| program.chars().anyMatch(Character::isWhitespace)) {
+				|| program.chars().anyMatch(c -> Character.isWhitespace(c) || c < 0x20 || c == 0x7f)) {
 			ShaderLogger.LOGGER.warn("Ignoring malformed program directive \"" + key
 					+ "\" in shaders.properties: bad program name \"" + program + "\"");
 			return;
@@ -1538,7 +1538,7 @@ public class ShaderProperties {
 			// profile or sub-screen no menu entry can select, the
 			// whitespace sibling of the dotted/slash names above.
 			// Refuse log-and-drop; named entries unchanged.
-			if (prefixStrippedKey.chars().anyMatch(Character::isWhitespace)) {
+			if (prefixStrippedKey.chars().anyMatch(c -> Character.isWhitespace(c) || c < 0x20 || c == 0x7f)) {
 				ShaderLogger.LOGGER.warn("Ignoring malformed directive \"" + key
 						+ "\" in shaders.properties: expected " + prefix + "<name>");
 				return;
