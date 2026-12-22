@@ -5,6 +5,7 @@ import org.soutalab.facet.shader.shaderpack.option.MergedBooleanOption;
 import org.soutalab.facet.shader.shaderpack.option.MergedStringOption;
 import org.soutalab.facet.shader.shaderpack.option.OptionSet;
 
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
 
@@ -71,6 +72,72 @@ public final class PendingOptionValues implements OptionValues {
 					? Optional.empty() : Optional.of(value);
 		}
 		return applied.getStringValue(name);
+	}
+
+	/**
+	 * Whether applying the pending values would change {@code name} from the
+	 * value the pack currently runs with. This is the config screen's
+	 * "changed" marker: pending is seeded with the saved overrides, so mere
+	 * presence in the map marked every saved option changed on a fresh open
+	 * and right after Apply, and stayed marked after toggling back. The view
+	 * already normalises a pending entry exactly as the compiler's merge
+	 * does (default-equal and unreadable-boolean entries read as the
+	 * default), so the marker is a plain value comparison; a name the pack
+	 * does not declare, or a null entry, is never a change.
+	 */
+	public boolean isChanged(String name) {
+		if (getOptionSet().getBooleanOptions().containsKey(name)
+				&& getBooleanValue(name) != applied.getBooleanValue(name)) {
+			return true;
+		}
+		return getOptionSet().getStringOptions().containsKey(name)
+				&& !getStringValue(name).equals(applied.getStringValue(name));
+	}
+
+	/**
+	 * Whether applying the pending values would change anything: the config
+	 * screen's Apply enablement, so clicking Apply with zero edits no longer
+	 * pays a full pack recompile. Only pending keys can differ - a name
+	 * absent from pending reads as its applied value.
+	 */
+	public boolean hasChanges() {
+		for (String name : pending.keySet()) {
+			if (name != null && isChanged(name)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * The pending map as it should be persisted on Apply: entries that
+	 * compile as the option's default (default-equal in any boolean
+	 * spelling, unreadable booleans) and null entries are dropped instead of
+	 * being re-saved forever. Entries naming options the pack does not
+	 * declare are kept: an option can be temporarily absent from the parsed
+	 * set (ambiguous definitions are dropped, a pack update can remove and
+	 * later restore an option), so deleting a saved entry the current parse
+	 * does not know would lose the user's setting irreversibly, and the
+	 * compiler already ignores it.
+	 */
+	public Map<String, String> prunedOverrides() {
+		Map<String, String> pruned = new LinkedHashMap<>();
+		for (Map.Entry<String, String> entry : pending.entrySet()) {
+			String name = entry.getKey();
+			String value = entry.getValue();
+			if (name == null || value == null) {
+				continue;
+			}
+			boolean declared = getOptionSet().getBooleanOptions().containsKey(name)
+					|| getOptionSet().getStringOptions().containsKey(name);
+			if (declared
+					&& getBooleanValue(name) == OptionalBoolean.DEFAULT
+					&& getStringValue(name).isEmpty()) {
+				continue;
+			}
+			pruned.put(name, value);
+		}
+		return pruned;
 	}
 
 	@Override
