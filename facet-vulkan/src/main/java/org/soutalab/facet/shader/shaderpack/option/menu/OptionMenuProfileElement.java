@@ -60,4 +60,29 @@ public class OptionMenuProfileElement extends OptionMenuElement {
 			}
 		});
 	}
+
+	/**
+	 * Resets every option this element's profile set constrains to its pack
+	 * default in the pending values (the profile row's shift-click), scoped
+	 * exactly like {@link #applyProfile}: the other profile selector's
+	 * values and manual edits outside the constrained union survive, and
+	 * names outside the option set are not carried into the saved
+	 * overrides.
+	 *
+	 * <p>The defaults are written explicitly rather than dropping the
+	 * pending entries: the pending view falls back to the applied values,
+	 * so a dropped entry would keep showing (and matching) the applied
+	 * profile until Apply, and the reset would look like it did nothing.
+	 */
+	public void resetToDefaults(java.util.Map<String, String> pendingValues) {
+		for (String name : profiles.constrainedOptionNames()) {
+			if (options.getBooleanOptions().containsKey(name)) {
+				pendingValues.put(name, Boolean.toString(
+						options.getBooleanOptions().get(name).getOption().getDefaultValue()));
+			} else if (options.getStringOptions().containsKey(name)) {
+				pendingValues.put(name,
+						options.getStringOptions().get(name).getOption().getDefaultValue());
+			}
+		}
+	}
 }
