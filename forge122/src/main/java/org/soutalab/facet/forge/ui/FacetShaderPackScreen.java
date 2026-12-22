@@ -54,8 +54,12 @@ public class FacetShaderPackScreen extends GuiScreen {
     private int scrollOffset;
     private final ShaderPackFiles shaderPackFiles = new ShaderPackFiles();
 
+    // The action receives the click delta: +1 left-click (next), -1 right-click
+    // (previous), 0 shift-click (reset to the pack default). Plain rows (pack
+    // list, folder, sub-screen links, footer) only run on +1, so a right or
+    // shift click can never select a pack or press Apply/Done.
     private record Row(int x, int y, int w, int h, String label, String value, boolean selected,
-                       boolean changed, Runnable action) {
+                       boolean changed, java.util.function.IntConsumer action) {
         boolean contains(int mx, int my) {
             return action != null && mx >= x && mx < x + w && my >= y && my < y + h;
         }
@@ -207,13 +211,14 @@ public class FacetShaderPackScreen extends GuiScreen {
             drawButton(px + 12, footerY, buttonW, I18n.format("facet.options.shaders.back"), mouseX, mouseY);
         }
         rows.add(new Row(doneX, footerY, buttonW, 18, "", "", false, false,
-                () -> mc.displayGuiScreen(parent)));
+                leftClickOnly(() -> mc.displayGuiScreen(parent))));
         if (canApply) {
             rows.add(new Row(applyX, footerY, buttonW, 18, "", "", false, false,
-                    ShaderPackAccess::applyPendingOptions));
+                    leftClickOnly(ShaderPackAccess::applyPendingOptions)));
         }
         if (!screenStack.isEmpty()) {
-            rows.add(new Row(px + 12, footerY, buttonW, 18, "", "", false, false, screenStack::pop));
+            rows.add(new Row(px + 12, footerY, buttonW, 18, "", "", false, false,
+                    leftClickOnly(screenStack::pop)));
         }
     }
 
@@ -229,33 +234,22 @@ public class FacetShaderPackScreen extends GuiScreen {
             return addRow(px, pw, y, contentBottom, packText("option." + bool.optionId, bool.option.getName()),
                     I18n.format(on ? "options.on" : "options.off"),
                     false, changed,
-                    () -> pending.put(bool.optionId, Boolean.toString(!on)));
+                    delta -> clickBooleanOption(pending, bool.optionId, on,
+                            bool.option.getDefaultValue(), delta));
         }
         if (element instanceof OptionMenuStringOptionElement str) {
             OptionValues values = str.getPendingOptionValues(pending);
             String current = values.getStringValueOrDefault(str.optionId);
             boolean changed = pending.containsKey(str.optionId);
+            // A sliders= option steps through its [min max step] range;
+            // cycling the bracket tokens themselves (the previous
+            // behavior) offered only min, max and the step as values
+            // and no value in between (BH8-1).
             return addRow(px, pw, y, contentBottom, packText("option." + str.optionId, str.option.getName()),
                     current, false, changed,
-                    () -> {
-                        // A sliders= option steps through its [min max step] range;
-                        // cycling the bracket tokens themselves (the previous
-                        // behavior) offered only min, max and the step as values
-                        // and no value in between (BH8-1).
-                        if (str.slider) {
-                            java.util.Optional<org.soutalab.facet.shader.shaderpack.option.StringOption.SliderRange>
-                                    range = str.option.sliderRange();
-                            if (range.isPresent()) {
-                                pending.put(str.optionId, range.get().nextValue(current));
-                                return;
-                            }
-                        }
-                        List<String> allowed = str.option.getAllowedValues();
-                        if (!allowed.isEmpty()) {
-                            int index = allowed.indexOf(current);
-                            pending.put(str.optionId, allowed.get((index + 1) % allowed.size()));
-                        }
-                    });
+                    delta -> clickStringOption(pending, str.optionId, current,
+                            str.option.getDefaultValue(), str.option.getAllowedValues(),
+                            str.slider ? str.option.sliderRange().orElse(null) : null, delta));
         }
         if (element instanceof OptionMenuProfileElement profile) {
             OptionValues values = profile.getPendingOptionValues(pending);
@@ -267,9 +261,14 @@ public class FacetShaderPackScreen extends GuiScreen {
                     I18n.format(ProfileElementTracker.isSecondProfileSet(profile)
                             ? "facet.options.shaders.profile2"
                             : "facet.options.shaders.profile"), currentName, false, false,
-                    () -> {
-                        if (result.next != null) {
-                            profile.applyProfile(result.next, pending);
+                    delta -> {
+                        if (delta == 0) {
+                            profile.resetToDefaults(pending);
+                        } else {
+                            Profile target = delta < 0 ? result.previous : result.next;
+                            if (target != null) {
+                                profile.applyProfile(target, pending);
+                            }
                         }
                     });
         }
@@ -285,8 +284,86 @@ public class FacetShaderPackScreen extends GuiScreen {
         return y;
     }
 
+    /** A plain row's action: left-click only, right/shift clicks do nothing. */
+    private static java.util.function.IntConsumer leftClickOnly(Runnable action) {
+        return delta -> {
+            if (delta == 1) {
+                action.run();
+            }
+        };
+    }
+
+    /**
+     * The click delta for an option row: left-click steps forward (+1),
+     * right-click steps backward (-1, the house CycleOption convention),
+     * and shift-click with either button resets to the pack default (0).
+     */
+    static int clickDelta(int mouseButton, boolean shiftKeyDown) {
+        if (shiftKeyDown) {
+            return 0;
+        }
+        return mouseButton == 1 ? -1 : 1;
+    }
+
+    /**
+     * One click on a boolean option row. Either button toggles (two
+     * values, previous is next); shift resets to the pack default,
+     * written into pending explicitly because dropping the entry would
+     * show the applied value - unless the row already shows the default
+     * with no pending entry, where writing one would only mark the row
+     * changed for nothing.
+     */
+    static void clickBooleanOption(Map<String, String> pending, String optionId, boolean current,
+                                   boolean defaultValue, int delta) {
+        if (delta == 0) {
+            if (current != defaultValue || pending.containsKey(optionId)) {
+                pending.put(optionId, Boolean.toString(defaultValue));
+            }
+        } else {
+            pending.put(optionId, Boolean.toString(!current));
+        }
+    }
+
+    /**
+     * One click on a string option row: cycle the allowed values by the
+     * delta (wrapping both ways; a current value outside the list steps
+     * forward onto the first value, as before, and backward onto the
+     * last), step a slider range up/down, or - on shift - reset to the
+     * pack default, written explicitly for the same reason as
+     * {@link #clickBooleanOption}.
+     */
+    static void clickStringOption(Map<String, String> pending, String optionId, String current,
+                                  String defaultValue, List<String> allowedValues,
+                                  org.soutalab.facet.shader.shaderpack.option.StringOption.SliderRange range,
+                                  int delta) {
+        if (delta == 0) {
+            if (!current.equals(defaultValue) || pending.containsKey(optionId)) {
+                pending.put(optionId, defaultValue);
+            }
+            return;
+        }
+        if (range != null) {
+            pending.put(optionId, delta < 0 ? range.prevValue(current) : range.nextValue(current));
+            return;
+        }
+        if (!allowedValues.isEmpty()) {
+            int index = allowedValues.indexOf(current);
+            int target = index < 0
+                    ? (delta < 0 ? allowedValues.size() - 1 : 0)
+                    : Math.floorMod(index + delta, allowedValues.size());
+            pending.put(optionId, allowedValues.get(target));
+        }
+    }
+
     private int addRow(int px, int pw, int y, int contentBottom, String label, String value,
                        boolean selected, boolean changed, Runnable action) {
+        return addRow(px, pw, y, contentBottom, label, value, selected, changed,
+                leftClickOnly(action));
+    }
+
+    private int addRow(int px, int pw, int y, int contentBottom, String label, String value,
+                       boolean selected, boolean changed,
+                       java.util.function.IntConsumer action) {
         if (y >= HEADER_HEIGHT + 12 && y + ROW_HEIGHT <= contentBottom) {
             int x = px + 8;
             int w = pw - 16;
@@ -310,10 +387,11 @@ public class FacetShaderPackScreen extends GuiScreen {
 
     @Override
     protected void mouseClicked(int mouseX, int mouseY, int mouseButton) {
-        if (mouseButton == 0) {
+        if (mouseButton == 0 || mouseButton == 1) {
+            int delta = clickDelta(mouseButton, isShiftKeyDown());
             for (Row row : rows) {
                 if (row.contains(mouseX, mouseY)) {
-                    row.action().run();
+                    row.action().accept(delta);
                     return;
                 }
             }
