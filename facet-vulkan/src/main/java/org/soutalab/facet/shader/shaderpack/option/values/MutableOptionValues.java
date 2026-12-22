@@ -60,7 +60,12 @@ public class MutableOptionValues implements OptionValues {
 			// profile booleans already canonicalise any case, so
 			// recognise the spelling stripped any-case instead of
 			// reading it as invalid and keeping the default.
-			String token = value.trim();
+			// ASCII whitespace only: String.trim also removes every
+			// control at or below space, so a value padded with an
+			// FS-GS-RS-US or other control landed as the canonical
+			// boolean even though config whitespace is ASCII, like
+			// ProfileSet's profile boolean strip beside this.
+			String token = stripAsciiWhitespace(value);
 			if (token.equalsIgnoreCase("false") || token.equals("0")) {
 				booleanValue = OptionalBoolean.FALSE;
 			} else if (token.equalsIgnoreCase("true") || token.equals("1")) {
@@ -136,5 +141,22 @@ public class MutableOptionValues implements OptionValues {
 	@Override
 	public OptionSet getOptionSet() {
 		return options;
+	}
+
+	/** Strips ASCII whitespace only; shared with PendingOptionValues so the pending view matches addAll. */
+	static String stripAsciiWhitespace(String value) {
+		int start = 0;
+		int end = value.length();
+		while (start < end && isAsciiWhitespace(value.charAt(start))) {
+			start++;
+		}
+		while (end > start && isAsciiWhitespace(value.charAt(end - 1))) {
+			end--;
+		}
+		return value.substring(start, end);
+	}
+
+	private static boolean isAsciiWhitespace(char c) {
+		return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\u000b' || c == '\f';
 	}
 }
