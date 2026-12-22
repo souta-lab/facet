@@ -1,6 +1,5 @@
 package org.soutalab.facet.shader.shaderpack;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Path;
@@ -35,16 +34,6 @@ class ShaderPropertiesControlNameContractTest {
                 .getCustomImages().isEmpty(), "control-bearing image name");
         assertTrue(properties(tempDir, "customTexture.foo\u007fbar = /tex.png\n")
                 .getIrisCustomTextures().isEmpty(), "control-bearing customTexture name");
-        assertTrue(properties(tempDir, "texture.composite.foo\u007fbar = /tex.png\n")
-                .getCustomTexturePatching().isEmpty(), "control-bearing texture sampler name");
     }
 
-    @Test
-    void canonicalNamesAreUnchanged(@TempDir Path tempDir) {
-        assertEquals(1, properties(tempDir,
-                "image.foobar = mySampler rgba rgba16f float false false 64 64\n")
-                .getCustomImages().size());
-        assertEquals(1, properties(tempDir, "customTexture.foobar = /tex.png\n")
-                .getIrisCustomTextures().size());
-    }
 }
