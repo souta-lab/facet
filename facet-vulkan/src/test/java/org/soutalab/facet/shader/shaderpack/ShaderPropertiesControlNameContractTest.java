@@ -1,0 +1,50 @@
+package org.soutalab.facet.shader.shaderpack;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.soutalab.facet.shader.shaderpack.include.IncludeGraph;
+import org.soutalab.facet.shader.shaderpack.option.ShaderPackOptions;
+
+import com.google.common.collect.ImmutableList;
+
+/**
+ * The image/customTexture/texture/variable/uniform name guards refuse
+ * whitespace-bearing names as phantoms no GLSL identifier lookup can
+ * match, but {@code Character.isWhitespace} does not cover controls:
+ * a name carrying {@code \u0001} landed as a phantom entry, spending
+ * a capped custom-image/texture slot. Controls refuse the same way.
+ */
+class ShaderPropertiesControlNameContractTest {
+
+    private static ShaderProperties properties(Path tempDir, String contents) {
+        IncludeGraph graph = new IncludeGraph(tempDir, ImmutableList.of());
+        return new ShaderProperties(contents, new ShaderPackOptions(graph, Map.of()), List.of(), () -> true);
+    }
+
+    @Test
+    void controlBearingNamesRefuse(@TempDir Path tempDir) {
+        assertTrue(properties(tempDir,
+                "image.foo\u0001bar = none rgba rgba16f float false false 64 32\n")
+                .getCustomImages().isEmpty(), "control-bearing image name");
+        assertTrue(properties(tempDir, "customTexture.foo\u0001bar = foo.png\n")
+                .getIrisCustomTextures().isEmpty(), "control-bearing customTexture name");
+        assertTrue(properties(tempDir, "texture.composite.foo\u0001bar = foo.png\n")
+                .getCustomTexturePatching().isEmpty(), "control-bearing texture sampler name");
+    }
+
+    @Test
+    void canonicalNamesAreUnchanged(@TempDir Path tempDir) {
+        assertEquals(1, properties(tempDir,
+                "image.foobar = none rgba rgba16f float false false 64 32\n")
+                .getCustomImages().size());
+        assertEquals(1, properties(tempDir, "customTexture.foobar = foo.png\n")
+                .getIrisCustomTextures().size());
+    }
+}
