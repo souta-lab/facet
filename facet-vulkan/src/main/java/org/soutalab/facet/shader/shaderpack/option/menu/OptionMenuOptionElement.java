@@ -34,7 +34,7 @@ public abstract class OptionMenuOptionElement extends OptionMenuElement {
 	 * pending application. A lazy view: the screen asks for it per element per
 	 * frame, and a materialized copy costs O(option count) each time.
 	 */
-	public OptionValues getPendingOptionValues(java.util.Map<String, String> pendingValues) {
+	public PendingOptionValues getPendingOptionValues(java.util.Map<String, String> pendingValues) {
 		return new PendingOptionValues(getAppliedOptionValues(), pendingValues);
 	}
 }
