@@ -1039,6 +1039,16 @@ public class ShaderProperties {
 			inert("dhClouds=" + (dhCloudSetting == CloudSetting.OFF ? "off" : "on"),
 					"no Distant Horizons cloud consumer exists");
 		}
+		if (voxelizeLightBlocks == OptionalBoolean.TRUE) {
+			// Parsed and carried on PackDirectives, but
+			// shouldVoxelizeLightBlocks() has no caller: the shadow pass
+			// does not voxelize light-emitting blocks, so a coloured-
+			// lighting pack declaring it read as applied while its light
+			// sources never entered the voxel volume. false requests
+			// exactly the fixed state and stays silent.
+			inert("voxelizeLightBlocks=true",
+					"no voxelized light-block consumer exists");
+		}
 		if (fallbackTex != 0) {
 			inert("fallbackTex=" + fallbackTex, "no fallback-texture binding exists");
 		}
