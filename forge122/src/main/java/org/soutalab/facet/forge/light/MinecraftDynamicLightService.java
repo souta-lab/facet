@@ -306,27 +306,26 @@ public final class MinecraftDynamicLightService implements DynamicLightService {
         if (!policy.isEnabled(category)) {
             return 0;
         }
-        int intrinsic = intrinsicLight(entity, partialTicks);
-        if (intrinsic > 0) {
-            return intrinsic;
-        }
+        // The intrinsic level and the carried level are both real sources at the
+        // same position, so the brighter wins: returning the intrinsic level
+        // first shed only a swelling creeper's flash (or a small magma cube's 3)
+        // even while it held a torch.
+        int level = intrinsicLight(entity, partialTicks);
         if (entity instanceof EntityItemFrame) {
-            return stackLight(((EntityItemFrame) entity).getDisplayedItem(), policy);
-        }
-        if (entity instanceof EntityItem) {
-            return stackLight(((EntityItem) entity).getItem(), policy);
-        }
-        if (entity instanceof EntityLivingBase) {
+            level = Math.max(level,
+                    stackLight(((EntityItemFrame) entity).getDisplayedItem(), policy));
+        } else if (entity instanceof EntityItem) {
+            level = Math.max(level, stackLight(((EntityItem) entity).getItem(), policy));
+        } else if (entity instanceof EntityLivingBase) {
             EntityLivingBase living = (EntityLivingBase) entity;
-            int level = Math.max(stackLight(living.getHeldItemMainhand(), policy),
-                    stackLight(living.getHeldItemOffhand(), policy));
+            level = Math.max(level, stackLight(living.getHeldItemMainhand(), policy));
+            level = Math.max(level, stackLight(living.getHeldItemOffhand(), policy));
             // A glowing block worn on the head (a jack o'lantern, a lit lamp) rides at eye
             // height, and Baubles slots are worn too; both count like a held stack.
             level = Math.max(level, stackLight(living.getItemStackFromSlot(EntityEquipmentSlot.HEAD), policy));
             level = Math.max(level, BaublesDynamicLightCompat.baublesLight(living, policy));
-            return level;
         }
-        return 0;
+        return level;
     }
 
     /**
