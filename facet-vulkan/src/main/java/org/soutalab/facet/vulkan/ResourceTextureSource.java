@@ -20,8 +20,25 @@ import java.util.concurrent.atomic.AtomicLong;
  */
 public final class ResourceTextureSource {
 
-    /** One resolved resource texture: PNG bytes plus its mcmeta filtering. */
+    /**
+     * One resolved resource texture: PNG bytes plus its mcmeta filtering.
+     * The bytes cross the provider boundary into the pack model, which keeps
+     * them for the texture's whole life, so they are cloned in and out:
+     * neither the provider mutating its array after answering nor a consumer
+     * mutating the array it read can rewrite the resolved texture. Null
+     * stays null, as before - the installed provider answers null for the
+     * whole record when it cannot resolve, never a null-bytes record.
+     */
     public record ResourceTexture(byte[] pngBytes, boolean blur, boolean clamp) {
+
+        public ResourceTexture {
+            pngBytes = pngBytes == null ? null : pngBytes.clone();
+        }
+
+        @Override
+        public byte[] pngBytes() {
+            return pngBytes == null ? null : pngBytes.clone();
+        }
     }
 
     /** Loads one resource location's texture, or returns null when it cannot. */
