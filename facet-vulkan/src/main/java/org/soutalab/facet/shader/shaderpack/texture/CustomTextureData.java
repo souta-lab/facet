@@ -16,7 +16,15 @@ public abstract class CustomTextureData {
 
 		public PngData(TextureFilteringData filteringData, byte[] content) {
 			this.filteringData = filteringData;
-			this.content = content;
+			// Clone in and out: the producer's array (a fresh file read, or the
+			// resource bridge's pngBytes) must not stay able to rewrite an
+			// installed pack texture, and a getContent() holder must not either.
+			// Null stays null, as before: every consumer already dereferences it.
+			this.content = content == null ? null : content.clone();
+		}
+
+		public byte[] getContent() {
+			return content == null ? null : content.clone();
 		}
 
     }
@@ -54,11 +62,17 @@ public abstract class CustomTextureData {
 		private final PixelType pixelType;
 
 		protected RawData(byte[] content, TextureFilteringData filteringData, InternalTextureFormat internalFormat, PixelFormat pixelFormat, PixelType pixelType) {
-			this.content = content;
+			// Clone in and out, as in PngData: producer or accessor mutation
+			// must not rewrite an installed raw texture. Null stays null.
+			this.content = content == null ? null : content.clone();
 			this.filteringData = filteringData;
 			this.internalFormat = internalFormat;
 			this.pixelFormat = pixelFormat;
 			this.pixelType = pixelType;
+		}
+
+		public byte[] getContent() {
+			return content == null ? null : content.clone();
 		}
 	}
 
