@@ -8,6 +8,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 
 public class MutableOptionValues implements OptionValues {
@@ -16,6 +17,9 @@ public class MutableOptionValues implements OptionValues {
 	private final Map<String, String> stringValues;
 
 	MutableOptionValues(OptionSet options, Map<String, Boolean> booleanValues, Map<String, String> stringValues) {
+		Objects.requireNonNull(options, "options");
+		Objects.requireNonNull(booleanValues, "booleanValues");
+		Objects.requireNonNull(stringValues, "stringValues");
 		Map<String, String> values = new HashMap<>();
 
 		booleanValues.forEach((k, v) -> values.put(k, Boolean.toString(v)));
@@ -29,6 +33,8 @@ public class MutableOptionValues implements OptionValues {
 	}
 
 	public MutableOptionValues(OptionSet options, Map<String, String> values) {
+		Objects.requireNonNull(options, "options");
+		Objects.requireNonNull(values, "values");
 		this.options = options;
 		this.booleanValues = new HashMap<>();
 		this.stringValues = new HashMap<>();
@@ -59,6 +65,7 @@ public class MutableOptionValues implements OptionValues {
 	}
 
 	public void addAll(Map<String, String> values) {
+		Objects.requireNonNull(values, "values");
 		options.getBooleanOptions().forEach((name, option) -> {
 			String value = values.get(name);
 			OptionalBoolean booleanValue;
