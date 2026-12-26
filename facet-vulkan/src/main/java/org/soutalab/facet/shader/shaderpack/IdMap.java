@@ -618,7 +618,6 @@ public class IdMap {
 
         properties.forEach((keyObject, valueObject) -> {
             String key = (String) keyObject;
-            StringBuilder value = new StringBuilder((String) valueObject);
 
             if (!hasKeyPrefix(key, keyPrefix)) {
                 return;
@@ -639,7 +638,12 @@ public class IdMap {
             List<BlockEntry> entries = new ArrayList<>();
             List<TagEntry> tags = new ArrayList<>();
 
-            List<String> parts = parseIdentifierList(value.toString(), fileName, key);
+            // The value is only read: copying it into a StringBuilder
+            // and back out with toString() paid two whole-value copies
+            // for every property in the file (the copy ran before the
+            // prefix check, so layer./unknown keys paid it too) at
+            // pack load, and nothing ever mutated the builder.
+            List<String> parts = parseIdentifierList((String) valueObject, fileName, key);
             if (mentionsVanillaLeaves(parts)) {
                 for (NamespacedId leafName : extraLeavesSupplier.get()) {
                     parts.add(leafName.getNamespace() + ":" + leafName.getName());
