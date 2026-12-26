@@ -1027,9 +1027,8 @@ public final class CitMatcher {
     // on every call: rawMatches reparses the pack-written body on
     // every evaluation, once per scalar element of a compound/list
     // body. Pattern is immutable and the compile input is fixed
-    // text, so the shared pattern matches identically (the same
-    // hoist parseRange already carries); nothing here can drift or
-    // need sync.
+    // text, so the shared pattern matches identically; nothing
+    // here can drift or need sync.
     private static final Pattern RAW_SCALAR = Pattern.compile(
             "([+-]?(?:\\d+\\.?\\d*|\\.\\d+)(?:[eE][+-]?\\d+)?)([bBsSlLfFdD])?");
 
@@ -1147,34 +1146,24 @@ public final class CitMatcher {
         return true;
     }
 
-    // The plain-integer range token shape -?\d+, scanned in
-    // place instead of compiling that regex per token. \d without
-    // UNICODE_CHARACTER_CLASS is ASCII digits only, so a Unicode
-    // digit token still falls through to the range pattern and
-    // refuses, exactly as before; a leading + still refuses too.
-    private static boolean isPlainIntegerToken(String token) {
-        int start = token.startsWith("-") ? 1 : 0;
-        if (start >= token.length()) {
+    // The plain-integer range token shape -?\d+ on the caller's
+    // bounds, scanned in place. \d without UNICODE_CHARACTER_CLASS
+    // is ASCII digits only, so a Unicode digit token still falls
+    // through to the range shape and refuses, exactly as before; a
+    // leading + still refuses too.
+    private static boolean isPlainIntegerToken(String spec, int start, int end) {
+        int i = start < end && spec.charAt(start) == '-' ? start + 1 : start;
+        if (i >= end) {
             return false;
         }
-        for (int i = start; i < token.length(); i++) {
-            char c = token.charAt(i);
+        for (; i < end; i++) {
+            char c = spec.charAt(i);
             if (c < '0' || c > '9') {
                 return false;
             }
         }
         return true;
     }
-
-    // The two constant patterns parseRange used to compile on every
-    // call: String.split recompiled the token separator and the
-    // X-Y shape was Pattern.compile per non-plain token, on the
-    // rangeMatches evaluation path. Pattern is immutable and the
-    // compile inputs are fixed text, so the shared patterns split
-    // and match identically; nothing here can drift or need sync.
-    private static final Pattern RANGE_TOKEN_SPLIT = Pattern.compile("\\s+");
-    private static final Pattern RANGE_TOKEN =
-            Pattern.compile("(\\(-\\d+\\)|\\d+)-(\\(-\\d+\\)|\\d+)?");
 
     /**
      * Parses a {@code range:} body: a space-delimited list of plain
@@ -1190,27 +1179,64 @@ public final class CitMatcher {
         if (spec == null || isAsciiBlank(spec)) {
             return null;
         }
+        // Tokens and bounds scanned in place on the spec instead of
+        // a trim copy, a regex split into a token array, and a
+        // Matcher plus group substrings per range token:
+        // rangeMatches reparses the body on every evaluation. The
+        // token separator is exactly the old \s set (isRawSpace),
+        // so maximal non-space runs are the split's tokens, and
+        // the bound scan below is the old
+        // (\(-\d+\)|\d+)-(\(-\d+\)|\d+)? shape read left to right;
+        // the alternatives start with different characters, so no
+        // backtracking case exists. Rulings are unchanged.
         List<long[]> ranges = new ArrayList<>();
-        for (String token : RANGE_TOKEN_SPLIT.split(trimRawSpace(spec))) {
+        int length = spec.length();
+        int pos = 0;
+        while (pos < length) {
+            while (pos < length && isRawSpace(spec.charAt(pos))) {
+                pos++;
+            }
+            if (pos >= length) {
+                break;
+            }
+            int start = pos;
+            while (pos < length && !isRawSpace(spec.charAt(pos))) {
+                pos++;
+            }
+            int end = pos;
             try {
-                if (isPlainIntegerToken(token)) {
-                    if (isSignedZero(token)) {
+                if (isPlainIntegerToken(spec, start, end)) {
+                    if (isSignedZero(spec, start, end)) {
                         return null;
                     }
-                    long value = Long.parseLong(token);
+                    long value = parseLongSpan(spec, start, end);
                     ranges.add(new long[]{value, value});
                     continue;
                 }
-                java.util.regex.Matcher m = RANGE_TOKEN.matcher(token);
-                if (!m.matches()) {
+                int firstEnd = rangeBoundEnd(spec, start, end);
+                if (firstEnd < 0 || firstEnd >= end
+                        || spec.charAt(firstEnd) != '-') {
                     return null;
                 }
-                if (isSignedZero(m.group(1))
-                        || (m.group(2) != null && isSignedZero(m.group(2)))) {
-                    return null;
+                int secondStart = firstEnd + 1;
+                long lo;
+                long hi;
+                if (secondStart == end) {
+                    if (isSignedZero(spec, start, firstEnd)) {
+                        return null;
+                    }
+                    lo = parseLongSpan(spec, start, firstEnd);
+                    hi = 65535L;
+                } else {
+                    int secondEnd = rangeBoundEnd(spec, secondStart, end);
+                    if (secondEnd != end
+                            || isSignedZero(spec, start, firstEnd)
+                            || isSignedZero(spec, secondStart, secondEnd)) {
+                        return null;
+                    }
+                    lo = parseLongSpan(spec, start, firstEnd);
+                    hi = parseLongSpan(spec, secondStart, secondEnd);
                 }
-                long lo = rangeBound(m.group(1));
-                long hi = m.group(2) == null ? 65535L : rangeBound(m.group(2));
                 if (lo > hi) {
                     return null;
                 }
@@ -1223,34 +1249,87 @@ public final class CitMatcher {
     }
 
     /**
-     * A signed-zero bound ({@code -0} plain, {@code (-0)} parenthesised):
-     * {@code Long.parseLong} would land it as plain {@code 0}, even though
-     * the grammar writes neither and other garbled bounds already refuse
-     * the rule whole, mirroring the signed-zero damage/weight/height
-     * spellings.
+     * End index of one range bound at {@code start} — the old
+     * {@code \(-\d+\)} or {@code \d+} alternative — or -1 when the
+     * text there is neither. ASCII digits only, as {@code \d} read.
      */
-    private static boolean isSignedZero(String bound) {
-        // In-place offset scan instead of substring copies plus a
-        // chars() stream per bound: parseRange runs on the range:
-        // evaluation path, and the rulings are the same -- an
-        // optional parenthesised wrapper, a leading '-', then one
-        // or more '0' digits and nothing else.
-        int start = bound.startsWith("(") ? 1 : 0;
-        int end = start == 1 ? bound.length() - 1 : bound.length();
-        if (end - start <= 1 || bound.charAt(start) != '-') {
+    private static int rangeBoundEnd(String spec, int start, int end) {
+        int i = start;
+        if (i < end && spec.charAt(i) == '(') {
+            i++;
+            if (i >= end || spec.charAt(i) != '-') {
+                return -1;
+            }
+            i++;
+            int digits = i;
+            while (i < end && spec.charAt(i) >= '0' && spec.charAt(i) <= '9') {
+                i++;
+            }
+            if (i == digits || i >= end || spec.charAt(i) != ')') {
+                return -1;
+            }
+            return i + 1;
+        }
+        while (i < end && spec.charAt(i) >= '0' && spec.charAt(i) <= '9') {
+            i++;
+        }
+        return i == start ? -1 : i;
+    }
+
+    /**
+     * A signed-zero bound ({@code -0} plain, {@code (-0)} parenthesised)
+     * on the caller's bounds: {@code Long.parseLong} would land it as
+     * plain {@code 0}, even though the grammar writes neither and
+     * other garbled bounds already refuse the rule whole, mirroring
+     * the signed-zero damage/weight/height spellings.
+     */
+    private static boolean isSignedZero(String spec, int start, int end) {
+        int i = start < end && spec.charAt(start) == '(' ? start + 1 : start;
+        int boundEnd = i > start ? end - 1 : end;
+        if (boundEnd - i <= 1 || spec.charAt(i) != '-') {
             return false;
         }
-        for (int i = start + 1; i < end; i++) {
-            if (bound.charAt(i) != '0') {
+        for (int j = i + 1; j < boundEnd; j++) {
+            if (spec.charAt(j) != '0') {
                 return false;
             }
         }
         return true;
     }
 
-    private static long rangeBound(String bound) {
-        return Long.parseLong(bound.startsWith("(")
-                ? bound.substring(1, bound.length() - 1) : bound);
+    /**
+     * {@code Long.parseLong} on a span the scans above already
+     * proved is an optional parenthesised wrapper around an
+     * optional {@code -} and ASCII digits, with the same overflow
+     * refusal: accumulate negatively so {@code Long.MIN_VALUE}
+     * parses and one past either end throws.
+     */
+    private static long parseLongSpan(String spec, int start, int end) {
+        int i = start;
+        int boundEnd = end;
+        if (spec.charAt(i) == '(') {
+            i++;
+            boundEnd--;
+        }
+        boolean negative = spec.charAt(i) == '-';
+        if (negative) {
+            i++;
+        }
+        long limit = negative ? Long.MIN_VALUE : -Long.MAX_VALUE;
+        long multmin = limit / 10;
+        long result = 0;
+        for (; i < boundEnd; i++) {
+            int digit = spec.charAt(i) - '0';
+            if (result < multmin) {
+                throw new NumberFormatException("range bound overflow");
+            }
+            result *= 10;
+            if (result < limit + digit) {
+                throw new NumberFormatException("range bound overflow");
+            }
+            result -= digit;
+        }
+        return negative ? result : -result;
     }
 
     /**
