@@ -532,14 +532,6 @@ public class IdMap {
         return c >= 'A' && c <= 'Z' ? (char) (c + ('a' - 'A')) : c;
     }
 
-    private static String asciiLower(String text) {
-        StringBuilder out = new StringBuilder(text.length());
-        for (int i = 0; i < text.length(); i++) {
-            out.append(asciiLower(text.charAt(i)));
-        }
-        return out.toString();
-    }
-
     /**
      * The NBT entry tables as handed out: an unmodifiable map of unmodifiable
      * lists, like the id maps beside them. The parse/augment stage mutates
@@ -688,7 +680,8 @@ public class IdMap {
      * block: a bare substring check would also fire on {@code minecraft:leaves2} or any other block
      * whose name merely begins with it, grafting the extra leaves onto an unrelated entry.
      */
-    private static boolean mentionsVanillaLeaves(List<String> parts) {
+    // Package-private for the contract test.
+    static boolean mentionsVanillaLeaves(List<String> parts) {
         for (String part : parts) {
             // NamespacedId normalises Minecraft:Leaves, bare leaves and
             // :leaves to the same block, so the expansion must recognise
@@ -697,17 +690,42 @@ public class IdMap {
             // also folds the Kelvin sign to k, so a minecraf\u212a:leaves
             // token triggered the widening as if it named
             // minecraft:leaves instead of missing like any other
-            // non-ASCII spelling.
-            String token = asciiLower(part);
-            if (token.equals("leaves") || token.startsWith("leaves:") || token.startsWith("leaves[")
-                    || token.equals(":leaves") || token.startsWith(":leaves:")
-                    || token.startsWith(":leaves[")
-                    || token.equals("minecraft:leaves") || token.startsWith("minecraft:leaves:")
-                    || token.startsWith("minecraft:leaves[")) {
+            // non-ASCII spelling. Compared in place: this runs over
+            // every token of every block.properties value at pack load,
+            // and each token paid a lower-cased copy (StringBuilder
+            // plus String) just to test these three spellings.
+            if (isLeavesToken(part, 0)
+                    || (part.startsWith(":") && isLeavesToken(part, 1))
+                    || (asciiRegionMatches(part, 0, "minecraft:")
+                            && isLeavesToken(part, "minecraft:".length()))) {
                 return true;
             }
         }
         return false;
+    }
+
+    /** Whether {@code part} from {@code offset} is {@code leaves} alone or
+     * carrying a meta/state suffix ({@code leaves:0}, {@code leaves[...]}),
+     * ASCII case-insensitively. */
+    private static boolean isLeavesToken(String part, int offset) {
+        if (!asciiRegionMatches(part, offset, "leaves")) {
+            return false;
+        }
+        int after = offset + "leaves".length();
+        return after == part.length()
+                || part.charAt(after) == ':' || part.charAt(after) == '[';
+    }
+
+    private static boolean asciiRegionMatches(String text, int offset, String lowerCaseAscii) {
+        if (offset + lowerCaseAscii.length() > text.length()) {
+            return false;
+        }
+        for (int i = 0; i < lowerCaseAscii.length(); i++) {
+            if (asciiLower(text.charAt(offset + i)) != lowerCaseAscii.charAt(i)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static Map<NamespacedId, BlockRenderType> parseRenderTypeMap(Properties properties, String keyPrefix, String fileName) {
