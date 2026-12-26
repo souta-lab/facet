@@ -33,6 +33,14 @@ public record McPatcherPackIndex(
         // unmodifiable wrapper. customColors stays the caller's object:
         // it is installed into after parsing (fixed-name palettes), so
         // freezing it here would break that seat.
+        // A null table itself died unnamed inside List.copyOf /
+        // entrySet below; name it here, where the index is built.
+        // customColors stays nullable: the three-argument constructor
+        // passes null for a pack with no Custom Colors.
+        Objects.requireNonNull(ctmRules, "ctmRules");
+        Objects.requireNonNull(citRules, "citRules");
+        Objects.requireNonNull(scannedProperties, "scannedProperties");
+        Objects.requireNonNull(emissiveTextures, "emissiveTextures");
         ctmRules = List.copyOf(ctmRules);
         citRules = List.copyOf(citRules);
         scannedProperties = List.copyOf(scannedProperties);
