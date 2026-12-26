@@ -888,6 +888,8 @@ public final class VulkanBackendAdapter implements VulkanRenderer {
                     org.soutalab.facet.vulkan.terrain.lane1.Lane1SinkTrace.GUARD_VIEWS);
             return;
         }
+        // The last item drawn left the mirror without mipmaps; this layer needs what the game set since.
+        this.atlasTexture.confirmSamplerStateFromRecord(this.funnel.atlasGlId);
         if (this.lane1CullDispatchedFrame != this.frameCoordinator.frameId) {
             // S1 of the fixed template records here, once per frame, ahead of the first main
             // layer pass: the GPU cull dispatch fills the indirect regions the layer passes
@@ -1333,7 +1335,7 @@ public final class VulkanBackendAdapter implements VulkanRenderer {
                 this.lane1PassOpPool, this.frameCoordinator.activeDeferredPacket.slot, layerOrdinal);
         passOp.terrainKind = TERRAIN_PASS_KINDS[layerOrdinal];
         passOp.layerOrdinal = layerOrdinal;
-        passOp.atlasTexture = this.atlasTexture;
+        passOp.captureAtlas(this.atlasTexture, this.funnel.atlasGlId);
         passOp.lightmapTexture = this.funnel.lightmapTexture;
         passOp.targetWidth = this.funnel.targetWidth;
         passOp.targetHeight = this.funnel.targetHeight;
@@ -1485,8 +1487,8 @@ public final class VulkanBackendAdapter implements VulkanRenderer {
                         colorFormat, depthFormat, this.frameCoordinator.frameSlot,
                         0, 0, op.targetWidth, op.targetHeight,
                         op.atlasTexture.view(), op.lightmapTexture.view(),
-                        op.atlasTexture.width(), op.atlasTexture.height(), op.atlasTexture.samplerMaxLod(),
-                        op.atlasTexture.key(), op.atlasTexture.effectiveAnisotropy(),
+                        op.atlasTexture.width(), op.atlasTexture.height(), op.atlasMaxLod,
+                        op.atlasTexture.key(), op.atlasAnisotropy,
                         op.lightmapTexture.key());
                 workerMainStartNanos = System.nanoTime();
             }
@@ -1540,8 +1542,8 @@ public final class VulkanBackendAdapter implements VulkanRenderer {
                             this.frameCoordinator.commandBuffer, colorFormat, depthFormat,
                             this.frameCoordinator.frameSlot,
                             op.atlasTexture.view(), op.lightmapTexture.view(),
-                            op.atlasTexture.width(), op.atlasTexture.height(), op.atlasTexture.samplerMaxLod(),
-                            op.atlasTexture.key(), op.atlasTexture.effectiveAnisotropy(),
+                            op.atlasTexture.width(), op.atlasTexture.height(), op.atlasMaxLod,
+                            op.atlasTexture.key(), op.atlasAnisotropy,
                             op.lightmapTexture.key());
                 }
             } finally {

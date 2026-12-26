@@ -79,6 +79,9 @@ final class FullFrameRenderThread {
         TerrainPassKind terrainKind;
         int layerOrdinal;
         VulkanGlTexture atlasTexture;
+        /** The atlas's mipmap reach and anisotropy when the pass was queued, see {@link #captureAtlas}. */
+        int atlasMaxLod;
+        float atlasAnisotropy;
         VulkanGlTexture lightmapTexture;
 
         // OP_HUD_COMPOSITE
@@ -95,6 +98,22 @@ final class FullFrameRenderThread {
 
         Op(int kind) {
             this.kind = kind;
+        }
+
+        /**
+         * Takes the atlas together with the sampler state the game has set on it now. The game turns the
+         * atlas's mipmaps off and on again around items and per terrain layer, and the mirror follows only
+         * when a draw looks the texture up: after the last item of a frame it still says "no mipmaps", so
+         * it is confirmed against the record first. By the time the worker replays the pass the client may
+         * be inside another draw, and a later read would give this pass that draw's state.
+         */
+        void captureAtlas(VulkanGlTexture atlas, int atlasGlId) {
+            if (atlas != null) {
+                atlas.confirmSamplerStateFromRecord(atlasGlId);
+            }
+            this.atlasTexture = atlas;
+            this.atlasMaxLod = atlas == null ? 0 : atlas.samplerMaxLod();
+            this.atlasAnisotropy = atlas == null ? SamplerAnisotropy.DISABLED : atlas.effectiveAnisotropy();
         }
     }
 
