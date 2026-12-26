@@ -247,9 +247,15 @@ public final class BindlessTextureTable {
         return slot < 0 ? INVALID_HANDLE : handle(slot);
     }
 
-    /** The GL texture name owning a slot, or -1 when the slot is free. */
+    /**
+     * The GL texture name owning a slot, or -1 when the slot is free or outside
+     * {@code [0, capacity)}: like {@link #slotOf(int)} and {@link #handleOf(int)}, an
+     * out-of-table slot resolves to nothing instead of dying as an unnamed array-index
+     * error (a capped Tier 1 table makes slots between its capacity and
+     * {@link #CAPACITY} exactly that case).
+     */
     public int glIdAt(int slot) {
-        return this.glIdBySlot[slot];
+        return slot < 0 || slot >= this.capacity ? -1 : this.glIdBySlot[slot];
     }
 
     public int size() {
