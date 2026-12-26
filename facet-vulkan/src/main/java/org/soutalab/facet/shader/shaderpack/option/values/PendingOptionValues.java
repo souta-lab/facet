@@ -48,10 +48,13 @@ public final class PendingOptionValues implements OptionValues {
 			// Match addAll: a boolean spelling in any case (TRUE/False,
 			// padded) is that boolean, so the pending view cannot read
 			// as the default what materialize() applies as the value.
-			String token = asciiTrim(value);
-			if (equalsAsciiIgnoreCase(token, "true") || token.equals("1")) {
+			int start = trimStart(value);
+			int end = trimEnd(value, start);
+			if (equalsAsciiIgnoreCase(value, start, end, "true")
+					|| (end - start == 1 && value.charAt(start) == '1')) {
 				actualValue = true;
-			} else if (equalsAsciiIgnoreCase(token, "false") || token.equals("0")) {
+			} else if (equalsAsciiIgnoreCase(value, start, end, "false")
+					|| (end - start == 1 && value.charAt(start) == '0')) {
 				actualValue = false;
 			} else {
 				// An unreadable pending value resets the option, like addAll.
@@ -172,12 +175,12 @@ public final class PendingOptionValues implements OptionValues {
 	}
 
 	/** ASCII case-insensitive match only: equalsIgnoreCase also folds Unicode case (long-s to s). */
-	private static boolean equalsAsciiIgnoreCase(String token, String ascii) {
-		if (token.length() != ascii.length()) {
+	private static boolean equalsAsciiIgnoreCase(String value, int start, int end, String ascii) {
+		if (end - start != ascii.length()) {
 			return false;
 		}
 		for (int i = 0; i < ascii.length(); i++) {
-			char c = token.charAt(i);
+			char c = value.charAt(start + i);
 			if (c >= 'A' && c <= 'Z') {
 				c = (char) (c + ('a' - 'A'));
 			}
@@ -188,17 +191,21 @@ public final class PendingOptionValues implements OptionValues {
 		return true;
 	}
 
-	/** Trims ASCII whitespace only; control pads stay part of the token. */
-	private static String asciiTrim(String value) {
+	/** ASCII-whitespace bounds only; control pads stay part of the token. */
+	private static int trimStart(String value) {
 		int start = 0;
-		int end = value.length();
-		while (start < end && isAsciiWhitespace(value.charAt(start))) {
+		while (start < value.length() && isAsciiWhitespace(value.charAt(start))) {
 			start++;
 		}
+		return start;
+	}
+
+	private static int trimEnd(String value, int start) {
+		int end = value.length();
 		while (end > start && isAsciiWhitespace(value.charAt(end - 1))) {
 			end--;
 		}
-		return value.substring(start, end);
+		return end;
 	}
 
 	private static boolean isAsciiWhitespace(char c) {
