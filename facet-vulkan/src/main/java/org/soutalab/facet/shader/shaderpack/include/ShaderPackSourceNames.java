@@ -6,12 +6,11 @@ import org.soutalab.facet.shader.shaderpack.loading.ProgramArrayId;
 import org.soutalab.facet.shader.shaderpack.loading.ProgramId;
 
 import java.io.IOException;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashSet;
-import java.util.Iterator;
 import java.util.Set;
-import java.util.stream.Stream;
 
 /**
  * Enumerates the possible program source file names to
@@ -35,16 +34,16 @@ public class ShaderPackSourceNames {
 
 		boolean anyFound = false;
 
-		// Plain loop into the name set instead of a stream pipeline: this
-		// runs for every enumerated pack directory at load, and the set is
-		// only ever probed with contains below, so neither encounter order
-		// nor the collector's set type is observable. Files.list itself
-		// stays, so a listing failure still surfaces exactly as before.
+		// Walk the directory entries directly instead of wrapping the
+		// listing in a Files.list stream: this runs for every enumerated
+		// pack directory at load, and the name set is only ever probed
+		// with contains below, so neither encounter order nor the set
+		// type is observable. Opening the directory still throws the
+		// same checked IOException as Files.list did.
 		Set<String> found = new HashSet<>();
-		try (Stream<Path> stream = Files.list(directoryPath)) {
-			Iterator<Path> entries = stream.iterator();
-			while (entries.hasNext()) {
-				found.add(entries.next().getFileName().toString());
+		try (DirectoryStream<Path> entries = Files.newDirectoryStream(directoryPath)) {
+			for (Path entry : entries) {
+				found.add(entry.getFileName().toString());
 			}
 		}
 
