@@ -1365,12 +1365,14 @@ public class ShaderProperties {
 	// forms (3, 03, -1) and overflow refusal are unchanged, and the
 	// column-count range check below still judges the value.
 	private static int parsePlainInt(String text) {
-		String body = text.startsWith("-") ? text.substring(1) : text;
-		if (body.isEmpty()) {
+		// Scan past an optional minus in place instead of copying
+		// the token with substring(1) only to walk its digits.
+		int start = text.startsWith("-") ? 1 : 0;
+		if (start == text.length()) {
 			throw new NumberFormatException("not a plain integer: " + text);
 		}
-		for (int i = 0; i < body.length(); i++) {
-			char c = body.charAt(i);
+		for (int i = start; i < text.length(); i++) {
+			char c = text.charAt(i);
 			if (c < '0' || c > '9') {
 				throw new NumberFormatException("not a plain integer: " + text);
 			}
@@ -2335,19 +2337,22 @@ public class ShaderProperties {
 	}
 
 	private static boolean isPlainAlphaTestDecimal(String text) {
-		String body = text.startsWith("-") ? text.substring(1) : text;
-		if (body.equals("NaN") || body.equals("Infinity")) {
+		// Scan past an optional minus in place instead of copying
+		// the token with substring(1) only to walk it.
+		int start = text.startsWith("-") ? 1 : 0;
+		if ((text.length() - start == 3 && text.startsWith("NaN", start))
+				|| (text.length() - start == 8 && text.startsWith("Infinity", start))) {
 			return true;
 		}
-		int i = 0;
+		int i = start;
 		int digits = 0;
-		while (i < body.length() && body.charAt(i) >= '0' && body.charAt(i) <= '9') {
+		while (i < text.length() && text.charAt(i) >= '0' && text.charAt(i) <= '9') {
 			i++;
 			digits++;
 		}
-		if (i < body.length() && body.charAt(i) == '.') {
+		if (i < text.length() && text.charAt(i) == '.') {
 			i++;
-			while (i < body.length() && body.charAt(i) >= '0' && body.charAt(i) <= '9') {
+			while (i < text.length() && text.charAt(i) >= '0' && text.charAt(i) <= '9') {
 				i++;
 				digits++;
 			}
@@ -2355,13 +2360,13 @@ public class ShaderProperties {
 		if (digits == 0) {
 			return false;
 		}
-		if (i < body.length() && (body.charAt(i) == 'e' || body.charAt(i) == 'E')) {
+		if (i < text.length() && (text.charAt(i) == 'e' || text.charAt(i) == 'E')) {
 			i++;
-			if (i < body.length() && (body.charAt(i) == '+' || body.charAt(i) == '-')) {
+			if (i < text.length() && (text.charAt(i) == '+' || text.charAt(i) == '-')) {
 				i++;
 			}
 			int exponentDigits = 0;
-			while (i < body.length() && body.charAt(i) >= '0' && body.charAt(i) <= '9') {
+			while (i < text.length() && text.charAt(i) >= '0' && text.charAt(i) <= '9') {
 				i++;
 				exponentDigits++;
 			}
@@ -2369,7 +2374,7 @@ public class ShaderProperties {
 				return false;
 			}
 		}
-		return i == body.length();
+		return i == text.length();
 	}
 
 	private static boolean inUnitRange(float value) {
@@ -2394,19 +2399,22 @@ public class ShaderProperties {
 	}
 
 	private static boolean isPlainDecimal(String text) {
-		String body = text.startsWith("-") ? text.substring(1) : text;
-		if (body.equals("NaN") || body.equals("Infinity")) {
+		// Scan past an optional minus in place instead of copying
+		// the token with substring(1) only to walk it.
+		int start = text.startsWith("-") ? 1 : 0;
+		if ((text.length() - start == 3 && text.startsWith("NaN", start))
+				|| (text.length() - start == 8 && text.startsWith("Infinity", start))) {
 			return true;
 		}
-		int i = 0;
+		int i = start;
 		int digits = 0;
-		while (i < body.length() && body.charAt(i) >= '0' && body.charAt(i) <= '9') {
+		while (i < text.length() && text.charAt(i) >= '0' && text.charAt(i) <= '9') {
 			i++;
 			digits++;
 		}
-		if (i < body.length() && body.charAt(i) == '.') {
+		if (i < text.length() && text.charAt(i) == '.') {
 			i++;
-			while (i < body.length() && body.charAt(i) >= '0' && body.charAt(i) <= '9') {
+			while (i < text.length() && text.charAt(i) >= '0' && text.charAt(i) <= '9') {
 				i++;
 				digits++;
 			}
@@ -2414,13 +2422,13 @@ public class ShaderProperties {
 		if (digits == 0) {
 			return false;
 		}
-		if (i < body.length() && (body.charAt(i) == 'e' || body.charAt(i) == 'E')) {
+		if (i < text.length() && (text.charAt(i) == 'e' || text.charAt(i) == 'E')) {
 			i++;
-			if (i < body.length() && (body.charAt(i) == '+' || body.charAt(i) == '-')) {
+			if (i < text.length() && (text.charAt(i) == '+' || text.charAt(i) == '-')) {
 				i++;
 			}
 			int exponentDigits = 0;
-			while (i < body.length() && body.charAt(i) >= '0' && body.charAt(i) <= '9') {
+			while (i < text.length() && text.charAt(i) >= '0' && text.charAt(i) <= '9') {
 				i++;
 				exponentDigits++;
 			}
@@ -2428,6 +2436,6 @@ public class ShaderProperties {
 				return false;
 			}
 		}
-		return i == body.length();
+		return i == text.length();
 	}
 }
