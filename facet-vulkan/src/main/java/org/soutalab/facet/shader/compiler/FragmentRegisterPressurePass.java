@@ -560,10 +560,17 @@ public final class FragmentRegisterPressurePass {
         return out;
     }
 
-    private static List<String> splitTopLevelCommas(String s) {
-        List<String> parts = new ArrayList<>();
-        StringBuilder cur = new StringBuilder();
+    static List<String> splitTopLevelCommas(String s) {
+        // Scan in place and cut substrings only at a top-level comma:
+        // this runs for every top-level global declaration in the
+        // shader, and the common single-declarator body used to pay a
+        // builder, a per-character append of the whole body, and a
+        // copy of it as the sole part, which the caller then discards
+        // after the size check. Split points are exactly as before,
+        // unbalanced closers included (depth simply goes negative).
+        List<String> parts = null;
         int depth = 0;
+        int start = 0;
         for (int i = 0; i < s.length(); i++) {
             char c = s.charAt(i);
             if (c == '(' || c == '[' || c == '{') {
@@ -571,13 +578,17 @@ public final class FragmentRegisterPressurePass {
             } else if (c == ')' || c == ']' || c == '}') {
                 depth--;
             } else if (c == ',' && depth == 0) {
-                parts.add(cur.toString());
-                cur.setLength(0);
-                continue;
+                if (parts == null) {
+                    parts = new ArrayList<>();
+                }
+                parts.add(s.substring(start, i));
+                start = i + 1;
             }
-            cur.append(c);
         }
-        parts.add(cur.toString());
+        if (parts == null) {
+            return List.of(s);
+        }
+        parts.add(s.substring(start));
         return parts;
     }
 
