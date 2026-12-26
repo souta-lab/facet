@@ -97,7 +97,22 @@ public final class CtmNeighbourhood {
 
     /** The reduced 8-neighbour mask of one tile slot (0..46): the inverse of {@link #tileIndex47}. */
     public static int slotMask(int slot) {
-        return MASK_BY_SLOT[slot];
+        return MASK_BY_SLOT[requireSlot(slot)];
+    }
+
+    // Every producer hands over a slot tileIndex47 returned or a
+    // distinctTiles() loop index, and a quadrant literal or 0..3 loop
+    // index. A slot outside the frozen table died as an unnamed
+    // array-index error, and a quadrant outside 0..3 silently wrapped
+    // through its two bits onto another corner (4 read as TL, -1 as
+    // BR), painting the wrong compact source with no diagnostic.
+    // Refuse both by name with the value.
+    private static int requireSlot(int slot) {
+        if (slot < 0 || slot >= MASK_BY_SLOT.length) {
+            throw new IllegalArgumentException(
+                    "CtmNeighbourhood slot must be in 0.." + (MASK_BY_SLOT.length - 1) + ": " + slot);
+        }
+        return slot;
     }
 
     public static int distinctTiles() {
@@ -106,7 +121,11 @@ public final class CtmNeighbourhood {
 
     /** Compact source tile at one quarter of the sprite, in TL, TR, BL, BR order. */
     public static int compactTile(int slot, int quadrant) {
-        int mask = MASK_BY_SLOT[slot];
+        if (quadrant < 0 || quadrant > 3) {
+            throw new IllegalArgumentException(
+                    "CtmNeighbourhood quadrant must be in 0..3 (TL, TR, BL, BR): " + quadrant);
+        }
+        int mask = MASK_BY_SLOT[requireSlot(slot)];
         boolean left = (quadrant & 1) == 0;
         boolean top = (quadrant & 2) == 0;
         boolean horizontal = (mask & (left ? W : E)) != 0;
