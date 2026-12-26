@@ -61,6 +61,8 @@ public final class GlComputeLimits {
     public static void publish(int[] workGroupCount, int[] workGroupSize, int workGroupInvocations,
                                int sharedMemorySize, int uniformBlocks, int textureImageUnits,
                                int imageUniforms, int shaderStorageBlocks) {
+        requireTriple("workGroupCount", workGroupCount);
+        requireTriple("workGroupSize", workGroupSize);
         snapshot = new Snapshot(
                 new int[]{clampUint(workGroupCount[0]), clampUint(workGroupCount[1]), clampUint(workGroupCount[2])},
                 new int[]{clampUint(workGroupSize[0]), clampUint(workGroupSize[1]), clampUint(workGroupSize[2])},
@@ -106,6 +108,14 @@ public final class GlComputeLimits {
                 return current != null ? current.shaderStorageBlocks() : Integer.MIN_VALUE;
             default:
                 return Integer.MIN_VALUE;
+        }
+    }
+
+    /** The work-group arguments are the device's x/y/z triples; anything else is refused by name before the published snapshot is touched. */
+    private static void requireTriple(String name, int[] values) {
+        if (values == null || values.length != 3) {
+            throw new IllegalArgumentException("GlComputeLimits " + name + " must be an x/y/z triple, got "
+                    + (values == null ? "null" : values.length + " values"));
         }
     }
 
