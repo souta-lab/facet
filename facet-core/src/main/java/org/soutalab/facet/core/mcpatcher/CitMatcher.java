@@ -1023,14 +1023,69 @@ public final class CitMatcher {
         }
     }
 
-    // The constant raw-scalar grammar parseRawScalar used to compile
-    // on every call: rawMatches reparses the pack-written body on
-    // every evaluation, once per scalar element of a compound/list
-    // body. Pattern is immutable and the compile input is fixed
-    // text, so the shared pattern matches identically; nothing
-    // here can drift or need sync.
-    private static final Pattern RAW_SCALAR = Pattern.compile(
-            "([+-]?(?:\\d+\\.?\\d*|\\.\\d+)(?:[eE][+-]?\\d+)?)([bBsSlLfFdD])?");
+    // The raw-scalar grammar
+    // ([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)([bBsSlLfFdD])?
+    // scanned in place on the body: rawMatches reparses the
+    // pack-written body on every evaluation, once per scalar
+    // element of a compound/list body, and the shared Pattern's
+    // Matcher plus its two group substrings were allocated per
+    // element. \d without UNICODE_CHARACTER_CLASS is ASCII digits
+    // only, so a Unicode digit still falls through to the unquoted
+    // token form, exactly as before. The alternatives cannot
+    // backtrack into a different full match: an exponent marker
+    // with no exponent digits, or a trailing character that is not
+    // a type suffix, refuses the grammar whole. Returns the end of
+    // the digits group (the body length, or one less when a suffix
+    // follows), or -1 when the body is not this grammar.
+    private static int rawScalarDigitsEnd(String body) {
+        int length = body.length();
+        int i = 0;
+        if (i < length && (body.charAt(i) == '+' || body.charAt(i) == '-')) {
+            i++;
+        }
+        int intStart = i;
+        while (i < length && body.charAt(i) >= '0' && body.charAt(i) <= '9') {
+            i++;
+        }
+        boolean intDigits = i > intStart;
+        boolean fracDigits = false;
+        if (i < length && body.charAt(i) == '.') {
+            i++;
+            int fracStart = i;
+            while (i < length && body.charAt(i) >= '0' && body.charAt(i) <= '9') {
+                i++;
+            }
+            fracDigits = i > fracStart;
+        }
+        if (!intDigits && !fracDigits) {
+            return -1;
+        }
+        if (i < length && (body.charAt(i) == 'e' || body.charAt(i) == 'E')) {
+            int j = i + 1;
+            if (j < length && (body.charAt(j) == '+' || body.charAt(j) == '-')) {
+                j++;
+            }
+            int expStart = j;
+            while (j < length && body.charAt(j) >= '0' && body.charAt(j) <= '9') {
+                j++;
+            }
+            if (j == expStart) {
+                return -1;
+            }
+            i = j;
+        }
+        if (i == length) {
+            return i;
+        }
+        if (i == length - 1) {
+            char suffix = asciiLower(body.charAt(i));
+            if (suffix == 'b' || suffix == 's' || suffix == 'l'
+                    || suffix == 'f' || suffix == 'd') {
+                return i;
+            }
+        }
+        return -1;
+    }
 
     /**
      * Canonical form of a pack-written {@code raw:} scalar body, or null
@@ -1052,13 +1107,15 @@ public final class CitMatcher {
             String s = parseRawString(body);
             return s == null ? null : quoteRawString(s);
         }
-        java.util.regex.Matcher m = RAW_SCALAR.matcher(body);
-        if (m.matches()) {
-            String digits = m.group(1);
-            // The suffix group is one of [bBsSlLfFdD] or absent, so
-            // dispatch on its ASCII-folded char instead of a
-            // lower-cased copy of the one-char group.
-            char suffix = m.group(2) == null ? 0 : asciiLower(m.group(2).charAt(0));
+        int digitsEnd = rawScalarDigitsEnd(body);
+        if (digitsEnd >= 0) {
+            // No suffix: the body itself is the digits group, so no
+            // copy at all. With a suffix, one substring for the
+            // parse calls, which take whole strings.
+            String digits = digitsEnd == body.length()
+                    ? body : body.substring(0, digitsEnd);
+            char suffix = digitsEnd == body.length()
+                    ? 0 : asciiLower(body.charAt(digitsEnd));
             boolean decimal = digits.contains(".") || digits.contains("e") || digits.contains("E");
             try {
                 return switch (suffix) {
