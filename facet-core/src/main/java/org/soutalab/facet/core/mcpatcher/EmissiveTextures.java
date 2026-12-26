@@ -109,9 +109,16 @@ public final class EmissiveTextures {
             return null;
         }
         // Keep the author's extension spelling so the derived sheet path
-        // names the file the pack actually ships.
-        return basePath.substring(0, basePath.length() - ".png".length()) + suffix
-                + basePath.substring(basePath.length() - ".png".length());
+        // names the file the pack actually ships. Built in one sized
+        // builder from the path's own ranges: cutting the stem and the
+        // extension substrings first copied both halves just to
+        // concatenate them back around the suffix.
+        int stemEnd = basePath.length() - ".png".length();
+        return new StringBuilder(basePath.length() + suffix.length())
+                .append(basePath, 0, stemEnd)
+                .append(suffix)
+                .append(basePath, stemEnd, basePath.length())
+                .toString();
     }
 
     /** The base texture path an emissive sheet belongs to, or null when it is not an emissive sheet. */
@@ -129,21 +136,18 @@ public final class EmissiveTextures {
         if (!isEmissivePathChecked(emissivePath, suffix)) {
             return null;
         }
-        return stemBefore(emissivePath, suffix)
-                + emissivePath.substring(emissivePath.length() - ".png".length());
-    }
-
-    /**
-     * The path with {@code suffix + ".png"} stripped, or null when nothing
-     * (or only a directory) precedes the suffix: a sheet named exactly
-     * {@code <suffix>.png} has no base name to pair with.
-     */
-    private static String stemBefore(String path, String suffix) {
-        int stemLength = path.length() - suffix.length() - ".png".length();
-        if (stemLength <= 0 || path.charAt(stemLength - 1) == '/') {
-            return null;
-        }
-        return path.substring(0, stemLength);
+        // The check above already ruled a stem exists and does not end
+        // at a directory slash, so the base path is the stem range
+        // plus the extension range, built in one sized builder:
+        // cutting both substrings first copied each half just to
+        // concatenate them back together. This runs per emissive
+        // sheet in every pack listing scan ({@link #pairs}).
+        int stemLength = emissivePath.length() - suffix.length() - ".png".length();
+        int extensionStart = emissivePath.length() - ".png".length();
+        return new StringBuilder(stemLength + ".png".length())
+                .append(emissivePath, 0, stemLength)
+                .append(emissivePath, extensionStart, emissivePath.length())
+                .toString();
     }
 
     /**
