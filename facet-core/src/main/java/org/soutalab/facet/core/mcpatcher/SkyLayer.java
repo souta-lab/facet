@@ -291,6 +291,22 @@ public final class SkyLayer {
     public record ParseResult(SkyLayer layer, String rejectionReason, List<String> warnings) {
 
         public ParseResult {
+            // Layer and rejection reason are one fact, not two:
+            // valid() carries a layer and no reason, rejected() a
+            // reason and no layer, and the scanner branches on
+            // isValid() (layer alone) before logging the reason into
+            // its rejected table. A direct caller could freeze both,
+            // so the reason was silently dropped, or neither, so a
+            // null reason reached that table unnamed; a blank reason
+            // named nothing either. Refuse the desynced pair here.
+            if ((layer == null) == (rejectionReason == null)) {
+                throw new IllegalArgumentException(
+                        "SkyLayer.ParseResult must carry exactly one of layer or rejectionReason");
+            }
+            if (rejectionReason != null && rejectionReason.isBlank()) {
+                throw new IllegalArgumentException(
+                        "SkyLayer.ParseResult rejectionReason must not be blank");
+            }
             // Freeze the warnings at construction: valid()/rejected()
             // already copied the parser's list, but the record is
             // public, so a direct caller retained its live list and
