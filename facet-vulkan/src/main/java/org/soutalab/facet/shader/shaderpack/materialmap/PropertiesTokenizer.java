@@ -156,6 +156,32 @@ public final class PropertiesTokenizer {
 		return out.toString();
 	}
 
+	// Span form of asciiLower for a key, value or alternate token
+	// inside a state segment: the retained result is copied out
+	// once, folded in that copy when uppercase is present,
+	// instead of substringing the span out and then copying it
+	// again to fold it. Same ASCII-only ruling as asciiLower.
+	private static String asciiLowerSpan(String value, int start, int end) {
+		int firstUpper = -1;
+		for (int i = start; i < end; i++) {
+			char c = value.charAt(i);
+			if (c >= 'A' && c <= 'Z') {
+				firstUpper = i;
+				break;
+			}
+		}
+		if (firstUpper < 0) {
+			return value.substring(start, end);
+		}
+		StringBuilder out = new StringBuilder(end - start);
+		out.append(value, start, firstUpper);
+		for (int i = firstUpper; i < end; i++) {
+			char c = value.charAt(i);
+			out.append(c >= 'A' && c <= 'Z' ? (char) (c + ('a' - 'A')) : c);
+		}
+		return out.toString();
+	}
+
 	private static List<String> tokenizeFull(String input, char delimiter) {
 		boolean whitespaceDelimiter = Character.isWhitespace(delimiter);
 		List<String> result = new ArrayList<>();
@@ -412,9 +438,25 @@ public final class PropertiesTokenizer {
 
 			if (segment.contains("=")) {
 				String lastKey = null;
-				for (String property : splitLiteral(segment, ',')) {
-					int separator = property.indexOf('=');
-					if (separator < 0 && lastKey != null && !property.isEmpty()) {
+				// Scan the comma fields in place instead of splitLiteral:
+				// that built a field array plus a substring per property
+				// for every state segment of every block entry, and the
+				// key/value substrings were then copied again by
+				// asciiLower whenever they folded. Fields keep
+				// splitLiteral's ruling (trailing and empty fields
+				// included, so facing=north, still refuses below); a
+				// property substring is taken only for a refusal
+				// message. The retained key, value and alternate are
+				// copied out once by asciiLowerSpan.
+				int propertyStart = 0;
+				while (true) {
+					int comma = segment.indexOf(',', propertyStart);
+					int propertyEnd = comma < 0 ? segment.length() : comma;
+					int separator = segment.indexOf('=', propertyStart);
+					if (separator >= propertyEnd) {
+						separator = -1;
+					}
+					if (separator < 0 && lastKey != null && propertyEnd > propertyStart) {
 						// Iris alternate values: facing=north,south selects
 						// either value for the same property, so a bare
 						// comma token continues the previous value list
@@ -424,56 +466,74 @@ public final class PropertiesTokenizer {
 						// facing=north,SOUTH stored the alternate verbatim,
 						// so it missed the flattening table's lowercase
 						// south entry and that alternate never matched.
-						stateProperties.merge(lastKey, asciiLower(property),
-								(values, alternate) -> values + "," + alternate);
-						continue;
-					}
-					if (separator <= 0 || separator >= property.length() - 1) {
+						stateProperties.merge(lastKey,
+							asciiLowerSpan(segment, propertyStart, propertyEnd),
+							(values, alternate) -> values + "," + alternate);
+					} else if (separator <= propertyStart || separator >= propertyEnd - 1) {
 						// Skipping it would map every state of the block, not the one the
 						// author meant to narrow to, so the whole entry is refused.
-						throw new IllegalArgumentException("Malformed state property '" + property
+						throw new IllegalArgumentException("Malformed state property '"
+							+ segment.substring(propertyStart, propertyEnd)
 							+ "' in block entry '" + entry + "'. Expected key=value.");
+					} else {
+						// Registry state names and values are lowercase, like the
+						// id beside them; storing the pack spelling verbatim
+						// (Persistent=False) misses the flattening table and
+						// widens the entry to every state. lastKey follows the
+						// stored (lowercased) key so a bare alternate-value token
+						// continues this entry, not a differently-cased twin.
+						// ASCII case only: String.toLowerCase also folds the
+						// Kelvin sign to k, so a kelvin-spelled value
+						// (type=dar\u212aoak) stored as dark_oak and narrowed
+						// to that state instead of staying a distinct
+						// unmatched value like any other mistyped one.
+						lastKey = asciiLowerSpan(segment, propertyStart, separator);
+						if (stateProperties.containsKey(lastKey)) {
+							// A repeated property (facing=north,facing=south, in
+							// any case, or again in a later segment) silently
+							// overwrote the first narrowing with the second.
+							// Alternate values already have a spelling
+							// (facing=north,south), so a repeat is malformed
+							// and refuses the whole entry like the neighbouring
+							// malformed state properties; IdMap drops only it.
+							throw new IllegalArgumentException("Malformed state property '"
+								+ segment.substring(propertyStart, propertyEnd)
+									+ "' in block entry '" + entry + "'. Property '" + lastKey
+									+ "' is repeated; list alternate values with commas.");
+						}
+						stateProperties.put(lastKey,
+								asciiLowerSpan(segment, separator + 1, propertyEnd));
 					}
-					// Registry state names and values are lowercase, like the
-					// id beside them; storing the pack spelling verbatim
-					// (Persistent=False) misses the flattening table and
-					// widens the entry to every state. lastKey follows the
-					// stored (lowercased) key so a bare alternate-value token
-					// continues this entry, not a differently-cased twin.
-					// ASCII case only: String.toLowerCase also folds the
-					// Kelvin sign to k, so a kelvin-spelled value
-					// (type=dar\u212aoak) stored as dark_oak and narrowed
-					// to that state instead of staying a distinct
-					// unmatched value like any other mistyped one.
-					lastKey = asciiLower(property.substring(0, separator));
-					if (stateProperties.containsKey(lastKey)) {
-						// A repeated property (facing=north,facing=south, in
-						// any case, or again in a later segment) silently
-						// overwrote the first narrowing with the second.
-						// Alternate values already have a spelling
-						// (facing=north,south), so a repeat is malformed
-						// and refuses the whole entry like the neighbouring
-						// malformed state properties; IdMap drops only it.
-						throw new IllegalArgumentException("Malformed state property '" + property
-								+ "' in block entry '" + entry + "'. Property '" + lastKey
-								+ "' is repeated; list alternate values with commas.");
+					if (comma < 0) {
+						break;
 					}
-					stateProperties.put(lastKey,
-							asciiLower(property.substring(separator + 1)));
+					propertyStart = comma + 1;
 				}
 			} else {
-				for (String metaPart : splitLiteral(segment, ',')) {
+				// Same in-place comma scan for metadata ids: no field
+				// array or per-id substring on the valid path, empty
+				// and trailing fields still refuse, and the id text is
+				// copied out only for the refusal message.
+				int metaStart = 0;
+				while (true) {
+					int comma = segment.indexOf(',', metaStart);
+					int metaEnd = comma < 0 ? segment.length() : comma;
 					try {
-						metas.add(parsePlainMeta(metaPart));
+						metas.add(parsePlainMeta(segment, metaStart, metaEnd));
 					} catch (NumberFormatException e) {
 						// Skipping it would leave metas empty, which downstream means
 						// "any metadata" - the opposite of the narrowing the author
 						// wrote - so the whole entry is refused, like a malformed
 						// state property above. IdMap drops only this entry.
-						throw new IllegalArgumentException("Malformed metadata '" + metaPart
+						throw new IllegalArgumentException("Malformed metadata '"
+							+ segment.substring(metaStart, metaEnd)
 								+ "' in block entry '" + entry
 								+ "'. Metadata ids must be a comma separated list of integers.", e);
 					}
+					if (comma < 0) {
+						break;
+					}
+					metaStart = comma + 1;
 				}
 			}
 		}
@@ -491,23 +551,42 @@ public final class PropertiesTokenizer {
 	// leading '+' (stone:+1), signed zero (stone:-0) and non-ASCII
 	// digits (Arabic-Indic, fullwidth), landing each as the plain
 	// metadata id instead of refusing as malformed metadata like garbage does.
-	private static int parsePlainMeta(String text) {
-		int start = text.startsWith("-") ? 1 : 0;
-		if (start == text.length()) {
-			throw new NumberFormatException(text);
+	// Span form: the id is read off the segment in place instead of
+	// a substring copy per metadata id; the text is copied out only
+	// into a refusal. Overflow refuses exactly as Integer.parseInt
+	// ruled on the copy (leading zeros do not count towards it).
+	private static int parsePlainMeta(String text, int from, int to) {
+		int start = from < to && text.charAt(from) == '-' ? from + 1 : from;
+		if (start == to) {
+			throw new NumberFormatException(text.substring(from, to));
 		}
 		boolean nonZero = false;
-		for (int i = start; i < text.length(); i++) {
+		for (int i = start; i < to; i++) {
 			char c = text.charAt(i);
 			if (c < '0' || c > '9') {
-				throw new NumberFormatException(text);
+				throw new NumberFormatException(text.substring(from, to));
 			}
 			nonZero |= c != '0';
 		}
-		if (start == 1 && !nonZero) {
-			throw new NumberFormatException(text);
+		if (start > from && !nonZero) {
+			throw new NumberFormatException(text.substring(from, to));
 		}
-		return Integer.parseInt(text);
+		int digits = start;
+		while (digits < to && text.charAt(digits) == '0') {
+			digits++;
+		}
+		if (to - digits > 10) {
+			throw new NumberFormatException(text.substring(from, to));
+		}
+		long value = 0;
+		for (int i = digits; i < to; i++) {
+			value = value * 10 + (text.charAt(i) - '0');
+		}
+		long signed = start > from ? -value : value;
+		if (signed < Integer.MIN_VALUE || signed > Integer.MAX_VALUE) {
+			throw new NumberFormatException(text.substring(from, to));
+		}
+		return (int) signed;
 	}
 
 	private static void appendCurrent(boolean inBracket, boolean readingValue, StringBuilder blockIdBuilder,
