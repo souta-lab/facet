@@ -36,7 +36,9 @@ import static org.lwjgl.vulkan.VK10.VK_NULL_HANDLE;
  * in {@link #overflowRegistrations()}; the draw for that texture takes the same per-texture
  * fallback.
  *
- * <p>Threading: render thread only.
+ * <p>Threading: the game thread and the frame worker both come here, through any texture lookup that
+ * finds a changed sampler, so the table and its ledgers are used under this object's lock. Nothing
+ * done under it waits for another thread: it reads the retire value and writes one descriptor.
  */
 public final class BindlessTextureBinding {
 
@@ -183,7 +185,7 @@ public final class BindlessTextureBinding {
      * @param key the pair's identity ({@code VulkanGlTexture.key()}): equal keys name the same live
      *            view and sampler, which equal handles alone do not once a driver reuses one
      */
-    public int onTextureRegistered(int glId, long imageView, long sampler, long image, long key) {
+    public synchronized int onTextureRegistered(int glId, long imageView, long sampler, long image, long key) {
         if (glId < 0) {
             this.invalidRegistrations++;
             return BindlessTextureTable.INVALID_HANDLE;
@@ -248,7 +250,7 @@ public final class BindlessTextureBinding {
      * {@return the slot holding exactly this (view, sampler) pair of a texture, or -1}. A draw queued
      * before a filter flip asks for the pair it was offered under, not the one now current.
      */
-    public int slotForKey(int glId, long key) {
+    public synchronized int slotForKey(int glId, long key) {
         int current = this.table.slotOf(this.table.handleOf(glId));
         if (current >= 0 && this.keyBySlot[current] == key) {
             return current;
@@ -258,7 +260,7 @@ public final class BindlessTextureBinding {
     }
 
     /** Ends a texture's registration; the slot itself is freed by {@link #advance(long)}. */
-    public void onTextureReleased(int glId) {
+    public synchronized void onTextureReleased(int glId) {
         if (SLOT_DUMP_ENABLED) {
             journal("release gl=" + glId + " handle=" + this.table.handleOf(glId));
         }
@@ -310,7 +312,7 @@ public final class BindlessTextureBinding {
     }
 
     /** A snapshot of the register/release journal (slot dump instrument; empty while disabled). */
-    public java.util.List<String> slotJournal() {
+    public synchronized java.util.List<String> slotJournal() {
         return this.slotJournal == null
                 ? java.util.Collections.<String>emptyList()
                 : new java.util.ArrayList<String>(this.slotJournal);
@@ -321,42 +323,42 @@ public final class BindlessTextureBinding {
      *
      * @return how many slots were freed
      */
-    public int advance(long completedValue) {
+    public synchronized int advance(long completedValue) {
         return this.releases.drain(this.table, completedValue);
     }
 
     /** The current handle for a GL texture name, or {@link BindlessTextureTable#INVALID_HANDLE}. */
-    public int handleOf(int glId) {
+    public synchronized int handleOf(int glId) {
         return this.table.handleOf(glId);
     }
 
     /** The slot a handle refers to, or -1 when the handle is stale, invalid or detached. */
-    public int slotOf(int handle) {
+    public synchronized int slotOf(int handle) {
         return this.table.slotOf(handle);
     }
 
     /** Live registrations (detached slots awaiting completion are not counted). */
-    public int registeredCount() {
+    public synchronized int registeredCount() {
         return this.table.size();
     }
 
     /** Slots detached but not yet freed, waiting on the completion value. */
-    public int pendingReleases() {
+    public synchronized int pendingReleases() {
         return this.releases.pending();
     }
 
     /** Registrations refused because the 4096-slot table was full. */
-    public int overflowRegistrations() {
+    public synchronized int overflowRegistrations() {
         return this.overflowRegistrations;
     }
 
     /** Registrations refused because the view or sampler was already released (row X8). */
-    public int deadRegistrations() {
+    public synchronized int deadRegistrations() {
         return this.deadRegistrations;
     }
 
     /** Registrations refused because the GL texture name was negative. */
-    public int invalidRegistrations() {
+    public synchronized int invalidRegistrations() {
         return this.invalidRegistrations;
     }
 
