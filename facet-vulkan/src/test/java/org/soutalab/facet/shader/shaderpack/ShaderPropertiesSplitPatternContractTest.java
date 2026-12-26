@@ -2,6 +2,8 @@ package org.soutalab.facet.shader.shaderpack;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import org.junit.jupiter.api.Test;
 
@@ -16,6 +18,10 @@ import org.junit.jupiter.api.Test;
 // empties, limit -1 keeps them (so variable.float.foo. still refuses
 // by arity instead of aliasing foo), and Unicode whitespace stays
 // content on these sites, unlike asciiSplit's refusal.
+// Perf seat 396 (#1822): the texture. sampler name kept only the
+// first dot segment but split the whole name to read element 0;
+// firstDotSegment scans in place and must keep that ruling exactly,
+// including the all-dots name whose split is empty and threw.
 class ShaderPropertiesSplitPatternContractTest {
 
     @Test
@@ -49,22 +55,26 @@ class ShaderPropertiesSplitPatternContractTest {
     }
 
     @Test
-    void dotSplitKeepsLimitZeroRuling() {
-        // The texture. sampler name takes the first segment only.
-        assertArrayEquals(new String[] {"colortex0"},
-                ShaderProperties.splitDot("colortex0"));
-        assertArrayEquals(new String[] {"foo", "bar"},
-                ShaderProperties.splitDot("foo.bar"));
-        assertArrayEquals(new String[] {"foo"},
-                ShaderProperties.splitDot("foo."));
-        assertArrayEquals(new String[] {"", "foo"},
-                ShaderProperties.splitDot(".foo"));
-        assertArrayEquals(new String[] {""},
-                ShaderProperties.splitDot(""));
-        assertArrayEquals(new String[0],
-                ShaderProperties.splitDot("."));
-        assertArrayEquals(new String[] {"a", "", "b"},
-                ShaderProperties.splitDot("a..b"));
+    void firstDotSegmentKeepsSplitElementZeroRuling() {
+        // The texture. sampler name takes the first segment only:
+        // exactly splitDot(name)[0] under the old limit-0 split.
+        String dotless = "colortex0";
+        assertSame(dotless, ShaderProperties.firstDotSegment(dotless));
+        assertEquals("foo", ShaderProperties.firstDotSegment("foo.bar"));
+        assertEquals("foo", ShaderProperties.firstDotSegment("foo."));
+        assertEquals("foo", ShaderProperties.firstDotSegment("foo.bar.baz"));
+        assertEquals("", ShaderProperties.firstDotSegment(".foo"));
+        assertEquals("", ShaderProperties.firstDotSegment("..foo"));
+        assertEquals("", ShaderProperties.firstDotSegment(""));
+        assertEquals("a", ShaderProperties.firstDotSegment("a..b"));
+        // An all-dots name split to the empty array, so element 0
+        // threw; the scan preserves that instead of inventing an
+        // empty sampler name the slash/whitespace refusal below
+        // would then have to judge.
+        assertThrows(ArrayIndexOutOfBoundsException.class,
+                () -> ShaderProperties.firstDotSegment("."));
+        assertThrows(ArrayIndexOutOfBoundsException.class,
+                () -> ShaderProperties.firstDotSegment("..."));
     }
 
     @Test

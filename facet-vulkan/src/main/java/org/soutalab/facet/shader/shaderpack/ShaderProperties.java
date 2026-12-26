@@ -676,7 +676,7 @@ public class ShaderProperties {
 			handleTwoArgDirective("texture.", key, value, true, (stageName, samplerName) -> {
 				String[] parts = splitWhitespace(asciiStrip(value));
 				// Handle sampler names with dots by taking only the first part
-				samplerName = splitDot(samplerName)[0];
+				samplerName = firstDotSegment(samplerName);
 
 				// A slash in the effective sampler name
 				// (texture.composite.foo/bar) stored the whole
@@ -1318,8 +1318,29 @@ public class ShaderProperties {
 		return WHITESPACE_SPLIT_PATTERN.split(value);
 	}
 
-	static String[] splitDot(String value) {
-		return DOT_SPLIT_PATTERN.split(value);
+	// The texture. sampler name keeps only its first dot segment,
+	// but splitDot built the segment array and a copy of every
+	// segment after the first just to read element 0, on every
+	// texture directive on pack load. The first segment ends at
+	// the first dot, so scan for it in place: a dotless name is
+	// returned as-is and a dotted one pays one substring copy.
+	// Rulings match splitDot(value)[0] exactly, including the
+	// all-dots name, whose split is the empty array (trailing
+	// empties drop at limit 0) and whose element 0 threw.
+	static String firstDotSegment(String value) {
+		int dot = value.indexOf('.');
+		if (dot < 0) {
+			return value;
+		}
+		if (dot == 0) {
+			for (int i = 1; i < value.length(); i++) {
+				if (value.charAt(i) != '.') {
+					return "";
+				}
+			}
+			throw new ArrayIndexOutOfBoundsException(0);
+		}
+		return value.substring(0, dot);
 	}
 
 	static String[] splitDotKeepTrailing(String value) {
