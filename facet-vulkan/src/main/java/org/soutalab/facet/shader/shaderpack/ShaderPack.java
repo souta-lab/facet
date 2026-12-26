@@ -1190,10 +1190,17 @@ public class ShaderPack {
 		if (availableFolders.contains(canonicalFolder)) {
 			return canonicalFolder;
 		}
-		return availableFolders.stream()
-				.filter(canonicalFolder::equalsIgnoreCase)
-				.min(String::compareTo)
-				.orElse(null);
+		// Plain scan: the stream pipeline allocated its stages on
+		// every dimension-folder resolve just to walk the folder set
+		// once and keep the lexicographically first match.
+		String first = null;
+		for (String folder : availableFolders) {
+			if (canonicalFolder.equalsIgnoreCase(folder)
+					&& (first == null || folder.compareTo(first) < 0)) {
+				first = folder;
+			}
+		}
+		return first;
 	}
 
 	/**
