@@ -30,6 +30,20 @@ public final class PackTerrainSnapshot {
             FrustumPlanes frustum,
             float shadowDistance,
             long frameId) {
+
+        public ViewSnapshot {
+            // A frozen view is its pose and frustum together: captureFrom
+            // builds one only when the world holds both (a view the world
+            // does not hold yet stays a null ViewSnapshot on the snapshot,
+            // which is the shape consumers already branch on), and the
+            // snapshot driver refuses a view missing either half at draw
+            // time. Refuse the half-built pair where it is frozen instead
+            // of carrying it to the worker. shadowDistance and frameId
+            // stay unjudged: the main view carries 0 and a world that has
+            // not presented yet reports frameId -1.
+            Objects.requireNonNull(pose, "pose");
+            Objects.requireNonNull(frustum, "frustum");
+        }
     }
 
     /** Immutable block entity record gathered for the shadow stage. */
