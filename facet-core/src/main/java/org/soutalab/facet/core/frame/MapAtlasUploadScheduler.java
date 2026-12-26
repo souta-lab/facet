@@ -27,7 +27,44 @@ import java.util.List;
 public final class MapAtlasUploadScheduler {
 
     /** One coalesced tile upload due for the atlas texture. */
-    public record TileUpload(int slot, int pixelX, int pixelY, int version, int[] pixels) {}
+    public record TileUpload(int slot, int pixelX, int pixelY, int version, int[] pixels) {
+
+        public TileUpload {
+            // onMapRender() is the only producer: it copies a whole tile
+            // (TILE_PIXELS x TILE_PIXELS) out of the atlas buffer for a
+            // drained slot, at that slot's tile origin and drained version.
+            // A directly built entry bypassed all of that and froze a
+            // negative slot or origin, a misaligned origin, a version no
+            // dirty slot ever carried, or a null/short pixel payload the
+            // upload seat would only trip over at sub-image time. Refuse
+            // by name where the entry freezes.
+            if (slot < 0) {
+                throw new IllegalArgumentException(
+                        "MapAtlasUploadScheduler.TileUpload slot must not be negative: " + slot);
+            }
+            if (pixelX < 0 || pixelX % MapAtlas.TILE_PIXELS != 0) {
+                throw new IllegalArgumentException(
+                        "MapAtlasUploadScheduler.TileUpload pixelX must be a tile origin: "
+                                + pixelX);
+            }
+            if (pixelY < 0 || pixelY % MapAtlas.TILE_PIXELS != 0) {
+                throw new IllegalArgumentException(
+                        "MapAtlasUploadScheduler.TileUpload pixelY must be a tile origin: "
+                                + pixelY);
+            }
+            if (version < 1) {
+                throw new IllegalArgumentException(
+                        "MapAtlasUploadScheduler.TileUpload version must be at least 1: "
+                                + version);
+            }
+            if (pixels == null
+                    || pixels.length != MapAtlas.TILE_PIXELS * MapAtlas.TILE_PIXELS) {
+                throw new IllegalArgumentException(
+                        "MapAtlasUploadScheduler.TileUpload pixels must be one whole tile: "
+                                + (pixels == null ? "null" : pixels.length));
+            }
+        }
+    }
 
     private final MapAtlasWiring wiring;
     private long frame = Long.MIN_VALUE;
