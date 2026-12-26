@@ -91,6 +91,13 @@ public final class FacetCompetitors {
                     "the light-propagation internals of Chunk, and it crashes at startup whenever Facet is"
                             + " present. Phosphor is unmaintained; use Pulsar Lighting Engine instead"
                             + " - see README.md"),
+            // Celeritas itself (issue #5927): the README has always listed it among the renderer mods
+            // refused at startup, but the table only carried its addons, so a pack still shipping
+            // Celeritas loaded both terrain renderers and failed wherever their mixins/transformers
+            // collide. Marker is its @Mod class (MODID "celeritas"), verified in the shipped
+            // celeritas-forge-mc12.2-2.4.0-dev.jar (sha256 506c53bc...).
+            List.of("org/taumc/celeritas/CeleritasVintage.class", "Celeritas (celeritas)",
+                    "the terrain renderer"),
             // External Celeritas addons (2026-11-27, decision D-87): Facet abolished the Celeritas addon
             // connection surface (Ledger I/II/III) and provides Leaf Culling and GPU-shader Dynamic Lights
             // natively. Refusing these jars at startup prevents opaque MixinApplyError crashes and points users
