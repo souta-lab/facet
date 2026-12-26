@@ -41,7 +41,7 @@ class DescriptorSetKeyContractTest {
     void theSameViewGenerationAndLayoutGiveTheSameKey() throws Exception {
         assertEquals(texture(0x1000L, 3L, false).key(), texture(0x1000L, 3L, false).key());
         assertEquals(
-                ((0x1000L * 31L) ^ 3L) * 31L + VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                ((0x1000L * 31L) ^ (3L * 0x9E3779B97F4A7C15L)) * 31L + VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                 texture(0x1000L, 3L, false).key(),
                 "the key is the recorded composition: view and generation folded, layout appended");
     }
@@ -60,7 +60,38 @@ class DescriptorSetKeyContractTest {
                 "a pair image samples in GENERAL layout: serving the read-only-layout set for it "
                         + "would be the wrong descriptor");
         assertEquals(
-                ((0x1000L * 31L) ^ 3L) * 31L + VK_IMAGE_LAYOUT_GENERAL,
+                ((0x1000L * 31L) ^ (3L * 0x9E3779B97F4A7C15L)) * 31L + VK_IMAGE_LAYOUT_GENERAL,
                 texture(0x1000L, 3L, true).key());
+    }
+
+    @Test
+    void aNewTextureOnADeletedTexturesHandleGetsADifferentKey() throws Exception {
+        // Measured on an RTX 4080: 255 of 300 new views got a handle an earlier, destroyed view had.
+        VulkanGlTexture deleted = created(0x1000L);
+        VulkanGlTexture next = created(0x1000L);
+        assertNotEquals(deleted.key(), next.key(),
+                "the next texture would be drawn with the descriptor set of the destroyed one");
+    }
+
+    @Test
+    void neighbouringHandlesDoNotMeetInALongSession() throws Exception {
+        java.util.Set<Long> keys = new java.util.HashSet<>();
+        int count = 0;
+        for (long view = 0x1000L; view < 0x1000L + 8 * 0x90L; view += 0x90L) {
+            for (long generation = 1L; generation <= 20_000L; generation++, count++) {
+                keys.add(texture(view, generation, false).key());
+            }
+        }
+        assertEquals(count, keys.size());
+    }
+
+    /** A mirror after its first view was created, which is where production advances the generation. */
+    private static VulkanGlTexture created(long view) throws Exception {
+        VulkanGlTexture texture = VulkanGlTexture.uncreatedForTest();
+        java.lang.reflect.Method advance = VulkanGlTexture.class.getDeclaredMethod("advanceGeneration");
+        advance.setAccessible(true);
+        advance.invoke(texture);
+        setField(texture, "view", view);
+        return texture;
     }
 }

@@ -136,11 +136,10 @@ public final class VulkanGlTexture {
      * <p>
      * A driver may hand back the same view handle for a new view, so caches keyed on the handle alone can serve a
      * descriptor set built on a view that has been retired. The generation makes the key change even when the handle
-     * does not.
+     * does not. It comes from {@link #GENERATIONS}, never from a count of this mirror's own: the handle of a deleted
+     * texture goes to another texture, and two mirrors that both count from one then share a key.
      */
     private long generation;
-    /** The highest generation handed out, so a flip back to an earlier one never leads to a reissue. */
-    private long highestGeneration;
     /**
      * Called inline, before the recreating call returns, whenever this mirror's view or sampler
      * handle is replaced in place - an image recreation, a sampler rebuild - so the owner of any
@@ -733,14 +732,14 @@ public final class VulkanGlTexture {
     private ForeignLayoutState foreignState;
 
     /**
-     * Generations for wrappers built by {@link #shareExternal}, from one counter.
+     * The generations of every mirror and wrapper, from one counter, so no two textures ever share one.
      * <p>
      * The generation exists so a cache keyed on a view handle cannot serve a descriptor built on a retired view when
-     * a driver hands the same handle back (audit S12). An owned mirror bumps its instance field on every recreate;
+     * a driver hands the same handle back (audit S12). An owned mirror takes the next value on every recreate;
      * a foreign wrapper is never recreated in place, so a fresh wrapper - the only thing a re-publish produces -
-     * takes the next value of this counter and the key changes even if every handle is reused.
+     * takes one when it is built, and the key changes even if every handle is reused.
      */
-    private static final java.util.concurrent.atomic.AtomicLong SHARED_GENERATIONS =
+    private static final java.util.concurrent.atomic.AtomicLong GENERATIONS =
             new java.util.concurrent.atomic.AtomicLong();
 
     /**
@@ -1017,7 +1016,7 @@ public final class VulkanGlTexture {
         // submission moves it (see the recording API below).
         result.foreignState = declareForeignImage(image, declaredLayout);
         result.fullContentArrived = true;
-        result.generation = SHARED_GENERATIONS.incrementAndGet();
+        result.generation = GENERATIONS.incrementAndGet();
         result.foreignAspect = aspect;
         if (aspect == VK_IMAGE_ASPECT_COLOR_BIT) {
             int frameFmt = context.facet$frameColorFormat();
@@ -2767,7 +2766,9 @@ public final class VulkanGlTexture {
     }
 
     private long keyFor(long ofGeneration) {
-        return ((this.view * 31L) ^ ofGeneration) * 31L + samplingLayout();
+        // The generation is spread over all bits first: handles lie close together, and a plain xor lets a large
+        // generation of one view meet a small one of its neighbour.
+        return ((this.view * 31L) ^ (ofGeneration * 0x9E3779B97F4A7C15L)) * 31L + samplingLayout();
     }
 
     /**
@@ -2781,8 +2782,7 @@ public final class VulkanGlTexture {
     }
 
     private void advanceGeneration() {
-        this.highestGeneration = Math.max(this.highestGeneration, this.generation) + 1L;
-        this.generation = this.highestGeneration;
+        this.generation = GENERATIONS.incrementAndGet();
     }
 
     /** Puts this texture's queued pixels ahead of the draw a descriptor is being written for. */
