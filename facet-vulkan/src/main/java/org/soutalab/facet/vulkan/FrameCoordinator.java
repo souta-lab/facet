@@ -4104,6 +4104,7 @@ public void setLastFrameReachedQueue(boolean reached) {
         this.deferredProducerSlot = slot;
         this.activeDeferredPacket = new FullFrameRenderThread.DeferredFramePacket(
                 this.frameId, slot, this::executeDeferredPacket);
+        this.activeDeferredPacket.hold = QueuedFrameHolds.open();
         this.deferredFrameActive = true;
     }
 
@@ -4117,6 +4118,7 @@ public void setLastFrameReachedQueue(boolean reached) {
         op.patchTexture = texture;
         op.patchBatch = batch;
         packet.addOp(op);
+        packet.hold = QueuedFrameHolds.open();
         texture.noteAsyncPatchBatchQueued();
         this.fullFrameRenderThread.submit(packet);
     }
@@ -4133,6 +4135,8 @@ public void setLastFrameReachedQueue(boolean reached) {
                 this.fullFrameRenderThread.midFrameBailouts++;
                 this.nextProducerSlot = (packet.slot + 1) % FRAME_SLOTS;
                 this.fullFrameRenderThread.submit(packet);
+            } else if (packet != null) {
+                QueuedFrameHolds.close(packet.hold);
             }
         }
         if (!this.fullFrameRenderThread.isIdle()) {

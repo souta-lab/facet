@@ -59,9 +59,12 @@ class FrameTargetSlabHousingTest {
     @Test
     void releasesAreKeyedOnTheSlabReleaseValue() throws IOException {
         String helper = methodSlice(frameTargetSource(), "private void releaseAllocation", 1600);
-        assertTrue(helper.contains("allocation.owner().release(allocation"),
+        assertTrue(helper.contains("this.context.facet$releaseSlabAfterQueuedFrames(allocation)"),
+                "a frame still queued for the worker may name the range");
+        String release = methodSlice(contextSource(), "public void facet$releaseSlabAfterQueuedFrames", 400);
+        assertTrue(release.contains("allocation.owner().release(allocation"),
                 "a release goes back to the allocation's own pool");
-        assertTrue(helper.contains("facet$slabReleaseValue()"),
+        assertTrue(release.contains("facet$slabReleaseValue()"),
                 "the release is keyed on the context's slab completion currency, the one every tenant uses");
     }
 
@@ -106,6 +109,11 @@ class FrameTargetSlabHousingTest {
     private static String frameTargetSource() throws IOException {
         return Files.readString(findRepoFile(
                 "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/GllessFrameTarget.java"));
+    }
+
+    private static String contextSource() throws IOException {
+        return Files.readString(findRepoFile(
+                "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanContext.java"));
     }
 
     /** A slice of one method, from its signature, long enough to cover the lines this pin reads. */

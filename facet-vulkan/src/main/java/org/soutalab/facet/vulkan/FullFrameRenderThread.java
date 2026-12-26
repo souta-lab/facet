@@ -101,6 +101,8 @@ final class FullFrameRenderThread {
     static final class DeferredFramePacket {
         final long frameId;
         final int slot;
+        /** This packet's entry in {@link QueuedFrameHolds}, or 0 when nothing waits for it. */
+        long hold;
         final ArrayList<Op> ops = new ArrayList<>(16);
         final Consumer<DeferredFramePacket> executor;
         boolean hasFinishAndPresent;
@@ -185,7 +187,11 @@ final class FullFrameRenderThread {
             return;
         }
         if (this.closed) {
-            packet.executor.accept(packet);
+            try {
+                packet.executor.accept(packet);
+            } finally {
+                QueuedFrameHolds.close(packet.hold);
+            }
             return;
         }
         Thread w = this.worker;
@@ -349,6 +355,8 @@ final class FullFrameRenderThread {
             } catch (Throwable error) {
                 caught = error;
             }
+            // Before the head moves: whoever waits for this thread to be idle finds the held retirements done.
+            QueuedFrameHolds.close(packet.hold);
             long elapsed = System.nanoTime() - started;
             if (packet.slot >= 0 && packet.slot < this.slotOwned.length()) {
                 this.slotOwned.set(packet.slot, 0);
