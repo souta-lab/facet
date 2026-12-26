@@ -45,6 +45,24 @@ public final class BakedGeometryStore implements StaticBlockEntityBake.GeometryS
             // before either map changes, like the quad-count check.
             Objects.requireNonNull(kind, "kind");
             Objects.requireNonNull(signature, "signature");
+            // The only writers are putBaked (a positive count under the
+            // renderer's class name and a kind|... signature) and
+            // putDecline (zero, same naming), so a negative count is
+            // neither baked nor a decline and a blank kind/signature
+            // names no kind or state the freshness check can match.
+            // Refuse both here, where the entry freezes, instead of
+            // letting a directly built entry (or a blank put) file a
+            // record no reader can interpret.
+            if (kind.isBlank()) {
+                throw new IllegalArgumentException("kind must not be blank");
+            }
+            if (quadCount < 0) {
+                throw new IllegalArgumentException(
+                        "quadCount must not be negative: " + quadCount);
+            }
+            if (signature.isBlank()) {
+                throw new IllegalArgumentException("signature must not be blank");
+            }
         }
 
         /** Whether this entry represents real baked geometry (versus a recorded decline). */
