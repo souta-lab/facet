@@ -195,15 +195,59 @@ public final class CemProgram {
     public Set<Integer> smoothIds() { return smoothIds; }
 
     /**
+     * Whether {@code part}'s custom boxes/sprites are drawn additively under
+     * {@code entry} (issue #2767, Souta's option-1 ruling): only on an
+     * {@code attach=true} entry, and only when the part's effective sheet is
+     * the root sheet the renderer binds for the whole entity. A part whose
+     * effective sheet differs from the root (its own {@code texture}, or one
+     * inherited from a parent part) is never drawn with the root sheet, and
+     * an {@code attach=false} entry's geometry is never drawn additively on
+     * top of the vanilla part: replacement semantics and per-part texture
+     * binding stay named unsupported until phase 2. Both {@code null} sheets
+     * (no root texture, none inherited) match: the vanilla entity sheet is
+     * the bound root sheet then. This one ruling feeds both
+     * {@link #unsupportedFeatures()} and the render seat, so the diagnostic
+     * and the draw can never disagree about a part.
+     */
+    public boolean drawsAdditiveGeometry(CemModelEntry entry, CemPart part) {
+        return entry.attach()
+                && Objects.equals(resolveTexturePath(part.texture()), resolvedTexturePath());
+    }
+
+    /** Whether any entry in this program draws additive custom geometry. */
+    public boolean hasAdditiveGeometry() {
+        for (CemModelEntry entry : models) {
+            if (entry.attach() && hasAdditiveGeometry(entry, entry.customPart())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean hasAdditiveGeometry(CemModelEntry entry, CemPart part) {
+        if (drawsAdditiveGeometry(entry, part)
+                && (!part.boxes().isEmpty() || !part.sprites().isEmpty())) {
+            return true;
+        }
+        for (CemPart child : part.submodels()) {
+            if (hasAdditiveGeometry(entry, child)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * What this program asks for that the renderer never does, or an empty list. The live
-     * seat only copies translate, offset and rotate onto vanilla parts, so a custom part with
-     * boxes or sprites (here or in a submodel) is never drawn, and a custom part scale or an
-     * animation of {@code sx}/{@code sy}/{@code sz} is never applied. The root
-     * {@code texture} sheet is bound for the whole entity, so a part sheet that differs
-     * from the root sheet is never bound (per-part binding needs the custom-geometry
-     * render seat), and a root {@code shadowSize} other than 1 is never applied (no
-     * shadow consumer seat yet). {@code attach} is not
-     * reported: it is false by default and animation-only packs work without it.
+     * seat copies translate, offset and rotate onto vanilla parts and draws the additive
+     * custom geometry {@link #drawsAdditiveGeometry} admits, so geometry is reported only
+     * where it is not drawn: on an {@code attach=false} entry (replacement semantics are
+     * phase 2) or on a part whose effective sheet differs from the root sheet (per-part
+     * binding is phase 2, and such a part is also reported for its sheet). A custom part
+     * scale or an animation of {@code sx}/{@code sy}/{@code sz} is never applied, and a
+     * root {@code shadowSize} other than 1 is never applied (no shadow consumer seat yet).
+     * {@code attach} itself is not reported: it is false by default and animation-only
+     * packs work without it.
      */
     public List<String> unsupportedFeatures() {
         List<String> geometry = new ArrayList<>();
@@ -211,7 +255,8 @@ public final class CemProgram {
         List<String> partTextures = new ArrayList<>();
         String rootSheet = resolvedTexturePath();
         for (CemModelEntry entry : models) {
-            collectUnsupported(entry.customPart(), geometry, scaled, partTextures, rootSheet);
+            collectUnsupported(entry, entry.customPart(), geometry, scaled, partTextures,
+                    rootSheet);
             for (CemAnimation anim : entry.animations()) {
                 CemVariableType v = anim.variable();
                 if (v == CemVariableType.SX || v == CemVariableType.SY || v == CemVariableType.SZ) {
@@ -238,10 +283,11 @@ public final class CemProgram {
         return out;
     }
 
-    private static void collectUnsupported(CemPart part, List<String> geometry, List<String> scaled,
-            List<String> partTextures, String rootSheet) {
+    private void collectUnsupported(CemModelEntry entry, CemPart part, List<String> geometry,
+            List<String> scaled, List<String> partTextures, String rootSheet) {
         String id = part.id() == null ? "?" : part.id();
-        if (!part.boxes().isEmpty() || !part.sprites().isEmpty()) {
+        if ((!part.boxes().isEmpty() || !part.sprites().isEmpty())
+                && !drawsAdditiveGeometry(entry, part)) {
             geometry.add(id);
         }
         if (part.scale() != 1.0f && !scaled.contains(id)) {
@@ -252,7 +298,7 @@ public final class CemProgram {
             partTextures.add(id);
         }
         for (CemPart child : part.submodels()) {
-            collectUnsupported(child, geometry, scaled, partTextures, rootSheet);
+            collectUnsupported(entry, child, geometry, scaled, partTextures, rootSheet);
         }
     }
 
