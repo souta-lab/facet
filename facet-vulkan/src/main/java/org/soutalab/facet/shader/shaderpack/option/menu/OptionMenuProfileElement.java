@@ -1,5 +1,7 @@
 package org.soutalab.facet.shader.shaderpack.option.menu;
 
+import java.util.Objects;
+
 import org.soutalab.facet.shader.ShaderLogger;
 import org.soutalab.facet.shader.shaderpack.option.OptionSet;
 import org.soutalab.facet.shader.shaderpack.option.Profile;
@@ -14,9 +16,15 @@ public class OptionMenuProfileElement extends OptionMenuElement {
 	private final OptionValues packAppliedValues;
 
 	public OptionMenuProfileElement(ProfileSet profiles, OptionSet options, OptionValues packAppliedValues) {
-		this.profiles = profiles;
-		this.options = options;
-		this.packAppliedValues = packAppliedValues;
+		// The menu factory only ever hands over the container's profile
+		// set (already size-checked there) with the pack's option set
+		// and applied values, and every method below dereferences all
+		// three unconditionally. Refuse a null table here, naming it,
+		// instead of freezing an element that dies unnamed on the
+		// first profile row the screen draws.
+		this.profiles = Objects.requireNonNull(profiles, "profiles");
+		this.options = Objects.requireNonNull(options, "options");
+		this.packAppliedValues = Objects.requireNonNull(packAppliedValues, "packAppliedValues");
 	}
 
 	/**
