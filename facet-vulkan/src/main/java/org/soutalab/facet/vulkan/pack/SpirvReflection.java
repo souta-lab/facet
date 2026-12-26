@@ -904,6 +904,24 @@ public final class SpirvReflection {
     public record ClipCullUsage(boolean clipDistanceCapability, boolean cullDistanceCapability,
                                 int clipDistances, int cullDistances) {
 
+        public ClipCullUsage {
+            // Mirrors DescriptorVariable: clipCullUsage() folds each size
+            // up from 0 with Math.max, so a negative size never described
+            // a reflected module - it only froze in and then read as "not
+            // used" in usesClipDistance()/usesCullDistance() and passed
+            // every device-limit comparison in the pipeline factory's
+            // gate. Name it here, where the usage freezes. A size of 0
+            // (no variable declares the built-in) stays legal.
+            if (clipDistances < 0) {
+                throw new IllegalArgumentException(
+                        "clip distances must not be negative: " + clipDistances);
+            }
+            if (cullDistances < 0) {
+                throw new IllegalArgumentException(
+                        "cull distances must not be negative: " + cullDistances);
+            }
+        }
+
         /** Whether the module uses clip distances at all (the capability or a declared built-in). */
         public boolean usesClipDistance() {
             return clipDistanceCapability || clipDistances > 0;
