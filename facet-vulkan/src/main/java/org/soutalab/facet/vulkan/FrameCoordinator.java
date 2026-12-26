@@ -4161,6 +4161,13 @@ public void setLastFrameReachedQueue(boolean reached) {
     void executeDeferredPacket(FullFrameRenderThread.DeferredFramePacket packet) {
         this.workerRecordingFrameId = packet.frameId;
         this.workerExpectedSlot = packet.slot;
+        // The game thread may already have issued the next frame's clear: this frame sees only its own.
+        GllessFrameTarget replayTarget = this.funnel != null
+                && this.funnel.frameTarget instanceof GllessFrameTarget target ? target : null;
+        FramebufferClearState.beginPacketReplay();
+        if (replayTarget != null) {
+            replayTarget.beginPacketReplay();
+        }
         try {
             if (packet.slot >= 0 && this.presentSwapchain != null && !this.frameBufferOpen) {
                 this.presentSwapchain.facet$ensureBorrowedFrameImage();
@@ -4249,6 +4256,10 @@ public void setLastFrameReachedQueue(boolean reached) {
                 facet$pollCompletedSlots();
             }
         } finally {
+            if (replayTarget != null) {
+                replayTarget.endPacketReplay();
+            }
+            FramebufferClearState.endPacketReplay();
             this.workerExpectedSlot = -1;
             this.workerRecordingFrameId = -1L;
         }

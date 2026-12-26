@@ -1453,6 +1453,8 @@ public final class GllessFrameTarget implements FrameImageTarget {
 
     private GlsmFrameState.PendingClear replayGlsmClearOverride;
     private volatile Thread replayGlsmClearThread;
+    /** Worker thread only: a queued frame is replaying (see {@link #beginPacketReplay()}). */
+    private boolean replayingPacket;
 
     /** Wave 15: consumes any pending GLSM clear on the MC thread for deferred worker replay. */
     GlsmFrameState.PendingClear consumeGlsmClearOnMainThread() {
@@ -1471,7 +1473,23 @@ public final class GllessFrameTarget implements FrameImageTarget {
     /** Wave 15: clears the worker-thread GLSM clear override after replay. */
     void clearReplayGlsmClear() {
         this.replayGlsmClearOverride = null;
-        this.replayGlsmClearThread = null;
+        if (!this.replayingPacket) {
+            this.replayGlsmClearThread = null;
+        }
+    }
+
+    /**
+     * Opens the replay of one queued frame: until {@link #endPacketReplay()} the calling worker answers from its
+     * override alone, so a clear the game thread latched for a later frame stays in the table for that frame.
+     */
+    void beginPacketReplay() {
+        this.replayingPacket = true;
+        installReplayGlsmClear(null);
+    }
+
+    void endPacketReplay() {
+        this.replayingPacket = false;
+        clearReplayGlsmClear();
     }
 
     /** {@return whether a {@code glClear} of this image was issued, or latched, and not recorded yet}. */

@@ -14,6 +14,8 @@ public final class FramebufferClearState {
     private static final FramebufferClearState CURRENT = new FramebufferClearState();
     private static final class ReplayOverrideSlot {
         FramebufferClearState snapshot;
+        /** Set while a queued frame replays: what the worker reads between the operations that carry a snapshot. */
+        FramebufferClearState packet;
     }
 
     private static volatile Thread replayThread;
@@ -40,8 +42,26 @@ public final class FramebufferClearState {
         }
     }
 
-    /** Clears the replay snapshot on the worker thread (Wave 15/18). */
+    /**
+     * Clears the replay snapshot on the worker thread (Wave 15/18). Inside a queued frame the worker falls back to the
+     * packet's own empty state, never to the live one: the live state already belongs to a later frame.
+     */
     static void clearReplayOverride() {
+        REPLAY_SLOT.snapshot = REPLAY_SLOT.packet;
+    }
+
+    /**
+     * Opens the replay of one queued frame on the calling worker thread. Until {@link #endPacketReplay()} this thread
+     * never reads the live state. The game thread runs frames ahead, so a clear pending there is the next frame's:
+     * taking it here cleared this frame's depth halfway through and left the next frame's picture uncleared.
+     */
+    static void beginPacketReplay() {
+        REPLAY_SLOT.packet = new FramebufferClearState();
+        installReplayOverride(REPLAY_SLOT.packet);
+    }
+
+    static void endPacketReplay() {
+        REPLAY_SLOT.packet = null;
         REPLAY_SLOT.snapshot = null;
     }
 

@@ -10446,6 +10446,7 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
         }
         if (this.frame.deferredFrameActive && this.frame.activeDeferredPacket != null) {
             if (this.hudFrontFaceReadbackPostFrame != this.frame.frameId) {
+                facet$captureWaitingMainClear();
                 FullFrameRenderThread.Op op = new FullFrameRenderThread.Op(FullFrameRenderThread.OP_HUD_COMPOSITE);
                 op.hudTarget = hudTarget;
                 op.hudFrontFace = frontFace;
@@ -29430,6 +29431,25 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
                 && (this.frame.deferredFrameActive || !this.frame.fullFrameRenderThread.isIdle())) {
             this.frame.flushDeferredFrameAndAwaitIdle(reason);
         }
+    }
+
+    /**
+     * Queues a main clear nothing has carried yet, ahead of an operation that brings no clear of its own. The replay
+     * worker sees only the clears queued with its frame, so a frame made of a clear and the HUD alone needs this one.
+     */
+    private void facet$captureWaitingMainClear() {
+        if (!(this.frameTarget instanceof GllessFrameTarget target) || !target.mainClearWaiting()) {
+            return;
+        }
+        FullFrameRenderThread.Op op = new FullFrameRenderThread.Op(FullFrameRenderThread.OP_CLEAR_AND_DRAW_GROUPS);
+        op.clearStateSnapshot = FramebufferClearState.current().snapshotAndConsumePending();
+        op.glsmClearSnapshot = target.consumeGlsmClearOnMainThread();
+        op.hasGlsmClearSnapshot = true;
+        op.groups = new java.util.ArrayList<ImmediateGroup>(0);
+        op.targetIdentity = this.targetRegistry.mainIdentity();
+        op.targetWidth = this.targetWidth;
+        op.targetHeight = this.targetHeight;
+        this.frame.activeDeferredPacket.addOp(op);
     }
 
     /** Wave 15: captures pending main-target groups + clear state into the active DeferredFramePacket on MC thread. */
