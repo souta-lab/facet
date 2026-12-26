@@ -2119,22 +2119,12 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
         // layer ranges over active slots (offered geometry, not the visible set);
         // the emitted/GPU counts ride in from the two draw seats.
         if (kind == TerrainPassKind.MAIN_CUTOUT && frameId > 0L && frameId % 200L == 0L) {
-            TerrainSectionStore.SlotView view = store.slotView();
-            long residentAxis = 0L;
-            long residentGeneral = 0L;
-            for (int i = 0; i < view.activeCount; i++) {
-                TerrainSectionStore.LayerRange range =
-                        view.layers[view.activeSlots[i]][TerrainSectionStore.LAYER_CUTOUT];
-                if (range != null) {
-                    residentAxis += range.axisQuadCount();
-                    residentGeneral += range.generalQuadCount();
-                }
-            }
+            TerrainSectionStore.ResidentQuads resident = store.residentQuads(TerrainSectionStore.LAYER_CUTOUT);
             String variant = axisProgramFor(kindOrdinal) == axisNoLightPrograms[kindOrdinal]
                     ? "NO_DYNLIGHT" : "lit";
             org.soutalab.facet.vulkan.FacetLogLimiter.emit("[Facet] FACET_CUTOUT_STREAM_CENSUS frame=" + frameId + " "
                     + org.soutalab.facet.vulkan.CutoutStreamCensus.formatWindowAndReset(
-                            variant, this.preparedLightCount, residentAxis, residentGeneral));
+                            variant, this.preparedLightCount, resident.axis(), resident.general()));
         }
     }
 

@@ -1653,6 +1653,26 @@ public final class TerrainSectionStore {
 
     private final SlotView reusableSlotView = new SlotView();
 
+    record ResidentQuads(long axis, long general) {}
+
+    /**
+     * {@return the quads every resident section holds in {@code layer}}. Counted under this store's monitor: a pass
+     * that is recorded on the frame worker runs while the game thread uploads and removes sections, and a walk over
+     * {@link #slotView()} would meet a slot whose section has just gone.
+     */
+    synchronized ResidentQuads residentQuads(int layer) {
+        long axis = 0L;
+        long general = 0L;
+        for (int i = 0; i < activeCount; i++) {
+            LayerRange range = slotLayers[activeSlots[i]][layer];
+            if (range != null) {
+                axis += range.axisQuadCount();
+                general += range.generalQuadCount();
+            }
+        }
+        return new ResidentQuads(axis, general);
+    }
+
     /** Returns a zero-allocation view of the persistent stable slot table. */
     public synchronized SlotView slotView() {
         SlotView v = reusableSlotView;
