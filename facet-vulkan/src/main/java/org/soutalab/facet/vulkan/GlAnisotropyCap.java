@@ -26,7 +26,8 @@ package org.soutalab.facet.vulkan;
  *   ({@code enabledFeatures.samplerAnisotropy(...)} in {@link VulkanContext}) runs above the
  *   publish call, so the composed answer states what the device will actually serve.</li>
  *   <li>Feature enabled: the answer is the device limit itself, floored at 1 (a limit at or
- *   below 1, or a NaN read, is no anisotropy to advertise).</li>
+ *   below 1, or a NaN or infinite read, is no anisotropy to advertise - no sampler can serve
+ *   a non-finite cap, and the integer spelling of infinity would saturate).</li>
  * </ul>
  * The class follows the {@link GlComputeLimits} publication shape: a volatile snapshot written
  * once from device creation, read by query routers that hold no device handle of their own.
@@ -66,7 +67,7 @@ public final class GlAnisotropyCap {
             return 1.0f;
         }
         float limit = current.maxAnisotropy();
-        return Float.isNaN(limit) || limit < 1.0f ? 1.0f : limit;
+        return !Float.isFinite(limit) || limit < 1.0f ? 1.0f : limit;
     }
 
     /** {@return the integer spelling of the same answer} - one source, so the two spellings agree. */
