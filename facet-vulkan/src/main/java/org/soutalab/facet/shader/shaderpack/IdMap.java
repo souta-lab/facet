@@ -476,6 +476,10 @@ public class IdMap {
      * garbled instead of installing as the canonical id.
      */
     private static Integer parseMaterialId(String text) {
+        return parseMaterialId(text, 0);
+    }
+
+    private static Integer parseMaterialId(String text, int offset) {
         // ASCII digits only: Integer.parseInt alone also accepts Unicode
         // decimal digits (Character.digit: Arabic-Indic, fullwidth,
         // Devanagari), so a Properties-escaped Unicode-digit id
@@ -487,8 +491,12 @@ public class IdMap {
         // refusal rides this same scan (a '-' sign over all-zero
         // digits) instead of a substring copy and chars() stream ahead
         // of it: every block./item./entity. key at pack load paid both
-        // scans.
-        int start = text.startsWith("+") || text.startsWith("-") ? 1 : 0;
+        // scans. The scan also runs in place from the key-prefix
+        // offset: both callers used to substring the id out of the key
+        // first, so every such key paid that copy as well.
+        int start = offset < text.length()
+                && (text.charAt(offset) == '+' || text.charAt(offset) == '-')
+                ? offset + 1 : offset;
         if (start == text.length()) {
             return null;
         }
@@ -502,11 +510,11 @@ public class IdMap {
                 allZero = false;
             }
         }
-        if (allZero && text.charAt(0) == '-') {
+        if (allZero && text.charAt(offset) == '-') {
             return null;
         }
         try {
-            return Integer.parseInt(text);
+            return Integer.parseInt(text, offset, text.length(), 10);
         } catch (NumberFormatException e) {
             return null;
         }
@@ -562,7 +570,7 @@ public class IdMap {
                 return;
             }
 
-            Integer parsedId = parseMaterialId(key.substring(keyPrefix.length()));
+            Integer parsedId = parseMaterialId(key, keyPrefix.length());
             if (parsedId == null) {
                 ShaderLogger.LOGGER.warn("Failed to parse line in " + fileName + ": invalid key " + key);
                 return;
@@ -616,7 +624,7 @@ public class IdMap {
                 return;
             }
 
-            Integer parsedId = parseMaterialId(key.substring(keyPrefix.length()));
+            Integer parsedId = parseMaterialId(key, keyPrefix.length());
             if (parsedId == null) {
                 ShaderLogger.LOGGER.warn("Failed to parse line in " + fileName + ": invalid key " + key);
                 return;
