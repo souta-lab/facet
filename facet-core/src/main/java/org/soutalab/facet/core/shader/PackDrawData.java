@@ -47,6 +47,34 @@ public final class PackDrawData {
     /** One per-draw field: its plan (frame block) name, its record member, and its GLSL type. */
     public record Field(String planName, String member, String glslType,
                         int offsetBytes, int sizeBytes) {
+        public Field {
+            if (planName == null || planName.isBlank()) {
+                throw new IllegalArgumentException(
+                        "PackDrawData.Field planName must not be null or blank");
+            }
+            if (member == null || member.isBlank()) {
+                throw new IllegalArgumentException(
+                        "PackDrawData.Field member must not be null or blank");
+            }
+            if (glslType == null || glslType.isBlank()) {
+                throw new IllegalArgumentException(
+                        "PackDrawData.Field glslType must not be null or blank");
+            }
+            if (offsetBytes < 0) {
+                throw new IllegalArgumentException(
+                        "PackDrawData.Field offsetBytes must not be negative: " + offsetBytes);
+            }
+            if (sizeBytes <= 0) {
+                throw new IllegalArgumentException(
+                        "PackDrawData.Field sizeBytes must be positive: " + sizeBytes);
+            }
+            if (offsetBytes > STRIDE_BYTES - sizeBytes) {
+                throw new IllegalArgumentException(
+                        "PackDrawData.Field must lie inside the " + STRIDE_BYTES
+                                + "-byte draw record: offset " + offsetBytes
+                                + ", size " + sizeBytes);
+            }
+        }
     }
 
     /** The nine per-draw fields, in record declaration order. */
