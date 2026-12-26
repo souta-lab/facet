@@ -203,10 +203,9 @@ public final class CemAdditiveGeometry {
     private static ModelRenderer buildPart(ModelBase model, CemProgram program,
             CemModelEntry entry, CemPart part, List<Integer> slots,
             List<WeakReference<ModelRenderer>> renderers) {
-        ModelRenderer renderer = new ModelRenderer(model, 0, 0);
+        ModelRenderer renderer = new ModelRenderer(model, part.id());
         renderer.textureWidth = part.textureWidth();
         renderer.textureHeight = part.textureHeight();
-        renderer.boxName = part.id();
         slots.add(part.index());
         renderers.add(new WeakReference<>(renderer));
         if (program.drawsAdditiveGeometry(entry, part)) {
