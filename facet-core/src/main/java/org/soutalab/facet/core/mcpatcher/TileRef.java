@@ -114,9 +114,18 @@ public record TileRef(Kind kind, String path) {
             // case-sensitive file system. SkyLayer.resolveSource and
             // CemModelParser already fold backslash onto '/', and the
             // traversal check below splits on both - do the same so
-            // both spellings are one path.
-            String t = TileRange.asciiTrim(raw).replace('\\', '/');
-            if (t.isEmpty()) {
+            // both spellings are one path. Scanned in place: the old
+            // form copied every token through asciiTrim and again
+            // through the backslash replace, then resolveName copied
+            // the prefixed forms out with substring (once per ./)
+            // only to concatenate them straight back. Trim bounds on
+            // the raw token, backslash read as a separator where it
+            // sits, and the resolved path - the one string that must
+            // exist - built once from those bounds. A null element
+            // already refused by name in expandedSlotCount above.
+            int lo = trimLo(raw, 0, raw.length());
+            int hi = trimHi(raw, lo, raw.length());
+            if (lo == hi) {
                 continue;
             }
             // The special tokens are recognised in any ASCII case, like
@@ -125,16 +134,19 @@ public record TileRef(Kind kind, String path) {
             // <SKIP>.png. ASCII-only: equalsIgnoreCase also folds Unicode
             // case, so a long-s or dotless-i spelling of skip became a
             // SKIP slot instead of the named tile it is.
-            if (asciiEqualsIgnoreCase("<skip>", t) || asciiEqualsIgnoreCase("skip", t)
-                    || asciiEqualsIgnoreCase("<null>", t) || asciiEqualsIgnoreCase("null", t)) {
+            if (asciiEqualsIgnoreCase("<skip>", raw, lo, hi)
+                    || asciiEqualsIgnoreCase("skip", raw, lo, hi)
+                    || asciiEqualsIgnoreCase("<null>", raw, lo, hi)
+                    || asciiEqualsIgnoreCase("null", raw, lo, hi)) {
                 out.add(SKIP_REF);
                 continue;
             }
-            if (asciiEqualsIgnoreCase("<default>", t) || asciiEqualsIgnoreCase("default", t)) {
+            if (asciiEqualsIgnoreCase("<default>", raw, lo, hi)
+                    || asciiEqualsIgnoreCase("default", raw, lo, hi)) {
                 out.add(DEFAULT_REF);
                 continue;
             }
-            int[] range = numericRange(t, 0, t.length());
+            int[] range = numericRange(raw, lo, hi);
             if (range != null && Math.abs((long) range[1] - (long) range[0]) > 65_536L) {
                 out.add(SKIP_REF);
                 continue;
@@ -149,7 +161,7 @@ public record TileRef(Kind kind, String path) {
                 }
                 continue;
             }
-            String resolved = resolveName(t, propertiesDir, assetsRoot);
+            String resolved = resolveName(raw, lo, hi, propertiesDir, assetsRoot);
             // A resolved path with a .. segment escapes the directory the
             // tile was declared against (or names a file the pack did not
             // declare); refuse it like the sky/CIT seats do in
@@ -206,7 +218,8 @@ public record TileRef(Kind kind, String path) {
                 + MAX_EXPANDED_SLOTS + " slots";
     }
 
-    private static String resolveName(String token, String propertiesDir, String assetsRoot) {
+    private static String resolveName(String token, int lo, int hi,
+            String propertiesDir, String assetsRoot) {
         // The prefixed spellings every other McPatcher texture
         // reference honours (SkyLayer.resolveSource, CitArmorTextures):
         // ./ beside the .properties file, ~/ under the
@@ -215,58 +228,98 @@ public record TileRef(Kind kind, String path) {
         // tiles=./glass.png resolved to assets/<namespace>/./glass.png,
         // ~/ctm/glass.png kept a literal ~ segment and
         // /textures/blocks/glass.png doubled the slash - all paths no
-        // pack file has, so the slot never matched. Backslash
-        // spellings arrive already folded onto '/'. The rest of the
-        // token keeps its spelling verbatim, as the path form always
-        // has, and a .. segment in the result still skips the slot.
-        if (token.startsWith("./")) {
-            String rest = token;
-            while (rest.startsWith("./")) {
-                rest = rest.substring(2);
+        // pack file has, so the slot never matched. A backslash is a
+        // separator wherever a slash is, exactly as the folded copy
+        // ruled. The rest of the token keeps its spelling verbatim,
+        // as the path form always has, and a .. segment in the
+        // result still skips the slot.
+        if (hi - lo >= 2 && token.charAt(lo) == '.' && isSeparator(token.charAt(lo + 1))) {
+            int start = lo;
+            while (hi - start >= 2 && token.charAt(start) == '.'
+                    && isSeparator(token.charAt(start + 1))) {
+                start += 2;
             }
-            return propertiesDir + "/" + rest;
+            return joinFolded(propertiesDir, token, start, hi);
         }
-        if (token.startsWith("~/")) {
-            return optifineRoot(propertiesDir, assetsRoot) + "/" + token.substring(2);
+        if (hi - lo >= 2 && token.charAt(lo) == '~' && isSeparator(token.charAt(lo + 1))) {
+            StringBuilder out = new StringBuilder();
+            appendOptifineRoot(out, propertiesDir, assetsRoot);
+            out.append('/');
+            appendFolded(out, token, lo + 2, hi);
+            return out.toString();
         }
-        if (token.startsWith("/")) {
-            int start = 0;
-            while (start < token.length() && token.charAt(start) == '/') {
+        if (isSeparator(token.charAt(lo))) {
+            int start = lo;
+            while (start < hi && isSeparator(token.charAt(start))) {
                 start += 1;
             }
-            return assetsRoot + "/" + token.substring(start);
+            return joinFolded(assetsRoot, token, start, hi);
         }
-        if (token.contains("/")) {
-            return assetsRoot + "/" + token;
+        for (int i = lo; i < hi; i++) {
+            if (isSeparator(token.charAt(i))) {
+                return joinFolded(assetsRoot, token, lo, hi);
+            }
         }
         // The extension check is case-insensitive: a pack file named
         // glass.PNG referenced as tiles=glass.PNG keeps its spelling
         // instead of resolving to the dead glass.PNG.png (the path form
         // above already keeps it verbatim).
-        boolean hasPngExtension = token.length() >= 4
-                && token.regionMatches(true, token.length() - 4, ".png", 0, 4);
-        return propertiesDir + "/" + (hasPngExtension ? token : token + ".png");
+        boolean hasPngExtension = hi - lo >= 4
+                && token.regionMatches(true, hi - 4, ".png", 0, 4);
+        StringBuilder out = new StringBuilder(propertiesDir.length() + (hi - lo) + 5);
+        out.append(propertiesDir).append('/');
+        out.append(token, lo, hi);
+        if (!hasPngExtension) {
+            out.append(".png");
+        }
+        return out.toString();
+    }
+
+    /** {@code dir + "/" + token[start, hi)} with backslashes folded. */
+    private static String joinFolded(String dir, String token, int start, int hi) {
+        StringBuilder out = new StringBuilder(dir.length() + (hi - start) + 1);
+        out.append(dir).append('/');
+        appendFolded(out, token, start, hi);
+        return out.toString();
+    }
+
+    /** Append {@code token[start, hi)}, folding backslash onto '/'. */
+    private static void appendFolded(StringBuilder out, String token, int start, int hi) {
+        for (int i = start; i < hi; i++) {
+            char c = token.charAt(i);
+            out.append(c == '\\' ? '/' : c);
+        }
+    }
+
+    private static boolean isSeparator(char c) {
+        return c == '/' || c == '\\';
     }
 
     /**
-     * The {@code optifine}/{@code mcpatcher} root a {@code ~/} tile is
-     * relative to: the segment of {@code propertiesDir} directly under
-     * {@code assetsRoot}, keeping the pack's spelling, when it names
-     * that root. Otherwise the namespace root itself, so the tile at
-     * least names a pack path instead of a literal {@code ~} segment.
+     * Append the {@code optifine}/{@code mcpatcher} root a {@code ~/}
+     * tile is relative to: the segment of {@code propertiesDir}
+     * directly under {@code assetsRoot}, keeping the pack's spelling,
+     * when it names that root. Otherwise the namespace root itself,
+     * so the tile at least names a pack path instead of a literal
+     * {@code ~} segment. Bounds on {@code propertiesDir}: the old
+     * form copied the prefix, the rest and the segment out with
+     * substring only to concatenate prefix and segment back.
      */
-    private static String optifineRoot(String propertiesDir, String assetsRoot) {
-        String prefix = assetsRoot + "/";
-        if (propertiesDir.startsWith(prefix)) {
-            String rest = propertiesDir.substring(prefix.length());
-            int slash = rest.indexOf('/');
-            String segment = slash >= 0 ? rest.substring(0, slash) : rest;
-            if (asciiEqualsIgnoreCase("optifine", segment)
-                    || asciiEqualsIgnoreCase("mcpatcher", segment)) {
-                return prefix + segment;
+    private static void appendOptifineRoot(StringBuilder out,
+            String propertiesDir, String assetsRoot) {
+        int segStart = assetsRoot.length() + 1;
+        if (propertiesDir.length() >= segStart
+                && propertiesDir.startsWith(assetsRoot)
+                && propertiesDir.charAt(assetsRoot.length()) == '/') {
+            int slash = propertiesDir.indexOf('/', segStart);
+            int segEnd = slash >= 0 ? slash : propertiesDir.length();
+            if (asciiEqualsIgnoreCase("optifine", propertiesDir, segStart, segEnd)
+                    || asciiEqualsIgnoreCase("mcpatcher", propertiesDir, segStart, segEnd)) {
+                out.append(propertiesDir, 0, segEnd);
+                return;
             }
         }
-        return assetsRoot;
+        out.append(assetsRoot);
     }
 
     /**
@@ -392,13 +445,14 @@ public record TileRef(Kind kind, String path) {
      * instead of resolving as the named tile it is, the same literal-name
      * rule {@link TileRange#asciiTrim} applies to pads.
      */
-    private static boolean asciiEqualsIgnoreCase(String expected, String value) {
-        if (expected.length() != value.length()) {
+    private static boolean asciiEqualsIgnoreCase(String expected, String value,
+            int lo, int hi) {
+        if (expected.length() != hi - lo) {
             return false;
         }
         for (int i = 0; i < expected.length(); i++) {
             char a = expected.charAt(i);
-            char b = value.charAt(i);
+            char b = value.charAt(lo + i);
             if (a >= 'A' && a <= 'Z') {
                 a += 'a' - 'A';
             }
