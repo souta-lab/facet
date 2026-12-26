@@ -129,29 +129,40 @@ public class FileNode {
 			boolean lineStartsInBlockComment = inBlockComment;
 			inBlockComment = blockCommentStateAfter(lines.get(i), inBlockComment);
 
-			String line = directiveLine(lines.get(i), lineStartsInBlockComment);
+			// Scan the directive on its bounds in the line as read:
+			// trimming a copy out of every line of every shader file,
+			// then cutting the target and any trailing comment out of
+			// that copy, allocated several strings per line only to
+			// compare and resolve them. Only the resolved target
+			// below is materialised, once.
+			String line = lines.get(i);
+			long bounds = directiveBounds(line, lineStartsInBlockComment);
 
-			if (line == null) {
+			if (bounds < 0) {
 				continue;
 			}
 
-			if (!line.startsWith("#")) {
+			int start = (int) (bounds >> 32);
+			int end = (int) bounds;
+
+			if (start >= end || line.charAt(start) != '#') {
 				continue;
 			}
 
 			// Optional whitespace between '#' and the directive name.
-			int nameStart = 1;
-			while (nameStart < line.length() && isAsciiWhitespace(line.charAt(nameStart))) {
+			int nameStart = start + 1;
+			while (nameStart < end && isAsciiWhitespace(line.charAt(nameStart))) {
 				nameStart++;
 			}
 
-			if (!line.startsWith("include", nameStart)) {
+			if (end - nameStart < "include".length()
+					|| !line.regionMatches(nameStart, "include", 0, "include".length())) {
 				continue;
 			}
 
 			int afterName = nameStart + "include".length();
 
-			if (line.length() > afterName) {
+			if (end > afterName) {
 				char next = line.charAt(afterName);
 
 				if (!isAsciiWhitespace(next) && next != '"') {
@@ -165,9 +176,10 @@ public class FileNode {
 				}
 			}
 
-			String target = asciiTrim(line.substring(afterName));
+			int targetStart = trimStart(line, afterName, end);
+			int targetEnd = trimEnd(line, targetStart, end);
 
-			if (target.isEmpty()) {
+			if (targetStart >= targetEnd) {
 				malformed++;
 				continue;
 			}
@@ -175,37 +187,41 @@ public class FileNode {
 			// GLSL whitespace is ASCII: a target still padded with a
 			// control or Unicode whitespace after the ASCII trim is
 			// malformed, not a path to resolve verbatim.
-			if (isNonAsciiPadding(target.charAt(0))
-					|| isNonAsciiPadding(target.charAt(target.length() - 1))) {
+			if (isNonAsciiPadding(line.charAt(targetStart))
+					|| isNonAsciiPadding(line.charAt(targetEnd - 1))) {
 				malformed++;
 				continue;
 			}
 
-			if (target.startsWith("\"")) {
-				int closeQuote = target.indexOf('"', 1);
-				if (closeQuote < 0) {
+			if (line.charAt(targetStart) == '"') {
+				int closeQuote = line.indexOf('"', targetStart + 1);
+				if (closeQuote < 0 || closeQuote >= targetEnd) {
 					// Opening quote without its closing quote.
 					malformed++;
 					continue;
 				}
-				String trailing = asciiTrim(target.substring(closeQuote + 1));
-				if (!trailing.isEmpty() && !trailing.startsWith("//") && !trailing.startsWith("/*")) {
+				int trailingStart = trimStart(line, closeQuote + 1, targetEnd);
+				int trailingEnd = trimEnd(line, trailingStart, targetEnd);
+				if (trailingStart < trailingEnd
+						&& !startsWith(line, trailingStart, trailingEnd, "//")
+						&& !startsWith(line, trailingStart, trailingEnd, "/*")) {
 					malformed++;
 					continue;
 				}
-				target = target.substring(1, closeQuote);
-			} else if (target.endsWith("\"")) {
+				targetStart++;
+				targetEnd = closeQuote;
+			} else if (line.charAt(targetEnd - 1) == '"') {
 				// Closing quote without its opening quote.
 				malformed++;
 				continue;
 			}
 
-			if (target.isEmpty()) {
+			if (targetStart >= targetEnd) {
 				malformed++;
 				continue;
 			}
 
-			foundIncludes.put(i, currentDirectory.resolve(target));
+			foundIncludes.put(i, currentDirectory.resolve(line.substring(targetStart, targetEnd)));
 		}
 
 		return new IncludeParse(foundIncludes.build(), malformed);
@@ -249,42 +265,51 @@ public class FileNode {
 
 
 	/**
-	 * The live text of a line once leading block comments are removed,
-	 * or {@code null} when the whole line is comment. A line starting
-	 * inside a multi-line block comment is live only after its closing
+	 * The bounds of the live text of a line once leading block comments
+	 * are removed, packed as {@code start << 32 | end}, or {@code -1}
+	 * when the whole line is comment. A line starting inside a
+	 * multi-line block comment is live only after its closing
 	 * {@code *}{@code /}; a line starting outside one may still open
 	 * with closed block comments before the directive. Anything else
-	 * (code, a line comment) is returned as written for the caller to
-	 * refuse as a non-directive.
+	 * (code, a line comment) keeps its bounds as written for the caller
+	 * to refuse as a non-directive. The bounds are ASCII-trimmed, as
+	 * the trimmed copy this replaces was.
 	 */
-	private static String directiveLine(String line, boolean startsInBlockComment) {
-		String rest = line;
+	private static long directiveBounds(String line, boolean startsInBlockComment) {
+		int start = 0;
+		int end = line.length();
 
 		if (startsInBlockComment) {
-			int close = rest.indexOf("*/");
+			int close = line.indexOf("*/");
 
 			if (close < 0) {
-				return null;
+				return -1;
 			}
 
-			rest = rest.substring(close + 2);
+			start = close + 2;
 		}
 
 		while (true) {
-			rest = asciiTrim(rest);
+			start = trimStart(line, start, end);
+			end = trimEnd(line, start, end);
 
-			if (!rest.startsWith("/*")) {
-				return rest;
+			if (!startsWith(line, start, end, "/*")) {
+				return ((long) start << 32) | (end & 0xffffffffL);
 			}
 
-			int close = rest.indexOf("*/", 2);
+			int close = line.indexOf("*/", start + 2);
 
-			if (close < 0) {
-				return null;
+			if (close < 0 || close >= end) {
+				return -1;
 			}
 
-			rest = rest.substring(close + 2);
+			start = close + 2;
 		}
+	}
+
+	private static boolean startsWith(String line, int start, int end, String prefix) {
+		return end - start >= prefix.length()
+				&& line.regionMatches(start, prefix, 0, prefix.length());
 	}
 
 	private static boolean isAsciiWhitespace(char c) {
@@ -295,15 +320,19 @@ public class FileNode {
 		return c <= ' ' || Character.isWhitespace(c);
 	}
 
-	private static String asciiTrim(String value) {
-		int start = 0;
-		int end = value.length();
+	/** First index at or after {@code start} that is not ASCII whitespace, capped at {@code end}. */
+	private static int trimStart(String value, int start, int end) {
 		while (start < end && isAsciiWhitespace(value.charAt(start))) {
 			start++;
 		}
+		return start;
+	}
+
+	/** One past the last index before {@code end} that is not ASCII whitespace, floored at {@code start}. */
+	private static int trimEnd(String value, int start, int end) {
 		while (end > start && isAsciiWhitespace(value.charAt(end - 1))) {
 			end--;
 		}
-		return value.substring(start, end);
+		return end;
 	}
 }
