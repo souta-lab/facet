@@ -4121,6 +4121,20 @@ public void setLastFrameReachedQueue(boolean reached) {
         this.fullFrameRenderThread.submit(packet);
     }
 
+    /**
+     * Hands the frame's recording to the calling thread: submits what it has queued for the worker and waits for the
+     * worker to finish. A no-op on the worker itself, without a coordinator, and when nothing is queued.
+     */
+    static void takeRecordingFromWorkerAny() {
+        FrameCoordinator authority = packWindowAuthority;
+        if (authority == null || authority.fullFrameRenderThread == null) {
+            return;
+        }
+        if (authority.deferredFrameActive || !authority.fullFrameRenderThread.isIdle()) {
+            authority.flushDeferredFrameAndAwaitIdle("direct-gl");
+        }
+    }
+
     void flushDeferredFrameAndAwaitIdle(String reason) {
         if (this.fullFrameRenderThread == null || this.fullFrameRenderThread.isCurrentThreadWorker()) {
             return;

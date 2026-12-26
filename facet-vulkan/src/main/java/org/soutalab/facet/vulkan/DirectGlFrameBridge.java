@@ -191,10 +191,16 @@ public final class DirectGlFrameBridge {
     }
 
     public static boolean bound() {
-        return commandBuffer() != null;
+        return frame != null;
     }
 
+    /**
+     * The open frame's recording, for the caller to record into. While the full-frame worker still has queued work the
+     * recording is the worker's, so this first takes it back: two threads recording into one command buffer crash the
+     * driver.
+     */
     public static VkCommandBuffer commandBuffer() {
+        FrameCoordinator.takeRecordingFromWorkerAny();
         Frame current = frame;
         return current == null ? null : current.commandBuffer();
     }
