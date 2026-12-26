@@ -65,7 +65,7 @@ class OneShotLayoutRecordingWiringTest {
     @Test
     void theBatchFlushCommitsDeferredOneShotRecordingsAndAbandonsThemOnFailure() throws IOException {
         String context = Files.readString(findRepoFile(MAIN + "VulkanContext.java"));
-        String flush = methodSlice(context, "public void facet$flushBatchedSubmits() {", 5000);
+        String flush = methodSlice(context, "private synchronized void facet$flushQueuedSubmits() {", 5000);
         int submitted = flush.indexOf("submitBatch(batch, entries)");
         int committed = flush.indexOf("VulkanGlTexture.commitLayoutRecording(entry.commandBuffer);");
         int abandoned = flush.indexOf("VulkanGlTexture.abandonLayoutRecording(entry.commandBuffer,");

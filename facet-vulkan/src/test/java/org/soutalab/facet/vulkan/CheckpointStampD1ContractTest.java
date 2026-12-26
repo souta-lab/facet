@@ -48,7 +48,7 @@ class CheckpointStampD1ContractTest {
     @Test
     void theHookFiresOnlyOnTheFlushSuccessTail() throws IOException {
         String source = Files.readString(findRepoFile(CONTEXT_SOURCE));
-        int flush = source.indexOf("public void facet$flushBatchedSubmits()");
+        int flush = source.indexOf("private synchronized void facet$flushQueuedSubmits()");
         assertTrue(flush >= 0, "the flush exists");
         int hook = source.indexOf("flushHook.run()", flush);
         assertTrue(hook > flush, "the hook fires inside the flush");
@@ -117,6 +117,9 @@ class CheckpointStampD1ContractTest {
         Field pending = VulkanContext.class.getDeclaredField("pendingBatchedSubmits");
         pending.setAccessible(true);
         pending.set(context, new ArrayList<>());
+        Field reductions = VulkanContext.class.getDeclaredField("submittedHiZReductions");
+        reductions.setAccessible(true);
+        reductions.set(context, new java.util.ArrayDeque<>());
         return context;
     }
 

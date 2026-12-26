@@ -34,7 +34,7 @@ class TextureDrainCoalescedRidingTest {
         String src = read(CONTEXT);
         int start = src.indexOf("private void facet$drainTextureUploads(");
         assertTrue(start >= 0, "facet$drainTextureUploads must exist");
-        int end = src.indexOf("private boolean facet$reclaimOneDeferredTextureSubmit(", start);
+        int end = src.indexOf("private synchronized boolean facet$reclaimOneDeferredTextureSubmit(", start);
         assertTrue(end > start, "facet$reclaimOneDeferredTextureSubmit must follow drain");
         String drainBody = src.substring(start, end);
 

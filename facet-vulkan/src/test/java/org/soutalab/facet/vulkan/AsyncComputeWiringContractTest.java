@@ -165,9 +165,9 @@ class AsyncComputeWiringContractTest {
                 < coordinator.indexOf("this.context.facet$afterHiZSeedSubmit(hiZReduction)", finish));
 
         String context = read(CONTEXT);
-        int flush = context.indexOf("public void facet$flushBatchedSubmits()");
+        int flush = context.indexOf("private synchronized void facet$flushQueuedSubmits()");
         int submit = context.indexOf("Throwable submitError = submitBatch(batch, entries);", flush);
-        int handoff = context.indexOf("reduction.accept(batch.timelineValue);", flush);
+        int handoff = context.indexOf("facet$queueHiZReduction(reduction, batch.timelineValue);", flush);
         assertTrue(submit > flush && handoff > submit);
         assertTrue(context.substring(submit, handoff).contains("if (submitError != null)"));
         assertTrue(context.contains("lastChunk && batch.timelineValue > 0L ? this.frameTimeline.semaphore()"));

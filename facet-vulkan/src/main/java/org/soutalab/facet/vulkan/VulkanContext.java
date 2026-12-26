@@ -533,7 +533,7 @@ public final class VulkanContext {
          * awaited on AsyncPresentSubmitter's worker thread inside {@link #submitBatch} right
          * before {@code vkQueueSubmit}, eliminating main-thread stalls for pack recording.
          */
-        private java.util.function.Supplier<java.util.List<VkCommandBuffer>> deferredCommandBatch;
+        private AwaitedBatch deferredCommandBatch;
         /**
          * #1878 bisect instrument: set by {@link #submitBatch}'s expansion when
          * this entry's command buffer came out of a deferred resolver, because
@@ -676,6 +676,8 @@ public final class VulkanContext {
     }
 
     /**
+     * Guarded by this context's lock: the client thread and the full-frame worker both queue and flush.
+     * <p>
      * Submissions queued for the next {@link #facet$flushBatchedSubmits()} call, in logical submission order.
      * Each entry is also already in {@link #deferredSubmits} so await/poll lookups find it by its batch token; its
      * batch's confirmation is armed only when the flush submits the whole array - which is why every wait and every
@@ -693,6 +695,8 @@ public final class VulkanContext {
      */
     private Runnable postBatchFlushHook;
     private java.util.function.LongConsumer pendingHiZReduction;
+    /** Reductions whose batch is submitted, waiting to run without this context's lock; guarded by it. */
+    private final java.util.ArrayDeque<Runnable> submittedHiZReductions = new java.util.ArrayDeque<Runnable>(2);
     private final java.util.ArrayList<DeferredSubmit> flushBatchScratch = new java.util.ArrayList<DeferredSubmit>();
     private SharedBatch pendingBatch;
     /** Serial of the most recent batch this context created; the next takes the next value (item 529, I3). */
@@ -1060,7 +1064,7 @@ public final class VulkanContext {
      * no live entry carries it (already reclaimed, or the fence path, whose batches signal no
      * timeline value).
      */
-    private long facet$deferredBatchTimelineValue(long serial) {
+    private synchronized long facet$deferredBatchTimelineValue(long serial) {
         for (DeferredSubmit entry : this.deferredSubmits) {
             if (entry.batch != null && entry.batch.serial == serial) {
                 return entry.batch.timelineValue;
@@ -1544,7 +1548,7 @@ public final class VulkanContext {
      * (meaning any remaining {@code FRAME_RIDING} slices belong to the currently-open frame
      * command buffer and cannot be awaited without deadlocking).
      */
-    private boolean facet$reclaimOneDeferredTextureSubmit() {
+    private synchronized boolean facet$reclaimOneDeferredTextureSubmit() {
         int before = facet$countDeferredTextureSubmits();
         if (before == 0) {
             return false;
@@ -2248,19 +2252,21 @@ public final class VulkanContext {
      * Allocates a command buffer from the context's pool and starts recording it with
      * {@code VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT}.
      * <p>
-     * Render thread only. Every buffer returned here must be handed to {@link #endCommands(VkCommandBuffer)};
-     * this is the bootstrap submit path, not a reusable frame command buffer.
+     * Any thread: each records from a pool of its own ({@link CommandLane}), and the buffer must be ended, submitted
+     * or abandoned on the thread that began it. Every buffer returned here must be handed to
+     * {@link #endCommands(VkCommandBuffer)}; this is the bootstrap submit path, not a reusable frame command buffer.
      */
     public VkCommandBuffer beginCommands() {
         synchronized (this) {
         requireUsable();
+        CommandLane lane = facet$commandLane();
         // Loading a large atlas can submit thousands of texture patches without presenting a frame. Frame-boundary
         // polling therefore cannot bound the number of command buffers (and their driver-side state) retained here.
         // First reclaim completed submissions; if the queue is still full, wait for its oldest submission before
         // allocating another buffer. The wait also flushes an unarmed batched submission before inspecting its fence.
-        if (this.idleCommandBuffers.isEmpty() && this.deferredSubmitsOutstanding >= MAX_DEFERRED_COMMAND_BUFFERS) {
+        if (lane.idle.isEmpty() && this.deferredSubmitsOutstanding >= MAX_DEFERRED_COMMAND_BUFFERS) {
             facet$pollDeferredSubmits();
-            if (this.idleCommandBuffers.isEmpty() && this.deferredSubmitsOutstanding >= MAX_DEFERRED_COMMAND_BUFFERS) {
+            if (lane.idle.isEmpty() && this.deferredSubmitsOutstanding >= MAX_DEFERRED_COMMAND_BUFFERS) {
                 facet$awaitOldestDeferredSubmit("command buffer pressure");
                 facet$pollDeferredSubmits();
             }
@@ -2276,15 +2282,15 @@ public final class VulkanContext {
         // only the waits that remain (shutdown and rebuild paths).
         VkCommandBuffer commandBuffer;
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            commandBuffer = this.idleCommandBuffers.pollLast();
+            commandBuffer = lane.idle.pollLast();
             if (commandBuffer == null) {
                 VkCommandBufferAllocateInfo allocate = VkCommandBufferAllocateInfo.calloc(stack).sType$Default()
-                        .commandPool(this.commandPool)
+                        .commandPool(lane.pool)
                         .level(VK_COMMAND_BUFFER_LEVEL_PRIMARY)
                         .commandBufferCount(1);
                 PointerBuffer handle = stack.mallocPointer(1);
                 check(vkAllocateCommandBuffers(this.device, allocate, handle), "vkAllocateCommandBuffers");
-                commandBuffer = new VkCommandBuffer(handle.get(0), this.device);
+                commandBuffer = new LaneCommandBuffer(handle.get(0), this.device, lane);
                 commandBufferAllocations++;
             } else {
                 commandBufferReuses++;
@@ -2294,7 +2300,7 @@ public final class VulkanContext {
             int result = vkBeginCommandBuffer(commandBuffer, begin);
             if (result != VK_SUCCESS) {
                 // The buffer is already allocated, so it must be freed before the failure is reported.
-                vkFreeCommandBuffers(this.device, this.commandPool, commandBuffer);
+                vkFreeCommandBuffers(this.device, lane.pool, commandBuffer);
                 check(result, "vkBeginCommandBuffer");
             }
         }
@@ -2312,26 +2318,88 @@ public final class VulkanContext {
     }
 
     /**
-     * Command buffers whose submission has completed, kept for the next {@link #beginCommands()} instead of freed.
+     * One thread's command pool and the buffers of it whose submission has completed, kept for the next
+     * {@link #beginCommands()} on that thread instead of freed.
+     * <p>
+     * Vulkan lets one thread at a time use a pool, and recording into any of its buffers is such a use. The client
+     * thread and the full-frame worker both record one-shot commands, and from one shared pool they corrupted the
+     * driver's memory; the crash came later, in whatever call met the damage.
      * <p>
      * Every one-shot recording used to allocate a buffer and free it after its fence. Measured on Enigmatica 2 Expert's
      * loading screen (AMD RX 6400, RADV): {@code vkAllocateCommandBuffers} was the largest single item on the client
      * thread, because thousands of texture uploads each paid a fresh driver-side command buffer. The pool carries
      * {@code RESET_COMMAND_BUFFER_BIT}, so {@code vkBeginCommandBuffer} resets a recycled buffer implicitly; a buffer only
-     * enters this list once nothing can still execute it.
+     * enters {@link #idle} once nothing can still execute it. The list is guarded by the context's lock, since either
+     * thread may confirm the other's submission.
      */
-    private final java.util.ArrayDeque<VkCommandBuffer> idleCommandBuffers = new java.util.ArrayDeque<VkCommandBuffer>();
+    private static final class CommandLane {
+        final Thread owner = Thread.currentThread();
+        final long pool;
+        final java.util.ArrayDeque<VkCommandBuffer> idle = new java.util.ArrayDeque<VkCommandBuffer>();
+
+        CommandLane(long pool) {
+            this.pool = pool;
+        }
+    }
+
+    /** A one-shot command buffer that remembers which lane's pool it came from. */
+    private static final class LaneCommandBuffer extends VkCommandBuffer {
+        final CommandLane lane;
+
+        LaneCommandBuffer(long handle, VkDevice device, CommandLane lane) {
+            super(handle, device);
+            this.lane = lane;
+        }
+    }
+
+    /** One lane per recording thread, guarded by this context's lock; only two threads record in practice. */
+    private final java.util.ArrayList<CommandLane> commandLanes = new java.util.ArrayList<CommandLane>(2);
     private static final int IDLE_COMMAND_BUFFER_CAP = 256;
     private static final int MAX_DEFERRED_COMMAND_BUFFERS = 128;
     static long commandBufferAllocations;
     static long commandBufferReuses;
 
-    /** Returns a completed one-shot buffer to {@link #idleCommandBuffers}, or frees it past the cap. */
-    private void facet$recycleCommandBuffer(VkCommandBuffer commandBuffer) {
-        if (this.usable && this.idleCommandBuffers.size() < IDLE_COMMAND_BUFFER_CAP) {
-            this.idleCommandBuffers.addLast(commandBuffer);
+    /** {@return the calling thread's lane, creating its pool on first use}. The caller holds the lock. */
+    private CommandLane facet$commandLane() {
+        Thread current = Thread.currentThread();
+        for (int i = 0; i < this.commandLanes.size(); i++) {
+            CommandLane lane = this.commandLanes.get(i);
+            if (lane.owner == current) {
+                return lane;
+            }
+        }
+        long pool = this.commandLanes.isEmpty() ? this.commandPool : facet$createCommandPool();
+        CommandLane lane = new CommandLane(pool);
+        this.commandLanes.add(lane);
+        return lane;
+    }
+
+    private long facet$createCommandPool() {
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            VkCommandPoolCreateInfo pool = VkCommandPoolCreateInfo.calloc(stack).sType$Default()
+                    .queueFamilyIndex(this.queueFamilyIndex)
+                    .flags(VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT);
+            LongBuffer poolHandle = stack.mallocLong(1);
+            check(vkCreateCommandPool(this.device, pool, null, poolHandle), "vkCreateCommandPool");
+            return poolHandle.get(0);
+        }
+    }
+
+    private long facet$poolOf(VkCommandBuffer commandBuffer) {
+        return commandBuffer instanceof LaneCommandBuffer owned ? owned.lane.pool : this.commandPool;
+    }
+
+    /**
+     * Returns a completed one-shot buffer to its lane, or frees it past the cap. Freeing uses the pool, so only the
+     * lane's own thread does it; a buffer confirmed by the other thread is always kept.
+     */
+    private synchronized void facet$recycleCommandBuffer(VkCommandBuffer commandBuffer) {
+        CommandLane lane = commandBuffer instanceof LaneCommandBuffer owned ? owned.lane : null;
+        if (lane != null && (lane.owner != Thread.currentThread()
+                || this.usable && lane.idle.size() < IDLE_COMMAND_BUFFER_CAP)) {
+            lane.idle.addLast(commandBuffer);
         } else {
-            vkFreeCommandBuffers(this.device, this.commandPool, commandBuffer);
+            vkFreeCommandBuffers(this.device, facet$poolOf(commandBuffer), commandBuffer);
         }
     }
 
@@ -2362,7 +2430,7 @@ public final class VulkanContext {
      */
     public void facet$abandonCommands(VkCommandBuffer commandBuffer) {
         if (commandBuffer != null) {
-            vkFreeCommandBuffers(this.device, this.commandPool, commandBuffer);
+            vkFreeCommandBuffers(this.device, facet$poolOf(commandBuffer), commandBuffer);
         }
     }
 
@@ -2572,7 +2640,7 @@ public final class VulkanContext {
                 vkDestroyFence(this.device, fence, null);
             }
             if (commandBuffer != null) {
-                vkFreeCommandBuffers(this.device, this.commandPool, commandBuffer);
+                vkFreeCommandBuffers(this.device, facet$poolOf(commandBuffer), commandBuffer);
             }
         }
     }
@@ -2826,7 +2894,7 @@ public final class VulkanContext {
         return facet$submitDeferredInternal(commandBuffer, 0L, textureSlices);
     }
 
-    private long facet$submitDeferredInternal(VkCommandBuffer commandBuffer, long uploadSlotMask,
+    private synchronized long facet$submitDeferredInternal(VkCommandBuffer commandBuffer, long uploadSlotMask,
             long[] textureSlices) {
         if (commandBuffer == null) {
             throw new IllegalArgumentException("commandBuffer must not be null");
@@ -2871,7 +2939,7 @@ public final class VulkanContext {
      * <p>
      * The buffer joins the batched deferred list; there is no per-call submit path.
      */
-    public long facet$submitDeferredFrame(VkCommandBuffer commandBuffer, long[] waitSemaphores, int[] waitStages,
+    public synchronized long facet$submitDeferredFrame(VkCommandBuffer commandBuffer, long[] waitSemaphores, int[] waitStages,
             long[] signalSemaphores, int frameSlot, java.util.function.Consumer<Boolean> slotReclaim) {
         if (commandBuffer == null || frameSlot < 0 || slotReclaim == null) {
             throw new IllegalArgumentException("deferred frame submit needs a buffer, a slot and a reclaim callback");
@@ -3008,7 +3076,7 @@ public final class VulkanContext {
      * exact length, {@code null} for an empty list). Shared by the array overload above, which compacts
      * arbitrary caller lists, and the scalar fast path, which builds its one-element arrays directly.
      */
-    private boolean facet$submitDeferredExternalCompacted(VkCommandBuffer commandBuffer, long[] waits,
+    private synchronized boolean facet$submitDeferredExternalCompacted(VkCommandBuffer commandBuffer, long[] waits,
             int[] stages, long[] signals) {
         if (commandBuffer == null) {
             throw new IllegalArgumentException("commandBuffer must not be null");
@@ -3044,7 +3112,7 @@ public final class VulkanContext {
      * (on {@link AsyncPresentSubmitter}'s worker thread when enabled) right before
      * {@code vkQueueSubmit}. The main thread never stalls waiting for the worker.
      */
-    public boolean facet$submitDeferredExternalBatch(
+    public synchronized boolean facet$submitDeferredExternalBatch(
             java.util.function.Supplier<java.util.List<VkCommandBuffer>> batchResolver) {
         if (batchResolver == null) {
             throw new IllegalArgumentException("batchResolver must not be null");
@@ -3057,7 +3125,7 @@ public final class VulkanContext {
         entry.uploadSlotMask = 0L;
         entry.frameSlot = -1;
         entry.slotReclaim = null;
-        entry.deferredCommandBatch = batchResolver;
+        entry.deferredCommandBatch = new AwaitedBatch(batchResolver);
         entry.waitSemaphores = null;
         entry.waitStages = null;
         entry.signalSemaphores = null;
@@ -3265,6 +3333,7 @@ public final class VulkanContext {
         if (this.pendingHiZReduction != null) {
             facet$flushBatchedSubmits(FlushSubmitCaller.HIZ_SEED);
         }
+        facet$runSubmittedHiZReductions();
     }
 
     public void facet$awaitHiZDescriptors(long value) {
@@ -3313,6 +3382,108 @@ public final class VulkanContext {
      * caller's own making.
      */
     public void facet$flushBatchedSubmits() {
+        boolean outermost = !Thread.holdsLock(this);
+        if (outermost) {
+            facet$awaitPendingRecordings();
+        }
+        facet$flushQueuedSubmits();
+        if (outermost) {
+            facet$runSubmittedHiZReductions();
+        }
+    }
+
+    /** Command buffers another thread is still recording; asked for once, and the answer or failure is kept. */
+    private static final class AwaitedBatch {
+        private java.util.function.Supplier<java.util.List<VkCommandBuffer>> source;
+        private java.util.List<VkCommandBuffer> buffers;
+        private Throwable failure;
+
+        AwaitedBatch(java.util.function.Supplier<java.util.List<VkCommandBuffer>> source) {
+            this.source = source;
+        }
+
+        /** Waits for the recording. A failure is thrown by {@link #get()}, where the batch is submitted. */
+        synchronized void await() {
+            if (this.source != null) {
+                try {
+                    this.buffers = this.source.get();
+                } catch (RuntimeException | Error thrown) {
+                    this.failure = thrown;
+                }
+                this.source = null;
+            }
+        }
+
+        synchronized java.util.List<VkCommandBuffer> get() {
+            await();
+            if (this.failure instanceof RuntimeException runtime) {
+                throw runtime;
+            }
+            if (this.failure instanceof Error error) {
+                throw error;
+            }
+            return this.buffers;
+        }
+    }
+
+    /**
+     * Waits for the threads whose work the next flush carries. They may need this context's lock to finish, so the
+     * flush does its waiting here, before it takes the lock.
+     */
+    private void facet$awaitPendingRecordings() {
+        facet$awaitAsyncPresentIdle();
+        long ticket;
+        java.util.ArrayList<AwaitedBatch> resolvers = null;
+        synchronized (this) {
+            SharedBatch batch = this.pendingBatch;
+            ticket = batch == null ? 0L : batch.renderTicket;
+            if (batch != null && batch.hasDeferredCommandBatches) {
+                resolvers = new java.util.ArrayList<>();
+                for (DeferredSubmit entry : this.pendingBatchedSubmits) {
+                    if (entry.deferredCommandBatch != null) {
+                        resolvers.add(entry.deferredCommandBatch);
+                    }
+                }
+            }
+        }
+        PipelinedRenderThread renderThread = this.pipelinedRenderThread;
+        if (ticket > 0L && renderThread != null) {
+            renderThread.awaitTicket(ticket);
+        }
+        if (resolvers != null) {
+            for (AwaitedBatch resolver : resolvers) {
+                resolver.await();
+            }
+        }
+    }
+
+    /**
+     * Runs the reductions of submitted batches. A reduction takes the terrain frontend's lock, and the frontend takes
+     * this context's lock while it holds its own, so running one under this context's lock can stop both threads for
+     * good. A flush made by a caller that already holds the lock leaves its reduction queued: the next flush without
+     * the lock runs it, or {@link #facet$flushPendingHiZSeed()}, which every reader of the pyramid calls first.
+     */
+    private void facet$runSubmittedHiZReductions() {
+        while (true) {
+            Runnable reduction;
+            synchronized (this) {
+                reduction = this.submittedHiZReductions.pollFirst();
+            }
+            if (reduction == null) {
+                return;
+            }
+            try {
+                reduction.run();
+            } catch (RuntimeException failure) {
+                if (this.asyncComputeQueue.isDeviceLost()) {
+                    throw facet$lostDevice("async HiZ reduction");
+                }
+                throw failure;
+            }
+        }
+    }
+
+    private synchronized void facet$flushQueuedSubmits() {
         facet$awaitAsyncPresentIdle();
         if (this.pendingBatchedSubmits.isEmpty()) {
             return;
@@ -3365,16 +3536,7 @@ public final class VulkanContext {
             }
         }
         entries.clear();
-        if (reduction != null) {
-            try {
-                reduction.accept(batch.timelineValue);
-            } catch (RuntimeException failure) {
-                if (this.asyncComputeQueue.isDeviceLost()) {
-                    throw facet$lostDevice("async HiZ reduction");
-                }
-                throw failure;
-            }
-        }
+        facet$queueHiZReduction(reduction, batch.timelineValue);
         // The batch is accepted and committed: this is the one point a checkpoint
         // may stamp against the submission currency. The failure path above never
         // reaches here, and the guards keep the stamp from firing while a
@@ -3393,7 +3555,7 @@ public final class VulkanContext {
      * @return {@code true} if the semaphore was attached to a pending entry; {@code false} if no pending
      *         entry exists (caller falls back to submitting the pre-recorded transition buffer)
      */
-    public boolean facet$attachPresentSignalToLastPending(long signalSemaphore) {
+    public synchronized boolean facet$attachPresentSignalToLastPending(long signalSemaphore) {
         if (signalSemaphore == VK_NULL_HANDLE || this.pendingBatchedSubmits.isEmpty()) {
             return false;
         }
@@ -3553,6 +3715,14 @@ public final class VulkanContext {
      */
     public void facet$enqueueAsyncBatchAndPresent(long swapchainHandle,
             org.soutalab.facet.vulkan.hal.PresentEngine.BorrowedImage borrowed, long renderFinished) {
+        facet$detachBatchAndPresent(swapchainHandle, borrowed, renderFinished);
+        if (!Thread.holdsLock(this)) {
+            facet$runSubmittedHiZReductions();
+        }
+    }
+
+    private synchronized void facet$detachBatchAndPresent(long swapchainHandle,
+            org.soutalab.facet.vulkan.hal.PresentEngine.BorrowedImage borrowed, long renderFinished) {
         SharedBatch batch = this.pendingBatch;
         this.pendingBatch = null;
         takeGraphicsTimelineWait(batch);
@@ -3581,7 +3751,7 @@ public final class VulkanContext {
         // (the commit loop above covers every entry, external ones included - see
         // facet$flushBatchedSubmits for the #1494 ordering rule)
         submitter.enqueue(batch, entries, swapchainHandle, borrowed, renderFinished);
-        submitHiZReduction(reduction, batchTimelineValue);
+        facet$queueHiZReduction(reduction, batchTimelineValue);
     }
 
     /** {@return whether this context can offload a composed (pre-recorded blit) present to the async worker}. */
@@ -3599,6 +3769,15 @@ public final class VulkanContext {
      * do not block the render thread on FIFO vsync.
      */
     public void facet$enqueueAsyncComposedPresent(long swapchainHandle, long recordedCommandBuffer,
+            int imageIndex, long acquireSemaphore, long renderFinished, long acquireWaitFence) {
+        facet$detachComposedPresent(swapchainHandle, recordedCommandBuffer, imageIndex, acquireSemaphore,
+                renderFinished, acquireWaitFence);
+        if (!Thread.holdsLock(this)) {
+            facet$runSubmittedHiZReductions();
+        }
+    }
+
+    private synchronized void facet$detachComposedPresent(long swapchainHandle, long recordedCommandBuffer,
             int imageIndex, long acquireSemaphore, long renderFinished, long acquireWaitFence) {
         AsyncPresentSubmitter<SharedBatch, DeferredSubmit> submitter = ensureAsyncPresentSubmitter();
         SharedBatch batch = null;
@@ -3633,17 +3812,16 @@ public final class VulkanContext {
         }
         submitter.enqueueComposed(batch, entries, swapchainHandle, recordedCommandBuffer, imageIndex,
                 acquireSemaphore, renderFinished, acquireWaitFence, null);
-        submitHiZReduction(reduction, batchTimelineValue);
+        facet$queueHiZReduction(reduction, batchTimelineValue);
     }
 
     /**
-     * Submits a detached batch's Hi-Z reduction from the render thread, which owns the pyramid state and the compute
-     * queue. The batch itself may still be waiting on the present worker: a timeline wait may be submitted before
-     * the submission that signals it.
+     * Queues a submitted or detached batch's Hi-Z reduction. The batch itself may still be waiting on the present
+     * worker: a timeline wait may be submitted before the submission that signals it. The caller holds the lock.
      */
-    private static void submitHiZReduction(java.util.function.LongConsumer reduction, long batchTimelineValue) {
+    private void facet$queueHiZReduction(java.util.function.LongConsumer reduction, long batchTimelineValue) {
         if (reduction != null) {
-            reduction.accept(batchTimelineValue);
+            this.submittedHiZReductions.addLast(() -> reduction.accept(batchTimelineValue));
         }
     }
 
@@ -4200,7 +4378,7 @@ public final class VulkanContext {
             java.util.ArrayList<DeferredSubmit> expanded = new java.util.ArrayList<>(entries.size() + 4);
             for (int i = 0; i < entries.size(); i++) {
                 DeferredSubmit e = entries.get(i);
-                java.util.function.Supplier<java.util.List<VkCommandBuffer>> resolver = e.deferredCommandBatch;
+                AwaitedBatch resolver = e.deferredCommandBatch;
                 if (resolver == null) {
                     expanded.add(e);
                     continue;
@@ -4665,10 +4843,14 @@ public final class VulkanContext {
             return false;
         }
         facet$flushBatchedSubmits();
-        for (DeferredSubmit entry : this.deferredSubmits) {
-            if (entry.batch != null && entry.batch.serial == token) {
-                facet$awaitDeferredEntry(entry, reason);
-                return true;
+        // Waited for without the lock: the thread that finishes the batch may need it.
+        facet$awaitDeferredTokenSubmitted(token, reason);
+        synchronized (this) {
+            for (DeferredSubmit entry : this.deferredSubmits) {
+                if (entry.batch != null && entry.batch.serial == token) {
+                    facet$awaitDeferredEntry(entry, reason);
+                    return true;
+                }
             }
         }
         return false;
@@ -4798,7 +4980,10 @@ public final class VulkanContext {
         if (token == VK_NULL_HANDLE) {
             return true;
         }
-        SharedBatch batch = facet$batchForToken(this.deferredSubmits, token);
+        SharedBatch batch;
+        synchronized (this) {
+            batch = facet$batchForToken(this.deferredSubmits, token);
+        }
         if (batch == null) {
             return true;
         }
@@ -5476,7 +5661,7 @@ public final class VulkanContext {
             }
             if (releaseQuarantined) {
                 for (VkCommandBuffer quarantined : this.quarantinedCommandBuffers) {
-                    vkFreeCommandBuffers(this.device, this.commandPool, quarantined);
+                    vkFreeCommandBuffers(this.device, facet$poolOf(quarantined), quarantined);
                 }
                 this.quarantinedCommandBuffers.clear();
                 for (Long quarantinedFence : this.quarantinedFences) {
@@ -5625,6 +5810,12 @@ public final class VulkanContext {
                 freeMemory(this.device, ballast.longValue());
             }
             EXPERIMENT_BALLAST.clear();
+            for (CommandLane lane : this.commandLanes) {
+                if (lane.pool != this.commandPool) {
+                    vkDestroyCommandPool(this.device, lane.pool, null);
+                }
+            }
+            this.commandLanes.clear();
             if (this.commandPool != VK_NULL_HANDLE) {
                 vkDestroyCommandPool(this.device, this.commandPool, null);
                 this.commandPool = VK_NULL_HANDLE;
@@ -7111,7 +7302,7 @@ public final class VulkanContext {
      * fallback path resolves this: on a device without a timeline the slot wait and the slot poll still query
      * and wait on the batch's real fence, and the token they hold is not it (R-56).
      */
-    public long facet$fenceForDeferredToken(long token) {
+    public synchronized long facet$fenceForDeferredToken(long token) {
         if (token == VK_NULL_HANDLE) {
             return VK_NULL_HANDLE;
         }
@@ -8097,12 +8288,7 @@ public final class VulkanContext {
             vkGetDeviceQueue(this.device, this.queueFamilyIndex, 0, handle);
             this.queue = new VkQueue(handle.get(0), this.device);
             this.presentEngine = new PresentEngine(this.device, this.queue, this.queueAccess);
-            VkCommandPoolCreateInfo pool = VkCommandPoolCreateInfo.calloc(stack).sType$Default()
-                    .queueFamilyIndex(this.queueFamilyIndex)
-                    .flags(VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT);
-            LongBuffer poolHandle = stack.mallocLong(1);
-            check(vkCreateCommandPool(this.device, pool, null, poolHandle), "vkCreateCommandPool");
-            this.commandPool = poolHandle.get(0);
+            this.commandPool = facet$createCommandPool();
             if (this.dedicatedComputeQueueRequested) {
                 PointerBuffer computeHandle = stack.mallocPointer(1);
                 vkGetDeviceQueue(this.device, this.computeQueueFamilyIndex, 0, computeHandle);

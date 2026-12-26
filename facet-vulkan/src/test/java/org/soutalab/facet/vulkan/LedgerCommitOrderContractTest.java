@@ -95,13 +95,13 @@ class LedgerCommitOrderContractTest {
                 "the flush commit must not skip external entries: coordinator splice buffers ride "
                         + "as external entries but carry a layout recording (#1494)");
         String asyncPresent = methodSlice(context,
-                "    public void facet$enqueueAsyncBatchAndPresent(long swapchainHandle,", 4000);
+                "    private synchronized void facet$detachBatchAndPresent(long swapchainHandle,", 4000);
         assertTrue(asyncPresent.contains("VulkanGlTexture.commitLayoutRecording(entry.commandBuffer);"),
                 "the async present detach must commit each entry's layout recording in batch order");
         assertFalse(asyncPresent.contains("!entry.externalBuffer"),
                 "the async present commit must not skip external entries (#1494)");
         String asyncComposed = methodSlice(context,
-                "    public void facet$enqueueAsyncComposedPresent(long swapchainHandle,", 4500);
+                "    private synchronized void facet$detachComposedPresent(long swapchainHandle,", 4500);
         assertTrue(asyncComposed.contains("VulkanGlTexture.commitLayoutRecording(entry.commandBuffer);"),
                 "the async composed-present detach must commit each entry's layout recording in batch order");
         assertFalse(asyncComposed.contains("!entry.externalBuffer"),

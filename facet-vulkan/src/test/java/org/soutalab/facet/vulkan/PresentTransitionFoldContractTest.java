@@ -110,7 +110,7 @@ class PresentTransitionFoldContractTest {
         // COMMIT loop no longer skips them (#1494): coordinator splice buffers ride as
         // external entries but carry a foreign-layout recording, and skipping theirs left
         // the owned frame image's confirmed layout to be settled out of queue order.
-        String flush = window(context, "public void facet$flushBatchedSubmits()", 6000);
+        String flush = window(context, "private synchronized void facet$flushQueuedSubmits()", 6000);
         assertEquals(1, count(flush, "entry.commandBuffer != null && !entry.externalBuffer"),
                 "only the flush abandon loop skips the layout-recording settle for external entries");
     }

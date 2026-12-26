@@ -175,7 +175,7 @@ class TransferPreludeOrderingTest {
                 "a riding batch accumulates its staging slices onto the frame's ledger");
         assertTrue(record.contains("return TextureUploadService.BatchSubmitter.FRAME_RIDING;"),
                 "the submitter reports the ride, so the service marks the slices unstamped");
-        String frameSubmit = methodBody(context, "public long facet$submitDeferredFrame",
+        String frameSubmit = methodBody(context, "public synchronized long facet$submitDeferredFrame",
                 "public boolean facet$submitDeferredExternal");
         assertTrue(frameSubmit.contains("entry.textureStagingSlices = slices;"),
                 "the frame's deferred entry takes the accumulated texture slices over");
@@ -243,7 +243,7 @@ class TransferPreludeOrderingTest {
         assertTrue(frameFlush.contains(
                 "facet$releaseUploadSlotsAfterFlush(this.uploadSlotFree, this.uploadSlotCursor, uploadSlotMask, true);"),
                 "the slots are marked in flight, not freed - the frame has not run yet");
-        String submit = methodBody(source, "public long facet$submitDeferredFrame",
+        String submit = methodBody(source, "public synchronized long facet$submitDeferredFrame",
                 "public boolean facet$submitDeferredExternal");
         assertTrue(submit.contains("entry.uploadSlotMask = this.framePreludeUploadSlotMask;"),
                 "the frame's deferred entry takes the accumulated mask over");

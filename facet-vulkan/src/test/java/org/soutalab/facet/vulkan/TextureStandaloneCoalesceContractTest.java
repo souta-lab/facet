@@ -80,7 +80,7 @@ class TextureStandaloneCoalesceContractTest {
     void theEntryCarriesTheSlicesAndTheReclaimStampsThem() throws IOException {
         String context = read(CONTEXT);
         String entry = methodBody(context, "private long facet$submitDeferredTexture(",
-                "public long facet$submitDeferredFrame");
+                "public synchronized long facet$submitDeferredFrame");
         assertTrue(entry.contains("entry.textureStagingSlices = textureSlices;"),
                 "the deferred entry takes the batch's slices over");
         assertTrue(entry.contains("entry.textureStagingService = textureSlices != null"),
