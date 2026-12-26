@@ -476,27 +476,34 @@ public class IdMap {
      * garbled instead of installing as the canonical id.
      */
     private static Integer parseMaterialId(String text) {
-        if (text.startsWith("-") && text.length() > 1
-                && text.substring(1).chars().allMatch(c -> c == '0')) {
-            return null;
-        }
         // ASCII digits only: Integer.parseInt alone also accepts Unicode
         // decimal digits (Character.digit: Arabic-Indic, fullwidth,
-        // Devanagari), so a Properties-escaped block.\u0661\u0660\u0660
-        // installed as id 100 and block.-\u0660 slipped past the
-        // signed-zero refusal above as id 0, instead of dropping as
-        // garbled like any other mistyped id. The optional ASCII sign
-        // and leading zeros parse as before, and overflow still throws
-        // into the malformed catch.
+        // Devanagari), so a Properties-escaped Unicode-digit id
+        // installed as the canonical id and a signed Unicode zero
+        // slipped past the signed-zero refusal as id 0, instead of
+        // dropping as garbled like any other mistyped id. The optional
+        // ASCII sign and leading zeros parse as before, and overflow
+        // still throws into the malformed catch. The signed-zero
+        // refusal rides this same scan (a '-' sign over all-zero
+        // digits) instead of a substring copy and chars() stream ahead
+        // of it: every block./item./entity. key at pack load paid both
+        // scans.
         int start = text.startsWith("+") || text.startsWith("-") ? 1 : 0;
         if (start == text.length()) {
             return null;
         }
+        boolean allZero = true;
         for (int i = start; i < text.length(); i++) {
             char c = text.charAt(i);
             if (c < '0' || c > '9') {
                 return null;
             }
+            if (c != '0') {
+                allZero = false;
+            }
+        }
+        if (allZero && text.charAt(0) == '-') {
+            return null;
         }
         try {
             return Integer.parseInt(text);
