@@ -127,13 +127,12 @@ public record CitRule(
             if (hasPrefix(e.getKey(), "nbt.") && !e.getValue().isEmpty()) {
                 nbt.put(e.getKey().substring("nbt.".length()), e.getValue().get(e.getValue().size() - 1));
             }
-            if (hasPrefix(e.getKey(), "texture.") && !e.getValue().isEmpty()) {
-                String name = e.getKey().substring("texture.".length());
-                if (layerKey(name) != null) {
-                    String value = asciiTrim(e.getValue().get(e.getValue().size() - 1));
-                    if (!isAsciiBlank(value)) {
-                        layerTextures.put(asciiLower(name), value);
-                    }
+            if (hasPrefix(e.getKey(), "texture.") && !e.getValue().isEmpty()
+                    && layerKey(e.getKey(), "texture.".length()) != null) {
+                String value = asciiTrim(e.getValue().get(e.getValue().size() - 1));
+                if (!isAsciiBlank(value)) {
+                    layerTextures.put(
+                            asciiLower(e.getKey().substring("texture.".length())), value);
                 }
             }
         }
@@ -247,14 +246,38 @@ public record CitRule(
     }
 
     private static boolean isAsciiBlank(String s) {
-        return asciiTrim(s).isEmpty();
+        return isAsciiBlank(s, 0);
+    }
+
+    // Package-private so the contract test can pin the offset form.
+    // The refusal scan asks these of every nbt.<path> key; cutting the
+    // path out with substring first copied it twice per condition
+    // only to test its edges. Scan the key from the prefix end in
+    // place instead: ASCII padding trims, a control pad stays an edge.
+    static boolean isAsciiBlank(String s, int start) {
+        for (int i = start; i < s.length(); i++) {
+            if (!isAsciiWhitespace(s.charAt(i))) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /** A control (not ASCII whitespace) at either edge, after ASCII padding. */
     private static boolean hasControlEdge(String s) {
-        String t = asciiTrim(s);
-        return !t.isEmpty()
-                && (t.charAt(0) <= ' ' || t.charAt(t.length() - 1) <= ' ');
+        return hasControlEdge(s, 0);
+    }
+
+    static boolean hasControlEdge(String s, int start) {
+        int end = s.length();
+        while (start < end && isAsciiWhitespace(s.charAt(start))) {
+            start++;
+        }
+        while (end > start && isAsciiWhitespace(s.charAt(end - 1))) {
+            end--;
+        }
+        return start < end
+                && (s.charAt(start) <= ' ' || s.charAt(end - 1) <= ' ');
     }
 
     // Package-private so the contract test can pin the shared pattern.
@@ -447,6 +470,18 @@ public record CitRule(
      * material, so the seat is what a named sheet is keyed by downstream.
      */
     static String layerKey(String name) {
+        return layerKey(name, 0);
+    }
+
+    // Package-private so the contract test can pin the offset form.
+    // The parse and refusal scans ask this of every texture.<name>
+    // key; cutting the name out with substring first copied it once
+    // per scan (parse, layerTextures, layerTextureRefusal and the
+    // supported-key sweep each cut their own) only for this fixed
+    // four-seat suffix test. Scan the key from the prefix end in
+    // place; the name is only materialised where it is kept as a
+    // map key or named in a refusal.
+    static String layerKey(String name, int start) {
         // ASCII-only: String.toLowerCase also folds the Kelvin sign
         // (U+212A) to k, so a kelvin-spelled material
         // (texture.dar\u212a_layer_1=) installed as the plain dark
@@ -456,23 +491,23 @@ public record CitRule(
         // lowered copy, seat list, "_" + seat strings, material
         // substring and regex compile this used to build per entry
         // were per-frame garbage for a fixed four-seat suffix test.
-        String seat = layerSeat(name, "layer_1_overlay");
+        String seat = layerSeat(name, start, "layer_1_overlay");
         if (seat == null) {
-            seat = layerSeat(name, "layer_2_overlay");
+            seat = layerSeat(name, start, "layer_2_overlay");
         }
         if (seat == null) {
-            seat = layerSeat(name, "layer_1");
+            seat = layerSeat(name, start, "layer_1");
         }
         if (seat == null) {
-            seat = layerSeat(name, "layer_2");
+            seat = layerSeat(name, start, "layer_2");
         }
         return seat;
     }
 
-    /** {@code seat} when {@code name} is {@code <material>_<seat>}, else null. */
-    private static String layerSeat(String name, String seat) {
+    /** {@code seat} when {@code name} from {@code start} is {@code <material>_<seat>}. */
+    private static String layerSeat(String name, int start, String seat) {
         int material = name.length() - seat.length() - 1;
-        if (material < 1 || name.charAt(material) != '_') {
+        if (material - start < 1 || name.charAt(material) != '_') {
             return null;
         }
         for (int i = 0; i < seat.length(); i++) {
@@ -480,7 +515,7 @@ public record CitRule(
                 return null;
             }
         }
-        for (int i = 0; i < material; i++) {
+        for (int i = start; i < material; i++) {
             char c = asciiLower(name.charAt(i));
             if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
                     || c == '_' || c == '.' || c == '-')) {
@@ -494,13 +529,11 @@ public record CitRule(
     private static Map<String, String> layerTextures(McPatcherProperties props) {
         Map<String, String> sheets = new LinkedHashMap<>();
         for (Map.Entry<String, List<String>> e : props.asMap().entrySet()) {
-            if (hasPrefix(e.getKey(), "texture.") && !e.getValue().isEmpty()) {
-                String name = e.getKey().substring("texture.".length());
-                if (layerKey(name) != null) {
-                    String value = asciiTrim(e.getValue().get(e.getValue().size() - 1));
-                    if (!isAsciiBlank(value)) {
-                        sheets.put(asciiLower(name), value);
-                    }
+            if (hasPrefix(e.getKey(), "texture.") && !e.getValue().isEmpty()
+                    && layerKey(e.getKey(), "texture.".length()) != null) {
+                String value = asciiTrim(e.getValue().get(e.getValue().size() - 1));
+                if (!isAsciiBlank(value)) {
+                    sheets.put(asciiLower(e.getKey().substring("texture.".length())), value);
                 }
             }
         }
@@ -520,8 +553,7 @@ public record CitRule(
             if (!hasPrefix(key, "texture.")) {
                 continue;
             }
-            String name = key.substring("texture.".length());
-            String seat = layerKey(name);
+            String seat = layerKey(key, "texture.".length());
             if (seat == null) {
                 return key + "= is not supported (only texture.<material>_layer_1/2"
                         + "[_overlay] armor sheets are)";
@@ -533,7 +565,7 @@ public record CitRule(
             if (hasControlEdge(e.getValue().get(e.getValue().size() - 1))) {
                 return key + "= has a control-padded sheet value";
             }
-            String lowered = asciiLower(name);
+            String lowered = asciiLower(key.substring("texture.".length()));
             String owner = seatOwner.putIfAbsent(seat, lowered);
             if (owner != null && !owner.equals(lowered)) {
                 return key + "= and texture." + owner + "= both name the " + seat
@@ -748,10 +780,10 @@ public record CitRule(
                 // A blank path or value used to be dropped or stored as "", which
                 // installs the rule for every item (or negates to match everything).
                 // Matching a true empty string is a separate feature, so refuse it.
-                if (isAsciiBlank(key.substring("nbt.".length()))) {
+                if (isAsciiBlank(key, "nbt.".length())) {
                     return key + ": nbt condition has no path";
                 }
-                if (hasControlEdge(key.substring("nbt.".length()))) {
+                if (hasControlEdge(key, "nbt.".length())) {
                     return key + ": nbt condition has a control-padded path";
                 }
                 if (e.getValue().isEmpty() || isAsciiBlank(e.getValue().get(e.getValue().size() - 1))) {
@@ -765,7 +797,7 @@ public record CitRule(
                     return key + ": " + reason;
                 }
             } else if (hasPrefix(key, "texture.")
-                    && layerKey(key.substring("texture.".length())) != null) {
+                    && layerKey(key, "texture.".length()) != null) {
                 // Named armor layer sheet, validated by layerTextureRefusal above.
             } else if (METADATA_KEYS.contains(key)) {
                 // Pack-author metadata (#2755): no matching condition, ignored.
