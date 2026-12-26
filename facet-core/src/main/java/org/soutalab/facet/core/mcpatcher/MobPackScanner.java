@@ -63,6 +63,24 @@ public final class MobPackScanner {
 
     /** A fail-closed Random Entities entry (path of its rule file plus the reason), for WARN logging. */
     public record WarningEntry(String path, String warning) {
+
+        public WarningEntry {
+            // The scan only builds this from a rule file it found and a
+            // MobRuleList diagnostic naming why that entry failed closed.
+            // A directly built entry froze a null or blank path or
+            // warning unchecked instead, so the one-warning-per-entry
+            // WARN line named no file, or no reason, and the pack author
+            // could not find the broken rule. Refuse where the entry
+            // freezes, by name.
+            if (path == null || path.isBlank()) {
+                throw new IllegalArgumentException(
+                        "mob warning path must not be null or blank");
+            }
+            if (warning == null || warning.isBlank()) {
+                throw new IllegalArgumentException(
+                        "mob warning warning must not be null or blank");
+            }
+        }
     }
 
     /** Scan outcome: indexed mob pack data, any unreadable/malformed properties paths, and fail-closed entry warnings. */
