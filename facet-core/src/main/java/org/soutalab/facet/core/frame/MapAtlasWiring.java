@@ -30,7 +30,35 @@ import java.util.List;
 public final class MapAtlasWiring {
 
     /** One tile re-upload the renderer owes the atlas texture. */
-    public record Upload(int slot, int pixelX, int pixelY, int version) {}
+    public record Upload(int slot, int pixelX, int pixelY, int version) {
+
+        public Upload {
+            // drainUploads() is the only producer: it hands out a slot it
+            // owns, that slot's tile origin (a whole-tile multiple), and the
+            // slot version, which acquire() raised before marking it dirty
+            // so a drained upload is never version 0. A directly built
+            // entry bypassed all of that and froze a negative slot or
+            // origin, a misaligned origin the scheduler would copy from
+            // mid-tile, or a version no dirty slot ever carried. Refuse
+            // by name where the entry freezes.
+            if (slot < 0) {
+                throw new IllegalArgumentException(
+                        "MapAtlasWiring.Upload slot must not be negative: " + slot);
+            }
+            if (pixelX < 0 || pixelX % MapAtlas.TILE_PIXELS != 0) {
+                throw new IllegalArgumentException(
+                        "MapAtlasWiring.Upload pixelX must be a tile origin: " + pixelX);
+            }
+            if (pixelY < 0 || pixelY % MapAtlas.TILE_PIXELS != 0) {
+                throw new IllegalArgumentException(
+                        "MapAtlasWiring.Upload pixelY must be a tile origin: " + pixelY);
+            }
+            if (version < 1) {
+                throw new IllegalArgumentException(
+                        "MapAtlasWiring.Upload version must be at least 1: " + version);
+            }
+        }
+    }
 
     private static final MapAtlasWiring SHARED = new MapAtlasWiring(MapAtlas.createDefault());
 
