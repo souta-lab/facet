@@ -132,6 +132,28 @@ public final class SpirvReflection {
      */
     public record InterfaceVariable(String name, int location, int vectorWidth, ScalarKind scalarKind) {
 
+        public InterfaceVariable {
+            // Mirrors DescriptorVariable above: reflect() only freezes an
+            // entry it read a Location decoration for, with the empty
+            // string for a missing OpName and a scalar kind it derived
+            // itself, so a null name/kind or a negative location never
+            // described a reflected variable - it only died unnamed later
+            // (the format assembly switches on scalarKind, and a negative
+            // location would be handed to the vertex-input state). Name
+            // it here, where the entry freezes. vectorWidth stays as
+            // read: the format assembly clamps it deliberately.
+            if (name == null) {
+                throw new IllegalArgumentException("interface variable name must not be null");
+            }
+            if (location < 0) {
+                throw new IllegalArgumentException(
+                        "interface variable location must not be negative: " + location);
+            }
+            if (scalarKind == null) {
+                throw new IllegalArgumentException("interface variable scalar kind must not be null");
+            }
+        }
+
         /** Whether the component type is floating point. */
         public boolean floatingPoint() {
             return scalarKind == ScalarKind.FLOAT;
@@ -150,6 +172,28 @@ public final class SpirvReflection {
      */
     public record InputDetail(String name, int location, int vectorWidth, char scalarKind,
                               int bitWidth, int signedness) {
+
+        public InputDetail {
+            // Same frozen-entry rule as InterfaceVariable: inputDetails()
+            // only freezes an input it read a Location decoration for,
+            // with the empty string for a missing OpName and a scalar
+            // kind letter it derived itself ('f'/'s'/'u'/'?'), so a null
+            // name, a negative location or another letter never
+            // described a reflected input. The pipeline-creation log
+            // reads name and kind unconditionally, so name the bad entry
+            // here instead of there.
+            if (name == null) {
+                throw new IllegalArgumentException("input detail name must not be null");
+            }
+            if (location < 0) {
+                throw new IllegalArgumentException(
+                        "input detail location must not be negative: " + location);
+            }
+            if (scalarKind != 'f' && scalarKind != 's' && scalarKind != 'u' && scalarKind != '?') {
+                throw new IllegalArgumentException(
+                        "input detail scalar kind must be f/s/u/?: " + scalarKind);
+            }
+        }
     }
 
     /**
