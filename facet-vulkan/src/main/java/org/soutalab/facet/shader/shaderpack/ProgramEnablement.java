@@ -39,14 +39,27 @@ public final class ProgramEnablement {
 		if (expression == null) {
 			return true;
 		}
-		String trimmed = asciiTrim(expression);
-		if (trimmed.isEmpty() || equalsAsciiIgnoreCase("true", trimmed)) {
+		// Scan the ASCII-trimmed bounds in place instead of copying
+		// the trimmed gate out of the expression: the parser already
+		// skips ASCII whitespace before every token and at the end,
+		// so it reads the expression as written. A control or
+		// Unicode pad is not ASCII whitespace, stays inside the
+		// bounds, and keeps the gate malformed exactly as before.
+		int start = 0;
+		int end = expression.length();
+		while (start < end && isAsciiWhitespace(expression.charAt(start))) {
+			start++;
+		}
+		while (end > start && isAsciiWhitespace(expression.charAt(end - 1))) {
+			end--;
+		}
+		if (start == end || equalsAsciiIgnoreCase("true", expression, start, end)) {
 			return true;
 		}
-		if (equalsAsciiIgnoreCase("false", trimmed)) {
+		if (equalsAsciiIgnoreCase("false", expression, start, end)) {
 			return false;
 		}
-		Parser parser = new Parser(trimmed, values);
+		Parser parser = new Parser(expression, values);
 		boolean result = parser.parseOr().truthy();
 		return !parser.malformed && result && parser.atEnd();
 	}
@@ -77,12 +90,16 @@ public final class ProgramEnablement {
 	// and read as numeric 0 in comparisons, opening a gate an
 	// undeclared identifier would keep closed. Match ASCII only.
 	private static boolean equalsAsciiIgnoreCase(String expected, String actual) {
-		if (actual.length() != expected.length()) {
+		return equalsAsciiIgnoreCase(expected, actual, 0, actual.length());
+	}
+
+	private static boolean equalsAsciiIgnoreCase(String expected, String actual, int start, int end) {
+		if (end - start != expected.length()) {
 			return false;
 		}
 		for (int i = 0; i < expected.length(); i++) {
 			char e = expected.charAt(i);
-			char a = actual.charAt(i);
+			char a = actual.charAt(start + i);
 			if (a >= 'A' && a <= 'Z') {
 				a = (char) (a + ('a' - 'A'));
 			}
