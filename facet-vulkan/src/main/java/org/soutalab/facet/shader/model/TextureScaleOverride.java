@@ -1,16 +1,30 @@
 package org.soutalab.facet.shader.model;
 
+import java.util.Objects;
+
 public class TextureScaleOverride {
-	public float relativeX, relativeY;
-	public int sizeX, sizeY;
+	// Frozen at construction: the size fields were public and mutable,
+	// so any holder could rewrite a validated size after the fact -
+	// an absolute size to zero/negative (returned verbatim by
+	// getX/getY, failing only at allocation) or a relative scale to
+	// NaN/negative (silently clamped to a 1px buffer) - desyncing
+	// the entry from the directive it was parsed from. Readers keep
+	// the same field access; only the rewrite is refused. The
+	// unused half of each pair stays 0, as before.
+	public final float relativeX, relativeY;
+	public final int sizeX, sizeY;
 	public final boolean isXRelative, isYRelative;
 
 	public TextureScaleOverride(String xValue, String yValue) {
+		Objects.requireNonNull(xValue, "xValue");
+		Objects.requireNonNull(yValue, "yValue");
 		if (xValue.contains(".")) {
 			this.relativeX = parseRelative(xValue);
+			this.sizeX = 0;
 			this.isXRelative = true;
 			requirePositive(this.relativeX > 0.0f && Float.isFinite(this.relativeX), xValue);
 		} else {
+			this.relativeX = 0.0f;
 			this.sizeX = parseAbsolute(xValue);
 			this.isXRelative = false;
 			requirePositive(this.sizeX > 0, xValue);
@@ -18,9 +32,11 @@ public class TextureScaleOverride {
 
 		if (yValue.contains(".")) {
 			this.relativeY = parseRelative(yValue);
+			this.sizeY = 0;
 			this.isYRelative = true;
 			requirePositive(this.relativeY > 0.0f && Float.isFinite(this.relativeY), yValue);
 		} else {
+			this.relativeY = 0.0f;
 			this.sizeY = parseAbsolute(yValue);
 			this.isYRelative = false;
 			requirePositive(this.sizeY > 0, yValue);
