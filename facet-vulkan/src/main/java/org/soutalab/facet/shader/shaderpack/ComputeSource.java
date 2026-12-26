@@ -1,7 +1,6 @@
 package org.soutalab.facet.shader.shaderpack;
 
 import lombok.Getter;
-import lombok.Setter;
 import org.joml.Vector2f;
 import org.joml.Vector3i;
 
@@ -13,8 +12,8 @@ public class ComputeSource {
 	private final String source;
 	@Getter private final ProgramSet parent;
 	@Getter private final IndirectPointer indirectPointer;
-	@Getter @Setter private Vector3i workGroups;
-	@Getter @Setter private Vector2f workGroupRelative;
+	@Getter private Vector3i workGroups;
+	@Getter private Vector2f workGroupRelative;
 
 	public ComputeSource(String name, String source, ProgramSet parent) {
 		this(name, source, parent, null);
@@ -42,6 +41,36 @@ public class ComputeSource {
 			}
 		}
 		return properties.getIndirectPointers().get(name);
+	}
+
+	/**
+	 * The directive parser only ever stores positive work-group counts
+	 * and finite positive relative scales, refusing anything else
+	 * log-and-drop; refuse the same shapes here, naming the field, so
+	 * a direct set cannot freeze a dispatch shape the compiler would
+	 * silently drop to the relative or cover form. The vector is
+	 * copied in, so later mutation of the caller's vector cannot
+	 * desync the stored shape. Unset (null) stays the no-directive
+	 * spelling the fields start in; clearing through the setter is
+	 * not a shape any caller uses.
+	 */
+	public void setWorkGroups(Vector3i workGroups) {
+		Objects.requireNonNull(workGroups, "workGroups");
+		if (workGroups.x <= 0 || workGroups.y <= 0 || workGroups.z <= 0) {
+			throw new IllegalArgumentException("workGroups counts must be positive: "
+					+ workGroups.x + ", " + workGroups.y + ", " + workGroups.z);
+		}
+		this.workGroups = new Vector3i(workGroups);
+	}
+
+	public void setWorkGroupRelative(Vector2f workGroupRelative) {
+		Objects.requireNonNull(workGroupRelative, "workGroupRelative");
+		if (!Float.isFinite(workGroupRelative.x) || !Float.isFinite(workGroupRelative.y)
+				|| workGroupRelative.x <= 0.0f || workGroupRelative.y <= 0.0f) {
+			throw new IllegalArgumentException("workGroupRelative scales must be finite and positive: "
+					+ workGroupRelative.x + ", " + workGroupRelative.y);
+		}
+		this.workGroupRelative = new Vector2f(workGroupRelative);
 	}
 
     public Optional<String> getSource() {
