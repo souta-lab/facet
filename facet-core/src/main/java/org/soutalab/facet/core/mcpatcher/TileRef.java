@@ -99,75 +99,112 @@ public record TileRef(Kind kind, String path) {
         // their existing meaning.
         Objects.requireNonNull(propertiesDir, "propertiesDir");
         Objects.requireNonNull(assetsRoot, "assetsRoot");
-        String refusal = budgetRefusal("tiles", tokens);
-        if (refusal != null) {
-            throw new IllegalArgumentException(refusal);
-        }
-        List<TileRef> out = new ArrayList<>();
-        for (String raw : tokens) {
-            // A Windows-authored pack writes the path form with
-            // backslashes (tiles=textures\\blocks\\glass.png in the
-            // file, unescaped to single backslashes by the properties
-            // grammar); only '/' counted as a separator here, so the
-            // token resolved under the properties directory with
-            // literal backslashes and never matched in a zip or on a
-            // case-sensitive file system. SkyLayer.resolveSource and
-            // CemModelParser already fold backslash onto '/', and the
-            // traversal check below splits on both - do the same so
-            // both spellings are one path. Scanned in place: the old
-            // form copied every token through asciiTrim and again
-            // through the backslash replace, then resolveName copied
-            // the prefixed forms out with substring (once per ./)
-            // only to concatenate them straight back. Trim bounds on
-            // the raw token, backslash read as a separator where it
-            // sits, and the resolved path - the one string that must
-            // exist - built once from those bounds. A null element
-            // already refused by name in expandedSlotCount above.
+        Objects.requireNonNull(tokens, "tokens");
+        // Parse each token once, counting the budget total as we go:
+        // the old form ran expandedSlotCount first (trim bounds and a
+        // numericRange parse per token) and then re-trimmed, re-checked
+        // the special tokens and re-parsed every range to emit it,
+        // while the output list grew by doubling toward as many as
+        // MAX_EXPANDED_SLOTS slots. The classification below is the
+        // same one both passes applied - empty tokens contribute no
+        // slot, a numeric range inside the per-token cap contributes
+        // its span plus one, every other token (special, named, or a
+        // range over the cap) contributes one - and the budget refusal
+        // keeps budgetRefusal's exact wording, thrown before any slot
+        // is built. expandedSlotCount/budgetRefusal are unchanged for
+        // their other callers.
+        int count = tokens.size();
+        // Per-token parse: kind 0 empty, 1 skip, 2 default, 3 range,
+        // 4 named; bounds for the named form, ends for the range form.
+        byte[] kinds = new byte[count];
+        int[] los = new int[count];
+        int[] his = new int[count];
+        int[] starts = new int[count];
+        int[] ends = new int[count];
+        long total = 0;
+        for (int i = 0; i < count; i++) {
+            String raw = tokens.get(i);
+            Objects.requireNonNull(raw, "tokens element");
+            // Trim bounds on the raw token, backslash read as a
+            // separator where it sits (see resolveName): a
+            // Windows-authored pack writes the path form with
+            // backslashes, and both spellings are one path.
             int lo = trimLo(raw, 0, raw.length());
             int hi = trimHi(raw, lo, raw.length());
+            los[i] = lo;
+            his[i] = hi;
             if (lo == hi) {
                 continue;
             }
             // The special tokens are recognised in any ASCII case, like
-            // the .PNG extension below: tiles=<SKIP> is the same slot
-            // marker a Windows-authored pack writes, not a tile named
-            // <SKIP>.png. ASCII-only: equalsIgnoreCase also folds Unicode
-            // case, so a long-s or dotless-i spelling of skip became a
-            // SKIP slot instead of the named tile it is.
+            // the .PNG extension in resolveName: tiles=<SKIP> is the
+            // same slot marker a Windows-authored pack writes, not a
+            // tile named <SKIP>.png. ASCII-only: equalsIgnoreCase also
+            // folds Unicode case, so a long-s or dotless-i spelling of
+            // skip became a SKIP slot instead of the named tile it is.
             if (asciiEqualsIgnoreCase("<skip>", raw, lo, hi)
                     || asciiEqualsIgnoreCase("skip", raw, lo, hi)
                     || asciiEqualsIgnoreCase("<null>", raw, lo, hi)
                     || asciiEqualsIgnoreCase("null", raw, lo, hi)) {
-                out.add(SKIP_REF);
+                kinds[i] = 1;
+                total += 1;
                 continue;
             }
             if (asciiEqualsIgnoreCase("<default>", raw, lo, hi)
                     || asciiEqualsIgnoreCase("default", raw, lo, hi)) {
-                out.add(DEFAULT_REF);
+                kinds[i] = 2;
+                total += 1;
                 continue;
             }
             int[] range = numericRange(raw, lo, hi);
             if (range != null && Math.abs((long) range[1] - (long) range[0]) > 65_536L) {
-                out.add(SKIP_REF);
+                kinds[i] = 1;
+                total += 1;
                 continue;
             }
             if (range != null) {
-                int step = range[1] >= range[0] ? 1 : -1;
-                for (int n = range[0]; ; n += step) {
-                    out.add(sprite(propertiesDir + "/" + n + ".png"));
-                    if (n == range[1]) {
-                        break;
-                    }
-                }
+                kinds[i] = 3;
+                starts[i] = range[0];
+                ends[i] = range[1];
+                total += Math.abs((long) range[1] - (long) range[0]) + 1;
                 continue;
             }
-            String resolved = resolveName(raw, lo, hi, propertiesDir, assetsRoot);
-            // A resolved path with a .. segment escapes the directory the
-            // tile was declared against (or names a file the pack did not
-            // declare); refuse it like the sky/CIT seats do in
-            // SkyLayer.resolveSource, degrading to a never-matching slot
-            // like <skip>.
-            out.add(hasTraversalSegment(resolved) ? SKIP_REF : sprite(resolved));
+            kinds[i] = 4;
+            total += 1;
+        }
+        if (total > MAX_EXPANDED_SLOTS) {
+            throw new IllegalArgumentException("tiles= expands to " + total
+                    + " slots, exceeding the per-rule budget of "
+                    + MAX_EXPANDED_SLOTS + " slots");
+        }
+        List<TileRef> out = new ArrayList<>((int) total);
+        for (int i = 0; i < count; i++) {
+            switch (kinds[i]) {
+                case 1 -> out.add(SKIP_REF);
+                case 2 -> out.add(DEFAULT_REF);
+                case 3 -> {
+                    int step = ends[i] >= starts[i] ? 1 : -1;
+                    for (int n = starts[i]; ; n += step) {
+                        out.add(sprite(propertiesDir + "/" + n + ".png"));
+                        if (n == ends[i]) {
+                            break;
+                        }
+                    }
+                }
+                case 4 -> {
+                    String resolved = resolveName(tokens.get(i), los[i], his[i],
+                            propertiesDir, assetsRoot);
+                    // A resolved path with a .. segment escapes the
+                    // directory the tile was declared against (or names
+                    // a file the pack did not declare); refuse it like
+                    // the sky/CIT seats do in SkyLayer.resolveSource,
+                    // degrading to a never-matching slot like <skip>.
+                    out.add(hasTraversalSegment(resolved) ? SKIP_REF : sprite(resolved));
+                }
+                default -> {
+                    // Empty token: no slot.
+                }
+            }
         }
         return List.copyOf(out);
     }
