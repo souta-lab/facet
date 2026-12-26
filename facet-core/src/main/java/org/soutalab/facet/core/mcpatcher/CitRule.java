@@ -924,17 +924,40 @@ public record CitRule(
     }
 
     private static int[] strictRange(String s) {
-        String t = asciiTrim(s);
+        // Scan the trimmed bounds in place (#1822): this runs for every
+        // damage=/stackSize=/enchantment token on every CIT rule parse
+        // (and again in overspan/outside/levels), and the old shape
+        // copied the trimmed token, copied each end out with substring,
+        // re-trimmed each copy, then let Integer.parseInt walk the
+        // digits a second time. Bounds into the original token rule
+        // identically: the open-ended form is a trailing '-' inside the
+        // trimmed bounds, the separator is the first '-' after the
+        // first trimmed character, and each end keeps parseStrictEnd's
+        // rulings below.
+        int lo = 0;
+        int hi = s.length();
+        while (lo < hi && isAsciiWhitespace(s.charAt(lo))) {
+            lo++;
+        }
+        while (hi > lo && isAsciiWhitespace(s.charAt(hi - 1))) {
+            hi--;
+        }
         try {
-            if (t.endsWith("-")) {
-                return new int[]{parseStrictEnd(t.substring(0, t.length() - 1)), Integer.MIN_VALUE};
+            if (hi > lo && s.charAt(hi - 1) == '-') {
+                return new int[]{parseStrictEnd(s, lo, hi - 1), Integer.MIN_VALUE};
             }
-            int dash = t.indexOf('-', 1);
-            if (dash > 0) {
-                return new int[]{parseStrictEnd(t.substring(0, dash)),
-                        parseStrictEnd(t.substring(dash + 1))};
+            int dash = -1;
+            for (int i = lo + 1; i < hi; i++) {
+                if (s.charAt(i) == '-') {
+                    dash = i;
+                    break;
+                }
             }
-            int v = parseStrictEnd(t);
+            if (dash > lo) {
+                return new int[]{parseStrictEnd(s, lo, dash),
+                        parseStrictEnd(s, dash + 1, hi)};
+            }
+            int v = parseStrictEnd(s, lo, hi);
             return new int[]{v, v};
         } catch (NumberFormatException e) {
             return null;
@@ -950,24 +973,47 @@ public record CitRule(
      * the plain form, even though the grammar writes neither and other
      * garbled tokens already refuse the rule whole.
      */
-    private static int parseStrictEnd(String s) {
-        String t = asciiTrim(s);
-        int start = t.startsWith("-") ? 1 : 0;
-        if (start == t.length()) {
+    private static int parseStrictEnd(String s, int from, int to) {
+        int lo = from;
+        int hi = to;
+        while (lo < hi && isAsciiWhitespace(s.charAt(lo))) {
+            lo++;
+        }
+        while (hi > lo && isAsciiWhitespace(s.charAt(hi - 1))) {
+            hi--;
+        }
+        boolean negative = lo < hi && s.charAt(lo) == '-';
+        int start = negative ? lo + 1 : lo;
+        if (start == hi) {
             throw new NumberFormatException(s);
         }
         boolean nonZero = false;
-        for (int i = start; i < t.length(); i++) {
-            char c = t.charAt(i);
+        // Accumulate negatively, exactly as Integer.parseInt does, so
+        // -2147483648 lands and one past either end refuses instead
+        // of wrapping.
+        int limit = negative ? Integer.MIN_VALUE : -Integer.MAX_VALUE;
+        int multmin = limit / 10;
+        int value = 0;
+        for (int i = start; i < hi; i++) {
+            char c = s.charAt(i);
             if (c < '0' || c > '9') {
                 throw new NumberFormatException(s);
             }
             nonZero |= c != '0';
+            int digit = c - '0';
+            if (value < multmin) {
+                throw new NumberFormatException(s);
+            }
+            value *= 10;
+            if (value < limit + digit) {
+                throw new NumberFormatException(s);
+            }
+            value -= digit;
         }
-        if (start == 1 && !nonZero) {
+        if (negative && !nonZero) {
             throw new NumberFormatException(s);
         }
-        return Integer.parseInt(t);
+        return negative ? value : -value;
     }
 
     /**
