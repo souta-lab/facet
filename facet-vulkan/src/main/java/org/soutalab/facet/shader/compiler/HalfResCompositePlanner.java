@@ -52,6 +52,23 @@ public final class HalfResCompositePlanner {
 
     /** Why a candidate (Deferred/Composite) pass was not selected for half-res execution. */
     public record Rejection(String passName, String reason) {
+
+        public Rejection {
+            // The planner only builds one from a candidate pass's own name
+            // and a named reason (a literal, or a join of the conditions
+            // that kept the pass out, non-empty by construction). A
+            // directly built rejection with a null or blank half froze
+            // unchecked, and the FACET_HALFRES_REJECT readout then named
+            // no pass or no reason. Refuse by name where it freezes.
+            if (passName == null || passName.isBlank()) {
+                throw new IllegalArgumentException(
+                        "half-res rejection passName must not be null or blank: " + passName);
+            }
+            if (reason == null || reason.isBlank()) {
+                throw new IllegalArgumentException(
+                        "half-res rejection reason must not be null or blank: " + reason);
+            }
+        }
     }
 
     /** Plans plus the per-pass rejection readout for every unselected candidate pass. */
