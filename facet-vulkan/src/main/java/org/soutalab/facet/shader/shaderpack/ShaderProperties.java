@@ -1255,9 +1255,9 @@ public class ShaderProperties {
 		return parts;
 	}
 
-	// The seven split sites asciiSplit does not cover (weather and
-	// texture. values, the variable./uniform. pass names, the
-	// whitespaced lists and texture definitions) keep their exact
+	// The six split sites asciiSplit does not cover (weather and
+	// texture. values, the variable./uniform. pass names and
+	// texture definitions) keep their exact
 	// String.split ruling - no Unicode-padding refusal - but split
 	// on two constant texts, so the patterns compile once here
 	// instead of on every directive value on pack load. Pattern is
@@ -1633,15 +1633,36 @@ public class ShaderProperties {
 	// list (an empty screen, no phantom feature flag), not one phantom
 	// empty element. Lists are whitespace-separated like every
 	// neighbouring directive, so a tab separates two options instead of
-	// joining them into one phantom token that never matches.
+	// joining them into one phantom token that never matches. The
+	// surviving tokens are exactly the maximal runs of non-\\s
+	// characters, so scan for those runs in place instead of building
+	// a regex Matcher and a token array only to filter its empties
+	// back out on every list directive at pack load. \\s is exactly
+	// space, tab, newline, vertical tab, form feed and carriage
+	// return - NBSP and other Unicode spaces stay inside a token,
+	// exactly as the regex split ruled.
 	private static List<String> splitWhitespacedList(String value) {
 		final List<String> elements = new ArrayList<>();
-		for (String element : splitWhitespace(value)) {
-			if (!element.isEmpty()) {
-				elements.add(element);
+		int length = value.length();
+		int i = 0;
+		while (i < length) {
+			while (i < length && isRegexWhitespace(value.charAt(i))) {
+				i++;
+			}
+			int start = i;
+			while (i < length && !isRegexWhitespace(value.charAt(i))) {
+				i++;
+			}
+			if (i > start) {
+				elements.add(value.substring(start, i));
 			}
 		}
 		return elements;
+	}
+
+	private static boolean isRegexWhitespace(char c) {
+		return c == ' ' || c == '\t' || c == '\n' || c == '\u000B'
+				|| c == '\f' || c == '\r';
 	}
 
 	private void handleWhitespacedListDirective(String key, String value, String expectedKey, Consumer<List<String>> handler) {
