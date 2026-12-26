@@ -21,7 +21,45 @@ public final class CemProgram {
             String id,
             boolean vanilla,
             int parentIndex,
-            CemPart customPart) {}
+            CemPart customPart) {
+        public PartSlot {
+            // The parser allocates slots in pre-order: a vanilla root
+            // (parentIndex -1, no custom geometry, named by its vanilla
+            // part id), then each custom part under an earlier slot,
+            // first as a placeholder and finally carrying the CemPart
+            // built for that same index/parent/id. A directly built
+            // slot could freeze a negative or self/later parent (the
+            // world-matrix walk then cycles or reads another part's
+            // transform), a vanilla slot carrying custom geometry, or
+            // a custom part that disagrees with its slot, so the flat
+            // table and the part tree would key the same part two ways.
+            if (index < 0) {
+                throw new IllegalArgumentException(
+                        "PartSlot index must not be negative: " + index);
+            }
+            if (parentIndex < -1 || parentIndex >= index) {
+                throw new IllegalArgumentException(
+                        "PartSlot parentIndex must be -1 or an earlier part slot: parentIndex="
+                                + parentIndex + " index=" + index);
+            }
+            if (vanilla && (id == null || parentIndex != -1 || customPart != null)) {
+                throw new IllegalArgumentException(
+                        "PartSlot vanilla slot must name its part with no parent or custom part: id="
+                                + id + " parentIndex=" + parentIndex
+                                + " customPart=" + customPart);
+            }
+            if (customPart != null && (customPart.index() != index
+                    || customPart.parentIndex() != parentIndex
+                    || !Objects.equals(customPart.id(), id))) {
+                throw new IllegalArgumentException(
+                        "PartSlot customPart must agree with its slot: index=" + index
+                                + " parentIndex=" + parentIndex + " id=" + id
+                                + " customPart index=" + customPart.index()
+                                + " parentIndex=" + customPart.parentIndex()
+                                + " id=" + customPart.id());
+            }
+        }
+    }
 
     public record VanillaPartSpec(String name, List<String> knownChildNames) {
         public VanillaPartSpec {
