@@ -870,7 +870,7 @@ public final class SkyLayer {
      */
     private static int parseTimeField(String raw) {
         String t = asciiTrim(raw);
-        if (t.isEmpty() || !t.chars().allMatch(c -> c >= '0' && c <= '9')) {
+        if (!isPlainDigits(t)) {
             return -1;
         }
         try {
@@ -878,6 +878,39 @@ public final class SkyLayer {
         } catch (NumberFormatException e) {
             return -1;
         }
+    }
+
+    // Plain-digit guards in this class run for every time field, range end and
+    // plain integer a sky layer declares on pack load. Each used to
+    // allocate a chars() stream (plus its lambda) just to scan a short
+    // token; these in-place scans accept exactly the same spellings:
+    // non-empty, every char in '0'..'9' (fullwidth and other Unicode
+    // digits still miss), and for signed zero every char '0'.
+    // Package-private pure seats so the contract test judges the scans
+    // directly against the old stream form.
+    static boolean isPlainDigits(String text) {
+        if (text.isEmpty()) {
+            return false;
+        }
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c < '0' || c > '9') {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    static boolean isAllZeroDigits(String text) {
+        if (text.isEmpty()) {
+            return false;
+        }
+        for (int i = 0; i < text.length(); i++) {
+            if (text.charAt(i) != '0') {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static double secondsToAngleRadians(int seconds) {
@@ -1253,8 +1286,8 @@ public final class SkyLayer {
         // (+64) and signed zero (-0), landing them as the plain
         // form, mirroring CTM heights= / CIT range ends.
         String digits = t.startsWith("-") ? t.substring(1) : t;
-        if (digits.isEmpty() || !digits.chars().allMatch(c -> c >= '0' && c <= '9')
-                || (t.startsWith("-") && digits.chars().allMatch(c -> c == '0'))) {
+        if (!isPlainDigits(digits)
+                || (t.startsWith("-") && isAllZeroDigits(digits))) {
             return null;
         }
         try {
@@ -1314,7 +1347,7 @@ public final class SkyLayer {
      * callers keep their existing invalid/rejected handling.
      */
     private static int parsePlainInt(String text) {
-        if (text.isEmpty() || !text.chars().allMatch(c -> c >= '0' && c <= '9')) {
+        if (!isPlainDigits(text)) {
             throw new NumberFormatException("not plain digits: " + text);
         }
         return Integer.parseInt(text);
