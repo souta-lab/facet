@@ -111,7 +111,7 @@ public final class MobRuleList {
             if (biomeId == null || asciiTrimStart(biomeId, 0, biomeId.length()) >= biomeId.length()) {
                 return false;
             }
-            String biome = stripNamespace(normalizeBiome(biomeId));
+            String biome = normalizedBiomeKey(biomeId);
             if (biome.isEmpty() || excludedBiomes.contains(biome)) {
                 return false;
             }
@@ -196,7 +196,7 @@ public final class MobRuleList {
      * whitespace, {@code _}, and {@code -} removed, so the legacy pack
      * spelling {@code ExtremeHills} and the registry id
      * {@code minecraft:extreme_hills} compare equal once the namespace is
-     * stripped (see {@link #stripNamespace}). ASCII-only:
+     * stripped (see {@link #normalizedBiomeKey}). ASCII-only:
      * {@link Character#toLowerCase} also folds the Kelvin sign
      * (U+212A) to {@code k}, so a Kelvin-sign {@code darkforest} token landed
      * as {@code darkforest} instead of staying a differing name like
@@ -211,7 +211,7 @@ public final class MobRuleList {
         // own normalized form, so hand it back instead of building a
         // copy of the same characters. This runs in matchesBiome on
         // every mob check and per biomes= token at pack load; the
-        // namespace colon is stripNamespace's, so it stays.
+        // namespace colon is normalizedBiomeKey's, so it stays.
         boolean canonical = true;
         for (int i = 0; i < biome.length(); i++) {
             char c = biome.charAt(i);
@@ -234,10 +234,26 @@ public final class MobRuleList {
         return out.toString();
     }
 
-    /** Drops a {@code namespace:} prefix from a normalized biome id. */
-    private static String stripNamespace(String normalized) {
-        int colon = normalized.indexOf(':');
-        return colon >= 0 ? normalized.substring(colon + 1) : normalized;
+    // Package-private so the contract test can pin the tail-only
+    // ruling. matchesBiome runs this on every mob check (and the
+    // biomes= parse on every token at pack load): the old form
+    // normalized the whole id first, so a namespaced id whose tail
+    // needed work (minecraft:extreme_hills) paid a StringBuilder
+    // copy of namespace and tail together, then a second substring
+    // copy cutting the namespace back off - and a namespace needing
+    // work forced the builder even when the tail was already
+    // canonical. Normalization drops whitespace/_/- and folds A-Z;
+    // it never creates or removes a colon, so the first colon of
+    // the raw id is the first colon of the normalized id and the
+    // normalized tail is exactly normalizeBiome of the raw tail.
+    // Cut at that colon first and normalize only the tail; a
+    // canonical tail is the substring itself, with no builder.
+    static String normalizedBiomeKey(String biomeId) {
+        if (biomeId == null) {
+            return "";
+        }
+        int colon = biomeId.indexOf(':');
+        return normalizeBiome(colon >= 0 ? biomeId.substring(colon + 1) : biomeId);
     }
 
     /**
@@ -819,7 +835,7 @@ public final class MobRuleList {
             if (name.startsWith("!")) {
                 return "has a misplaced '!' (only the first token may start with '!')";
             }
-            String norm = stripNamespace(normalizeBiome(name));
+            String norm = normalizedBiomeKey(name);
             if (norm.isEmpty()) {
                 return "has an unparseable biome name";
             }
