@@ -31,6 +31,12 @@ public abstract class CachedUniform implements VariableExpression {
     private boolean changed = true;
 
     public CachedUniform(String name, UniformUpdateFrequency updateFrequency) {
+        if (name == null || name.isBlank()) {
+            throw new IllegalArgumentException("name must not be null or blank: " + name);
+        }
+        if (updateFrequency == null) {
+            throw new NullPointerException("updateFrequency for cached uniform " + name);
+        }
         this.name = name;
         this.updateFrequency = updateFrequency;
     }
