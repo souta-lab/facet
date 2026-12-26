@@ -39,7 +39,7 @@ public interface TypedFunction {
 		private final boolean isConstant;
 
 		public Parameter(Type type, boolean isConstant) {
-			this.type = type;
+			this.type = Objects.requireNonNull(type, "type");
 			this.isConstant = isConstant;
 		}
 

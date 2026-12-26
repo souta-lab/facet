@@ -15,6 +15,11 @@ public abstract class AbstractTypedFunction implements TypedFunction {
 		// equals/hashCode are computed over this table, so the function
 		// owns its copy: retaining the caller's array would let a later
 		// write through it change the installed signature (and its hash).
+		if (parameters != null) {
+			for (int i = 0; i < parameters.length; i++) {
+				Objects.requireNonNull(parameters[i], "parameters[" + i + "]");
+			}
+		}
 		this.parameters = parameters == null ? null : parameters.clone();
 		this.priority = priority;
 		this.isPure = isPure;
