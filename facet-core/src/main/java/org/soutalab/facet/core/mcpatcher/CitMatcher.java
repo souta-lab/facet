@@ -350,10 +350,20 @@ public final class CitMatcher {
      * leading {@code !} (OptiFine form, D6).
      */
     static boolean nbtConditionMatches(Map<String, Object> nbt, String path, String expected) {
-        if (nbtValueRefusal(expected) != null) {
+        boolean negate = expected != null && expected.startsWith("!");
+        int wantStart = negate ? 1 : 0;
+        // A plain raw: body was SNBT-parsed twice per evaluation: once
+        // by the refusal check below, then again for every collected
+        // value the matcher compared (once per armor layer per entity
+        // per frame for a matching rule, more behind a * segment).
+        // The refusal check now hands its one canonical parse to the
+        // matcher; a combinable raw:pattern:/raw:regex: body parses
+        // no SNBT in either seat and leaves the holder empty.
+        String[] parsedRaw = expected != null && hasPrefix(expected, wantStart, "raw:")
+                ? new String[1] : null;
+        if (nbtValueRefusal(expected, parsedRaw) != null) {
             return false;
         }
-        boolean negate = expected != null && expected.startsWith("!");
         // The value form is scanned on its bounds in the original
         // string instead of copied out from behind the '!' (and then
         // again from behind its exists:/pattern:/range: prefix) on
@@ -361,7 +371,6 @@ public final class CitMatcher {
         // frame for a matching rule. Only a regex: body (the compile
         // cache key) and a plain raw: body (the SNBT parser's input)
         // are still copied, because those consumers keep the string.
-        int wantStart = negate ? 1 : 0;
         List<Object> values = new ArrayList<>();
         // Walk the path in place instead of splitting it into a segment
         // array (plus split's own list) on every condition evaluation -
@@ -385,7 +394,8 @@ public final class CitMatcher {
         }
         boolean any = false;
         for (Object value : values) {
-            if (valueMatches(value, expected, wantStart)) {
+            if (valueMatches(value, expected, wantStart,
+                    parsedRaw == null ? null : parsedRaw[0])) {
                 any = true;
                 break;
             }
@@ -481,12 +491,22 @@ public final class CitMatcher {
      * scalar, compound, list or typed-array SNBT value.
      */
     static String nbtValueRefusal(String expected) {
+        return nbtValueRefusal(expected, null);
+    }
+
+    /**
+     * As above, additionally handing a plain {@code raw:} body's one
+     * canonical SNBT parse back in {@code parsedRaw[0]} (when the
+     * holder is non-null and the body is valid) so the matcher need
+     * not parse the same body again per collected value.
+     */
+    private static String nbtValueRefusal(String expected, String[] parsedRaw) {
         if (expected == null) {
             return null;
         }
         int start = expected.startsWith("!") ? 1 : 0;
         if (hasPrefix(expected, start, "raw:")) {
-            return rawRefusal(expected, start + "raw:".length());
+            return rawRefusal(expected, start + "raw:".length(), parsedRaw);
         }
         // Unrolled instead of a fresh two-element form array per
         // evaluation; the forms cannot both prefix one value, so the
@@ -593,7 +613,8 @@ public final class CitMatcher {
         return out == null ? s : out.toString();
     }
 
-    private static boolean valueMatches(Object value, String want, int start) {
+    private static boolean valueMatches(Object value, String want, int start,
+            String parsedRaw) {
         if (value == null || want == null) {
             return false;
         }
@@ -616,7 +637,7 @@ public final class CitMatcher {
             return rangeMatches(value, want, start + "range:".length());
         }
         if (hasPrefix(want, start, "raw:")) {
-            return rawMatches(value, want, start + "raw:".length());
+            return rawMatches(value, want, start + "raw:".length(), parsedRaw);
         }
         return actual.length() == want.length() - start
                 && want.regionMatches(start, actual, 0, actual.length());
@@ -635,7 +656,7 @@ public final class CitMatcher {
      * exactly, element type included: a byte array is not a list of
      * bytes, and an int array is not a byte array.
      */
-    private static String rawRefusal(String body, int start) {
+    private static String rawRefusal(String body, int start, String[] parsedRaw) {
         // Unrolled instead of a fresh four-element prefix array per
         // evaluation; no two forms prefix one body, so each check
         // lands exactly where the loop's did. Only a regex inner form
@@ -665,10 +686,15 @@ public final class CitMatcher {
                     + " values are not supported";
         }
         String rawBody = body.substring(start);
-        return parseRawValue(rawBody) == null ? "invalid raw (" + rawBody + ")" : null;
+        String parsed = parseRawValue(rawBody);
+        if (parsed != null && parsedRaw != null) {
+            parsedRaw[0] = parsed;
+        }
+        return parsed == null ? "invalid raw (" + rawBody + ")" : null;
     }
 
-    private static boolean rawMatches(Object value, String body, int start) {
+    private static boolean rawMatches(Object value, String body, int start,
+            String parsedRaw) {
         String raw = rawForm(value);
         if (raw == null) {
             return false;
@@ -687,7 +713,10 @@ public final class CitMatcher {
             return compileCached(body.substring(start + "iregex:".length()),
                     Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE).matcher(raw).matches();
         }
-        String want = parseRawValue(body.substring(start));
+        // The refusal check's parse of this same plain body, when the
+        // caller handed it over; only a caller without one reparses.
+        String want = parsedRaw != null ? parsedRaw
+                : parseRawValue(body.substring(start));
         return want != null && want.equals(raw);
     }
 
