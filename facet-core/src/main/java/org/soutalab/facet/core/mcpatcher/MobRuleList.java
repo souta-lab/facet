@@ -108,7 +108,7 @@ public final class MobRuleList {
             // instead of matching like any other differing biome name
             // (an NBSP-only id already did). normalizeBiome below
             // already treats whitespace as ASCII.
-            if (biomeId == null || asciiTrim(biomeId).isEmpty()) {
+            if (biomeId == null || asciiTrimStart(biomeId, 0, biomeId.length()) >= biomeId.length()) {
                 return false;
             }
             String biome = stripNamespace(normalizeBiome(biomeId));
@@ -693,8 +693,8 @@ public final class MobRuleList {
         if (minText == null && maxText == null) {
             return null;
         }
-        Integer min = minText == null ? Integer.valueOf(Integer.MIN_VALUE) : parseHeightInt(minText);
-        Integer max = maxText == null ? Integer.valueOf(Integer.MAX_VALUE) : parseHeightInt(maxText);
+        Integer min = minText == null ? Integer.valueOf(Integer.MIN_VALUE) : parseHeightInt(minText, 0, minText.length());
+        Integer max = maxText == null ? Integer.valueOf(Integer.MAX_VALUE) : parseHeightInt(maxText, 0, maxText.length());
         if (min == null || max == null || min > max) {
             return INVALID_BOUNDS;
         }
@@ -727,8 +727,8 @@ public final class MobRuleList {
             long contribution = 1;
             int dash = token.indexOf('-');
             if (dash > 0 && dash + 1 < token.length()) {
-                Integer start = parsePositiveInt(token.substring(0, dash));
-                Integer end = parsePositiveInt(token.substring(dash + 1));
+                Integer start = parsePositiveInt(token, 0, dash);
+                Integer end = parsePositiveInt(token, dash + 1, token.length());
                 if (start != null && end != null) {
                     long span = Math.abs((long) end - (long) start);
                     contribution = span > TileRange.MAX_RANGE_SPAN ? 1 : span + 1;
@@ -746,8 +746,8 @@ public final class MobRuleList {
     private static boolean parseSkinToken(String token, List<Integer> out) {
         int dash = token.indexOf('-');
         if (dash > 0 && dash + 1 < token.length()) {
-            Integer start = parsePositiveInt(token.substring(0, dash));
-            Integer end = parsePositiveInt(token.substring(dash + 1));
+            Integer start = parsePositiveInt(token, 0, dash);
+            Integer end = parsePositiveInt(token, dash + 1, token.length());
             if (start != null && end != null) {
                 long span = Math.abs((long) end - (long) start);
                 if (span > 65_536L) {
@@ -768,7 +768,7 @@ public final class MobRuleList {
             }
             return false;
         }
-        Integer single = parsePositiveInt(token);
+        Integer single = parsePositiveInt(token, 0, token.length());
         if (single != null) {
             out.add(single);
             return true;
@@ -782,26 +782,19 @@ public final class MobRuleList {
         }
         List<Integer> out = new ArrayList<>(tokens.size());
         for (String token : tokens) {
-            String t = asciiTrim(token);
-            // Plain digits only: parseInt would also accept a leading
-            // '+' (+5) and signed zero (-0), landing them as the plain
-            // form, mirroring heights.N= values.
-            if (!isAllAsciiDigits(t, 0)) {
+            // Plain digits only, scanned in place on the ASCII-trimmed
+            // bounds: parseInt would also accept a leading '+' (+5)
+            // and signed zero (-0), landing them as the plain form,
+            // mirroring heights.N= values. A negative weight used to
+            // clamp to 0, so "-5 -1" became [0, 0] and the entry
+            // matched while picking nothing it was told to; like an
+            // unparseable token it refuses the entry (an explicit 0
+            // stays valid: that skin is never picked).
+            Integer w = parseNonNegativeInt(token, 0, token.length());
+            if (w == null) {
                 return null;
             }
-            try {
-                int w = Integer.parseInt(t);
-                if (w < 0) {
-                    // A negative weight used to clamp to 0, so "-5 -1" became [0, 0] and the
-                    // entry matched while picking nothing it was told to, and "-5 1" made the
-                    // first skin unpickable with no word. Like an unparseable token it refuses
-                    // the entry (an explicit 0 stays valid: that skin is never picked).
-                    return null;
-                }
-                out.add(w);
-            } catch (NumberFormatException ignored) {
-                return null;
-            }
+            out.add(w);
         }
         return out;
     }
@@ -848,7 +841,7 @@ public final class MobRuleList {
         }
         List<HeightRange> out = new ArrayList<>(tokens.size());
         for (String token : tokens) {
-            HeightRange range = parseHeightRange(asciiTrim(token));
+            HeightRange range = parseHeightRange(token);
             if (range == null) {
                 return null;
             }
@@ -858,15 +851,20 @@ public final class MobRuleList {
     }
 
     private static HeightRange parseHeightRange(String token) {
+        // Scan the ASCII-trimmed bounds in place: the old form cut a
+        // trimmed copy of every token and a substring of each end
+        // only to parse them, keeping none of the copies.
+        int start = asciiTrimStart(token, 0, token.length());
+        int end = asciiTrimEnd(token, start, token.length());
         // A parenthesised end is one number, sign included: (-3)-64, (-3)-(-1).
         int dash;
-        if (token.startsWith("(")) {
-            int close = token.indexOf(')');
-            if (close < 0) {
+        if (start < end && token.charAt(start) == '(') {
+            int close = token.indexOf(')', start);
+            if (close < 0 || close >= end) {
                 return null;
             }
-            if (close == token.length() - 1) {
-                Integer single = parseHeightEnd(token);
+            if (close == end - 1) {
+                Integer single = parseHeightEnd(token, start, end);
                 return single == null ? null : new HeightRange(single, single);
             }
             if (token.charAt(close + 1) != '-') {
@@ -874,26 +872,28 @@ public final class MobRuleList {
             }
             dash = close + 1;
         } else {
-            // Find the separator after index 0 so "-10-20" keeps its sign.
-            dash = token.indexOf('-', 1);
-            if (dash < 0) {
-                Integer single = parseHeightEnd(token);
+            // Find the separator after the first character so "-10-20"
+            // keeps its sign.
+            dash = start < end ? token.indexOf('-', start + 1) : -1;
+            if (dash < 0 || dash >= end) {
+                Integer single = parseHeightEnd(token, start, end);
                 return single == null ? null : new HeightRange(single, single);
             }
         }
-        Integer min = parseHeightEnd(token.substring(0, dash));
-        Integer max = parseHeightEnd(token.substring(dash + 1));
+        Integer min = parseHeightEnd(token, start, dash);
+        Integer max = parseHeightEnd(token, dash + 1, end);
         return min == null || max == null ? null
                 : new HeightRange(Math.min(min, max), Math.max(min, max));
     }
 
-    private static Integer parseHeightEnd(String text) {
-        String t = asciiTrim(text);
-        boolean parenthesised = t.startsWith("(") && t.endsWith(")") && t.length() > 2;
-        if (parenthesised) {
-            t = t.substring(1, t.length() - 1);
-        }
-        Integer value = parseHeightInt(t);
+    private static Integer parseHeightEnd(String text, int from, int to) {
+        int start = asciiTrimStart(text, from, to);
+        int end = asciiTrimEnd(text, start, to);
+        boolean parenthesised = end - start > 2
+                && text.charAt(start) == '(' && text.charAt(end - 1) == ')';
+        Integer value = parenthesised
+                ? parseHeightInt(text, start + 1, end - 1)
+                : parseHeightInt(text, start, end);
         // Parentheses are only the negative-end spelling ((-3)-64);
         // a parenthesised non-negative end such as (64) is garbled,
         // not the plain 64 form, mirroring CTM heights=.
@@ -1009,28 +1009,11 @@ public final class MobRuleList {
     }
 
     /**
-     * One {@code skins.N} token/range end, {@code professions.N} id or
-     * {@code .N} entry index: plain digits only. {@code parseInt} would
-     * also accept a leading {@code +} ({@code skins.1=+5},
-     * {@code professions.1=+1}, {@code skins.+1=5}) and signed zero
-     * ({@code professions.1=-0}), landing them as the plain form,
-     * mirroring {@code weights.N=} / {@code heights.N=} values in this
-     * file; garbled tokens and indices already refuse the entry.
-     */
-    private static Integer parsePlainDigits(String s) {
-        String t = asciiTrim(s);
-        if (!isAllAsciiDigits(t, 0)) {
-            return null;
-        }
-        return parseSignedInt(t);
-    }
-
-    /**
      * Plain ASCII digits in {@code s[start, end)} (ASCII-whitespace
      * padded, as the substring form trimmed), parsed in place: a
      * leading {@code +}, a sign, a Unicode digit or a value past
      * {@link Integer#MAX_VALUE} refuses exactly as
-     * {@link #parsePlainDigits} did on the cut-out text, and a long
+     * the copying form did on the cut-out text, and a long
      * leading-zero run still lands on its value.
      */
     private static Integer parseNonNegativeInt(String s, int start, int end) {
@@ -1060,8 +1043,9 @@ public final class MobRuleList {
         return value;
     }
 
-    private static Integer parsePositiveInt(String s) {
-        Integer v = parsePlainDigits(s);
+    /** One {@code skins.N} token/range end in {@code s[start, end)}: plain digits, at least 1. */
+    private static Integer parsePositiveInt(String s, int start, int end) {
+        Integer v = parseNonNegativeInt(s, start, end);
         return v != null && v >= 1 ? v : null;
     }
 
@@ -1073,48 +1057,36 @@ public final class MobRuleList {
      * ({@code -0}), landing them as the plain form, mirroring Sky
      * {@code heights=} / CTM {@code heights=} ends.
      */
-    private static Integer parseHeightInt(String s) {
-        String t = asciiTrim(s);
-        boolean negative = t.startsWith("-");
-        int start = negative ? 1 : 0;
-        if (!isAllAsciiDigits(t, start)
-                || (negative && isAllAsciiZeroes(t, start))) {
+    private static Integer parseHeightInt(String s, int from, int to) {
+        int first = asciiTrimStart(s, from, to);
+        int last = asciiTrimEnd(s, first, to);
+        boolean negative = first < last && s.charAt(first) == '-';
+        int i = negative ? first + 1 : first;
+        if (i >= last) {
             return null;
         }
-        return parseSignedInt(t);
-    }
-
-    /**
-     * True when {@code s[start..]} is non-empty and all ASCII digits,
-     * scanned in place: the stream form allocated an {@code IntStream}
-     * (and its lambda) for every entry index, skin, weight and height
-     * token at pack load. ASCII-only, so a Unicode digit still refuses
-     * exactly as the stream check did.
-     */
-    private static boolean isAllAsciiDigits(String s, int start) {
-        if (start >= s.length()) {
-            return false;
-        }
-        for (int i = start; i < s.length(); i++) {
+        // Accumulate the magnitude in place, capped at the int limit
+        // for the sign, so a value past it refuses exactly as
+        // Integer.parseInt did and a long leading-zero run still
+        // lands on its value.
+        long limit = negative ? -(long) Integer.MIN_VALUE : Integer.MAX_VALUE;
+        long value = 0;
+        boolean nonZero = false;
+        for (; i < last; i++) {
             char c = s.charAt(i);
             if (c < '0' || c > '9') {
-                return false;
+                return null;
+            }
+            nonZero |= c != '0';
+            value = value * 10 + (c - '0');
+            if (value > limit) {
+                return null;
             }
         }
-        return true;
-    }
-
-    /** True when {@code s[start..]} is non-empty and all {@code '0'}. */
-    private static boolean isAllAsciiZeroes(String s, int start) {
-        if (start >= s.length()) {
-            return false;
+        if (negative && !nonZero) {
+            return null;
         }
-        for (int i = start; i < s.length(); i++) {
-            if (s.charAt(i) != '0') {
-                return false;
-            }
-        }
-        return true;
+        return (int) (negative ? -value : value);
     }
 
     // Properties whitespace is ASCII: String.trim also strips the
@@ -1143,23 +1115,21 @@ public final class MobRuleList {
         return s.substring(first, last);
     }
 
-    private static String asciiTrim(String s) {
-        int start = 0;
-        int end = s.length();
-        while (start < end && isAsciiWhitespace(s.charAt(start))) {
-            start++;
+    /** First index in {@code s[start, end)} past ASCII-whitespace pads. */
+    private static int asciiTrimStart(String s, int start, int end) {
+        int first = start;
+        while (first < end && isAsciiWhitespace(s.charAt(first))) {
+            first++;
         }
-        while (end > start && isAsciiWhitespace(s.charAt(end - 1))) {
-            end--;
-        }
-        return s.substring(start, end);
+        return first;
     }
 
-    private static Integer parseSignedInt(String s) {
-        try {
-            return Integer.parseInt(asciiTrim(s));
-        } catch (NumberFormatException e) {
-            return null;
+    /** End index of {@code s[start, end)} before ASCII-whitespace pads. */
+    private static int asciiTrimEnd(String s, int start, int end) {
+        int last = end;
+        while (last > start && isAsciiWhitespace(s.charAt(last - 1))) {
+            last--;
         }
+        return last;
     }
 }
