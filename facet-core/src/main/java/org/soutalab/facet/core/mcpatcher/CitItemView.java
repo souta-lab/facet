@@ -57,7 +57,14 @@ public final class CitItemView {
     public CitItemView(String itemId, int damage, int maxDamage, int stackSize,
             Map<Integer, Integer> enchantments, Map<String, Object> nbt,
             Map<String, Integer> enchantmentNames) {
-        this.itemId = itemId;
+        // The empty hand is spelled "" (ForgeCitItemView), and the
+        // matcher normalizes a null id to that same empty form, so a
+        // null frozen in here was a second spelling of empty: it
+        // matched exactly like the "" view while equals/hashCode
+        // treated the two as different entries. Refuse it by name;
+        // "" stays legal, and null maps below keep their documented
+        // empty-half meaning.
+        this.itemId = Objects.requireNonNull(itemId, "itemId");
         this.damage = damage;
         this.maxDamage = maxDamage;
         this.stackSize = stackSize;
@@ -76,7 +83,7 @@ public final class CitItemView {
     private CitItemView(String itemId, int damage, int maxDamage, int stackSize,
             Supplier<Enchantments> enchantmentSupplier,
             Supplier<Map<String, Object>> nbtSupplier) {
-        this.itemId = itemId;
+        this.itemId = Objects.requireNonNull(itemId, "itemId");
         this.damage = damage;
         this.maxDamage = maxDamage;
         this.stackSize = stackSize;
