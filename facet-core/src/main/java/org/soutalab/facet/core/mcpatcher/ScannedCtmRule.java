@@ -1,6 +1,7 @@
 package org.soutalab.facet.core.mcpatcher;
 
 import java.util.List;
+import java.util.Objects;
 
 /**
  * A {@link CtmRule} plus the consumer-side data the grammar record does
@@ -25,6 +26,12 @@ public record ScannedCtmRule(
         boolean verticalFirst) {
 
     public ScannedCtmRule {
+        // The grammar rule and its properties path are the entry itself:
+        // effectiveMatchBlocks/matchesTile dereference both, so a null
+        // either froze here and died unnamed at first match check.
+        // Refuse by name; a null table below stays null, as pinned.
+        Objects.requireNonNull(rule, "ScannedCtmRule rule");
+        Objects.requireNonNull(propertiesPath, "ScannedCtmRule propertiesPath");
         // File frozen snapshots, not the caller's tables: the scanner
         // hands in the mutable lists TileRef.expand/TileRange.expand
         // built, and ModCtmTexture.rule hands in a subList view of the

@@ -25,7 +25,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class McPatcherPackIndexFrozenTablesContractTest {
 
     private static ScannedCtmRule ctm(String path) {
-        return new ScannedCtmRule(null, List.of(), 1, 1, List.of(), path);
+        // A null grammar rule is refused by name now; the index contract
+        // only needs a real entry carrying the path.
+        CtmRule grammar = new CtmRule(CtmRule.Method.FIXED, List.of(0),
+                CtmRule.Connect.NONE, List.of(), List.of(), List.of(), List.of(),
+                List.of(), Integer.MIN_VALUE, Integer.MAX_VALUE, new int[] {1},
+                path, true, 1, false, 0, List.of(), 0);
+        return new ScannedCtmRule(grammar, List.of(), 1, 1, List.of(), path);
     }
 
     private static CitRule cit(String source) {
