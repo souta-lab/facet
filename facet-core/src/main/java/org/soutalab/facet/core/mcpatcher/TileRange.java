@@ -37,13 +37,17 @@ public final class TileRange {
         Objects.requireNonNull(tokens, "tokens");
         long total = 0;
         for (String token : tokens) {
-            String s = asciiTrim(token);
-            int dash = s.indexOf('-', 1);
+            Objects.requireNonNull(token, "token");
+            int start = trimStart(token, 0, token.length());
+            int end = trimEnd(token, start, token.length());
+            int dash = dashIndex(token, start, end);
             long contribution = 1;
-            if (dash > 0) {
+            if (dash > start) {
                 try {
-                    int a = parseTileIndex(asciiTrim(s.substring(0, dash)));
-                    int b = parseTileIndex(asciiTrim(s.substring(dash + 1)));
+                    int a = parseTileIndex(token,
+                            trimStart(token, start, dash), trimEnd(token, start, dash));
+                    int b = parseTileIndex(token,
+                            trimStart(token, dash + 1, end), trimEnd(token, dash + 1, end));
                     long span = Math.abs((long) b - (long) a);
                     contribution = span > MAX_RANGE_SPAN ? 1 : span + 1;
                 } catch (NumberFormatException ignored) {
@@ -83,19 +87,22 @@ public final class TileRange {
         }
         List<Integer> out = new ArrayList<>();
         for (String token : tokens) {
-            String t = asciiTrim(token);
+            Objects.requireNonNull(token, "token");
+            int start = trimStart(token, 0, token.length());
+            int end = trimEnd(token, start, token.length());
             // Any case, matching TileRef: <SKIP> is the slot marker, not
             // an unparseable token that merely happens to degrade to SKIP.
-            if (t.equalsIgnoreCase("<skip>") || t.equalsIgnoreCase("<null>")
-                    || t.equalsIgnoreCase("skip") || t.equalsIgnoreCase("null")) {
+            if (isSpecialToken(token, start, end)) {
                 out.add(SKIP);
                 continue;
             }
-            int dash = t.indexOf('-', 1);
-            if (dash > 0) {
+            int dash = dashIndex(token, start, end);
+            if (dash > start) {
                 try {
-                    int a = parseTileIndex(asciiTrim(t.substring(0, dash)));
-                    int b = parseTileIndex(asciiTrim(t.substring(dash + 1)));
+                    int a = parseTileIndex(token,
+                            trimStart(token, start, dash), trimEnd(token, start, dash));
+                    int b = parseTileIndex(token,
+                            trimStart(token, dash + 1, end), trimEnd(token, dash + 1, end));
                     long span = Math.abs((long) b - (long) a);
                     if (span > MAX_RANGE_SPAN) {
                         out.add(SKIP);
@@ -117,7 +124,7 @@ public final class TileRange {
                 }
             }
             try {
-                out.add(parseTileIndex(t));
+                out.add(parseTileIndex(token, start, end));
             } catch (NumberFormatException e) {
                 out.add(SKIP);
             }
@@ -136,22 +143,72 @@ public final class TileRange {
      * agree on which tokens are numeric.
      */
     static int parseTileIndex(String s) {
-        int start = s.startsWith("-") ? 1 : 0;
-        if (start == s.length()) {
-            throw new NumberFormatException(s);
+        return parseTileIndex(s, 0, s.length());
+    }
+
+    /**
+     * {@link #parseTileIndex(String)} over {@code s[start, end)} in
+     * place: the trimmed token and each range end used to be copied
+     * with {@code substring}, re-trimmed into another copy, walked
+     * for the digit check, then walked again by
+     * {@link Integer#parseInt}. The bounds now scan once, accumulating
+     * negatively so {@code -2147483648} lands and overflow refuses
+     * exactly as {@code parseInt} ruled; the refusal message still
+     * names the trimmed token, built only on that cold path.
+     */
+    private static int parseTileIndex(String s, int start, int end) {
+        boolean negative = start < end && s.charAt(start) == '-';
+        int i = negative ? start + 1 : start;
+        if (i == end) {
+            throw new NumberFormatException(s.substring(start, end));
         }
+        int limit = negative ? Integer.MIN_VALUE : -Integer.MAX_VALUE;
+        int multmin = limit / 10;
+        int result = 0;
         boolean nonZero = false;
-        for (int i = start; i < s.length(); i++) {
+        for (; i < end; i++) {
             char c = s.charAt(i);
             if (c < '0' || c > '9') {
-                throw new NumberFormatException(s);
+                throw new NumberFormatException(s.substring(start, end));
             }
-            nonZero |= c != '0';
+            int digit = c - '0';
+            nonZero |= digit != 0;
+            if (result < multmin) {
+                throw new NumberFormatException(s.substring(start, end));
+            }
+            result *= 10;
+            if (result < limit + digit) {
+                throw new NumberFormatException(s.substring(start, end));
+            }
+            result -= digit;
         }
-        if (start == 1 && !nonZero) {
-            throw new NumberFormatException(s);
+        if (negative && !nonZero) {
+            throw new NumberFormatException(s.substring(start, end));
         }
-        return Integer.parseInt(s);
+        return negative ? result : -result;
+    }
+
+    /** First {@code '-'} after the token's first character, or -1. */
+    private static int dashIndex(String s, int start, int end) {
+        for (int i = start + 1; i < end; i++) {
+            if (s.charAt(i) == '-') {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private static boolean isSpecialToken(String s, int start, int end) {
+        int length = end - start;
+        if (length == 6) {
+            return s.regionMatches(true, start, "<skip>", 0, 6)
+                    || s.regionMatches(true, start, "<null>", 0, 6);
+        }
+        if (length == 4) {
+            return s.regionMatches(true, start, "skip", 0, 4)
+                    || s.regionMatches(true, start, "null", 0, 4);
+        }
+        return false;
     }
 
     /**
@@ -167,8 +224,12 @@ public final class TileRange {
         int defined = Math.min(tokens.size(), w.length);
         long sum = 0;
         for (int i = 0; i < defined; i++) {
+            String token = tokens.get(i);
+            Objects.requireNonNull(token, "token");
+            int start = trimStart(token, 0, token.length());
             try {
-                w[i] = Math.max(0, Integer.parseInt(asciiTrim(tokens.get(i))));
+                w[i] = Math.max(0, parseWeight(token, start,
+                        trimEnd(token, start, token.length())));
             } catch (NumberFormatException e) {
                 w[i] = 1;
             }
@@ -192,15 +253,65 @@ public final class TileRange {
      */
     static String asciiTrim(String s) {
         Objects.requireNonNull(s, "token");
-        int start = 0;
-        int end = s.length();
+        int start = trimStart(s, 0, s.length());
+        return s.substring(start, trimEnd(s, start, s.length()));
+    }
+
+    private static int trimStart(String s, int start, int end) {
         while (start < end && isAsciiWhitespace(s.charAt(start))) {
             start++;
         }
+        return start;
+    }
+
+    private static int trimEnd(String s, int start, int end) {
         while (end > start && isAsciiWhitespace(s.charAt(end - 1))) {
             end--;
         }
-        return s.substring(start, end);
+        return end;
+    }
+
+    /**
+     * {@link Integer#parseInt} over {@code s[start, end)} in place,
+     * ruling for ruling: a leading {@code +} or {@code -} and Unicode
+     * decimal digits land exactly as {@code parseInt} accepted them
+     * (unlike tile indices, weights never refused those spellings),
+     * overflow and anything else refuse. The trimmed copy
+     * {@code parseInt} used to re-walk is gone.
+     */
+    private static int parseWeight(String s, int start, int end) {
+        boolean negative = false;
+        int i = start;
+        if (i < end) {
+            char first = s.charAt(i);
+            if (first == '-') {
+                negative = true;
+                i++;
+            } else if (first == '+') {
+                i++;
+            }
+        }
+        if (i == end) {
+            throw new NumberFormatException(s.substring(start, end));
+        }
+        int limit = negative ? Integer.MIN_VALUE : -Integer.MAX_VALUE;
+        int multmin = limit / 10;
+        int result = 0;
+        for (; i < end; i++) {
+            int digit = Character.digit(s.charAt(i), 10);
+            if (digit < 0) {
+                throw new NumberFormatException(s.substring(start, end));
+            }
+            if (result < multmin) {
+                throw new NumberFormatException(s.substring(start, end));
+            }
+            result *= 10;
+            if (result < limit + digit) {
+                throw new NumberFormatException(s.substring(start, end));
+            }
+            result -= digit;
+        }
+        return negative ? result : -result;
     }
 
     private static boolean isAsciiWhitespace(char c) {
