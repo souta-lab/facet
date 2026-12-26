@@ -1279,6 +1279,12 @@ public final class VulkanBackendAdapter implements VulkanRenderer {
         }
         if (this.lane1PreparedFrame != this.frameCoordinator.frameId) {
             refreshTextures();
+            if (!this.frameCoordinator.deferredFrameActive
+                    || this.frameCoordinator.activeDeferredPacket == null) {
+                // The refresh re-uploaded a whole mirror, which hands in the open packet and waits for
+                // the worker. There is no packet left to queue into: the caller records this layer itself.
+                return false;
+            }
             if (this.atlasTexture == null || this.funnel.lightmapTexture == null
                     || this.atlasTexture.view() == 0L || this.funnel.lightmapTexture.view() == 0L) {
                 this.lane1GuardViews++;

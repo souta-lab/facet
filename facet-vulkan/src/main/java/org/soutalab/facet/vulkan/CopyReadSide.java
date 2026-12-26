@@ -23,7 +23,7 @@ import org.soutalab.facet.shader.texture.AtlasPbrCompanionSource;
  * fault switches that were declared inside this region stay on the backend: their readers are the
  * model path and the fence/descriptor paths, not the read side.
  */
-final class CopyReadSide {
+class CopyReadSide {
 
     private final FrameCoordinator frame;
     private final Lane2ImmediateRecorder funnel;
