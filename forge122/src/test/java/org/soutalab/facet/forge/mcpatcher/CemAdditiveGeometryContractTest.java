@@ -210,6 +210,19 @@ class CemAdditiveGeometryContractTest {
 
     private static TexturedQuad faceQuad(TexturedQuad[] quads, int axis, double plane) {
         for (TexturedQuad quad : quads) {
+            // A face with no authored UV collapses onto one corner, so it
+            // lies on every plane through that corner; it is not the face
+            // being looked for.
+            PositionTextureVertex first = quad.vertexPositions[0];
+            boolean degenerate = true;
+            for (PositionTextureVertex vertex : quad.vertexPositions) {
+                degenerate &= vertex.vector3D.x == first.vector3D.x
+                        && vertex.vector3D.y == first.vector3D.y
+                        && vertex.vector3D.z == first.vector3D.z;
+            }
+            if (degenerate) {
+                continue;
+            }
             boolean onPlane = true;
             for (PositionTextureVertex vertex : quad.vertexPositions) {
                 double value = axis == 0 ? vertex.vector3D.x
