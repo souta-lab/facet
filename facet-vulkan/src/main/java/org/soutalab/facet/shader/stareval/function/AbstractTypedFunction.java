@@ -10,7 +10,12 @@ public abstract class AbstractTypedFunction implements TypedFunction {
 	private final boolean isPure;
 
 	public AbstractTypedFunction(Type returnType, Parameter[] parameters, int priority, boolean isPure) {
-		this.returnType = returnType;
+		// The return type is half the frozen signature: a null one was
+		// installed silently and only blew up unnamed when format/toString
+		// or the resolver walked the signature. Refuse it by name, as
+		// Parameter already refuses a null type. A null parameter table
+		// itself stays legal (handled explicitly below).
+		this.returnType = Objects.requireNonNull(returnType, "returnType");
 		// Registered functions are shared for the pack's lifetime and
 		// equals/hashCode are computed over this table, so the function
 		// owns its copy: retaining the caller's array would let a later
@@ -26,7 +31,8 @@ public abstract class AbstractTypedFunction implements TypedFunction {
 	}
 
 	public AbstractTypedFunction(Type returnType, Type[] parameterType) {
-		this.returnType = returnType;
+		this.returnType = Objects.requireNonNull(returnType, "returnType");
+		Objects.requireNonNull(parameterType, "parameterType");
 		Parameter[] built = new Parameter[parameterType.length];
 		for (int i = 0; i < parameterType.length; i++) {
 			built[i] = new Parameter(parameterType[i]);
