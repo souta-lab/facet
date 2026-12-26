@@ -49,6 +49,33 @@ public record PackCompilerCapabilities(
         int vendorId,
         boolean radvFp16Supported) {
 
+    public PackCompilerCapabilities {
+        // These are a concrete device's measured facts, frozen for the
+        // compiler seats that trim clip/cull declarations and gate GLSL
+        // versions against them. A device may honestly report a clip/cull
+        // limit of 0 (the feature bits beside the limits state that case),
+        // but no device reports a negative limit or a non-positive GLSL
+        // version, so those shapes are a desynced publication and are
+        // refused by name instead of reaching the trim/gate logic verbatim.
+        if (maxGlslVersion <= 0) {
+            throw new IllegalArgumentException(
+                    "maxGlslVersion must be positive: " + maxGlslVersion);
+        }
+        if (maxClipDistances < 0) {
+            throw new IllegalArgumentException(
+                    "maxClipDistances must not be negative: " + maxClipDistances);
+        }
+        if (maxCullDistances < 0) {
+            throw new IllegalArgumentException(
+                    "maxCullDistances must not be negative: " + maxCullDistances);
+        }
+        if (maxCombinedClipAndCullDistances < 0) {
+            throw new IllegalArgumentException(
+                    "maxCombinedClipAndCullDistances must not be negative: "
+                            + maxCombinedClipAndCullDistances);
+        }
+    }
+
     public static final int VENDOR_INTEL = 0x8086;
     public boolean isIntelGpu() { return vendorId == VENDOR_INTEL; }
 
