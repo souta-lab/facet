@@ -81,19 +81,31 @@ public final class TileRange {
      * expansion exceeds {@link #MAX_EXPANDED_SLOTS}, before allocating it.
      */
     public static List<Integer> expand(List<String> tokens) {
-        String refusal = budgetRefusal("tiles", tokens);
-        if (refusal != null) {
-            throw new IllegalArgumentException(refusal);
-        }
-        List<Integer> out = new ArrayList<>();
-        for (String token : tokens) {
+        // Perf seat 380 (under #1822): expand used to parse every
+        // range token twice -- once in budgetRefusal's slot count and
+        // again to emit it -- and let the output list grow by
+        // doubling, copying its backing array on the way to as many
+        // as MAX_EXPANDED_SLOTS slots. Each token is now parsed once
+        // into a kind plus its one or two values while the same total
+        // is counted, the budget refusal fires with the same wording
+        // before anything is emitted, and the output is presized to
+        // that total. expandedSlotCount/budgetRefusal keep their own
+        // counting pass for callers that only need the count.
+        Objects.requireNonNull(tokens, "tokens");
+        int count = tokens.size();
+        byte[] kinds = new byte[count];
+        int[] first = new int[count];
+        int[] second = new int[count];
+        long total = 0;
+        for (int t = 0; t < count; t++) {
+            String token = tokens.get(t);
             Objects.requireNonNull(token, "token");
             int start = trimStart(token, 0, token.length());
             int end = trimEnd(token, start, token.length());
             // Any case, matching TileRef: <SKIP> is the slot marker, not
             // an unparseable token that merely happens to degrade to SKIP.
             if (isSpecialToken(token, start, end)) {
-                out.add(SKIP);
+                total++;
                 continue;
             }
             int dash = dashIndex(token, start, end);
@@ -105,27 +117,49 @@ public final class TileRange {
                             trimStart(token, dash + 1, end), trimEnd(token, dash + 1, end));
                     long span = Math.abs((long) b - (long) a);
                     if (span > MAX_RANGE_SPAN) {
-                        out.add(SKIP);
+                        total++;
                         continue;
                     }
-                    if (b >= a) {
-                        for (long i = a; i <= b; i++) {
-                            out.add((int) i);
-                        }
-                    } else {
-                        for (long i = a; i >= b; i--) {
-                            out.add((int) i);
-                        }
-                    }
+                    kinds[t] = 2;
+                    first[t] = a;
+                    second[t] = b;
+                    total += span + 1;
                     continue;
                 } catch (NumberFormatException e) {
-                    out.add(SKIP);
+                    total++;
                     continue;
                 }
             }
             try {
-                out.add(parseTileIndex(token, start, end));
+                first[t] = parseTileIndex(token, start, end);
+                kinds[t] = 1;
             } catch (NumberFormatException e) {
+                // kind stays 0: one SKIP slot.
+            }
+            total++;
+        }
+        if (total > MAX_EXPANDED_SLOTS) {
+            throw new IllegalArgumentException("tiles= expands to " + total
+                    + " slots, exceeding the per-rule budget of "
+                    + MAX_EXPANDED_SLOTS + " slots");
+        }
+        List<Integer> out = new ArrayList<>((int) total);
+        for (int t = 0; t < count; t++) {
+            if (kinds[t] == 2) {
+                int a = first[t];
+                int b = second[t];
+                if (b >= a) {
+                    for (long i = a; i <= b; i++) {
+                        out.add((int) i);
+                    }
+                } else {
+                    for (long i = a; i >= b; i--) {
+                        out.add((int) i);
+                    }
+                }
+            } else if (kinds[t] == 1) {
+                out.add(first[t]);
+            } else {
                 out.add(SKIP);
             }
         }
