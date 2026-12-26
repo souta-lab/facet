@@ -114,7 +114,7 @@ Facet supports Iris-format shader packs natively without any addon mod. Pack pro
   - **Other renderer mods:** Celeritas, OptiFine, Vintagium, Relictium, Nothirium (and Naughthirium).
   - **Shader pipeline mods:** Demonica (cannot be used alongside Facet; shader pack support is built in).
   - **Celeritas addons:** Celeritas Dynamic Lights, Celeritas Leaf Culling, Celeritas Extra (external addon hooks are removed; equivalent features are built into Facet).
-  - **Entity culling mods:** EntityCulling / Entity Culling (both the tr7zw and meldexun builds): entity and block-entity occlusion culling is built into Facet (see [Built Into Facet](#built-into-facet)), so both builds are refused at startup.
+  - **Entity culling mods:** EntityCulling / Entity Culling (both the tr7zw and meldexun builds). Entity and block-entity occlusion culling is built into Facet (see [Built Into Facet](#built-into-facet)), so both builds are refused at startup.
   - **Conflicting screen / HUD / font mods:** Custom Loading Screen, SmoothFont, Gnetum.
   - **Lighting engines:** Phosphor (refused at startup) and Alfheim (unsupported; warns at startup). Use [Pulsar Lighting Engine](https://modrinth.com/mod/pulsar-lighting-engine) instead.
 
