@@ -1669,6 +1669,7 @@ public final class FrameCoordinator implements org.soutalab.facet.vulkan.pack.Pa
             // recording nor an executing command buffer.
             this.funnel.drawRecords.beginFrame(this.frameSlot);
         }
+        this.funnel.facet$beginBatchIndirectSlot(this.frameSlot);
         // FP-1 (plan 8.3 item 8; D7 seat ruling, NEON 2026-11-28): this frame's present-image
         // borrow is decided here, at the frame head. The acquire used to sit in the present
         // body's tail - one frame early, and outside the frame it served. The ensure is

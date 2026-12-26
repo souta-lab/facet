@@ -3329,7 +3329,6 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
     static final int BATCH_MDI_INITIAL_CAPACITY = 4096;
     private VulkanHostBuffer[] batchIndirectBuffers;
     private int[] batchIndirectCursors;
-    private long[] batchIndirectFrameIds;
     long batchMdiCalls;
     long batchMdiDraws;
     long batchSingleDraws;
@@ -29041,16 +29040,12 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
         if (this.batchIndirectBuffers == null || this.batchIndirectBuffers.length < slots) {
             VulkanHostBuffer[] nextBufs = new VulkanHostBuffer[slots];
             int[] nextCursors = new int[slots];
-            long[] nextFrames = new long[slots];
-            java.util.Arrays.fill(nextFrames, -1L);
             if (this.batchIndirectBuffers != null) {
                 System.arraycopy(this.batchIndirectBuffers, 0, nextBufs, 0, this.batchIndirectBuffers.length);
                 System.arraycopy(this.batchIndirectCursors, 0, nextCursors, 0, this.batchIndirectCursors.length);
-                System.arraycopy(this.batchIndirectFrameIds, 0, nextFrames, 0, this.batchIndirectFrameIds.length);
             }
             this.batchIndirectBuffers = nextBufs;
             this.batchIndirectCursors = nextCursors;
-            this.batchIndirectFrameIds = nextFrames;
         }
         VulkanHostBuffer buf = this.batchIndirectBuffers[slot];
         if (buf == null) {
@@ -29063,12 +29058,18 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
                 return null;
             }
         }
-        long fid = this.frame.frameId;
-        if (this.batchIndirectFrameIds[slot] != fid) {
-            this.batchIndirectFrameIds[slot] = fid;
+        return buf;
+    }
+
+    /**
+     * Starts the slot's indirect commands over, once per recording, when the coordinator opens it. The frame id
+     * cannot say when: the game thread advances it at the world snapshot, which falls inside a recording, its own or
+     * the frame worker's. Starting over there would overwrite commands that recording has already named.
+     */
+    void facet$beginBatchIndirectSlot(int slot) {
+        if (this.batchIndirectCursors != null && slot < this.batchIndirectCursors.length) {
             this.batchIndirectCursors[slot] = 0;
         }
-        return buf;
     }
 
     private final BatchDrawSink batchDrawSink = new BatchDrawSink();
