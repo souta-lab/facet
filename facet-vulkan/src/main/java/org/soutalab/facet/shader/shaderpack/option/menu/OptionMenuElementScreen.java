@@ -7,6 +7,7 @@ import org.soutalab.facet.shader.shaderpack.option.ShaderPackOptions;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 
 public class OptionMenuElementScreen {
@@ -20,7 +21,7 @@ public class OptionMenuElementScreen {
 	private final Optional<Integer> columnCount;
 
 	public OptionMenuElementScreen(OptionMenuContainer container, ShaderProperties shaderProperties, ShaderPackOptions shaderPackOptions, List<String> elementStrings, Optional<Integer> columnCount) {
-		this.columnCount = columnCount;
+		this.columnCount = Objects.requireNonNull(columnCount, "columnCount");
 
 		for (String elementString : elementStrings) {
 			if ("*".equals(elementString)) {
