@@ -12,6 +12,7 @@ import org.soutalab.facet.shader.stareval.function.Type;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.util.Arrays;
+import java.util.Objects;
 import java.util.function.Supplier;
 
 /**
@@ -28,8 +29,19 @@ public class BooleanVectorCachedUniform extends CachedUniform {
     public BooleanVectorCachedUniform(String name, UniformUpdateFrequency updateFrequency, int size,
                                       Supplier<boolean[]> supplier) {
         super(name, updateFrequency);
+        // Only bvec2/bvec3/bvec4 exist: getType() and coreUniformType()
+        // resolve every size other than 2 or 3 as the 4-wide form, while
+        // writeStd140 writes size ints, so a size outside 2..4 would
+        // freeze an entry whose declared type and std140 footprint
+        // disagree (size 5 writes past its IVEC4 slot; size 1 claims
+        // B_VEC4). The only producer, CachedUniform.forExpression,
+        // passes 2, 3 or 4. Refuse the rest by name, and a null
+        // supplier with it, instead of failing unnamed in doUpdate.
+        if (size < 2 || size > 4) {
+            throw new IllegalArgumentException("size must be between 2 and 4: " + size);
+        }
         this.size = size;
-        this.supplier = supplier;
+        this.supplier = Objects.requireNonNull(supplier, "supplier");
     }
 
     @Override
