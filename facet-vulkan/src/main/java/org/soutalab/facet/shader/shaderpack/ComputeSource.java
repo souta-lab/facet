@@ -5,6 +5,7 @@ import lombok.Setter;
 import org.joml.Vector2f;
 import org.joml.Vector3i;
 
+import java.util.Objects;
 import java.util.Optional;
 
 public class ComputeSource {
@@ -20,7 +21,7 @@ public class ComputeSource {
 	}
 
 	public ComputeSource(String name, String source, ProgramSet parent, ShaderProperties properties) {
-		this.name = name;
+		this.name = Objects.requireNonNull(name, "name");
 		this.source = source;
 		this.parent = parent;
 		this.indirectPointer = properties != null ? lookupIndirectPointer(properties, parent, name) : null;
