@@ -132,20 +132,39 @@ final class CustomColorTableSwap {
             return mapColorValue != null;
         }
         fieldsResolved = true;
-        try {
-            mapColorValue = MapColor.class.getDeclaredField("colorValue");
-            mapColorValue.setAccessible(true);
-            dyeColorValue = EnumDyeColor.class.getDeclaredField("colorValue");
-            dyeColorValue.setAccessible(true);
-            dyeComponents = EnumDyeColor.class.getDeclaredField("colorComponentValues");
-            dyeComponents.setAccessible(true);
-            return true;
-        } catch (ReflectiveOperationException | RuntimeException e) {
+        // Reflection names are string literals, so the remapper never
+        // rewrites them: the shipped runtime is SRG-named and the MCP
+        // names alone match nothing there (the #2730 live leg refused
+        // every entry as "colorValue field unavailable"). Resolve the
+        // shipped SRG name first, with the MCP name as the dev/test
+        // fallback, the same dual form the mixin hooks carry. SRG
+        // names are mcp_stable 39's: MapColor.colorValue,
+        // EnumDyeColor.colorValue, EnumDyeColor.colorComponentValues.
+        mapColorValue = findField(MapColor.class, "field_76291_p", "colorValue");
+        dyeColorValue = findField(EnumDyeColor.class, "field_193351_w", "colorValue");
+        dyeComponents = findField(EnumDyeColor.class, "field_193352_x",
+                "colorComponentValues");
+        if (mapColorValue == null || dyeColorValue == null || dyeComponents == null) {
             mapColorValue = null;
             dyeColorValue = null;
             dyeComponents = null;
             return false;
         }
+        return true;
+    }
+
+    /** The field under its shipped SRG name, else its MCP name, else null. */
+    static Field findField(Class<?> type, String srgName, String mcpName) {
+        for (String name : new String[] {srgName, mcpName}) {
+            try {
+                Field field = type.getDeclaredField(name);
+                field.setAccessible(true);
+                return field;
+            } catch (ReflectiveOperationException | RuntimeException ignored) {
+                // Try the other naming form.
+            }
+        }
+        return null;
     }
 
     private static void captureOnce() {
