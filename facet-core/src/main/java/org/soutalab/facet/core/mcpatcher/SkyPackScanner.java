@@ -55,6 +55,24 @@ public final class SkyPackScanner {
 
     /** MCPatcher-only celestial texture override ({@code sun.properties} / {@code moon_phases.properties}). */
     public record CelestialOverride(int dimension, String propertiesPath, String sourceTexture) {
+        public CelestialOverride {
+            // tryLoadCelestial only builds this from a properties file it
+            // found and a source texture it resolved and verified exists,
+            // rejecting a blank source by name in the scan's rejected
+            // table. A directly built override froze a null or blank path
+            // unchecked instead: the install-time conversion then had no
+            // texture to convert, so the override silently never replaced
+            // the vanilla sun/moon bind. Refuse where the entry freezes,
+            // with the same blank rule the scanner applies to the source.
+            if (propertiesPath == null || propertiesPath.isBlank()) {
+                throw new IllegalArgumentException(
+                        "celestial override propertiesPath must not be null or blank");
+            }
+            if (sourceTexture == null || sourceTexture.isBlank()) {
+                throw new IllegalArgumentException(
+                        "celestial override sourceTexture must not be null or blank");
+            }
+        }
     }
 
     /** Aggregated result of scanning one {@link PackResourceSource} for Custom Sky definitions. */
