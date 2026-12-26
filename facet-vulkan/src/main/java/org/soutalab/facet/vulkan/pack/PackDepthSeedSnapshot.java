@@ -27,6 +27,27 @@ public record PackDepthSeedSnapshot(
         DirectGlFrameBridge.MainImages mainImages,
         boolean mainTargetBorrowed) {
 
+    /**
+     * A snapshot that is not needed must carry nothing: {@link #NONE} is the only
+     * not-needed shape {@link #captureCurrent()} builds. A not-needed snapshot that
+     * still carries targets, images or a borrowed flag disagrees with itself, and
+     * the disagreement is not inert — the executor reads {@code mainTargetBorrowed}
+     * for its fullscreen-chain cache key whether or not the seed is needed, while
+     * the targets and images are silently dropped. Refuse that shape by name.
+     * A needed snapshot may still carry null targets/images: that is the held
+     * Lane 3 frame whose bridge is unbound, and {@link #hasValidTarget()} is the
+     * guard readers check before any layout transition.
+     */
+    public PackDepthSeedSnapshot {
+        if (!needed && (mainTargets != null || mainImages != null || mainTargetBorrowed)) {
+            throw new IllegalArgumentException(
+                    "a depth-seed snapshot that is not needed must carry no mainTargets, "
+                            + "mainImages or mainTargetBorrowed: mainTargets=" + mainTargets
+                            + ", mainImages=" + mainImages
+                            + ", mainTargetBorrowed=" + mainTargetBorrowed);
+        }
+    }
+
     /** Snapshot for frames with no held Lane 3 DirectGL overlay entries (normal frames). */
     public static final PackDepthSeedSnapshot NONE =
             new PackDepthSeedSnapshot(false, null, null, false);
