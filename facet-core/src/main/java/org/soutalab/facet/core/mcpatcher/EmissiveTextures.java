@@ -67,16 +67,28 @@ public final class EmissiveTextures {
 
     /** Whether {@code path} names an emissive sheet under {@code suffix}. */
     public static boolean isEmissivePath(String path, String suffix) {
+        return validSuffix(suffix) && isEmissivePathChecked(path, suffix);
+    }
+
+    /**
+     * {@link #isEmissivePath} for a suffix the caller already validated:
+     * {@code pairs} scans every path in a pack listing, so revalidating
+     * the same suffix (a walk of up to 16 characters) and cutting the
+     * stem substring just to test it for null, per path, was pure waste
+     * on pack load. The stem question is answered in place instead.
+     */
+    private static boolean isEmissivePathChecked(String path, String suffix) {
         // The extension spelling is the pack author's: a Windows-authored
         // pack may ship glowstone.PNG beside glowstone_e.PNG, and both
         // paths reach pairs() in the scanner listing. Recognise .png
         // case-insensitively (as TileRef and RandomEntityVariants do);
         // the suffix itself stays exact.
-        return path != null && validSuffix(suffix) && endsWithPng(path)
-                && path.regionMatches(false,
-                        path.length() - ".png".length() - suffix.length(),
-                        suffix, 0, suffix.length())
-                && stemBefore(path, suffix) != null;
+        if (path == null || !endsWithPng(path)) {
+            return false;
+        }
+        int stemLength = path.length() - suffix.length() - ".png".length();
+        return stemLength > 0 && path.charAt(stemLength - 1) != '/'
+                && path.regionMatches(false, stemLength, suffix, 0, suffix.length());
     }
 
     private static boolean endsWithPng(String path) {
@@ -93,7 +105,7 @@ public final class EmissiveTextures {
     /** The emissive sheet path belonging to {@code basePath} under {@code suffix}, or null. */
     public static String emissivePathFor(String basePath, String suffix) {
         if (basePath == null || !validSuffix(suffix) || !endsWithPng(basePath)
-                || isEmissivePath(basePath, suffix)) {
+                || isEmissivePathChecked(basePath, suffix)) {
             return null;
         }
         // Keep the author's extension spelling so the derived sheet path
@@ -109,7 +121,12 @@ public final class EmissiveTextures {
 
     /** The base texture path a sheet under {@code suffix} belongs to, or null. */
     public static String basePathFor(String emissivePath, String suffix) {
-        if (!isEmissivePath(emissivePath, suffix)) {
+        return validSuffix(suffix) ? basePathForChecked(emissivePath, suffix) : null;
+    }
+
+    /** {@link #basePathFor} for a suffix the caller already validated. */
+    private static String basePathForChecked(String emissivePath, String suffix) {
+        if (!isEmissivePathChecked(emissivePath, suffix)) {
             return null;
         }
         return stemBefore(emissivePath, suffix)
@@ -151,7 +168,7 @@ public final class EmissiveTextures {
         Set<String> present = paths instanceof Set<String> set ? set : new HashSet<>(paths);
         TreeMap<String, String> out = new TreeMap<>();
         for (String path : paths) {
-            String base = basePathFor(path, suffix);
+            String base = basePathForChecked(path, suffix);
             if (base != null && present.contains(base)) {
                 out.put(base, path);
             }

@@ -121,6 +121,18 @@ public final class PackTerrainSnapshot {
         this.shadowCulling = shadowCulling != null ? shadowCulling : ShadowCulling.DEFAULTS;
         this.shadowGateDistance = shadowGateDistance;
         this.fetchBuffers = fetchBuffers;
+        // A frozen entity list is read entry by entry on the worker
+        // (gatherShadowBlockEntities dereferences each record), so a null
+        // entry froze in here only to die unnamed there. captureFrom
+        // gathers a fresh record per entity and every other caller passes
+        // real records (or a null/empty list, which stays the shared empty
+        // list below); refuse a null entry by name where it is frozen.
+        if (shadowBlockEntities != null) {
+            for (int i = 0; i < shadowBlockEntities.size(); i++) {
+                Objects.requireNonNull(shadowBlockEntities.get(i),
+                        "shadowBlockEntities[" + i + "]");
+            }
+        }
         this.shadowBlockEntities = shadowBlockEntities == null || shadowBlockEntities.isEmpty()
                 ? List.of()
                 : takeOwnership
