@@ -10,6 +10,7 @@ import org.soutalab.facet.shader.model.PixelFormat;
 import org.soutalab.facet.shader.model.PixelType;
 import org.soutalab.facet.shader.model.TextureType;
 import org.soutalab.facet.shader.shaderpack.texture.CustomTextureData;
+import org.soutalab.facet.shader.shaderpack.texture.TextureFilteringData;
 
 /**
  * R11F_G11F_B10F and RGB9_E5 are declared internal formats with a modelled
@@ -23,7 +24,7 @@ class PackTexturesPackedFloatContractTest {
     private static CustomTextureData.RawData raw(
             InternalTextureFormat internal, PixelType type, int bytes) {
         return new CustomTextureData.RawData2D(
-                new byte[bytes], null, internal, PixelFormat.RGB, type, 2, 1);
+                new byte[bytes], new TextureFilteringData(false, false), internal, PixelFormat.RGB, type, 2, 1);
     }
 
     @Test
