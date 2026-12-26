@@ -801,52 +801,85 @@ public record CitRule(
      * the grammar writes neither and a garbled mask already refuses the
      * rule whole.
      */
-    private static boolean plainMask(String t) {
-        if (t.startsWith("0x") || t.startsWith("0X")) {
-            if (t.length() == 2) {
-                return false;
+    // Scan the trimmed bounds in place (#1822): validMask (refusal
+    // check) and parseMask (rule parse) each run per damageMask= on
+    // every CIT rule parse, and the old shape copied the trimmed
+    // token (parseMask twice: blank check, then trim), scanned the
+    // copy for the plain spelling, copied the hex digits out with
+    // substring, then let parseInt/parseUnsignedInt walk the digits
+    // again. One bounds scan accumulating the value rules
+    // identically: ASCII whitespace is the only padding, hex is
+    // unsigned 32-bit (0xFFFFFFFF keeps every bit, leading zeros
+    // land, one past refuses), decimal accumulates negatively so
+    // -2147483648 lands and one past either end refuses. Null is
+    // the garbled/blank ruling both callers already used.
+    private static Integer scanMask(String s) {
+        int lo = 0;
+        int hi = s.length();
+        while (lo < hi && isAsciiWhitespace(s.charAt(lo))) {
+            lo++;
+        }
+        while (hi > lo && isAsciiWhitespace(s.charAt(hi - 1))) {
+            hi--;
+        }
+        if (hi - lo >= 2 && s.charAt(lo) == '0'
+                && (s.charAt(lo + 1) == 'x' || s.charAt(lo + 1) == 'X')) {
+            if (hi - lo == 2) {
+                return null;
             }
-            for (int i = 2; i < t.length(); i++) {
-                char c = t.charAt(i);
-                boolean hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
-                        || (c >= 'A' && c <= 'F');
-                if (!hex) {
-                    return false;
+            long value = 0;
+            for (int i = lo + 2; i < hi; i++) {
+                char c = s.charAt(i);
+                int digit;
+                if (c >= '0' && c <= '9') {
+                    digit = c - '0';
+                } else if (c >= 'a' && c <= 'f') {
+                    digit = c - 'a' + 10;
+                } else if (c >= 'A' && c <= 'F') {
+                    digit = c - 'A' + 10;
+                } else {
+                    return null;
+                }
+                value = (value << 4) | digit;
+                if (value > 0xFFFF_FFFFL) {
+                    return null;
                 }
             }
-            return true;
+            return (int) value;
         }
-        int start = t.startsWith("-") ? 1 : 0;
-        if (start == t.length()) {
-            return false;
+        boolean negative = lo < hi && s.charAt(lo) == '-';
+        int start = negative ? lo + 1 : lo;
+        if (start == hi) {
+            return null;
         }
         boolean nonZero = false;
-        for (int i = start; i < t.length(); i++) {
-            char c = t.charAt(i);
+        int limit = negative ? Integer.MIN_VALUE : -Integer.MAX_VALUE;
+        int multmin = limit / 10;
+        int value = 0;
+        for (int i = start; i < hi; i++) {
+            char c = s.charAt(i);
             if (c < '0' || c > '9') {
-                return false;
+                return null;
             }
             nonZero |= c != '0';
+            int digit = c - '0';
+            if (value < multmin) {
+                return null;
+            }
+            value *= 10;
+            if (value < limit + digit) {
+                return null;
+            }
+            value -= digit;
         }
-        return start == 0 || nonZero;
+        if (negative && !nonZero) {
+            return null;
+        }
+        return negative ? value : -value;
     }
 
     private static boolean validMask(String s) {
-        String t = asciiTrim(s);
-        if (!plainMask(t)) {
-            return false;
-        }
-        try {
-            if (t.startsWith("0x") || t.startsWith("0X")) {
-                // A 32-bit mask: 0xFFFFFFFF keeps every bit, so parse it unsigned.
-                Integer.parseUnsignedInt(t.substring(2), 16);
-            } else {
-                Integer.parseInt(t);
-            }
-            return true;
-        } catch (NumberFormatException e) {
-            return false;
-        }
+        return scanMask(s) != null;
     }
 
     private static boolean validInt(String s) {
@@ -873,20 +906,7 @@ public record CitRule(
      * every damage value to 0, so presence is carried separately from the value.
      */
     static Integer parseMask(String s) {
-        if (s == null || isAsciiBlank(s)) {
-            return null;
-        }
-        String t = asciiTrim(s);
-        if (!plainMask(t)) {
-            return null;
-        }
-        try {
-            return t.startsWith("0x") || t.startsWith("0X")
-                    ? Integer.parseUnsignedInt(t.substring(2), 16)
-                    : Integer.parseInt(t);
-        } catch (NumberFormatException e) {
-            return null;
-        }
+        return s == null ? null : scanMask(s);
     }
 
     /** {@code a}, {@code a-b} or {@code a-} range grammar; null/garbled keeps the fallback span. */
