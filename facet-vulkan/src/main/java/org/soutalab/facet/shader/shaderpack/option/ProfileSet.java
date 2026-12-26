@@ -24,6 +24,13 @@ public class ProfileSet {
 	// depth cap that refused valid chains.
 	private final LinkedHashMap<String, Profile> orderedProfiles; // The order that profiles should cycle through
 	private final List<Profile> sortedProfiles; // The order that profiles should be scanned through
+	// Declaration-order snapshot and name index for scan(): the table
+	// above is frozen at construction, so rebuilding the ordered list
+	// (and linearly searching it for the matched profile) on every
+	// scan copied the whole profile table per call for a result that
+	// cannot change. Both are built once here instead.
+	private final List<Profile> orderedProfileList;
+	private final Map<String, Integer> orderedIndexByName;
 
 	public ProfileSet(LinkedHashMap<String, Profile> orderedProfiles) {
 		// Freeze the declaration-order table at construction: sortedProfiles
@@ -76,6 +83,12 @@ public class ProfileSet {
 
 		this.sortedProfiles = sorted;
 		this.orderedProfiles = orderedProfiles;
+		this.orderedProfileList = new ArrayList<>(orderedProfiles.values());
+		Map<String, Integer> indexByName = new LinkedHashMap<>();
+		for (int i = 0; i < this.orderedProfileList.size(); i++) {
+			indexByName.put(this.orderedProfileList.get(i).name, i);
+		}
+		this.orderedIndexByName = indexByName;
 	}
 
 	public void forEach(BiConsumer<String, Profile> action) {
@@ -89,24 +102,24 @@ public class ProfileSet {
 
 		// Matching scans by precedence (most constrained first), but
 		// cycling follows declaration order - the order the pack wrote
-		// the profiles in, which orderedProfiles records. Reading
+		// the profiles in, which orderedProfileList records. Reading
 		// next/previous off the precedence sort jumped around that
 		// order whenever constraint counts were not monotonic.
-		List<Profile> ordered = new ArrayList<>(orderedProfiles.values());
-
 		for (Profile current : sortedProfiles) {
 			if (current.matches(options, values)) {
-				int i = ordered.indexOf(current);
-				Profile next = ordered.get(Math.floorMod(i + 1, ordered.size()));
-				Profile prev = ordered.get(Math.floorMod(i - 1, ordered.size()));
+				int i = orderedIndexByName.get(current.name);
+				Profile next = orderedProfileList.get(
+						Math.floorMod(i + 1, orderedProfileList.size()));
+				Profile prev = orderedProfileList.get(
+						Math.floorMod(i - 1, orderedProfileList.size()));
 
 				return new ProfileResult(current, next, prev);
 			}
 		}
 
 		// Default return if no profiles matched
-		Profile next = ordered.get(0);
-		Profile prev = ordered.get(ordered.size() - 1);
+		Profile next = orderedProfileList.get(0);
+		Profile prev = orderedProfileList.get(orderedProfileList.size() - 1);
 
 		return new ProfileResult(null, next, prev);
 	}
