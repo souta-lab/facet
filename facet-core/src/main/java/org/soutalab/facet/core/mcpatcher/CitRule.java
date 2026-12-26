@@ -137,13 +137,19 @@ public record CitRule(
             }
         }
         String damageText = value(props, "damage");
-        boolean damagePercent = damageText != null && asciiTrim(damageText).endsWith("%");
+        // Trim once (#1822): the percent check trimmed a copy, then
+        // stripPercent trimmed that copy's source again, cut the '%'
+        // out and trimmed the cut a third time, for every percent
+        // damage= on every CIT rule parse. The one trimmed text
+        // answers the suffix and feeds the body cut directly.
+        String trimmedDamage = damageText == null ? null : asciiTrim(damageText);
+        boolean damagePercent = trimmedDamage != null && trimmedDamage.endsWith("%");
         // damage=/stackSize= are lists in the era grammar (OptiFine template:
         // "List of damage values" / "List of stack sizes"), each token a value,
         // a closed range or an open a- form. Store the union as intervals;
         // damageMin/damageMax keep the hull for existing readers.
         List<IntRange> damageRanges = rangesOf(
-                damagePercent ? stripPercent(damageText) : damageText, 0);
+                damagePercent ? stripPercentTrimmed(trimmedDamage) : damageText, 0);
         List<IntRange> stackRanges = rangesOf(value(props, "stackSize"), 0);
         int[] damage = hull(damageRanges);
         int[] stack = hull(stackRanges);
@@ -617,9 +623,19 @@ public record CitRule(
         return null;
     }
 
-    private static String stripPercent(String s) {
-        String t = asciiTrim(s);
-        return asciiTrim(t.substring(0, t.length() - 1));
+    // Package-private so the contract test can pin the trimmed form.
+    // Callers hand over the already ASCII-trimmed damage text ending
+    // in '%': the body is that text up to the '%', less any ASCII
+    // padding before it, cut once in place. The old shape trimmed
+    // the raw text, cut the '%' out, then trimmed the cut again.
+    // A control or non-ASCII pad before the '%' stays an edge, so
+    // the body keeps it and the range grammar rules as before.
+    static String stripPercentTrimmed(String trimmed) {
+        int end = trimmed.length() - 1;
+        while (end > 0 && isAsciiWhitespace(trimmed.charAt(end - 1))) {
+            end--;
+        }
+        return trimmed.substring(0, end);
     }
 
     /**
@@ -695,7 +711,7 @@ public record CitRule(
         if (damage != null) {
             String d = asciiTrim(damage);
             boolean percentSuffix = d.endsWith("%");
-            String body = percentSuffix ? stripPercent(d) : d;
+            String body = percentSuffix ? stripPercentTrimmed(d) : d;
             List<String> tokens = listTokens(body);
             // The percent form is a single value or range (damage=0-50%); a list
             // token carrying its own % has no era reading, so refuse it whole.
