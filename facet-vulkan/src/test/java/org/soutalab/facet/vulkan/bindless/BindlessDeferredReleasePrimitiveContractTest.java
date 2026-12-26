@@ -49,7 +49,7 @@ class BindlessDeferredReleasePrimitiveContractTest {
         assertTrue(queue.defer(table, 200, 5L));
         assertTrue(queue.defer(table, 300, 60L));
         // Only the out-of-order low stamp (200 @ 5) is due; the other two stay queued.
-        assertEquals(1, queue.drain(table, 5L));
+        assertEquals(1, queue.drain(table, 5L, () -> 5L));
         assertEquals(2, queue.pending());
         IntArrayList handles = (IntArrayList) fieldOf(queue, "handles");
         LongArrayList values = (LongArrayList) fieldOf(queue, "retireAtValues");
@@ -58,9 +58,9 @@ class BindlessDeferredReleasePrimitiveContractTest {
         assertEquals(50L, values.getLong(0));
         assertEquals(60L, values.getLong(1));
         // The surviving handles still complete against their own stamps, not each other's.
-        assertEquals(0, queue.drain(table, 49L));
-        assertEquals(1, queue.drain(table, 50L));
-        assertEquals(1, queue.drain(table, 60L));
+        assertEquals(0, queue.drain(table, 49L, () -> 49L));
+        assertEquals(1, queue.drain(table, 50L, () -> 50L));
+        assertEquals(1, queue.drain(table, 60L, () -> 60L));
         assertEquals(0, queue.pending());
         assertEquals(0, table.retiringCount());
     }

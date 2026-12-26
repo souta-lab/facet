@@ -3861,8 +3861,7 @@ public final class VulkanGlTexture {
             // slab is not this texture's to free (the VulkanBuffer/VulkanHostBuffer release shape).
             SlabAllocator.SlabAllocation retiredAllocation = imageAllocation;
             imageAllocation = null;
-            retiredAllocation.owner().release(retiredAllocation,
-                    context.facet$slabReleaseValue());
+            context.facet$releaseSlabAfterQueuedFrames(retiredAllocation);
         }
         if (memory != 0L) {
             final long retiredMemory = memory;
@@ -5750,7 +5749,7 @@ public final class VulkanGlTexture {
         // No vkUnmapMemory: the mapping belongs to the slab and stays for the slab's whole life; this
         // texture only ever held an address inside it.
         stagingAddress = 0L;
-        if (context.facet$recordingOpen()) {
+        if (context.facet$recordingMayName()) {
             // A copy recorded into the still-open frame buffer may name this staging buffer: defer the
             // destroy and the slab release to the context's list, which never frees slab memory.
             context.facet$retireSlabBuffer(stagingBuffer, stagingAllocation, "texture.staging");
@@ -5771,8 +5770,7 @@ public final class VulkanGlTexture {
             SlabAllocator.SlabAllocation retiredAllocation = stagingAllocation;
             stagingAllocation = null;
             stagingMemory = 0L;
-            retiredAllocation.owner().release(retiredAllocation,
-                    context.facet$slabReleaseValue());
+            context.facet$releaseSlabAfterQueuedFrames(retiredAllocation);
         }
         if (stagingMemory != 0L) {
             VulkanContext.freeMemory(device, stagingMemory);

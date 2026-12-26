@@ -94,7 +94,7 @@ class BindlessParkedHandleContractTest {
         assertEquals(1, queue.pending());
         assertEquals(1, table.retiringCount());
         assertEquals(current, table.handleOf(100));
-        assertEquals(1, queue.drain(table, 10L));
+        assertEquals(1, queue.drain(table, 10L, () -> 10L));
         assertEquals(0, table.retiringCount());
         assertEquals(current, table.handleOf(100));
         assertEquals(1, table.size());

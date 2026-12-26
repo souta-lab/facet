@@ -146,7 +146,7 @@ final class FullscreenPassPipeline {
         }
     }
 
-    long descriptorSet(MemoryStack stack, Image[] images, long buffer, long offset, int bytes) {
+    synchronized long descriptorSet(MemoryStack stack, Image[] images, long buffer, long offset, int bytes) {
         if (setLayout == 0) return 0;
         LongBuffer handle = stack.mallocLong(1);
         if (pool == 0) {
@@ -193,7 +193,7 @@ final class FullscreenPassPipeline {
      * the descriptor pool. Used by steady-state fullscreen composites (e.g. HUD cache) whose
      * source image view and sampler do not change across frames.
      */
-    long persistentDescriptorSet(MemoryStack stack, long imageView, long samplerHandle, int imageLayout) {
+    synchronized long persistentDescriptorSet(MemoryStack stack, long imageView, long samplerHandle, int imageLayout) {
         if (setLayout == 0 || samplerCount != 1 || uniformBuffer) return 0;
         LongBuffer handle = stack.mallocLong(1);
         if (pool == 0) {
@@ -223,7 +223,10 @@ final class FullscreenPassPipeline {
         if (set == 0L || pool == 0L) return;
         long ownerPool = pool;
         context.facet$retireCleanup("fullscreen pass descriptor", () -> {
-            if (!retired) vkFreeDescriptorSets(device, ownerPool, set);
+            // Another thread may be allocating from the pool, which must not overlap with a free.
+            synchronized (this) {
+                if (!retired) vkFreeDescriptorSets(device, ownerPool, set);
+            }
         });
     }
 
@@ -310,7 +313,7 @@ final class FullscreenPassPipeline {
         VulkanRetireQueue.retire(device.address(), this::destroyIdle);
     }
 
-    void destroyIdle() {
+    synchronized void destroyIdle() {
         retired = true;
         if (pool != 0) vkDestroyDescriptorPool(device, pool, null);
         if (pipeline != 0) vkDestroyPipeline(device, pipeline, null);

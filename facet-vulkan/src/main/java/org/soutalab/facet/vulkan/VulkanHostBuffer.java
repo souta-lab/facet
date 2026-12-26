@@ -278,7 +278,7 @@ public final class VulkanHostBuffer {
         this.handle = VK_NULL_HANDLE;
         this.allocation = null;
         java.util.List<SupersededBuffer> retained = this.superseded.drain();
-        if (this.context.facet$recordingOpen()) {
+        if (this.context.facet$recordingMayName()) {
             // An open recording may name this buffer; defer the destroy and the slab release to the context's list.
             if (currentHandle != VK_NULL_HANDLE) {
                 noteDeleted();

@@ -322,7 +322,7 @@ public final class BindlessTextureBinding {
      * @return how many slots were freed
      */
     public int advance(long completedValue) {
-        return this.releases.drain(this.table, completedValue);
+        return this.releases.drain(this.table, completedValue, this.retireValueSource);
     }
 
     /** The current handle for a GL texture name, or {@link BindlessTextureTable#INVALID_HANDLE}. */

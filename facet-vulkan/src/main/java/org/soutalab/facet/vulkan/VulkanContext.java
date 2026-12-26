@@ -9164,11 +9164,20 @@ public final class VulkanContext {
      * @param destroy  the destruction to run later
      */
     public void facet$retireCleanup(String site, Runnable destroy) {
-        this.retiredCleanups.add(new RetiredCleanup(currentSubmitSequence(), site, destroy));
-        if (this.retiredCleanupLogs < 8) {
-            this.retiredCleanupLogs++;
-            System.out.println("[Facet] FACET_CLEANUP_RETIRED site=" + site + " outstanding="
-                    + this.retiredCleanups.size() + " sequence=" + currentSubmitSequence());
+        // A frame queued for the full-frame worker has no submission yet, so the sequence is read after it is recorded.
+        QueuedFrameHolds.afterQueuedFrames(() -> facet$stampCleanup(site, destroy));
+    }
+
+    /** Runs on the client thread or on the full-frame worker, whichever ends the last frame that can name it. */
+    private void facet$stampCleanup(String site, Runnable destroy) {
+        long sequence = currentSubmitSequence();
+        synchronized (this.retiredCleanups) {
+            this.retiredCleanups.add(new RetiredCleanup(sequence, site, destroy));
+            if (this.retiredCleanupLogs < 8) {
+                this.retiredCleanupLogs++;
+                System.out.println("[Facet] FACET_CLEANUP_RETIRED site=" + site + " outstanding="
+                        + this.retiredCleanups.size() + " sequence=" + sequence);
+            }
         }
     }
 
@@ -9178,20 +9187,30 @@ public final class VulkanContext {
      * @return how many ran
      */
     public int facet$runRetiredCleanups() {
-        if (this.retiredCleanups.isEmpty()) {
+        long completed = currentCompletedSequence();
+        java.util.ArrayList<RetiredCleanup> ready = null;
+        synchronized (this.retiredCleanups) {
+            java.util.Iterator<RetiredCleanup> it = this.retiredCleanups.iterator();
+            while (it.hasNext()) {
+                RetiredCleanup cleanup = it.next();
+                // The recording that could name the resource is submitted after it retired, so the confirmation of the
+                // sequence that was current at retirement is not enough; wait for one more.
+                if (cleanup.sequence >= completed) {
+                    continue;
+                }
+                it.remove();
+                if (ready == null) {
+                    ready = new java.util.ArrayList<>();
+                }
+                ready.add(cleanup);
+            }
+        }
+        if (ready == null) {
             return 0;
         }
-        long completed = currentCompletedSequence();
         int ran = 0;
-        java.util.Iterator<RetiredCleanup> it = this.retiredCleanups.iterator();
-        while (it.hasNext()) {
-            RetiredCleanup cleanup = it.next();
-            // The recording that could name the resource is submitted after it retired, so the confirmation of the
-            // sequence that was current at retirement is not enough; wait for one more.
-            if (cleanup.sequence >= completed) {
-                continue;
-            }
-            it.remove();
+        // Without the lock: a teardown takes its owner's own.
+        for (RetiredCleanup cleanup : ready) {
             try {
                 cleanup.destroy.run();
                 this.retiredCleanupsRan++;
@@ -9211,6 +9230,17 @@ public final class VulkanContext {
     /** {@return how many descriptor pools were destroyed while a recording could name them}. */
     public int facet$descriptorDestroysWhileRecording() {
         return this.descriptorDestroysWhileRecording;
+    }
+
+    /** {@return whether an open recording or a frame still queued for the worker could name a resource}. */
+    public boolean facet$recordingMayName() {
+        return QueuedFrameHolds.anyOpen() || facet$recordingOpen();
+    }
+
+    /** Hands a slab range back keyed on the newest submission, once every queued frame that may use it is recorded. */
+    public void facet$releaseSlabAfterQueuedFrames(SlabAllocator.SlabAllocation allocation) {
+        QueuedFrameHolds.afterQueuedFrames(
+                () -> allocation.owner().release(allocation, facet$slabReleaseValue()));
     }
 
     /** {@return whether an open recording could still name a resource, so destruction has to be deferred}. */
@@ -9330,6 +9360,10 @@ public final class VulkanContext {
         if (handle == VK_NULL_HANDLE) {
             return;
         }
+        QueuedFrameHolds.afterQueuedFrames(() -> facet$listRetiredBuffer(handle, memory, site));
+    }
+
+    private void facet$listRetiredBuffer(long handle, long memory, String site) {
         this.retiredBuffers.add(new long[] {handle, memory});
         this.retiredBuffersOutstanding = this.retiredBuffers.size();
         if (this.retiredBufferSites.size() < 8) {
@@ -9782,6 +9816,11 @@ public final class VulkanContext {
             facet$retireBuffer(handle, VK_NULL_HANDLE, site);
             return;
         }
+        // The sequence below is read when the entry is listed, so it covers the queued frames' submissions too.
+        QueuedFrameHolds.afterQueuedFrames(() -> facet$listRetiredSlabBuffer(handle, allocation, site));
+    }
+
+    private void facet$listRetiredSlabBuffer(long handle, SlabAllocator.SlabAllocation allocation, String site) {
         long sequence = facet$clampRetireSequence(this.lastRetiredSlabSequence, currentSubmitSequence());
         this.lastRetiredSlabSequence = sequence;
         this.retiredSlabBuffers.add(new RetiredSlabBuffer(handle, allocation, sequence, System.nanoTime()));
