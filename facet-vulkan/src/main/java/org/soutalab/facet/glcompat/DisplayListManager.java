@@ -32,6 +32,7 @@ import org.soutalab.facet.glcompat.recording.commands.IndexedDrawBatchBuilder;
 import org.soutalab.facet.glcompat.recording.commands.IndexedDrawCapture;
 import org.soutalab.facet.glcompat.hooks.GLSMConfig;
 import org.soutalab.facet.vulkan.GlsmImmediateState;
+import org.soutalab.facet.vulkan.PeriodicLog;
 import it.unimi.dsi.fastutil.ints.Int2IntMap;
 import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
@@ -1152,7 +1153,7 @@ public final class DisplayListManager {
         // (GLSMConfig.packedLastBrightness) instead of the drawn entity's own brightness.
         // This one reading separates that playback-supply seat (play-report item 30, branch
         // B-a) from brightness baked in at record time (B-b: BRIGHTNESS_BIT present).
-        if (hasDraws && dlrecFormatPrints < DLREC_FORMAT_PRINT_LIMIT) {
+        if (hasDraws && PeriodicLog.enabled() && dlrecFormatPrints < DLREC_FORMAT_PRINT_LIMIT) {
             dlrecFormatPrints++;
             int tex = 0, color = 0, normal = 0, bright = 0;
             for (AccumulatedDraw draw : accumulatedDraws) {
@@ -1239,7 +1240,7 @@ public final class DisplayListManager {
         // otherwise read drawCmds=0 here and falsely convict the record side (B1)
         // for what is a playback-side fact. DRAW_BUFFER/DRAW_BUFFERS only select
         // draw buffers and are not geometry draws, so they stay out of the total.
-        if (dlrecCalls > 0 && dlrecDrawCmdsPrints < DLREC_DRAWCMDS_PRINT_LIMIT) {
+        if (dlrecCalls > 0 && PeriodicLog.enabled() && dlrecDrawCmdsPrints < DLREC_DRAWCMDS_PRINT_LIMIT) {
             dlrecDrawCmdsPrints++;
             final Int2IntMap counts = compiled.getCommandCounts();
             System.out.println("[Facet] FACET_DLREC_DRAWCMDS list=" + glListId
@@ -1427,8 +1428,8 @@ public final class DisplayListManager {
             // brightness" from "the gun's own brightness was baked wrong" (play-report
             // item 29(b)/30; FACET_DLREC_FORMAT reads the record-time side of the pair).
             // Printed only when the value for this list changes, capped like the other
-            // FACET_DLREC_* instruments.
-            if (dlrecBrightPrints < DLREC_BRIGHT_PRINT_LIMIT) {
+            // FACET_DLREC_* instruments. Opt-in (PeriodicLog, default off): a fading item changes its colour every frame.
+            if (PeriodicLog.enabled() && dlrecBrightPrints < DLREC_BRIGHT_PRINT_LIMIT) {
                 final int packed = GLSMConfig.packedLastBrightness();
                 final var genericColor = GLStateManager.ctx().color;
                 final int packedColor = (clampColorByte(genericColor.getAlpha()) << 24)
