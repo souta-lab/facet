@@ -100,6 +100,22 @@ public final class SpirvReflection {
     /** One reflected descriptor variable. {@code name} may be empty when the module carries no OpName. */
     public record DescriptorVariable(String name, int set, int binding, DescriptorKind kind,
                                      int pointeeTypeId) {
+
+        public DescriptorVariable {
+            if (name == null) {
+                throw new IllegalArgumentException("descriptor variable name must not be null");
+            }
+            if (set < 0) {
+                throw new IllegalArgumentException("descriptor variable set must not be negative: " + set);
+            }
+            if (binding < 0) {
+                throw new IllegalArgumentException(
+                        "descriptor variable binding must not be negative: " + binding);
+            }
+            if (kind == null) {
+                throw new IllegalArgumentException("descriptor variable kind must not be null");
+            }
+        }
     }
 
     /** The scalar flavour of a reflected interface variable's component type. */
