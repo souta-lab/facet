@@ -62,8 +62,25 @@ class ShaderPackSourceNamesLoopContractTest {
         assertEquals(List.of("/shaders/composite.FSH", "/shaders/final.Fsh"),
                 present(ImmutableList.of("composite.fsh", "final.fsh")));
         Files.writeString(dir.resolve("composite.fsh"), "");
-        assertEquals(List.of("/shaders/composite.fsh", "/shaders/final.Fsh"),
-                present(ImmutableList.of("composite.fsh", "final.fsh")));
+        // A case-insensitive file system (Windows) holds only one of
+        // composite.FSH/composite.fsh, so the both-spellings preference
+        // is only assertable where the listing shows both; elsewhere
+        // the single surviving spelling is the one entry returned.
+        Set<String> listing;
+        try (Stream<Path> stream = Files.list(dir)) {
+            listing = stream.map(path -> path.getFileName().toString())
+                    .collect(Collectors.toSet());
+        }
+        if (listing.contains("composite.FSH") && listing.contains("composite.fsh")) {
+            assertEquals(List.of("/shaders/composite.fsh", "/shaders/final.Fsh"),
+                    present(ImmutableList.of("composite.fsh", "final.fsh")));
+        } else {
+            List<String> found = present(ImmutableList.of("composite.fsh", "final.fsh"));
+            assertEquals(2, found.size());
+            assertTrue(found.get(0).equals("/shaders/composite.fsh")
+                    || found.get(0).equals("/shaders/composite.FSH"));
+            assertEquals("/shaders/final.Fsh", found.get(1));
+        }
     }
 
     @Test
