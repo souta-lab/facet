@@ -9,15 +9,14 @@ import java.util.Random;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
  * The {@code Type[]}-constructor of {@link AbstractTypedFunction} built its
  * parameter table with a stream pipeline on every function registration at
  * pack load. A plain presized loop builds the same table: same order, same
- * non-constant parameters, same null shapes (a null array still throws, a
- * null element still becomes a parameter wrapping null).
+ * non-constant parameters. A null array still throws, and a null element
+ * is refused by name instead of becoming a parameter wrapping null.
  */
 class AbstractTypedFunctionLoopContractTest {
 
@@ -52,10 +51,9 @@ class AbstractTypedFunctionLoopContractTest {
         assertEquals(0, function(new Type[0]).getParameters().length);
         assertThrows(NullPointerException.class, () -> function(null));
 
-        AbstractTypedFunction withNull = function(new Type[]{Type.Int, null});
-        assertEquals(Type.Int, withNull.getParameters()[0].type());
-        assertNull(withNull.getParameters()[1].type());
-        assertFalse(withNull.getParameters()[1].constant());
+        NullPointerException refused = assertThrows(NullPointerException.class,
+                () -> function(new Type[]{Type.Int, null}));
+        assertEquals("type", refused.getMessage());
     }
 
     @Test
@@ -74,7 +72,7 @@ class AbstractTypedFunctionLoopContractTest {
 
     @Test
     void matchesTheOriginalStreamOverRandomizedSignatures() {
-        Type[] pool = {Type.Boolean, Type.Int, Type.Float, null};
+        Type[] pool = {Type.Boolean, Type.Int, Type.Float};
         Random random = new Random(0xFAC37L);
         for (int trial = 0; trial < 500; trial++) {
             Type[] signature = new Type[random.nextInt(9)];
