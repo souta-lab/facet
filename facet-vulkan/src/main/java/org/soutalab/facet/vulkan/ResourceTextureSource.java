@@ -1,5 +1,6 @@
 package org.soutalab.facet.vulkan;
 
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
@@ -34,6 +35,15 @@ public final class ResourceTextureSource {
      * at that boundary rather than at every layer.
      */
     public record ResourceTexture(byte[] pngBytes, boolean blur, boolean clamp) {
+        public ResourceTexture {
+            // A provider answering with null bytes is a failed load, but
+            // unchecked it escaped load()'s failure census and fallback:
+            // the non-null record was handed on as a resolved texture and
+            // the null only died unnamed at decode/upload. Refusing here,
+            // inside the provider call, routes it through that same
+            // census-and-fallback path as any other provider failure.
+            Objects.requireNonNull(pngBytes, "pngBytes");
+        }
     }
 
     /** Loads one resource location's texture, or returns null when it cannot. */
