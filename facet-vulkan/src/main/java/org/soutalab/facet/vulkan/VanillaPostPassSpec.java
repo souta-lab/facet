@@ -1,6 +1,7 @@
 package org.soutalab.facet.vulkan;
 
 import java.nio.FloatBuffer;
+import java.util.Objects;
 
 /** A collected ShaderGroup pass. Array inputs and accessors are defensive copies. */
 public record VanillaPostPassSpec(String program,
@@ -9,10 +10,18 @@ public record VanillaPostPassSpec(String program,
                                   float[] push, int pushBytes, String[] blockNames, int[] blockOffsets,
                                   int groupMainTextureId, int groupMainFbId, int groupMainW, int groupMainH) {
     public VanillaPostPassSpec {
-        auxFbIds = auxFbIds.clone();
-        auxW = auxW.clone();
-        auxH = auxH.clone();
-        push = push.clone();
+        // The collector always supplies these four tables (empty aux arrays
+        // when a pass has no auxiliary inputs, the packed uniform block
+        // otherwise) and the executor dereferences their lengths and writes
+        // the push block unconditionally, so a null one is never a legal
+        // spec - it only died unnamed inside clone() below. Name it here,
+        // where the spec freezes. blockNames/blockOffsets stay nullable:
+        // a null layout is the documented "missing block layout" refusal,
+        // and a null program reads as a foreign chain, not a bundled one.
+        auxFbIds = Objects.requireNonNull(auxFbIds, "auxFbIds").clone();
+        auxW = Objects.requireNonNull(auxW, "auxW").clone();
+        auxH = Objects.requireNonNull(auxH, "auxH").clone();
+        push = Objects.requireNonNull(push, "push").clone();
         blockNames = blockNames == null ? null : blockNames.clone();
         blockOffsets = blockOffsets == null ? null : blockOffsets.clone();
     }
