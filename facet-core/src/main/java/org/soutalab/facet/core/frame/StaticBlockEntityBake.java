@@ -81,6 +81,17 @@ public final class StaticBlockEntityBake {
 
     /** One row of the 1.12.2 table. */
     public record Entry(String vanillaRenderer, Mode mode, String reason) {
+        public Entry {
+            if (vanillaRenderer == null || vanillaRenderer.isBlank()) {
+                throw new IllegalArgumentException("Entry vanillaRenderer must not be null or blank");
+            }
+            if (mode == null) {
+                throw new IllegalArgumentException("Entry mode must not be null");
+            }
+            if (reason == null || reason.isBlank()) {
+                throw new IllegalArgumentException("Entry reason must not be null or blank");
+            }
+        }
     }
 
     /**
