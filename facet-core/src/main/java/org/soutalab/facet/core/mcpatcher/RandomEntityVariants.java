@@ -127,15 +127,22 @@ public final class RandomEntityVariants {
         // separator for a stem the spec spelling treats as letter-ending.
         char stemLast = stem.isEmpty() ? '\0' : stem.charAt(stem.length() - 1);
         String specSeparator = (stemLast >= '0' && stemLast <= '9') ? "." : "";
+        // Keep the probed skin-2 path: choosing the scheme already
+        // built each candidate string and ran the caller's existence
+        // lookup (a canonical-path map probe per spelling), so
+        // re-probing slot 2 as the loop's first slot repeated that
+        // work for every mob texture on pack load.
         String separator;
-        if (slotPath(stem, specSeparator, 2, extensions, exists) != null) {
+        String skin2 = slotPath(stem, specSeparator, 2, extensions, exists);
+        if (skin2 != null) {
             separator = specSeparator;
-        } else if (slotPath(stem, "_", 2, extensions, exists) != null) {
+        } else if ((skin2 = slotPath(stem, "_", 2, extensions, exists)) != null) {
             separator = "_";
         } else {
             return List.copyOf(variants);
         }
-        for (int i = 2; ; i++) {
+        variants.add(skin2);
+        for (int i = 3; ; i++) {
             String candidate =
                     slotPath(stem, separator, i, extensions, exists);
             if (candidate == null) {
