@@ -1,5 +1,7 @@
 package org.soutalab.facet.shader.shaderpack;
 
+import java.util.Objects;
+
 public class CommentDirective {
 	public enum Type {
 		DRAWBUFFERS,
@@ -11,8 +13,8 @@ public class CommentDirective {
 	private final int location;
 
 	CommentDirective(Type type, String directive, int location) {
-		this.type = type;
-		this.directive = directive;
+		this.type = Objects.requireNonNull(type, "type");
+		this.directive = Objects.requireNonNull(directive, "directive");
 		this.location = location;
 	}
 
