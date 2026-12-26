@@ -28,6 +28,33 @@ public final class RandomEntityVariants {
             ".png", ".PNG", ".Png", ".pNg", ".PNg", ".pnG", ".PnG", ".pNG");
 
     /**
+     * The probe order for each of the eight possible preferred
+     * spellings, tabled once: the preferred spelling first, then the
+     * remaining spellings in {@link #PNG_EXTENSION_SPELLINGS} order.
+     * {@code endsWithPng} only admits those eight spellings, so every
+     * enumeration's order is one of these rows; rebuilding the row
+     * with an {@code ArrayList} plus {@code List.copyOf} per mob
+     * texture on pack load repeated the same eight-element list.
+     */
+    private static final List<List<String>> PNG_EXTENSION_SPELLINGS_BY_PREFERRED =
+            buildExtensionSpellingsByPreferred();
+
+    private static List<List<String>> buildExtensionSpellingsByPreferred() {
+        List<List<String>> byPreferred = new ArrayList<>(PNG_EXTENSION_SPELLINGS.size());
+        for (String preferred : PNG_EXTENSION_SPELLINGS) {
+            List<String> spellings = new ArrayList<>(PNG_EXTENSION_SPELLINGS.size());
+            spellings.add(preferred);
+            for (String spelling : PNG_EXTENSION_SPELLINGS) {
+                if (!spelling.equals(preferred)) {
+                    spellings.add(spelling);
+                }
+            }
+            byPreferred.add(List.copyOf(spellings));
+        }
+        return List.copyOf(byPreferred);
+    }
+
+    /**
      * MCPatcher auxiliary texture suffixes stripped when falling back from
      * an auxiliary entity layer's missing {@code .properties} file to its
      * parent mob's {@code .properties} file.
@@ -176,6 +203,13 @@ public final class RandomEntityVariants {
      * both when it is not itself uniform.
      */
     private static List<String> extensionSpellings(String preferredExtension) {
+        int preferred = PNG_EXTENSION_SPELLINGS.indexOf(preferredExtension);
+        if (preferred >= 0) {
+            return PNG_EXTENSION_SPELLINGS_BY_PREFERRED.get(preferred);
+        }
+        // Unreachable through enumerate (endsWithPng admits only the
+        // eight tabled spellings); keep the original build so this
+        // helper's contract does not depend on that gate.
         List<String> spellings = new ArrayList<>(PNG_EXTENSION_SPELLINGS.size() + 1);
         spellings.add(preferredExtension);
         for (String spelling : PNG_EXTENSION_SPELLINGS) {
