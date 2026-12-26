@@ -528,6 +528,22 @@ public final class CustomColors {
         return out.toString();
     }
 
+    // Package-private so the contract test can pin the ruling. The
+    // lookup key drops any namespace: prefix, but both callers used
+    // to lower the whole name first and cut the namespace off after,
+    // so an uppercase namespace (MINECRAFT:plains) paid a
+    // StringBuilder copy of namespace and tail together plus a
+    // substring copy of the tail, and an uppercase tail paid for a
+    // builder seeded with the namespace too. ASCII lowering never
+    // creates or removes a colon, so the first colon of the raw
+    // name is the first colon of the lowered name: cut there first
+    // and lower only the tail. A lowercase tail is the substring
+    // itself, and a bare name keeps the no-allocation path above.
+    static String biomeLookupName(String biomeName) {
+        int colon = biomeName.indexOf(':');
+        return asciiLowerCase(colon >= 0 ? biomeName.substring(colon + 1) : biomeName);
+    }
+
     /**
      * Records the fixed-name {@code colormap/<channel>.png} pack paths
      * the scanner found. A declared {@code <channel>.palette=} always
@@ -568,12 +584,7 @@ public final class CustomColors {
         int slot = channel.ordinal();
         Map<String, Integer> perBiome = biomeFixed[slot];
         if (perBiome != null && biomeName != null) {
-            String name = asciiLowerCase(biomeName);
-            int colon = name.indexOf(':');
-            if (colon >= 0) {
-                name = name.substring(colon + 1);
-            }
-            Integer colour = perBiome.get(name);
+            Integer colour = perBiome.get(biomeLookupName(biomeName));
             if (colour != null) {
                 return colour;
             }
@@ -608,9 +619,7 @@ public final class CustomColors {
      * no biome at all.
      */
     private static String perBiomeName(String segment) {
-        String name = asciiLowerCase(asciiTrim(segment));
-        int colon = name.indexOf(':');
-        return colon >= 0 ? name.substring(colon + 1) : name;
+        return biomeLookupName(asciiTrim(segment));
     }
 
     private void collectUnsupportedKeys(McPatcherProperties props) {
