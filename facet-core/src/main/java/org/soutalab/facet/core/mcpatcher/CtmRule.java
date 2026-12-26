@@ -177,7 +177,7 @@ public record CtmRule(
             return fallback;
         }
         try {
-            return parsePlainInt(asciiTrim(v));
+            return parsePlainInt(v);
         } catch (NumberFormatException e) {
             return fallback;
         }
@@ -192,23 +192,32 @@ public record CtmRule(
      * other garbled values already refuse the rule whole, mirroring
      * CIT {@code weight=} ends.
      */
-    private static int parsePlainInt(String t) {
-        int start = t.startsWith("-") ? 1 : 0;
-        if (start == t.length()) {
-            throw new NumberFormatException(t);
+    // Scanned in place on the ASCII trim bounds: every integer key
+    // (minHeight/maxHeight/weight/randomLoops, plus the legacy-bound,
+    // randomLoops and garbled-key checks re-reading them) cut a
+    // trimmed copy out of the value only to parse it, and the copy
+    // was never kept. Rulings are the copying form's: ASCII pads
+    // stripped, a control or Unicode pad stays in the value and
+    // refuses, plain digits with '-' only before a non-zero value.
+    private static int parsePlainInt(String v) {
+        int start = asciiTrimStart(v, 0, v.length());
+        int end = asciiTrimEnd(v, start, v.length());
+        int digitsFrom = start < end && v.charAt(start) == '-' ? start + 1 : start;
+        if (digitsFrom == end) {
+            throw new NumberFormatException(v);
         }
         boolean nonZero = false;
-        for (int i = start; i < t.length(); i++) {
-            char c = t.charAt(i);
+        for (int i = digitsFrom; i < end; i++) {
+            char c = v.charAt(i);
             if (c < '0' || c > '9') {
-                throw new NumberFormatException(t);
+                throw new NumberFormatException(v);
             }
             nonZero |= c != '0';
         }
-        if (start == 1 && !nonZero) {
-            throw new NumberFormatException(t);
+        if (digitsFrom > start && !nonZero) {
+            throw new NumberFormatException(v);
         }
-        return Integer.parseInt(t);
+        return Integer.parseInt(v, start, end, 10);
     }
 
     /**
@@ -221,15 +230,24 @@ public record CtmRule(
      * is ASCII, so the control stays in the value and does not land.
      */
     private static String asciiTrim(String s) {
-        int start = 0;
-        while (start < s.length() && isAsciiWhitespace(s.charAt(start))) {
+        int start = asciiTrimStart(s, 0, s.length());
+        return s.substring(start, asciiTrimEnd(s, start, s.length()));
+    }
+
+    /** First index in {@code s[start..end)} that is not ASCII whitespace. */
+    private static int asciiTrimStart(String s, int start, int end) {
+        while (start < end && isAsciiWhitespace(s.charAt(start))) {
             start++;
         }
-        int end = s.length();
+        return start;
+    }
+
+    /** One past the last index in {@code s[start..end)} that is not ASCII whitespace. */
+    private static int asciiTrimEnd(String s, int start, int end) {
         while (end > start && isAsciiWhitespace(s.charAt(end - 1))) {
             end--;
         }
-        return s.substring(start, end);
+        return end;
     }
 
     private static boolean isAsciiWhitespace(char c) {
@@ -494,7 +512,7 @@ public record CtmRule(
                 continue;
             }
             try {
-                parsePlainInt(asciiTrim(value));
+                parsePlainInt(value);
             } catch (NumberFormatException e) {
                 return true;
             }
@@ -538,7 +556,7 @@ public record CtmRule(
             return false;
         }
         try {
-            int loops = parsePlainInt(asciiTrim(value));
+            int loops = parsePlainInt(value);
             return loops < 0 || loops > MAX_RANDOM_LOOPS;
         } catch (NumberFormatException e) {
             return true;
@@ -641,13 +659,16 @@ public record CtmRule(
             return "weights= has no weight";
         }
         for (String token : weights) {
-            String t = asciiTrim(token);
+            // Scanned on the trim bounds in place: the trimmed copy
+            // was only parsed/compared, never kept.
+            int start = asciiTrimStart(token, 0, token.length());
+            int end = asciiTrimEnd(token, start, token.length());
             // Plain digits only: parseInt would also accept a leading
             // '+' (+5) and signed zero (-0), landing them as the plain
             // form, mirroring tiles=/heights= ends.
-            if (!t.isEmpty() && allAsciiDigits(t, 0)) {
+            if (start < end && allAsciiDigits(token, start, end)) {
                 try {
-                    Integer.parseInt(t);
+                    Integer.parseInt(token, start, end, 10);
                     continue;
                 } catch (NumberFormatException e) {
                     return "weights= has a weight '" + token
@@ -655,7 +676,7 @@ public record CtmRule(
                 }
             }
             try {
-                if (Integer.parseInt(t) < 0) {
+                if (Integer.parseInt(token, start, end, 10) < 0) {
                     return "weights= has a negative weight '" + token + "'";
                 }
                 return "weights= has a weight '" + token
@@ -713,7 +734,7 @@ public record CtmRule(
                 continue;
             }
             try {
-                parsePlainInt(asciiTrim(value));
+                parsePlainInt(value);
             } catch (NumberFormatException e) {
                 return key + "=" + value;
             }
@@ -812,7 +833,7 @@ public record CtmRule(
         }
         var out = new ArrayList<HeightRange>(tokens.size());
         for (String token : tokens) {
-            HeightRange range = parseHeightRange(asciiTrim(token));
+            HeightRange range = parseHeightRange(token);
             if (range == null) {
                 return null;
             }
@@ -822,15 +843,19 @@ public record CtmRule(
     }
 
     private static HeightRange parseHeightRange(String token) {
+        // Scanned on the trim bounds in place: the trimmed token and
+        // the two end substrings were only parsed, never kept.
+        int start = asciiTrimStart(token, 0, token.length());
+        int end = asciiTrimEnd(token, start, token.length());
         // A parenthesised end is one number, sign included: (-64)-(-1).
         int dash;
-        if (token.startsWith("(")) {
-            int close = token.indexOf(')');
-            if (close < 0) {
+        if (start < end && token.charAt(start) == '(') {
+            int close = token.indexOf(')', start);
+            if (close < 0 || close >= end) {
                 return null;
             }
-            if (close == token.length() - 1) {
-                Integer single = parseHeight(token);
+            if (close == end - 1) {
+                Integer single = parseHeight(token, start, end);
                 return single == null ? null : new HeightRange(single, single);
             }
             if (token.charAt(close + 1) != '-') {
@@ -838,36 +863,39 @@ public record CtmRule(
             }
             dash = close + 1;
         } else {
-            // Find the separator after index 0 so "-64-0" keeps its sign.
-            dash = token.indexOf('-', 1);
-            if (dash < 0) {
-                Integer single = parseHeight(token);
+            // Find the separator after the first index so "-64-0" keeps its sign.
+            dash = token.indexOf('-', start + 1);
+            if (dash < 0 || dash >= end) {
+                Integer single = parseHeight(token, start, end);
                 return single == null ? null : new HeightRange(single, single);
             }
         }
-        Integer min = parseHeight(token.substring(0, dash));
-        Integer max = parseHeight(token.substring(dash + 1));
+        Integer min = parseHeight(token, start, dash);
+        Integer max = parseHeight(token, dash + 1, end);
         // HeightRange canonicalises a reversed token (16-0) itself.
         return min == null || max == null ? null : new HeightRange(min, max);
     }
 
-    private static Integer parseHeight(String text) {
-        String t = asciiTrim(text);
-        boolean parenthesised = t.startsWith("(") && t.endsWith(")") && t.length() > 2;
+    private static Integer parseHeight(String text, int from, int to) {
+        int start = asciiTrimStart(text, from, to);
+        int end = asciiTrimEnd(text, start, to);
+        boolean parenthesised = end - start > 2
+                && text.charAt(start) == '(' && text.charAt(end - 1) == ')';
         if (parenthesised) {
-            t = t.substring(1, t.length() - 1);
+            start++;
+            end--;
         }
         // Ends are plain digits, a negative end only as -N (or (-N)):
         // parseInt would also accept a leading '+' (+64) and signed
         // zero (-0), landing them as the plain form, mirroring CIT
         // range ends.
-        int digitsFrom = t.startsWith("-") ? 1 : 0;
-        if (digitsFrom == t.length() || !allAsciiDigits(t, digitsFrom)
-                || (digitsFrom == 1 && allZeros(t, digitsFrom))) {
+        int digitsFrom = start < end && text.charAt(start) == '-' ? start + 1 : start;
+        if (digitsFrom == end || !allAsciiDigits(text, digitsFrom, end)
+                || (digitsFrom > start && allZeros(text, digitsFrom, end))) {
             return null;
         }
         try {
-            int value = Integer.parseInt(t);
+            int value = Integer.parseInt(text, start, end, 10);
             // Parentheses are only the negative-end spelling
             // ((-64)-(-1)); a parenthesised non-negative end such as
             // (64) or (-0) is garbled, not the plain 64/0 form.
@@ -877,14 +905,14 @@ public record CtmRule(
         }
     }
 
-    // In-place digit scans: the chars() streams these replace built a
-    // stream pipeline per weights= token / heights= end at pack scan,
-    // and parseHeight also copied the digits with substring. An empty
-    // range reads true, exactly as allMatch ruled it; callers keep
-    // their own emptiness checks. ASCII only, so a Unicode digit
-    // still refuses like the stream predicate ruled it.
-    private static boolean allAsciiDigits(String text, int from) {
-        for (int i = from; i < text.length(); i++) {
+    // In-place digit scans over a bounds range: the chars() streams
+    // these replace built a stream pipeline per weights= token /
+    // heights= end at pack scan. An empty range reads true, exactly
+    // as allMatch ruled it; callers keep their own emptiness checks.
+    // ASCII only, so a Unicode digit still refuses like the stream
+    // predicate ruled it.
+    private static boolean allAsciiDigits(String text, int from, int to) {
+        for (int i = from; i < to; i++) {
             char c = text.charAt(i);
             if (c < '0' || c > '9') {
                 return false;
@@ -893,8 +921,8 @@ public record CtmRule(
         return true;
     }
 
-    private static boolean allZeros(String text, int from) {
-        for (int i = from; i < text.length(); i++) {
+    private static boolean allZeros(String text, int from, int to) {
+        for (int i = from; i < to; i++) {
             if (text.charAt(i) != '0') {
                 return false;
             }
