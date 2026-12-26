@@ -28,7 +28,16 @@ public final class CemPackScanner {
     public static final String CEM_PREFIX = "assets/minecraft/optifine/cem/";
     public static final String JEM_SUFFIX = ".jem";
 
-    public record SkippedModel(String path, String reason) {}
+    public record SkippedModel(String path, String reason) {
+        public SkippedModel {
+            if (path == null || path.isBlank()) {
+                throw new IllegalArgumentException("SkippedModel path must not be null or blank");
+            }
+            if (reason == null || reason.isBlank()) {
+                throw new IllegalArgumentException("SkippedModel reason must not be null or blank");
+            }
+        }
+    }
 
     public record Result(
             Map<String, CemProgram> programs,
@@ -104,7 +113,9 @@ public final class CemPackScanner {
                 CemProgram program = CemModelParser.parse(modelName, path, json, loader, null);
                 programs.put(modelName, program);
             } catch (CemParseException | IOException e) {
-                skipped.add(new SkippedModel(path, e.getMessage() == null ? e.toString() : e.getMessage()));
+                String message = e.getMessage();
+                skipped.add(new SkippedModel(path,
+                        message == null || message.isBlank() ? e.toString() : message));
             }
         }
         return new Result(programs, skipped);
