@@ -56,16 +56,31 @@ public final class CitArmorTextures {
                 }
             }
         }
-        if (rule.texture() == null || isAsciiBlank(rule.texture())) {
+        if (rule.texture() == null) {
             return null;
         }
-        String base = asciiTrim(rule.texture());
-        String extension = pngExtension(base);
-        if (extension != null) {
-            base = base.substring(0, base.length() - extension.length());
-        } else {
-            extension = ".png";
+        // The trimmed bounds and the .png extension are scanned in
+        // place: textureFor runs per armor layer ask, and the blank
+        // scan plus asciiTrim copy plus extension substring plus
+        // strip substring copied the name three times before
+        // resolveSource ever saw it. One substring of the final
+        // bounds is all resolveSource needs. Exact: ASCII-whitespace
+        // pads still land, control/em-space pads stay in the name
+        // and miss, an all-ASCII-whitespace value is still absent,
+        // and the author's extension spelling is still kept.
+        int start = asciiTrimStart(rule.texture());
+        int end = asciiTrimEnd(rule.texture(), start);
+        if (start == end) {
+            return null;
         }
+        String extension = ".png";
+        int baseEnd = end;
+        if (end - start >= ".png".length()
+                && regionMatchesAsciiIgnoreCase(rule.texture(), end - ".png".length(), ".png")) {
+            extension = rule.texture().substring(end - ".png".length(), end);
+            baseEnd = end - ".png".length();
+        }
+        String base = rule.texture().substring(start, baseEnd);
         String resolved = SkyLayer.resolveSource(base,
                 rule.sourceName() == null ? "" : rule.sourceName());
         if (resolved == null) {
@@ -124,28 +139,20 @@ public final class CitArmorTextures {
 
     /** Resolve one named sheet value verbatim (no layer suffix derived). */
     private static String resolveSheet(String value, String sourceName) {
-        String base = asciiTrim(value);
-        String extension = pngExtension(base);
-        if (extension != null) {
-            base = base.substring(0, base.length() - extension.length());
-        } else {
-            extension = ".png";
+        // Same in-place bounds scan as textureFor: one substring of
+        // the trimmed, extension-stripped bounds for resolveSource.
+        int start = asciiTrimStart(value);
+        int end = asciiTrimEnd(value, start);
+        String extension = ".png";
+        int baseEnd = end;
+        if (end - start >= ".png".length()
+                && regionMatchesAsciiIgnoreCase(value, end - ".png".length(), ".png")) {
+            extension = value.substring(end - ".png".length(), end);
+            baseEnd = end - ".png".length();
         }
+        String base = value.substring(start, baseEnd);
         String resolved = SkyLayer.resolveSource(base, sourceName == null ? "" : sourceName);
         return resolved == null ? null : toResourceLocation(resolved) + extension;
-    }
-
-    /**
-     * The author's {@code .png} extension spelling ({@code .png},
-     * {@code .PNG}, ...), or null when the name carries none. Windows
-     * packs ship uppercase extensions; derived sheets keep that
-     * spelling, as in {@code TileRef} and {@code EmissiveTextures}.
-     */
-    private static String pngExtension(String name) {
-        int start = name.length() - ".png".length();
-        return start >= 0 && regionMatchesAsciiIgnoreCase(name, start, ".png")
-                ? name.substring(start)
-                : null;
     }
 
     /** {@code assets/<namespace>/<path>} → {@code <namespace>:<path>}. */
@@ -180,33 +187,28 @@ public final class CitArmorTextures {
     }
 
     /**
-     * Trim ASCII whitespace only (space/tab/CR/LF/VT/FF), the
-     * whitespace the properties layer recognises. {@code String.trim}
-     * also strips every control at or below space, so an escaped
-     * control pad surviving that layer ({@code texture=\\u001cdiamond})
-     * landed as the canonical sheet while an em-space pad stayed in
-     * the name and missed.
+     * Bounds of the ASCII-whitespace trim (space/tab/CR/LF/VT/FF),
+     * the whitespace the properties layer recognises.
+     * {@code String.trim} also strips every control at or below
+     * space, so an escaped control pad surviving that layer
+     * ({@code texture=\\u001cdiamond}) landed as the canonical
+     * sheet while an em-space pad stayed in the name and missed.
+     * Scanned in place; the caller substrings the bounds once.
      */
-    private static String asciiTrim(String value) {
+    private static int asciiTrimStart(String value) {
         int start = 0;
-        int end = value.length();
-        while (start < end && isAsciiWhitespace(value.charAt(start))) {
+        while (start < value.length() && isAsciiWhitespace(value.charAt(start))) {
             start++;
         }
+        return start;
+    }
+
+    private static int asciiTrimEnd(String value, int start) {
+        int end = value.length();
         while (end > start && isAsciiWhitespace(value.charAt(end - 1))) {
             end--;
         }
-        return value.substring(start, end);
-    }
-
-    /** ASCII-whitespace-only blank test; see {@link #asciiTrim}. */
-    private static boolean isAsciiBlank(String value) {
-        for (int i = 0; i < value.length(); i++) {
-            if (!isAsciiWhitespace(value.charAt(i))) {
-                return false;
-            }
-        }
-        return true;
+        return end;
     }
 
     private static boolean isAsciiWhitespace(char c) {
