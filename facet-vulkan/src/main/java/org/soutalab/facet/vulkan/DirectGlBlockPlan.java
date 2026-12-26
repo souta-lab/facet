@@ -41,6 +41,60 @@ final class DirectGlBlockPlan {
      */
     record Plan(String signature, List<Binding> bindings, String unsupportedReason) {
 
+        Plan {
+            // The three fields are one verdict read together: supported()
+            // trusts the reason, hasBlocks() and the layout walk trust the
+            // bindings, and layout sharing trusts the signature. Nothing
+            // checked they agree, so an unsupported plan could still carry
+            // bindings and a signature a consumer keyed on either would
+            // serve, a supported plan could sign a shape its bindings do
+            // not declare (two programs sharing one layout their blocks do
+            // not match), unsorted or duplicate bindings broke the sorted
+            // table the layout walk assumes, and a null table died unnamed
+            // in hasBlocks(). Refuse the desync where the plan is frozen;
+            // plan() above is the sole producer and already builds every
+            // shape this accepts, so no real program's plan changes. Which
+            // seat a binding carries stays unjudged, as documented above.
+            if (signature == null || bindings == null) {
+                throw new IllegalArgumentException("block plan signature and bindings must not be null");
+            }
+            for (Binding binding : bindings) {
+                if (binding == null) {
+                    throw new IllegalArgumentException("block plan bindings must not contain null");
+                }
+            }
+            bindings = List.copyOf(bindings);
+            if (unsupportedReason != null) {
+                if (unsupportedReason.isBlank() || !signature.isEmpty() || !bindings.isEmpty()) {
+                    throw new IllegalArgumentException(
+                            "unsupported block plan must name its reason and carry no signature or bindings: reason="
+                                    + unsupportedReason + " signature=" + signature
+                                    + " bindings=" + bindings);
+                }
+            } else {
+                StringBuilder expected = new StringBuilder();
+                int previous = 0;
+                boolean first = true;
+                for (Binding binding : bindings) {
+                    if (!first && binding.binding() <= previous) {
+                        throw new IllegalArgumentException(
+                                "block plan bindings must be sorted without duplicates: " + bindings);
+                    }
+                    first = false;
+                    previous = binding.binding();
+                    if (expected.length() > 0) {
+                        expected.append(',');
+                    }
+                    expected.append(binding.binding()).append(binding.storage() ? 'S' : 'U');
+                }
+                if (!signature.contentEquals(expected)) {
+                    throw new IllegalArgumentException(
+                            "block plan signature " + signature + " does not sign its bindings "
+                                    + bindings + " (expected " + expected + ")");
+                }
+            }
+        }
+
         boolean supported() {
             return this.unsupportedReason == null;
         }
