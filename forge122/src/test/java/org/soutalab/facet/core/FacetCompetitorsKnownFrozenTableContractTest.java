@@ -21,7 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * rewrite a marker, name or reason in place and silently un-refuse a
  * competitor, and the failure would return as an opaque crash in the
  * renderer instead of a named refusal. The table is now
- * {@code List.of(List.of(...))}: same fifteen entries in the same order,
+ * {@code List.of(List.of(...))}: same sixteen entries in the same order,
  * with add, set and remove refused on the table and on every entry.
  */
 class FacetCompetitorsKnownFrozenTableContractTest {
@@ -34,9 +34,9 @@ class FacetCompetitorsKnownFrozenTableContractTest {
     }
 
     @Test
-    void fifteenCompleteEntriesWithDistinctMarkers() throws Exception {
+    void sixteenCompleteEntriesWithDistinctMarkers() throws Exception {
         List<List<String>> known = knownTable();
-        assertEquals(15, known.size(), "the table carries fifteen competitor entries");
+        assertEquals(16, known.size(), "the table carries sixteen competitor entries");
         Set<String> markers = new HashSet<>();
         for (List<String> entry : known) {
             assertEquals(3, entry.size(), "each entry is marker, name and reason");
@@ -59,7 +59,7 @@ class FacetCompetitorsKnownFrozenTableContractTest {
         assertThrows(UnsupportedOperationException.class, () -> first.set(0, "x.class"));
         assertThrows(UnsupportedOperationException.class, () -> first.add("extra"));
         assertThrows(UnsupportedOperationException.class, () -> first.remove(0));
-        assertEquals(15, known.size(), "the table is intact after refused mutations");
+        assertEquals(16, known.size(), "the table is intact after refused mutations");
         assertEquals(first, known.get(0), "the first entry is intact after refused mutations");
     }
 }
