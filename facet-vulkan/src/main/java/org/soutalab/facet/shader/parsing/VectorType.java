@@ -81,7 +81,17 @@ abstract public class VectorType extends Type.ObjectType {
 		private final int size;
 
 		public ArrayVector(Type inner, int size) {
-			this.inner = inner;
+			// Every producer builds sizes 2-4 over a real inner type
+			// (the frozen tables above, VectorConstructor's Boolean/Int
+			// loop, and of() for the non-float primitives); of() already
+			// refuses a bad float size. A null inner or a size outside
+			// 2-4 never described a vector type, yet froze here and only
+			// failed later, unnamed, in equals/toString/createObject.
+			this.inner = Objects.requireNonNull(inner, "inner");
+			if (size < 2 || size > 4) {
+				throw new IllegalArgumentException(
+						"array vector size must be 2-4: " + size);
+			}
 			this.size = size;
 		}
 
