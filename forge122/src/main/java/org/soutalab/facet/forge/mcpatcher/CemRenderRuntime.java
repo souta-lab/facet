@@ -99,15 +99,32 @@ public final class CemRenderRuntime {
         }
         CemProgram program = FacetCem.program(modelName);
         String sheet = program == null ? null : program.resolvedTexturePath();
+        int slash = sheetSlash(sheet);
+        if (slash < 0) {
+            return base;
+        }
+        return new ResourceLocation(sheet.substring("assets/".length(), slash),
+                sheet.substring(slash + 1));
+    }
+
+    /**
+     * Index of the {@code /} between domain and path in an
+     * {@code assets/<domain>/<path>} sheet, or {@code -1} when the sheet
+     * is not that shape. Scanned in place: this seat runs per entity per
+     * frame at {@code bindEntityTexture}, and the old body first cut the
+     * whole {@code <domain>/<path>} remainder out as its own string only
+     * to search it and cut the two halves out of the copy. The refusals
+     * are the old ones exactly: no {@code assets/} prefix, an empty
+     * domain (the slash hard against the prefix), or an empty path (the
+     * slash last) all answer {@code -1}; a later slash stays part of the
+     * path, as it did when only the first slash was sought.
+     */
+    static int sheetSlash(String sheet) {
         if (sheet == null || !sheet.startsWith("assets/")) {
-            return base;
+            return -1;
         }
-        String rest = sheet.substring("assets/".length());
-        int slash = rest.indexOf('/');
-        if (slash <= 0 || slash == rest.length() - 1) {
-            return base;
-        }
-        return new ResourceLocation(rest.substring(0, slash), rest.substring(slash + 1));
+        int slash = sheet.indexOf('/', "assets/".length());
+        return slash <= "assets/".length() || slash == sheet.length() - 1 ? -1 : slash;
     }
 
     /** True when {@link #apply} has driven this (main) model instance with a CEM program. */
