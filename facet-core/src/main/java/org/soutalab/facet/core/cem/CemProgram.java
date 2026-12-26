@@ -115,65 +115,85 @@ public final class CemProgram {
      * to {@code null} (no sheet), never outside the pack.
      */
     public static String resolveTexturePath(String raw) {
-        if (raw == null || isAsciiBlank(raw)) {
+        if (raw == null) {
             return null;
         }
-        String value = asciiTrim(raw).replace('\\', '/');
-        if (value.contains("..")) {
-            return null;
-        }
-        String resolved;
-        int colon = value.indexOf(':');
-        if (value.startsWith("./")) {
-            resolved = "assets/minecraft/optifine/cem/" + value.substring(2);
-        } else if (value.startsWith("~/")) {
-            resolved = "assets/minecraft/optifine/" + value.substring(2);
-        } else if (colon > 0) {
-            resolved = "assets/" + value.substring(0, colon) + "/" + value.substring(colon + 1);
-        } else if (value.indexOf('/') < 0) {
-            resolved = "assets/minecraft/optifine/cem/" + value;
-        } else {
-            resolved = "assets/minecraft/" + (value.startsWith("/") ? value.substring(1) : value);
-        }
-        if (!resolved.endsWith(".png")) {
-            resolved += ".png";
-        }
-        return resolved;
-    }
-
-    /**
-     * Whether {@code value} is empty or all ASCII whitespace
-     * (space/tab/CR/LF/VT/FF). Texture values are ASCII, so a
-     * Unicode-whitespace or FS-GS-RS-US-only value is a literal
-     * (non-matching) sheet name, not a blank one - unlike
-     * {@code String.isBlank}, which also reads those forms as blank
-     * (an NBSP-only value already was literal).
-     */
-    private static boolean isAsciiBlank(String value) {
-        for (int i = 0; i < value.length(); i++) {
-            char c = value.charAt(i);
-            if (!isAsciiWhitespace(c)) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    /**
-     * Trims ASCII whitespace (space/tab/CR/LF/VT/FF) only. {@code String.trim} also removes
-     * every control at or below space, which would let a control-padded texture name land
-     * as the canonical sheet even though an em-space pad already misses.
-     */
-    private static String asciiTrim(String value) {
+        // Bounds of the ASCII-trimmed value, scanned in place: this
+        // runs per part on the additive-geometry render seat and
+        // again per part in unsupportedFeatures(), and the trimmed
+        // copy, the backslash-replaced copy and each substring
+        // concatenation were all thrown away except the result.
+        // ASCII whitespace only (space/tab/CR/LF/VT/FF): a
+        // Unicode-whitespace or FS-GS-RS-US-only value is a literal
+        // (non-matching) sheet name, not a blank one, and a control
+        // pad stays on the name - unlike String.isBlank/String.trim.
         int start = 0;
-        int end = value.length();
-        while (start < end && isAsciiWhitespace(value.charAt(start))) {
+        int end = raw.length();
+        while (start < end && isAsciiWhitespace(raw.charAt(start))) {
             start++;
         }
-        while (end > start && isAsciiWhitespace(value.charAt(end - 1))) {
+        while (end > start && isAsciiWhitespace(raw.charAt(end - 1))) {
             end--;
         }
-        return value.substring(start, end);
+        if (start == end) {
+            return null;
+        }
+        int colon = -1;
+        boolean slash = false;
+        for (int i = start; i < end; i++) {
+            char c = raw.charAt(i);
+            if (c == '.' && i + 1 < end && raw.charAt(i + 1) == '.') {
+                return null;
+            }
+            if (c == ':' && colon < 0) {
+                colon = i;
+            } else if (c == '/' || c == '\\') {
+                slash = true;
+            }
+        }
+        StringBuilder resolved = new StringBuilder(end - start + 40);
+        int tail;
+        if (end - start >= 2 && raw.charAt(start) == '.' && isSlash(raw.charAt(start + 1))) {
+            resolved.append("assets/minecraft/optifine/cem/");
+            tail = start + 2;
+            appendMapped(resolved, raw, tail, end);
+        } else if (end - start >= 2 && raw.charAt(start) == '~' && isSlash(raw.charAt(start + 1))) {
+            resolved.append("assets/minecraft/optifine/");
+            tail = start + 2;
+            appendMapped(resolved, raw, tail, end);
+        } else if (colon > start) {
+            resolved.append("assets/");
+            appendMapped(resolved, raw, start, colon);
+            resolved.append('/');
+            tail = colon + 1;
+            appendMapped(resolved, raw, tail, end);
+        } else if (!slash) {
+            resolved.append("assets/minecraft/optifine/cem/");
+            tail = start;
+            appendMapped(resolved, raw, tail, end);
+        } else {
+            resolved.append("assets/minecraft/");
+            tail = isSlash(raw.charAt(start)) ? start + 1 : start;
+            appendMapped(resolved, raw, tail, end);
+        }
+        // The resolved path ends with the mapped tail (every prefix
+        // above ends in '/'), so the suffix test reads the tail.
+        if (end - tail < 4 || !raw.regionMatches(end - 4, ".png", 0, 4)) {
+            resolved.append(".png");
+        }
+        return resolved.toString();
+    }
+
+    private static boolean isSlash(char c) {
+        return c == '/' || c == '\\';
+    }
+
+    /** Appends {@code raw[from, to)} with backslashes read as slashes. */
+    private static void appendMapped(StringBuilder out, String raw, int from, int to) {
+        for (int i = from; i < to; i++) {
+            char c = raw.charAt(i);
+            out.append(c == '\\' ? '/' : c);
+        }
     }
 
     private static boolean isAsciiWhitespace(char c) {
