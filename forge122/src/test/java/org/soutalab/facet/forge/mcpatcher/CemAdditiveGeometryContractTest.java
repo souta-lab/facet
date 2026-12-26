@@ -63,6 +63,7 @@ class CemAdditiveGeometryContractTest {
         CemProgram program = CemModelParser.parse("zombie", jem);
         ModelZombie model = new ModelZombie();
         int before = childCount(model.bipedHead);
+        int beforeBoxList = model.boxList.size();
 
         CemAdditiveGeometry.ensureAttached(model, program, parts(model));
         assertEquals(1, CemAdditiveGeometry.attachedRootCount(model));
@@ -94,6 +95,8 @@ class CemAdditiveGeometryContractTest {
         assertEquals(before, childCount(model.bipedHead),
                 "reload removes the geometry tree from the vanilla part");
         assertEquals(0, CemAdditiveGeometry.attachedRootCount(model));
+        assertEquals(beforeBoxList, model.boxList.size(),
+                "reload also unregisters the custom parts from the model's boxList");
     }
 
     @Test
@@ -169,6 +172,7 @@ class CemAdditiveGeometryContractTest {
         CemProgram program = CemModelParser.parse("zombie", jem);
         ModelZombie model = new ModelZombie();
         int before = childCount(model.bipedHead);
+        int beforeBoxList = model.boxList.size();
         CemAdditiveGeometry.ensureAttached(model, program, parts(model));
         ModelRenderer hat = model.bipedHead.childModels.get(before);
 

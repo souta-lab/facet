@@ -71,6 +71,7 @@ public final class CemAdditiveGeometry {
      * which keeps the weak references live exactly as long as they are drawn.
      */
     record Attachment(
+            WeakReference<ModelBase> model,
             CemProgram program,
             List<WeakReference<ModelRenderer>> parents,
             List<WeakReference<ModelRenderer>> roots,
@@ -135,7 +136,8 @@ public final class CemAdditiveGeometry {
         }
         // Stored even when no entry resolved, so a missing vanilla part is not
         // rebuilt (and re-skipped) on every entity every frame.
-        ATTACHED.put(model, new Attachment(program, parents, roots, slotTable, renderers));
+        ATTACHED.put(model, new Attachment(new WeakReference<>(model), program, parents, roots,
+                slotTable, renderers));
     }
 
     /**
@@ -176,6 +178,18 @@ public final class CemAdditiveGeometry {
     }
 
     private static void detach(Attachment attachment) {
+        // The ModelRenderer constructor registers every custom part in the
+        // model's boxList; removing only the childModels roots would leave
+        // the custom parts registered on the vanilla model forever.
+        ModelBase model = attachment.model().get();
+        if (model != null) {
+            for (WeakReference<ModelRenderer> ref : attachment.renderers()) {
+                ModelRenderer renderer = ref.get();
+                if (renderer != null) {
+                    model.boxList.remove(renderer);
+                }
+            }
+        }
         List<WeakReference<ModelRenderer>> parents = attachment.parents();
         List<WeakReference<ModelRenderer>> roots = attachment.roots();
         for (int i = 0; i < roots.size(); i++) {
