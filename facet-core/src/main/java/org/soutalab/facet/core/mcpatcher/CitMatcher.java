@@ -354,7 +354,14 @@ public final class CitMatcher {
             return false;
         }
         boolean negate = expected != null && expected.startsWith("!");
-        String want = negate ? expected.substring(1) : expected;
+        // The value form is scanned on its bounds in the original
+        // string instead of copied out from behind the '!' (and then
+        // again from behind its exists:/pattern:/range: prefix) on
+        // every evaluation - once per armor layer per entity per
+        // frame for a matching rule. Only a regex: body (the compile
+        // cache key) and a plain raw: body (the SNBT parser's input)
+        // are still copied, because those consumers keep the string.
+        int wantStart = negate ? 1 : 0;
         List<Object> values = new ArrayList<>();
         // Walk the path in place instead of splitting it into a segment
         // array (plus split's own list) on every condition evaluation -
@@ -364,7 +371,7 @@ public final class CitMatcher {
         // lookup an interior or leading empty segment already is,
         // instead of vanishing and landing as the genuine path).
         collect(nbt, path, 0, values);
-        if (want != null && hasExistsPrefix(want)) {
+        if (expected != null && hasExistsPrefix(expected, wantStart)) {
             // Presence, not value: exists:true matches when the path is
             // defined (for a * segment, when any element defines it),
             // exists:false when it is not. The refusal check above has
@@ -372,12 +379,13 @@ public final class CitMatcher {
             // the prefix: EXISTS:TRUE means exists:true, as CIT
             // type/hand/boolean values already accept any case).
             boolean present = !values.isEmpty();
-            boolean wanted = asciiEqualsIgnoreCase("true", want.substring("exists:".length()));
+            boolean wanted = asciiEqualsIgnoreCase("true", expected,
+                    wantStart + "exists:".length(), expected.length());
             return negate != (present == wanted);
         }
         boolean any = false;
         for (Object value : values) {
-            if (valueMatches(value, want)) {
+            if (valueMatches(value, expected, wantStart)) {
                 any = true;
                 break;
             }
@@ -476,34 +484,44 @@ public final class CitMatcher {
         if (expected == null) {
             return null;
         }
-        String want = expected.startsWith("!") ? expected.substring(1) : expected;
-        if (hasPrefix(want, "raw:")) {
-            return rawRefusal(want.substring("raw:".length()));
+        int start = expected.startsWith("!") ? 1 : 0;
+        if (hasPrefix(expected, start, "raw:")) {
+            return rawRefusal(expected, start + "raw:".length());
         }
-        for (String regexForm : new String[]{"regex:", "iregex:"}) {
-            if (hasPrefix(want, regexForm)) {
-                try {
-                    compileCached(want.substring(regexForm.length()), 0);
-                } catch (PatternSyntaxException e) {
-                    return "invalid regex (" + e.getDescription() + ")";
-                }
+        // Unrolled instead of a fresh two-element form array per
+        // evaluation; the forms cannot both prefix one value, so the
+        // checks land exactly where the loop's did.
+        if (hasPrefix(expected, start, "regex:")) {
+            try {
+                compileCached(expected.substring(start + "regex:".length()), 0);
+            } catch (PatternSyntaxException e) {
+                return "invalid regex (" + e.getDescription() + ")";
             }
         }
-        if (hasPrefix(want, "range:") && parseRange(want.substring("range:".length())) == null) {
-            return "invalid range (" + want.substring("range:".length()) + ")";
+        if (hasPrefix(expected, start, "iregex:")) {
+            try {
+                compileCached(expected.substring(start + "iregex:".length()), 0);
+            } catch (PatternSyntaxException e) {
+                return "invalid regex (" + e.getDescription() + ")";
+            }
         }
-        if (hasExistsPrefix(want)) {
-            String body = want.substring("exists:".length());
-            if (!asciiEqualsIgnoreCase("true", body) && !asciiEqualsIgnoreCase("false", body)) {
-                return "invalid exists (" + body + ")";
+        if (hasPrefix(expected, start, "range:")
+                && parseRange(expected, start + "range:".length(), expected.length()) == null) {
+            return "invalid range (" + expected.substring(start + "range:".length()) + ")";
+        }
+        if (hasExistsPrefix(expected, start)) {
+            int bodyStart = start + "exists:".length();
+            if (!asciiEqualsIgnoreCase("true", expected, bodyStart, expected.length())
+                    && !asciiEqualsIgnoreCase("false", expected, bodyStart, expected.length())) {
+                return "invalid exists (" + expected.substring(bodyStart) + ")";
             }
         }
         return null;
     }
 
-    /** Whether {@code s} carries the {@code exists:} prefix in any case. */
-    private static boolean hasExistsPrefix(String s) {
-        return hasPrefix(s, "exists:");
+    /** Whether {@code s[start..]} carries the {@code exists:} prefix in any case. */
+    private static boolean hasExistsPrefix(String s, int start) {
+        return hasPrefix(s, start, "exists:");
     }
 
     /**
@@ -516,12 +534,12 @@ public final class CitMatcher {
      * so a dotless-i or long-s spelling of a prefix installed as
      * that value form instead of staying a plain mistyped value.
      */
-    private static boolean hasPrefix(String s, String prefix) {
-        if (s.length() < prefix.length()) {
+    private static boolean hasPrefix(String s, int start, String prefix) {
+        if (s.length() - start < prefix.length()) {
             return false;
         }
         for (int i = 0; i < prefix.length(); i++) {
-            if (asciiLower(prefix.charAt(i)) != asciiLower(s.charAt(i))) {
+            if (asciiLower(prefix.charAt(i)) != asciiLower(s.charAt(start + i))) {
                 return false;
             }
         }
@@ -575,31 +593,33 @@ public final class CitMatcher {
         return out == null ? s : out.toString();
     }
 
-    private static boolean valueMatches(Object value, String want) {
+    private static boolean valueMatches(Object value, String want, int start) {
         if (value == null || want == null) {
             return false;
         }
         String actual = stringForm(value);
-        if (hasPrefix(want, "regex:")) {
-            return compileCached(want.substring("regex:".length()), 0).matcher(actual).matches();
+        if (hasPrefix(want, start, "regex:")) {
+            return compileCached(want.substring(start + "regex:".length()), 0)
+                    .matcher(actual).matches();
         }
-        if (hasPrefix(want, "iregex:")) {
-            return compileCached(want.substring("iregex:".length()),
+        if (hasPrefix(want, start, "iregex:")) {
+            return compileCached(want.substring(start + "iregex:".length()),
                     Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE).matcher(actual).matches();
         }
-        if (hasPrefix(want, "pattern:")) {
-            return globMatches(want.substring("pattern:".length()), actual, false);
+        if (hasPrefix(want, start, "pattern:")) {
+            return globMatches(want, start + "pattern:".length(), actual, false);
         }
-        if (hasPrefix(want, "ipattern:")) {
-            return globMatches(want.substring("ipattern:".length()), actual, true);
+        if (hasPrefix(want, start, "ipattern:")) {
+            return globMatches(want, start + "ipattern:".length(), actual, true);
         }
-        if (hasPrefix(want, "range:")) {
-            return rangeMatches(value, want.substring("range:".length()));
+        if (hasPrefix(want, start, "range:")) {
+            return rangeMatches(value, want, start + "range:".length());
         }
-        if (hasPrefix(want, "raw:")) {
-            return rawMatches(value, want.substring("raw:".length()));
+        if (hasPrefix(want, start, "raw:")) {
+            return rawMatches(value, want, start + "raw:".length());
         }
-        return actual.equals(want);
+        return actual.length() == want.length() - start
+                && want.regionMatches(start, actual, 0, actual.length());
     }
 
     /**
@@ -615,46 +635,59 @@ public final class CitMatcher {
      * exactly, element type included: a byte array is not a list of
      * bytes, and an int array is not a byte array.
      */
-    private static String rawRefusal(String body) {
-        for (String prefix : new String[]{"pattern:", "ipattern:", "regex:", "iregex:"}) {
-            if (hasPrefix(body, prefix)) {
-                String inner = body.substring(prefix.length());
-                if (prefix.contains("regex")) {
-                    try {
-                        compileCached(inner, 0);
-                    } catch (PatternSyntaxException e) {
-                        return "invalid regex (" + e.getDescription() + ")";
-                    }
-                }
-                return inner.isEmpty() ? "invalid raw (" + body + ")" : null;
+    private static String rawRefusal(String body, int start) {
+        // Unrolled instead of a fresh four-element prefix array per
+        // evaluation; no two forms prefix one body, so each check
+        // lands exactly where the loop's did. Only a regex inner form
+        // is copied out, as the compile cache key.
+        String regexForm = hasPrefix(body, start, "regex:") ? "regex:"
+                : hasPrefix(body, start, "iregex:") ? "iregex:" : null;
+        if (regexForm != null) {
+            int innerStart = start + regexForm.length();
+            try {
+                compileCached(body.substring(innerStart), 0);
+            } catch (PatternSyntaxException e) {
+                return "invalid regex (" + e.getDescription() + ")";
             }
+            return innerStart == body.length()
+                    ? "invalid raw (" + body.substring(start) + ")" : null;
         }
-        if (hasPrefix(body, "range:") || hasExistsPrefix(body)) {
-            return "raw:" + body.substring(0, body.indexOf(':') + 1)
+        if (hasPrefix(body, start, "pattern:")) {
+            return start + "pattern:".length() == body.length()
+                    ? "invalid raw (" + body.substring(start) + ")" : null;
+        }
+        if (hasPrefix(body, start, "ipattern:")) {
+            return start + "ipattern:".length() == body.length()
+                    ? "invalid raw (" + body.substring(start) + ")" : null;
+        }
+        if (hasPrefix(body, start, "range:") || hasExistsPrefix(body, start)) {
+            return "raw:" + body.substring(start, body.indexOf(':', start) + 1)
                     + " values are not supported";
         }
-        return parseRawValue(body) == null ? "invalid raw (" + body + ")" : null;
+        String rawBody = body.substring(start);
+        return parseRawValue(rawBody) == null ? "invalid raw (" + rawBody + ")" : null;
     }
 
-    private static boolean rawMatches(Object value, String body) {
+    private static boolean rawMatches(Object value, String body, int start) {
         String raw = rawForm(value);
         if (raw == null) {
             return false;
         }
-        if (hasPrefix(body, "pattern:")) {
-            return globMatches(body.substring("pattern:".length()), raw, false);
+        if (hasPrefix(body, start, "pattern:")) {
+            return globMatches(body, start + "pattern:".length(), raw, false);
         }
-        if (hasPrefix(body, "ipattern:")) {
-            return globMatches(body.substring("ipattern:".length()), raw, true);
+        if (hasPrefix(body, start, "ipattern:")) {
+            return globMatches(body, start + "ipattern:".length(), raw, true);
         }
-        if (hasPrefix(body, "regex:")) {
-            return compileCached(body.substring("regex:".length()), 0).matcher(raw).matches();
+        if (hasPrefix(body, start, "regex:")) {
+            return compileCached(body.substring(start + "regex:".length()), 0)
+                    .matcher(raw).matches();
         }
-        if (hasPrefix(body, "iregex:")) {
-            return compileCached(body.substring("iregex:".length()),
+        if (hasPrefix(body, start, "iregex:")) {
+            return compileCached(body.substring(start + "iregex:".length()),
                     Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE).matcher(raw).matches();
         }
-        String want = parseRawValue(body);
+        String want = parseRawValue(body.substring(start));
         return want != null && want.equals(raw);
     }
 
@@ -793,7 +826,11 @@ public final class CitMatcher {
     // and FS-GS-RS-US controls as absent, which are not properties
     // or SNBT whitespace.
     private static boolean isAsciiBlank(String text) {
-        for (int i = 0; i < text.length(); i++) {
+        return isAsciiBlank(text, 0, text.length());
+    }
+
+    private static boolean isAsciiBlank(String text, int start, int end) {
+        for (int i = start; i < end; i++) {
             if (!isRawSpace(text.charAt(i))) {
                 return false;
             }
@@ -1249,7 +1286,11 @@ public final class CitMatcher {
      * parse instead of matching nothing silently.
      */
     static List<long[]> parseRange(String spec) {
-        if (spec == null || isAsciiBlank(spec)) {
+        return spec == null ? null : parseRange(spec, 0, spec.length());
+    }
+
+    private static List<long[]> parseRange(String spec, int from, int to) {
+        if (isAsciiBlank(spec, from, to)) {
             return null;
         }
         // Tokens and bounds scanned in place on the spec instead of
@@ -1263,8 +1304,8 @@ public final class CitMatcher {
         // the alternatives start with different characters, so no
         // backtracking case exists. Rulings are unchanged.
         List<long[]> ranges = new ArrayList<>();
-        int length = spec.length();
-        int pos = 0;
+        int length = to;
+        int pos = from;
         while (pos < length) {
             while (pos < length && isRawSpace(spec.charAt(pos))) {
                 pos++;
@@ -1410,12 +1451,12 @@ public final class CitMatcher {
      * string tags never match: the form checks an integer value, and
      * truncating 5.9 to 5 would match more than the file says.
      */
-    private static boolean rangeMatches(Object value, String spec) {
+    private static boolean rangeMatches(Object value, String spec, int start) {
         if (!(value instanceof Byte || value instanceof Short
                 || value instanceof Integer || value instanceof Long)) {
             return false;
         }
-        List<long[]> ranges = parseRange(spec);
+        List<long[]> ranges = parseRange(spec, start, spec.length());
         if (ranges == null) {
             return false;
         }
@@ -1452,15 +1493,16 @@ public final class CitMatcher {
     }
 
     static boolean globMatches(String glob, String value) {
-        return globMatches(glob, value, false);
+        return globMatches(glob, 0, value, false);
     }
 
-    private static boolean globMatches(String glob, String value, boolean caseInsensitive) {
+    private static boolean globMatches(String glob, int start, String value,
+                                       boolean caseInsensitive) {
         // Scan the glob in place instead of copying it with toCharArray
         // on every pattern:/ipattern: evaluation: the regex built below
         // is character-for-character the one the copy produced.
         StringBuilder regex = new StringBuilder();
-        for (int i = 0; i < glob.length(); i++) {
+        for (int i = start; i < glob.length(); i++) {
             char c = glob.charAt(i);
             switch (c) {
                 case '*' -> regex.append(".*");
