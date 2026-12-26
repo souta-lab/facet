@@ -4,7 +4,7 @@ Facet is a native Vulkan 1.3 renderer for Minecraft 1.12.2 on CleanroomMC.
 This file is the only standing instruction document in the repository; it
 holds basic rules only. Product facts live in [README.md](README.md),
 contribution rules in [CONTRIBUTING.md](CONTRIBUTING.md). Historical design
-notes and evidence were removed from the tree and remain in git history —
+notes and evidence were removed from the tree and remain in git history -
 do not treat them as current instructions.
 
 ## Build and test
