@@ -124,6 +124,14 @@ public final class VulkanImmediateBlockRecordsPipeline {
     private long lastDescriptorSet;
     private long descriptorSlotHits;
 
+    /**
+     * Answered instead of a set when a new one has to be written and the textures' uploads are not issued yet.
+     * <p>
+     * The client thread prepares groups while the full-frame worker rebuilds the sets of queued ones, so everything
+     * about the cache and its pools is done under the monitor of {@link #setsByTextureView}. Vulkan asks the same for
+     * a pool: allocating from it and freeing into it must not overlap.
+     */
+    private static final long ISSUE_UPLOADS_FIRST = -1L;
     private final it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap setsByTextureView =
             new it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap();
     /** How many descriptor sets this pipeline has had to build; a rise means keys stopped matching. */
@@ -265,6 +273,28 @@ public final class VulkanImmediateBlockRecordsPipeline {
      * exhausted, so the caller refuses the batch instead of drawing with a stale binding.
      */
     public long descriptorSetFor(VulkanGlTexture texture, VulkanGlTexture lightmap) {
+        synchronized (this.setsByTextureView) {
+            long set = facet$lookUpOrWrite(texture, lightmap, false);
+            if (set != ISSUE_UPLOADS_FIRST) {
+                return set;
+            }
+        }
+        // Outside the lock: issuing uploads can wait for staging space another thread still holds.
+        try {
+            texture.facet$issueQueuedUploads();
+            lightmap.facet$issueQueuedUploads();
+        } catch (RuntimeException | LinkageError error) {
+            if (this.context.facet$isDeviceLost()) {
+                throw error;
+            }
+            return 0L;
+        }
+        synchronized (this.setsByTextureView) {
+            return facet$lookUpOrWrite(texture, lightmap, true);
+        }
+    }
+
+    private long facet$lookUpOrWrite(VulkanGlTexture texture, VulkanGlTexture lightmap, boolean uploadsIssued) {
         if (lightmap == null) {
             return 0L;
         }
@@ -296,6 +326,9 @@ public final class VulkanImmediateBlockRecordsPipeline {
             this.lastDescriptorSet = cached;
             return cached;
         }
+        if (!uploadsIssued) {
+            return ISSUE_UPLOADS_FIRST;
+        }
         facet$evictEldestDescriptorSets();
         try (MemoryStack stack = MemoryStack.stackPush()) {
             org.lwjgl.vulkan.VkDescriptorSetAllocateInfo allocate =
@@ -308,12 +341,10 @@ public final class VulkanImmediateBlockRecordsPipeline {
             }
             long set = handle.get(0);
             VkDescriptorImageInfo.Buffer image = VkDescriptorImageInfo.calloc(1, stack);
-            texture.facet$issueQueuedUploads();
             image.get(0).imageLayout(texture.samplingLayout())
                     .imageView(texture.view())
                     .sampler(texture.sampler());
             VkDescriptorImageInfo.Buffer lightImage = VkDescriptorImageInfo.calloc(1, stack);
-            lightmap.facet$issueQueuedUploads();
             lightImage.get(0).imageLayout(lightmap.samplingLayout())
                     .imageView(lightmap.view())
                     .sampler(lightmap.sampler());
@@ -362,7 +393,9 @@ public final class VulkanImmediateBlockRecordsPipeline {
      * of distinct pairs; the structure the query guards is the same.
      */
     public boolean facet$setStillCached(long set, long key) {
-        return set != 0L && this.setsByTextureView.get(key) == set;
+        synchronized (this.setsByTextureView) {
+            return set != 0L && this.setsByTextureView.get(key) == set;
+        }
     }
 
     /** Records a freshly cached key at the tail of the eviction ring; a full ring leaves the key unevictable. */
@@ -433,8 +466,11 @@ public final class VulkanImmediateBlockRecordsPipeline {
                     try (MemoryStack stack = MemoryStack.stackPush()) {
                         java.nio.LongBuffer handles = stack.mallocLong(count);
                         handles.put(sets, from, count).flip();
-                        int result = vkFreeDescriptorSets(context.device(),
-                                entry.getKey().longValue(), handles);
+                        int result;
+                        synchronized (this.setsByTextureView) {
+                            result = vkFreeDescriptorSets(context.device(),
+                                    entry.getKey().longValue(), handles);
+                        }
                         if (result == VK_SUCCESS) {
                             freed += count;
                         }
@@ -458,23 +494,25 @@ public final class VulkanImmediateBlockRecordsPipeline {
         long poolToDestroy = this.descriptorPool;
         long setLayoutToDestroy = this.descriptorSetLayout;
         long pipelineLayoutToDestroy = this.pipelineLayout;
-        this.pipeline = VK_NULL_HANDLE;
-        this.descriptorPool = VK_NULL_HANDLE;
-        this.descriptorSet = VK_NULL_HANDLE;
-        this.descriptorSetLayout = VK_NULL_HANDLE;
-        this.pipelineLayout = VK_NULL_HANDLE;
-        this.setsByTextureView.clear();
-        // Any descriptor free still queued against this pool drops itself on this generation change: the sets
-        // it names die with the pool destroyed below.
-        this.descriptorFreeGeneration++;
-        this.insertionOrderHead = 0;
-        this.insertionOrderTail = 0;
-        this.insertionOrderCount = 0;
-        this.lastDescriptorKey = -1L;
-        this.lastDescriptorSet = 0L;
-        // Retired sets still awaiting their free are the pool's to release: the pool teardown below releases
-        // them with every other set this pipeline allocated.
-        this.retiredSets.clear();
+        synchronized (this.setsByTextureView) {
+            this.pipeline = VK_NULL_HANDLE;
+            this.descriptorPool = VK_NULL_HANDLE;
+            this.descriptorSet = VK_NULL_HANDLE;
+            this.descriptorSetLayout = VK_NULL_HANDLE;
+            this.pipelineLayout = VK_NULL_HANDLE;
+            this.setsByTextureView.clear();
+            // Any descriptor free still queued against this pool drops itself on this generation change: the sets
+            // it names die with the pool destroyed below.
+            this.descriptorFreeGeneration++;
+            this.insertionOrderHead = 0;
+            this.insertionOrderTail = 0;
+            this.insertionOrderCount = 0;
+            this.lastDescriptorKey = -1L;
+            this.lastDescriptorSet = 0L;
+            // Retired sets still awaiting their free are the pool's to release: the pool teardown below releases
+            // them with every other set this pipeline allocated.
+            this.retiredSets.clear();
+        }
         if (this.context.facet$recordingOpen()) {
             this.context.facet$retireCleanup("block.delete", () -> {
                 if (pipelineToDestroy != VK_NULL_HANDLE) {
