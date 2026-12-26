@@ -99,6 +99,20 @@ public record ModCtmTexture(Type type, String sprite, int width, int height, Lis
     private static final Set<String> GRID_KEYS = Set.of("light", "size", "width", "height");
 
     public ModCtmTexture {
+        // width/height are the grid extents (1 for a non-grid texture), and
+        // the pattern/random tile pickers divide by them: a zero extent died
+        // unnamed in that arithmetic (or in Random.nextInt) and a negative
+        // one picked a wrong or negative slot. No producer makes either --
+        // the atlas reader passes 1, 2 for a quartered sheet, or a grid size
+        // its cell check already proved positive -- so refuse them by name.
+        if (width < 1) {
+            throw new IllegalArgumentException(
+                    "ModCtmTexture width must be at least 1: " + width);
+        }
+        if (height < 1) {
+            throw new IllegalArgumentException(
+                    "ModCtmTexture height must be at least 1: " + height);
+        }
         tiles = List.copyOf(tiles);
         joins = joins == null ? Joins.DEFAULT : joins;
     }
