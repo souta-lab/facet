@@ -230,13 +230,44 @@ public final class CustomColors {
             "silver", "light_gray",
             "lightblue", "light_blue");
 
-    /** The table index a {@code map.}/{@code dye.} name segment names, or -1. */
-    private static int tableIndex(String segment, String[] names,
+    /**
+     * The table index the {@code map.}/{@code dye.} name segment at
+     * {@code key[start, key.length())} names, or -1. Scanned in
+     * place: every caller used to copy the segment out of the key
+     * with {@code substring}, then pay an {@code asciiTrim} copy
+     * when it was padded and an {@code asciiLowerCase} copy when it
+     * carried a capital, only to compare the result against the
+     * fixed name/alias tables and throw it away (twice per key:
+     * once parsing the table, once in the unsupported-key scan).
+     * The ASCII-whitespace bounds are found in the key itself and
+     * the region is compared ASCII-case-insensitively, so the
+     * rulings are unchanged: ASCII pads land, control/em-space
+     * pads stay inside the bounds and miss, and a Kelvin-sign or
+     * other Unicode-fold spelling never folds to a table name.
+     * An alias spelling names its target entry exactly as the
+     * old alias-map lookup ruled.
+     */
+    private static int tableIndex(String key, int start, String[] names,
                                   Map<String, String> aliases) {
-        String name = asciiLowerCase(asciiTrim(segment));
-        name = aliases.getOrDefault(name, name);
+        int end = key.length();
+        while (start < end && isAsciiWhitespace(key.charAt(start))) {
+            start++;
+        }
+        while (end > start && isAsciiWhitespace(key.charAt(end - 1))) {
+            end--;
+        }
+        for (Map.Entry<String, String> alias : aliases.entrySet()) {
+            if (regionEqualsAsciiIgnoreCase(key, start, end, alias.getKey())) {
+                for (int i = 0; i < names.length; i++) {
+                    if (names[i].equals(alias.getValue())) {
+                        return i;
+                    }
+                }
+                return -1;
+            }
+        }
         for (int i = 0; i < names.length; i++) {
-            if (names[i].equals(name)) {
+            if (regionEqualsAsciiIgnoreCase(key, start, end, names[i])) {
                 return i;
             }
         }
@@ -253,7 +284,7 @@ public final class CustomColors {
                     || e.getValue().isEmpty()) {
                 continue;
             }
-            int index = tableIndex(e.getKey().substring(prefix.length() + 1),
+            int index = tableIndex(e.getKey(), prefix.length() + 1,
                     names, aliases);
             Integer colour = parseHex(e.getValue().get(e.getValue().size() - 1));
             if (index < 0 || colour == null) {
@@ -615,11 +646,11 @@ public final class CustomColors {
             }
         }
         if (startsWithAsciiIgnoreCase(key, "map.")) {
-            return tableIndex(key.substring(4), MAP_NAMES, MAP_ALIASES) >= 0
+            return tableIndex(key, 4, MAP_NAMES, MAP_ALIASES) >= 0
                     && parseHex(value) != null;
         }
         if (startsWithAsciiIgnoreCase(key, "dye.")) {
-            return tableIndex(key.substring(4), DYE_NAMES, DYE_ALIASES) >= 0
+            return tableIndex(key, 4, DYE_NAMES, DYE_ALIASES) >= 0
                     && parseHex(value) != null;
         }
         if (equalsAsciiIgnoreCase(key, "lilypad")) {
