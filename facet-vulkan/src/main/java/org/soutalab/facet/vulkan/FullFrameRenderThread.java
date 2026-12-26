@@ -127,6 +127,7 @@ final class FullFrameRenderThread {
     private static final int RING_SIZE = 8;
     private static final int RING_MASK = RING_SIZE - 1;
     private static final long WORKER_SPIN_NANOS = 800_000L;
+    private static final int FAILURE_REPORT_LIMIT = 3;
 
     private final DeferredFramePacket[] ring = new DeferredFramePacket[RING_SIZE];
     private final AtomicIntegerArray slotOwned = new AtomicIntegerArray(FrameSubmissionScheduler.FRAME_SLOTS);
@@ -137,6 +138,7 @@ final class FullFrameRenderThread {
     private volatile Thread producerWaitingThread;
     private volatile boolean closed;
     private volatile Throwable lastError;
+    private int failuresReported;
 
     long packetsSubmitted;
     volatile long packetsExecuted;
@@ -315,6 +317,17 @@ final class FullFrameRenderThread {
         return t;
     }
 
+    /** The rest of the frame is lost here, and a caller that catches the rethrow may not say why. */
+    private void reportFailure(DeferredFramePacket packet, Throwable failure) {
+        if (this.failuresReported >= FAILURE_REPORT_LIMIT) {
+            return;
+        }
+        this.failuresReported++;
+        System.err.println("[Facet] FACET_FRAME_WORKER_FAILED frame=" + packet.frameId + " slot=" + packet.slot
+                + " ops=" + packet.ops.size());
+        failure.printStackTrace();
+    }
+
     private void runLoop() {
         long currentHead = this.head;
         while (true) {
@@ -355,6 +368,9 @@ final class FullFrameRenderThread {
             }
             this.packetsExecuted++;
             this.workerBusyNanos += elapsed;
+            if (caught != null) {
+                reportFailure(packet, caught);
+            }
             if (caught != null && this.lastError == null) {
                 this.lastError = caught;
             }

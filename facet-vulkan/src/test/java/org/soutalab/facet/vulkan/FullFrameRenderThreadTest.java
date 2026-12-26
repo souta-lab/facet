@@ -129,4 +129,27 @@ final class FullFrameRenderThreadTest {
         assertTrue(main.hasPending());
         assertEquals(0x4000, main.consumePending());
     }
+
+    @Test
+    void aFailureIsWrittenDownEvenWhenNobodyRethrowsIt() {
+        FullFrameRenderThread thread = new FullFrameRenderThread();
+        java.io.PrintStream before = System.err;
+        java.io.ByteArrayOutputStream written = new java.io.ByteArrayOutputStream();
+        System.setErr(new java.io.PrintStream(written, true));
+        try {
+            for (long frame = 1; frame <= 5; frame++) {
+                thread.submit(new FullFrameRenderThread.DeferredFramePacket(frame, 1, p -> {
+                    throw new IllegalStateException("broken frame " + p.frameId);
+                }));
+            }
+            assertThrows(IllegalStateException.class, thread::awaitIdle);
+        } finally {
+            System.setErr(before);
+            thread.close();
+        }
+        String text = written.toString();
+        assertTrue(text.contains("FACET_FRAME_WORKER_FAILED frame=1 slot=1"), text);
+        assertTrue(text.contains("broken frame 1"), text);
+        assertEquals(3, text.split("FACET_FRAME_WORKER_FAILED", -1).length - 1, "a repeating failure must not flood the log");
+    }
 }
