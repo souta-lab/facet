@@ -311,6 +311,36 @@ public class StringOption extends BaseOption {
 	 */
 	public record SliderRange(double min, double max, double step, int decimals, boolean decimal) {
 
+		public SliderRange {
+			// sliderRange() only ever builds a range its bracket checks
+			// already passed (finite plain-decimal tokens, min < max, a
+			// positive step no wider than the range, at most 100_000
+			// steps, decimals counted from the tokens), but the record
+			// itself froze anything: a directly built range with a NaN
+			// bound, an inverted span or a non-positive step only
+			// surfaced later as a stuck or unnamed slider step. Refuse
+			// by name where the range freezes, mirroring those checks.
+			if (!Double.isFinite(min) || !Double.isFinite(max) || !Double.isFinite(step)) {
+				throw new IllegalArgumentException(
+						"slider range bounds and step must be finite: min=" + min
+								+ " max=" + max + " step=" + step);
+			}
+			if (!(min < max)) {
+				throw new IllegalArgumentException(
+						"slider range min must be below max: min=" + min + " max=" + max);
+			}
+			if (!(step > 0) || step > max - min || (max - min) / step > 100_000) {
+				throw new IllegalArgumentException(
+						"slider range step must be positive, no wider than the range,"
+								+ " and at most 100000 steps across it: min=" + min
+								+ " max=" + max + " step=" + step);
+			}
+			if (decimals < 0) {
+				throw new IllegalArgumentException(
+						"slider range decimals must not be negative: " + decimals);
+			}
+		}
+
 		/**
 		 * The current value as a number, or the minimum when it is not a
 		 * plain decimal spelling. Bare {@code Double.parseDouble} also
