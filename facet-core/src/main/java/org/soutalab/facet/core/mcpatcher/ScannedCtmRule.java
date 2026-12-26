@@ -32,6 +32,20 @@ public record ScannedCtmRule(
         // Refuse by name; a null table below stays null, as pinned.
         Objects.requireNonNull(rule, "ScannedCtmRule rule");
         Objects.requireNonNull(propertiesPath, "ScannedCtmRule propertiesPath");
+        // Repeat dimensions are pattern extents: the scanner clamps its
+        // width/height to at least 1 and ModCtmTexture passes 0 for the
+        // joined/pillar forms whose method never reads them, so zero stays
+        // legal. A negative extent has no producer and no meaning: the
+        // selector's floorMod(pu, w) + w * floorMod(pv, h) would silently
+        // compute a wrong or negative slot instead of refusing the entry.
+        if (repeatWidth < 0) {
+            throw new IllegalArgumentException(
+                    "ScannedCtmRule repeatWidth must not be negative: " + repeatWidth);
+        }
+        if (repeatHeight < 0) {
+            throw new IllegalArgumentException(
+                    "ScannedCtmRule repeatHeight must not be negative: " + repeatHeight);
+        }
         // File frozen snapshots, not the caller's tables: the scanner
         // hands in the mutable lists TileRef.expand/TileRange.expand
         // built, and ModCtmTexture.rule hands in a subList view of the
