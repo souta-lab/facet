@@ -1225,6 +1225,8 @@ public final class VulkanSwapchain {
 
         /** Set when the attempt stopped because the surface pins a 0x0 extent (a minimised window). */
         public boolean awaitingSurfaceSize;
+        /** Out: with {@link #awaitingSurfaceSize}, the surface that waits for the size. The caller owns it. */
+        long waitingSurface;
         /** Set when the attempt stopped because the window is still in use (VK_ERROR_NATIVE_WINDOW_IN_USE_KHR). */
         public boolean windowInUse;
         /**
@@ -1902,6 +1904,26 @@ public final class VulkanSwapchain {
         return window;
     }
 
+    /** {@return the driver calls a kept surface needs}; see {@link SizelessSurface}. */
+    static SizelessSurface.Driver sizelessSurfaceDriver(VulkanContext context) {
+        return new SizelessSurface.Driver() {
+            @Override
+            public boolean hasNoSize(long surface) {
+                try (MemoryStack stack = MemoryStack.stackPush()) {
+                    VkSurfaceCapabilitiesKHR capabilities = VkSurfaceCapabilitiesKHR.calloc(stack);
+                    return vkGetPhysicalDeviceSurfaceCapabilitiesKHR(context.physicalDevice(), surface, capabilities)
+                            == VK_SUCCESS
+                            && (capabilities.currentExtent().width() == 0 || capabilities.currentExtent().height() == 0);
+                }
+            }
+
+            @Override
+            public void destroy(long surface) {
+                vkDestroySurfaceKHR(context.instance(), surface, null);
+            }
+        };
+    }
+
     /** Builds the swapchain for an already-created surface; the platform name is for diagnostics. */
     private static VulkanSwapchain buildForSurface(VulkanContext context, long window, long surface, String platform,
                                                    int width,
@@ -1969,6 +1991,7 @@ public final class VulkanSwapchain {
             if (!swapchain.createSwapchain(width, height, reasons)) {
                 if (swapchain.creationAwaitingSurfaceSize) {
                     outcome.awaitingSurfaceSize = true;
+                    outcome.waitingSurface = swapchain.detachSurface();
                 }
                 if (swapchain.creationSurfaceLost) {
                     outcome.surfaceLost = true;

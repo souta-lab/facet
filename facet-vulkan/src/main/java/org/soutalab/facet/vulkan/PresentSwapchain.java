@@ -70,6 +70,22 @@ final class PresentSwapchain {
     /** The swapchain last shown on {@link #reusableSurface}; it keeps its picture up until the next one presents. */
     private long replacedSwapchain;
 
+    /** The surface of a window without a size, waiting to be given one. */
+    private final SizelessSurface sizelessSurface = new SizelessSurface();
+    private SizelessSurface.Driver sizelessSurfaceDriver;
+
+    private SizelessSurface.Driver sizelessSurfaceDriver() {
+        if (this.sizelessSurfaceDriver == null) {
+            this.sizelessSurfaceDriver = VulkanSwapchain.sizelessSurfaceDriver(frame.context);
+        }
+        return this.sizelessSurfaceDriver;
+    }
+
+    /** Destroys a surface still waiting for its window's size; the device is going away. */
+    void releaseSizelessSurface() {
+        this.sizelessSurface.release(sizelessSurfaceDriver());
+    }
+
     /**
      * A surface-lost drop is waiting for its recreation: set by the drop, cleared by the creation
      * that lands. While it stands, a creation that stops on the in-use result is waiting for the
@@ -355,8 +371,12 @@ final class PresentSwapchain {
             funnel.presentSkipReason = "window has no drawable size";
             return false;
         }
+        if (this.sizelessSurface.stillWaiting(window, sizelessSurfaceDriver())) {
+            funnel.presentSkipReason = "surface reports no size yet";
+            return false;
+        }
         java.util.List<String> reasons = new java.util.ArrayList<String>();
-        long adopt = window == this.reusableSurfaceWindow ? this.reusableSurface : 0L;
+        long adopt = window == this.reusableSurfaceWindow ? this.reusableSurface : this.sizelessSurface.take();
         this.reusableSurface = 0L;
         this.reusableSurfaceWindow = 0L;
         VulkanSwapchain.CreationOutcome creationOutcome = new VulkanSwapchain.CreationOutcome();
@@ -441,6 +461,7 @@ final class PresentSwapchain {
                 this.surfaceLossEpisodeStartNanos = 0L;
             }
             if (creationOutcome.awaitingSurfaceSize) {
+                this.sizelessSurface.keep(creationOutcome.waitingSurface, window);
                 // A wait, not a refused creation: the surface pins a 0x0 extent (a minimised window, or one
                 // mid-resize), so no caller could have created a swapchain against it and nothing about the
                 // surface's fitness was decided. The escalation below counts refused creations only, and

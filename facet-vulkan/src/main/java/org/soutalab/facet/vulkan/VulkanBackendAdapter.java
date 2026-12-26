@@ -2407,6 +2407,7 @@ public final class VulkanBackendAdapter implements VulkanRenderer {
             this.funnel.swapchain = null;
             released++;
         }
+        this.presentSwapchain.releaseSizelessSurface();
         // The teardown above queues as it goes: the texture registry's textures, the frame target and the
         // swapchain hand their handles to the retire queue instead of destroying them in place, and they do so
         // after this sequence's own drain near its head. The device was settled at the head of delete() and is
