@@ -404,52 +404,62 @@ public final class CitMatcher {
             return;
         }
         int dot = path.indexOf('.', pos);
-        String part = dot < 0 ? path.substring(pos) : path.substring(pos, dot);
+        int end = dot < 0 ? path.length() : dot;
         int next = dot < 0 ? path.length() + 1 : dot + 1;
         if (node instanceof Map<?, ?> map) {
-            collect(map.get(part), path, next, out);
+            // A compound lookup needs the segment as a key string, so
+            // only this branch copies it out of the path.
+            collect(map.get(path.substring(pos, end)), path, next, out);
         } else if (node instanceof List<?> list) {
+            // List segments are scanned in place on their bounds
+            // instead of copied out first: this walk runs once per
+            // armor layer per entity per frame for a matching rule,
+            // and count/*/index recognition needs no string.
             // The reserved list-size segment is recognised in any
             // case (COUNT means count), as the exists: form beside
             // it and CIT type/hand/boolean values already are. Only
             // a list reads it this way: a COUNT key on a compound
             // stays a literal key lookup above, and every other
             // path segment keeps its exact case.
-            if (asciiEqualsIgnoreCase("count", part)) {
+            if (asciiEqualsIgnoreCase("count", path, pos, end)) {
                 collect(list.size(), path, next, out);
-            } else if (part.equals("*")) {
+            } else if (end - pos == 1 && path.charAt(pos) == '*') {
                 for (Object element : list) {
                     collect(element, path, next, out);
                 }
-            } else if (isPlainDigits(part)) {
+            } else {
                 // Plain digits only: parseInt would also accept a
                 // leading '+' (+0) and signed zero (-0) as the plain
                 // index, even though the path grammar writes neither
                 // and a non-numeric segment already matches nothing.
-                try {
-                    int index = Integer.parseInt(part);
-                    if (index >= 0 && index < list.size()) {
-                        collect(list.get(index), path, next, out);
-                    }
-                } catch (NumberFormatException ignored) {
-                    // a non-numeric segment on a list matches nothing
+                int index = plainListIndex(path, pos, end);
+                if (index >= 0 && index < list.size()) {
+                    collect(list.get(index), path, next, out);
                 }
             }
         }
     }
 
-    /** True for a non-empty run of ASCII digits (a plain list index). */
-    private static boolean isPlainDigits(String s) {
-        if (s.isEmpty()) {
-            return false;
+    /**
+     * The plain-digit list index {@code path[start..end)} spells, or
+     * -1 for an empty, non-digit or overflowing segment — exactly
+     * where the copied segment's digit check plus
+     * {@link Integer#parseInt} matched nothing. Leading zeros land
+     * as the plain index, as parseInt ruled them.
+     */
+    private static int plainListIndex(String path, int start, int end) {
+        if (start == end) {
+            return -1;
         }
-        for (int i = 0; i < s.length(); i++) {
-            char c = s.charAt(i);
-            if (c < '0' || c > '9') {
-                return false;
+        int index = 0;
+        for (int i = start; i < end; i++) {
+            char c = path.charAt(i);
+            if (c < '0' || c > '9' || index > (Integer.MAX_VALUE - (c - '0')) / 10) {
+                return -1;
             }
+            index = index * 10 + (c - '0');
         }
-        return true;
+        return index;
     }
 
     /**
@@ -526,11 +536,17 @@ public final class CitMatcher {
      * of refusing / staying plain like other mistyped values.
      */
     private static boolean asciiEqualsIgnoreCase(String expected, String value) {
-        if (expected.length() != value.length()) {
+        return asciiEqualsIgnoreCase(expected, value, 0, value.length());
+    }
+
+    /** As above, against {@code value[start..end)} in place, so a
+     * caller holding segment bounds need not copy the segment out. */
+    private static boolean asciiEqualsIgnoreCase(String expected, String value, int start, int end) {
+        if (expected.length() != end - start) {
             return false;
         }
         for (int i = 0; i < expected.length(); i++) {
-            if (asciiLower(expected.charAt(i)) != asciiLower(value.charAt(i))) {
+            if (asciiLower(expected.charAt(i)) != asciiLower(value.charAt(start + i))) {
                 return false;
             }
         }
