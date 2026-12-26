@@ -227,7 +227,7 @@ final class VulkanUniformBuffer {
     void delete() {
         this.mappedView = null;
         this.mappedAddress = 0;
-        if (this.context.facet$recordingOpen()) {
+        if (this.context.facet$mayBeInUse()) {
             // Same lifetime rule as growth: an open recording may name this buffer, so defer the free.
             this.context.facet$retireSlabBuffer(this.buffer, this.slabAllocation, "uniformBuffer.delete");
             this.buffer = 0;

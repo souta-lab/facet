@@ -271,9 +271,9 @@ public final class VulkanBuffer {
             this.allocation = null;
             return;
         }
-        if (this.context.facet$recordingOpen()) {
+        if (this.context.facet$mayBeInUse()) {
             // An open recording may name this buffer (the unified frame buffer keeps one open across evictions and
-            // reloads). Defer instead of invalidating it; the context frees it once nothing can record.
+            // reloads), or a submitted frame may still read it. The context frees it once neither can.
             this.context.facet$retireSlabBuffer(this.handle, this.allocation, "buffer.delete");
             this.handle = VK_NULL_HANDLE;
             this.allocation = null;

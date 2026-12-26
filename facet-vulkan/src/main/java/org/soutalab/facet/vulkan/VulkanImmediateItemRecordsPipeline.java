@@ -860,7 +860,7 @@ public final class VulkanImmediateItemRecordsPipeline {
         // Retired sets still awaiting their free are the pools' to release: the pool teardown below releases
         // them with every other set this pipeline allocated.
         this.retiredSets.clear();
-        if (this.context.facet$recordingOpen()) {
+        if (this.context.facet$mayBeInUse()) {
             // The open recording may have bound this pipeline and the sets of its pools; destroying either invalidates
             // it (leg uniEB names site=immediateitempipeline). Deferred to the frame boundary, where the frame's
             // recording has been ended and submitted.

@@ -1896,7 +1896,7 @@ public final class VulkanImmediateTextureRecordsPipeline {
         this.lastDescriptorKey = -1L;
         this.lastDescriptorSet = 0L;
         this.retiredSets.clear();
-        if (this.context.facet$recordingOpen()) {
+        if (this.context.facet$mayBeInUse()) {
             // An open recording can have bound this pipeline and the sets of its pools: destroying either before that
             // recording is submitted invalidates the whole recording. Every pool this pipeline grew is here, not only
             // the first - a set is alive in whichever pool allocated it. The deferred list runs at a frame boundary,

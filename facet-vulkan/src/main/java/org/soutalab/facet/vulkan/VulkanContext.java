@@ -9213,6 +9213,14 @@ public final class VulkanContext {
         return this.descriptorDestroysWhileRecording;
     }
 
+    /**
+     * {@return whether an open recording may name a resource or the GPU may still be reading it}, so its destruction
+     * has to be deferred. Between two frames nothing records, but the last submissions can still be running.
+     */
+    public boolean facet$mayBeInUse() {
+        return facet$recordingOpen() || currentSubmitSequence() > currentCompletedSequence();
+    }
+
     /** {@return whether an open recording could still name a resource, so destruction has to be deferred}. */
     public boolean facet$recordingOpen() {
         java.util.function.BooleanSupplier probe = this.recordingOpenProbe;

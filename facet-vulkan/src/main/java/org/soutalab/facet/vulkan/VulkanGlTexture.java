@@ -5750,7 +5750,7 @@ public final class VulkanGlTexture {
         // No vkUnmapMemory: the mapping belongs to the slab and stays for the slab's whole life; this
         // texture only ever held an address inside it.
         stagingAddress = 0L;
-        if (context.facet$recordingOpen()) {
+        if (context.facet$mayBeInUse()) {
             // A copy recorded into the still-open frame buffer may name this staging buffer: defer the
             // destroy and the slab release to the context's list, which never frees slab memory.
             context.facet$retireSlabBuffer(stagingBuffer, stagingAllocation, "texture.staging");

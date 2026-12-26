@@ -291,7 +291,7 @@ public final class VulkanImmediateColourRecordsPipeline {
         long pipelineLayoutToDestroy = this.pipelineLayout;
         this.pipeline = VK_NULL_HANDLE;
         this.pipelineLayout = VK_NULL_HANDLE;
-        if (this.context.facet$recordingOpen()) {
+        if (this.context.facet$mayBeInUse()) {
             // The open recording can have bound this pipeline; destroying it invalidates the recording. Deferred to
             // the frame boundary, where the frame's recording has been ended and submitted.
             this.context.facet$retireCleanup("immediate.delete", () -> {
