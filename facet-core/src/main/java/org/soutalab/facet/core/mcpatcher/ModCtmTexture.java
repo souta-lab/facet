@@ -99,6 +99,18 @@ public record ModCtmTexture(Type type, String sprite, int width, int height, Lis
     private static final Set<String> GRID_KEYS = Set.of("light", "size", "width", "height");
 
     public ModCtmTexture {
+        // type picks the tile picker and sprite is the name the atlas
+        // registers and looks the texture up by: a null type died unnamed
+        // in the first switch on it and a null or blank sprite froze a
+        // texture no lookup could ever name. No producer makes either --
+        // the atlas reader returns early when supportedType finds no
+        // supported type and passes the sprite name it read the section
+        // from -- so refuse them by name, like the grid extents below.
+        Objects.requireNonNull(type, "ModCtmTexture type");
+        if (sprite == null || sprite.isBlank()) {
+            throw new IllegalArgumentException(
+                    "ModCtmTexture sprite must not be null or blank: " + sprite);
+        }
         // width/height are the grid extents (1 for a non-grid texture), and
         // the pattern/random tile pickers divide by them: a zero extent died
         // unnamed in that arithmetic (or in Random.nextInt) and a negative
