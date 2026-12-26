@@ -252,6 +252,10 @@ public abstract class RenderItemMixin {
             Plan untinted = this.facet$untintedItemMeshes.get(model);
             if (untinted != null) {
                 if (facet$probe(model, untinted)) {
+                    if (!facet$stillEmits(untinted, color, stack)) {
+                        facet$dropPlan(model, color);
+                        return;
+                    }
                     facet$replay(untinted, stack, color);
                     this.facet$itemMeshHits++;
                     info.cancel();
@@ -264,6 +268,10 @@ public abstract class RenderItemMixin {
         Plan plan = this.facet$itemMeshes.get(key);
         if (plan != null) {
             if (facet$probe(model, plan)) {
+                if (!facet$stillEmits(plan, color, stack)) {
+                    facet$dropPlan(model, color);
+                    return;
+                }
                 facet$replay(plan, stack, color);
                 this.facet$itemMeshHits++;
                 info.cancel();
@@ -347,6 +355,25 @@ public abstract class RenderItemMixin {
             }
         }
         return true;
+    }
+
+    /**
+     * Whether the genuine path would still write the plan's colours: its first quad is emitted again and compared
+     * (see {@link org.soutalab.facet.forge.gui.ItemMeshEmissionCheck}).
+     */
+    private boolean facet$stillEmits(Plan plan, int color, ItemStack stack) {
+        BufferBuilder scratch = facet$scratch();
+        this.renderQuads(scratch, plan.firstQuad, color, stack);
+        scratch.finishDrawing();
+        return org.soutalab.facet.forge.gui.ItemMeshEmissionCheck.matches(scratch, plan.segments[0].verts);
+    }
+
+    /** Forgets a plan whose colours no longer hold; the current draw takes the original path and a later one rebuilds. */
+    private void facet$dropPlan(IBakedModel model, int color) {
+        if (color == -1) {
+            this.facet$untintedItemMeshes.remove(model);
+        }
+        this.facet$itemMeshes.remove(this.facet$itemMeshProbe.facet$set(model, color));
     }
 
     /** Records the seven lists' probe stamps: indices 0-5 are {@code FACET_FACINGS} in order, 6 is the null face. */
@@ -634,6 +661,8 @@ public abstract class RenderItemMixin {
         final BakedQuad[] probeLast;
         final int[] probeCounts;
         final net.minecraft.client.renderer.texture.TextureAtlasSprite[] animatedSprites;
+        /** The first quad of the first segment, as the list {@code renderQuads} takes. */
+        final List<BakedQuad> firstQuad;
 
         Plan(Segment[] segments, boolean hasLighting, BakedQuad[] probeFirst, BakedQuad[] probeLast,
                 int[] probeCounts,
@@ -644,6 +673,14 @@ public abstract class RenderItemMixin {
             this.probeLast = probeLast;
             this.probeCounts = probeCounts;
             this.animatedSprites = animatedSprites;
+            List<BakedQuad> first = List.of();
+            for (BakedQuad quad : probeFirst) {
+                if (quad != null) {
+                    first = List.of(quad);
+                    break;
+                }
+            }
+            this.firstQuad = first;
         }
     }
 
