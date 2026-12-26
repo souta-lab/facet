@@ -24,6 +24,34 @@ import static org.soutalab.facet.glcompat.backend.DirectGlExecutor.EXECUTOR;
  */
 public record PixelStoreState(int alignment, int rowLength, int skipRows, int skipPixels,
                               int imageHeight, int skipImages, boolean swapBytes, boolean lsbFirst) {
+
+    public PixelStoreState {
+        // with() refuses an alignment outside 1/2/4/8 and any negative
+        // remaining integer parameter, leaving the tracked state
+        // untouched, but a directly built state froze those same values
+        // unchecked: applyDiff would then issue them to the driver as a
+        // glPixelStorei the tracked state claims is in effect. Refuse
+        // them where the state freezes, by the same names with() uses.
+        if (alignment != 1 && alignment != 2 && alignment != 4 && alignment != 8) {
+            throw new IllegalArgumentException("alignment must be 1, 2, 4 or 8: " + alignment);
+        }
+        if (rowLength < 0) {
+            throw new IllegalArgumentException("rowLength must not be negative: " + rowLength);
+        }
+        if (skipRows < 0) {
+            throw new IllegalArgumentException("skipRows must not be negative: " + skipRows);
+        }
+        if (skipPixels < 0) {
+            throw new IllegalArgumentException("skipPixels must not be negative: " + skipPixels);
+        }
+        if (imageHeight < 0) {
+            throw new IllegalArgumentException("imageHeight must not be negative: " + imageHeight);
+        }
+        if (skipImages < 0) {
+            throw new IllegalArgumentException("skipImages must not be negative: " + skipImages);
+        }
+    }
+
     /** The state a freshly created GL context starts in: alignment 4, every other parameter off or zero. */
     public static final PixelStoreState DEFAULT =
         new PixelStoreState(4, 0, 0, 0, 0, 0, false, false);
