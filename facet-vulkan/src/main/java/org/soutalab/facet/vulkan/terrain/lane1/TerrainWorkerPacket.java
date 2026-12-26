@@ -3,6 +3,7 @@ package org.soutalab.facet.vulkan.terrain.lane1;
 import org.soutalab.facet.core.shader.TerrainPassKind;
 
 import java.util.Arrays;
+import java.util.Objects;
 
 /**
  * Immutable frame packet handed from the main thread to {@link TerrainRenderWorker}.
@@ -170,6 +171,19 @@ public final class TerrainWorkerPacket {
             int generalIndexType) {
         this.frameId = frameId;
         this.frameSlot = frameSlot;
+        // The packet carries the pass kind twice, as the enum and as its
+        // ordinal, and the worker indexes its per-kind secondary buffers
+        // by the ordinal (clamped) alone. A packet whose two copies
+        // disagree -- or whose kind is missing -- froze that disagreement
+        // in unnamed and recorded into another pass's buffer. Refuse it
+        // where the packet freezes instead.
+        Objects.requireNonNull(kind, "A terrain worker packet needs its pass kind");
+        if (kindOrdinal != kind.ordinal()) {
+            throw new IllegalArgumentException(
+                    "A terrain worker packet's kindOrdinal must name its kind: kind="
+                            + kind + " (ordinal " + kind.ordinal() + ") but kindOrdinal="
+                            + kindOrdinal);
+        }
         this.kindOrdinal = kindOrdinal;
         this.kind = kind;
         this.colorFormat = colorFormat;
