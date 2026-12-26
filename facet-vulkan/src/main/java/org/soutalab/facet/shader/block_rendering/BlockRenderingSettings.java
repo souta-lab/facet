@@ -24,6 +24,7 @@ import org.soutalab.facet.shader.shaderpack.materialmap.TagEntry;
 import org.soutalab.facet.shader.shaderpack.materialmap.VanillaBlockTags;
 import org.soutalab.facet.shader.ShaderLogger;
 
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -72,6 +73,15 @@ public final class BlockRenderingSettings {
     private final Map<String, Map<String, Int2IntMap>> blockMetaIdsByName;
     private final Int2ObjectMap<List<BlockEntry>> itemNbtEntries;
     private final Int2ObjectMap<List<BlockEntry>> entityNbtEntries;
+    /**
+     * The NBT tables' shader ids in ascending order, built once at
+     * construction: both tables are frozen there and never mutated
+     * after, so the order a resolution walks them in cannot change
+     * between calls. Resolution used to materialise and sort this
+     * array on every NBT item/entity lookup on the render path.
+     */
+    private final int[] itemNbtShaderIds;
+    private final int[] entityNbtShaderIds;
     private final float ambientOcclusionLevel;
     private final boolean disableDirectionalShading;
     private final boolean useSeparateAo;
@@ -132,6 +142,8 @@ public final class BlockRenderingSettings {
         this.blockMetaIdsByName = indexBlockMetaIdsByName(this.blockMetaIds);
         this.itemNbtEntries = freezeNbtEntries(itemNbtEntries);
         this.entityNbtEntries = freezeNbtEntries(entityNbtEntries);
+        this.itemNbtShaderIds = sortedNbtShaderIds(this.itemNbtEntries);
+        this.entityNbtShaderIds = sortedNbtShaderIds(this.entityNbtEntries);
         this.ambientOcclusionLevel = ambientOcclusionLevel;
         this.disableDirectionalShading = disableDirectionalShading;
         this.useSeparateAo = useSeparateAo;
@@ -394,7 +406,7 @@ public final class BlockRenderingSettings {
 
     /** Entity id honoring the pack's {@code entity.<id>=<name>[nbt.*=...]} entries. */
     public int resolveEntityId(NamespacedId entityId, @Nullable NbtAccess nbt) {
-        int nbtId = resolveNbtEntry(entityNbtEntries, entityId, nbt);
+        int nbtId = resolveNbtEntry(entityNbtEntries, entityNbtShaderIds, entityId, nbt);
         return nbtId != UNMAPPED_ID ? nbtId : entityIds.getInt(entityId);
     }
 
@@ -433,7 +445,7 @@ public final class BlockRenderingSettings {
 
     /** Item id honoring the pack's {@code item.<id>=<name>[nbt.*=...]} entries. */
     public int resolveItemId(NamespacedId itemId, @Nullable NbtAccess nbt) {
-        int nbtId = resolveNbtEntry(itemNbtEntries, itemId, nbt);
+        int nbtId = resolveNbtEntry(itemNbtEntries, itemNbtShaderIds, itemId, nbt);
         return nbtId != UNMAPPED_ID ? nbtId : itemIds.getInt(itemId);
     }
 
@@ -447,6 +459,13 @@ public final class BlockRenderingSettings {
         return !entityNbtEntries.isEmpty();
     }
 
+    /** The frozen table's shader ids ascending: the resolution walk order. */
+    static int[] sortedNbtShaderIds(Int2ObjectMap<List<BlockEntry>> table) {
+        int[] ids = table.keySet().toIntArray();
+        Arrays.sort(ids);
+        return ids;
+    }
+
     /**
      * The NBT-conditional half of a properties map: an entry wins when its base id
      * matches and every {@code nbt.*} predicate passes. Conditional entries are checked
@@ -456,13 +475,16 @@ public final class BlockRenderingSettings {
      * meta to check against, so treating them as matched would widen the mapping.
      */
     private static int resolveNbtEntry(Int2ObjectMap<List<BlockEntry>> table,
+                                       int[] sortedShaderIds,
                                        NamespacedId id, @Nullable NbtAccess nbt) {
         if (nbt == null || table == null || table.isEmpty()) {
             return UNMAPPED_ID;
         }
-        int[] ids = table.keySet().toIntArray();
-        java.util.Arrays.sort(ids);
-        for (int shaderId : ids) {
+        // The precomputed ascending order is exactly the array this
+        // used to build and sort per call, so the lowest matching
+        // shader id still wins and NBT paths are still read in the
+        // same order; only the per-call allocation and sort are gone.
+        for (int shaderId : sortedShaderIds) {
             for (BlockEntry be : table.get(shaderId)) {
                 if (!be.getId().equals(id) || !be.getMetas().isEmpty()) {
                     continue;
