@@ -10,6 +10,7 @@ import org.soutalab.facet.shader.stareval.function.Type;
 
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
+import java.util.Objects;
 import java.util.function.BooleanSupplier;
 
 public class BooleanCachedUniform extends CachedUniform {
@@ -18,7 +19,8 @@ public class BooleanCachedUniform extends CachedUniform {
 
     public BooleanCachedUniform(String name, UniformUpdateFrequency updateFrequency, BooleanSupplier supplier) {
         super(name, updateFrequency);
-        this.supplier = supplier;
+        this.supplier = Objects.requireNonNull(supplier,
+                "supplier for cached uniform " + name);
     }
 
     @Override

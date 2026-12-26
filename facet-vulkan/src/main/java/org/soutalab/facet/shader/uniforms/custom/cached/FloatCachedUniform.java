@@ -11,6 +11,7 @@ import org.soutalab.facet.shader.stareval.function.Type;
 
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
+import java.util.Objects;
 
 public class FloatCachedUniform extends CachedUniform {
     private final FloatSupplier supplier;
@@ -18,7 +19,8 @@ public class FloatCachedUniform extends CachedUniform {
 
     public FloatCachedUniform(String name, UniformUpdateFrequency updateFrequency, FloatSupplier supplier) {
         super(name, updateFrequency);
-        this.supplier = supplier;
+        this.supplier = Objects.requireNonNull(supplier,
+                "supplier for cached uniform " + name);
     }
 
     @Override
