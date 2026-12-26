@@ -418,26 +418,49 @@ public final class CustomColors {
         if (s == null) {
             return null;
         }
-        String t = asciiTrim(s);
-        if (t.startsWith("#")) {
-            t = t.substring(1);
+        // Scan the trimmed region in place and accumulate the value:
+        // parse() asks once per declared colour (each channel, every
+        // per-biome entry, every map.*/dye.* entry) and the
+        // unsupported-key scan asks again for each of those keys, so
+        // the old body paid an asciiTrim substring copy per call, a
+        // second substring for the '#' spelling, and then let
+        // parseInt walk the copy. The trim bounds keep the
+        // ASCII-whitespace ruling asciiTrim documents above, so
+        // control padding stays in the token and garbles it.
+        int start = 0;
+        int end = s.length();
+        while (start < end && isAsciiWhitespace(s.charAt(start))) {
+            start++;
         }
-        if (t.length() != 6) {
+        while (end > start && isAsciiWhitespace(s.charAt(end - 1))) {
+            end--;
+        }
+        if (start < end && s.charAt(start) == '#') {
+            start++;
+        }
+        if (end - start != 6) {
             return null;
         }
         // ASCII hex digits only: parseInt would otherwise accept a
         // leading sign ("-12345") as a signed colour, and
         // Character.digit also accepts Unicode digits and fullwidth
         // A-F, decoding a garbled colour the grammar never wrote.
-        for (int i = 0; i < t.length(); i++) {
-            char c = t.charAt(i);
-            boolean hex = c >= '0' && c <= '9' || c >= 'a' && c <= 'f'
-                    || c >= 'A' && c <= 'F';
-            if (!hex) {
+        int value = 0;
+        for (int i = start; i < end; i++) {
+            char c = s.charAt(i);
+            int digit;
+            if (c >= '0' && c <= '9') {
+                digit = c - '0';
+            } else if (c >= 'a' && c <= 'f') {
+                digit = c - 'a' + 10;
+            } else if (c >= 'A' && c <= 'F') {
+                digit = c - 'A' + 10;
+            } else {
                 return null;
             }
+            value = (value << 4) | digit;
         }
-        return Integer.parseInt(t, 16);
+        return value;
     }
 
     /** The colormap path a pack declared for a channel, or null. */
