@@ -31,6 +31,16 @@ public final class GLSMInitConfig {
     private final GpuCommandRecorder gpuCommandRecorder;
 
     private GLSMInitConfig(Builder builder) {
+        if (builder.streamingUploadStrategy == null) {
+            throw new IllegalArgumentException(
+                    "GLSMInitConfig streamingUploadStrategy must not be null");
+        }
+        if (builder.displayWidth < 0 || builder.displayHeight < 0
+                || (builder.displayWidth == 0) != (builder.displayHeight == 0)) {
+            throw new IllegalArgumentException(
+                    "GLSMInitConfig display size must be 0x0 (unknown) or positive in both "
+                            + "dimensions: " + builder.displayWidth + "x" + builder.displayHeight);
+        }
         this.lwjglDebug = builder.lwjglDebug;
         this.noErrorChecks = builder.noErrorChecks;
         this.streamingUploadStrategy = builder.streamingUploadStrategy;
