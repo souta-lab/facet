@@ -85,28 +85,60 @@ public enum TextureStage {
 		// space, so a control-padded stage landed as canonical
 		// even though an em-space pad already misses and warns
 		// unknown stage. Trim ASCII whitespace only.
-		return switch (asciiTrim(name).toLowerCase(java.util.Locale.ROOT)) {
-			case "setup" -> Optional.of(SETUP);
-			case "begin" -> Optional.of(BEGIN);
-			case "shadowcomp" -> Optional.of(SHADOWCOMP);
-			case "prepare" -> Optional.of(PREPARE);
-			case "gbuffers" -> Optional.of(GBUFFERS_AND_SHADOW);
-			case "deferred" -> Optional.of(DEFERRED);
-			case "composite" -> Optional.of(COMPOSITE_AND_FINAL);
-			default -> Optional.empty();
-		};
-	}
-
-	private static String asciiTrim(String value) {
+		// Compare the ASCII-trimmed bounds in place instead of
+		// copying the trimmed token and then a lower-cased copy of
+		// it per padded or mixed-case stage. No stage name contains
+		// k, the one ASCII letter a non-ASCII character (the Kelvin
+		// sign) lower-cases to, so an ASCII in-place compare rules
+		// every spelling exactly as the lower-cased switch did:
+		// long-s, dotted-I and fullwidth lookalikes still miss.
 		int start = 0;
-		int end = value.length();
-		while (start < end && isAsciiWhitespace(value.charAt(start))) {
+		int end = name.length();
+		while (start < end && isAsciiWhitespace(name.charAt(start))) {
 			start++;
 		}
-		while (end > start && isAsciiWhitespace(value.charAt(end - 1))) {
+		while (end > start && isAsciiWhitespace(name.charAt(end - 1))) {
 			end--;
 		}
-		return value.substring(start, end);
+		if (asciiEqualsIgnoreCase(name, start, end, "setup")) {
+			return Optional.of(SETUP);
+		}
+		if (asciiEqualsIgnoreCase(name, start, end, "begin")) {
+			return Optional.of(BEGIN);
+		}
+		if (asciiEqualsIgnoreCase(name, start, end, "shadowcomp")) {
+			return Optional.of(SHADOWCOMP);
+		}
+		if (asciiEqualsIgnoreCase(name, start, end, "prepare")) {
+			return Optional.of(PREPARE);
+		}
+		if (asciiEqualsIgnoreCase(name, start, end, "gbuffers")) {
+			return Optional.of(GBUFFERS_AND_SHADOW);
+		}
+		if (asciiEqualsIgnoreCase(name, start, end, "deferred")) {
+			return Optional.of(DEFERRED);
+		}
+		if (asciiEqualsIgnoreCase(name, start, end, "composite")) {
+			return Optional.of(COMPOSITE_AND_FINAL);
+		}
+		return Optional.empty();
+	}
+
+	private static boolean asciiEqualsIgnoreCase(
+			String value, int start, int end, String lowerCaseAscii) {
+		if (end - start != lowerCaseAscii.length()) {
+			return false;
+		}
+		for (int i = 0; i < lowerCaseAscii.length(); i++) {
+			char c = value.charAt(start + i);
+			if (c >= 'A' && c <= 'Z') {
+				c += 'a' - 'A';
+			}
+			if (c != lowerCaseAscii.charAt(i)) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	private static boolean isAsciiWhitespace(char c) {
