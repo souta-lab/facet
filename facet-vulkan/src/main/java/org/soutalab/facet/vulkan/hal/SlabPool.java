@@ -78,8 +78,7 @@ import java.util.function.LongSupplier;
  * Serving it is the owning allocator's decision (it creates a dedicated slab of the request's own size), because this
  * ledger's slabs are all the same size by construction.
  * <p>
- * <b>Threading:</b> not thread-safe. The owning allocator is used on the render thread only, and this ledger inherits
- * that confinement.
+ * <b>Threading:</b> the owning allocator calls it under its own monitor.
  */
 public final class SlabPool {
 

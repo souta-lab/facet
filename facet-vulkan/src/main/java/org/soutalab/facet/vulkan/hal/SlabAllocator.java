@@ -96,7 +96,8 @@ import static org.lwjgl.vulkan.VK10.vkUnmapMemory;
  * refusal therefore names its pool and reports the two ledgers separately, and the context summary reports
  * the same split, so a refusal is attributable from the crash text alone.
  * <p>
- * <b>Threading:</b> every method must be called on the render thread that owns the {@link VulkanContext}, and
+ * <b>Threading:</b> the game thread and the frame worker both allocate and release here, so everything that reads or
+ * changes the ledgers holds this allocator's monitor. Nothing done under it waits for another thread.
  * {@link #delete()} must happen before the context is deleted.
  */
 public final class SlabAllocator {
@@ -153,7 +154,7 @@ public final class SlabAllocator {
     private final SiteCensus siteCensus = new SiteCensus();
 
     /** {@return per-site live/allocated/released counts as summary text, sites sorted by live bytes}. */
-    public String siteCensusSummary() {
+    public synchronized String siteCensusSummary() {
         return this.siteCensus.summary();
     }
 
@@ -276,7 +277,7 @@ public final class SlabAllocator {
      *                               bytes do not cover the request either, when the device memory for a fresh
      *                               slab cannot be allocated, or after {@link #delete()}
      */
-    public SlabAllocation allocate(long sizeBytes, long alignment) {
+    public synchronized SlabAllocation allocate(long sizeBytes, long alignment) {
         return allocate(sizeBytes, alignment, "unspecified");
     }
 
@@ -287,7 +288,7 @@ public final class SlabAllocator {
      * with it (the R2 slab-exhaustion seat hunt, 2026-12-04: the aggregate census showed +4,096 bytes
      * per refusal cycle but could not name the leaking site).
      */
-    public SlabAllocation allocate(long sizeBytes, long alignment, String site) {
+    public synchronized SlabAllocation allocate(long sizeBytes, long alignment, String site) {
         SlabAllocation allocation = allocateInternal(sizeBytes, alignment);
         allocation.site = site == null || site.isEmpty() ? "unspecified" : site;
         this.siteCensus.noteAllocate(allocation.site, allocation.size());
@@ -366,7 +367,7 @@ public final class SlabAllocator {
 
     /**
      * Binds a buffer to an allocation's slab memory at the allocation's offset:
-     * {@code vkBindBufferMemory(device, buffer, alloc.deviceMemory(), alloc.offset())}. Render thread only.
+     * {@code vkBindBufferMemory(device, buffer, alloc.deviceMemory(), alloc.offset())}.
      */
     public void bindBuffer(long buffer, SlabAllocation allocation) {
         requireLive();
@@ -377,7 +378,7 @@ public final class SlabAllocator {
 
     /**
      * Binds an image to an allocation's slab memory at the allocation's offset:
-     * {@code vkBindImageMemory(device, image, alloc.deviceMemory(), alloc.offset())}. Render thread only.
+     * {@code vkBindImageMemory(device, image, alloc.deviceMemory(), alloc.offset())}.
      */
     public void bindImage(long image, SlabAllocation allocation) {
         requireLive();
@@ -393,7 +394,7 @@ public final class SlabAllocator {
      *
      * @throws IllegalStateException when the allocation was already released
      */
-    public void release(SlabAllocation allocation, long timelineValue) {
+    public synchronized void release(SlabAllocation allocation, long timelineValue) {
         requireLive();
         requireAllocation(allocation);
         if (allocation.released) {
@@ -419,7 +420,7 @@ public final class SlabAllocator {
      * oversized slab whose only allocation was collected is freed outright, while ordinary slabs are kept (empty or
      * not) for reuse, because recreating one costs an allocation the next growth would pay again.
      */
-    public void collectCompleted(long completedTimelineValue) {
+    public synchronized void collectCompleted(long completedTimelineValue) {
         requireLive();
         this.pool.collectCompleted(completedTimelineValue);
         this.fixedPool.collectCompleted(completedTimelineValue);
@@ -456,7 +457,7 @@ public final class SlabAllocator {
      * @throws IllegalStateException when this allocator is not host-visible - a device-local slab has no host
      *                               address to hand out, and returning one anyway would be a wild pointer
      */
-    public long mappedAddress(SlabAllocation allocation) {
+    public synchronized long mappedAddress(SlabAllocation allocation) {
         requireAllocation(allocation);
         if (!this.hostVisible) {
             throw new IllegalStateException("mappedAddress is only available on a host-visible SlabAllocator.");
@@ -468,12 +469,12 @@ public final class SlabAllocator {
     }
 
     /** Number of live {@code VkDeviceMemory} objects held by this allocator, ordinary and oversized slabs alike. */
-    public int liveSlabCount() {
+    public synchronized int liveSlabCount() {
         return this.poolSlabs.size() + this.fixedSlabs.size() + this.oversizedSlabs.size();
     }
 
     /** Number of live fixed-page slabs held by this allocator, a subset of {@link #liveSlabCount()}. */
-    public int fixedSlabCount() {
+    public synchronized int fixedSlabCount() {
         return this.fixedSlabs.size();
     }
 
@@ -494,7 +495,7 @@ public final class SlabAllocator {
      * allocation summary reports, so a leg can say which pool holds the memory instead of only how much the
      * process holds in total.
      */
-    public long usedBytes() {
+    public synchronized long usedBytes() {
         long used = this.pool.usedBytes() + this.fixedPool.usedBytes();
         for (SlabRecord record : this.oversizedSlabs) {
             used += record.size;
@@ -503,12 +504,12 @@ public final class SlabAllocator {
     }
 
     /** Bytes not held by any live allocation across this pool's ordinary and fixed-page slabs. */
-    public long freeBytes() {
+    public synchronized long freeBytes() {
         return this.pool.freeBytes() + this.fixedPool.freeBytes();
     }
 
     /** Length of the longest single free run in any ordinary or fixed-page slab of this pool. */
-    public long largestFreeRun() {
+    public synchronized long largestFreeRun() {
         return Math.max(this.pool.largestFreeRun(), this.fixedPool.largestFreeRun());
     }
 
@@ -523,52 +524,52 @@ public final class SlabAllocator {
     }
 
     /** Number of ordinary slabs the ledger currently holds, against the {@code maxSlabs} cap. */
-    public int ordinarySlabCount() {
+    public synchronized int ordinarySlabCount() {
         return this.pool.slabCount();
     }
 
     /** The ordinary pool's per-band serve counts as summary text (see {@link SlabPool#bandServeSummary()}). */
-    public String slabBandServeSummary() {
+    public synchronized String slabBandServeSummary() {
         return this.pool.bandServeSummary();
     }
 
     /** Cumulative allocations the fixed-page pool has served (see {@link FixedPagePool#serveCount()}). */
-    public long fixedPageServeCount() {
+    public synchronized long fixedPageServeCount() {
         return this.fixedPool.serveCount();
     }
 
     /** Bytes held by live allocations in the ordinary ledger alone (see {@link #usedBytes()} for the total). */
-    public long ordinaryUsedBytes() {
+    public synchronized long ordinaryUsedBytes() {
         return this.pool.usedBytes();
     }
 
     /** Bytes not held by any live allocation in the ordinary ledger alone. */
-    public long ordinaryFreeBytes() {
+    public synchronized long ordinaryFreeBytes() {
         return this.pool.freeBytes();
     }
 
     /** Length of the longest single free run in the ordinary ledger alone. */
-    public long ordinaryLargestFreeRun() {
+    public synchronized long ordinaryLargestFreeRun() {
         return this.pool.largestFreeRun();
     }
 
     /** Bytes held by live allocations in the fixed-page ledger alone. */
-    public long fixedUsedBytes() {
+    public synchronized long fixedUsedBytes() {
         return this.fixedPool.usedBytes();
     }
 
     /** Bytes not held by any live allocation in the fixed-page ledger alone. */
-    public long fixedFreeBytes() {
+    public synchronized long fixedFreeBytes() {
         return this.fixedPool.freeBytes();
     }
 
     /** Length of the longest run of consecutive free pages in the fixed-page ledger alone, in bytes. */
-    public long fixedLargestFreeRun() {
+    public synchronized long fixedLargestFreeRun() {
         return this.fixedPool.largestFreeRun();
     }
 
     /** Number of dedicated oversized slabs currently held. */
-    public int oversizedSlabCount() {
+    public synchronized int oversizedSlabCount() {
         return this.oversizedSlabs.size();
     }
 
@@ -578,7 +579,7 @@ public final class SlabAllocator {
      * into a larger ordinary slab size, or retiring the step-growth source - turn on how big each one is
      * (BO convergence design §5.1), so the sizes ride the same summary as the count.
      */
-    public long[] oversizedSlabSizes() {
+    public synchronized long[] oversizedSlabSizes() {
         long[] sizes = new long[this.oversizedSlabs.size()];
         for (int i = 0; i < sizes.length; i++) {
             sizes[i] = this.oversizedSlabs.get(i).size;
@@ -590,9 +591,9 @@ public final class SlabAllocator {
      * Frees every slab, ordinary and oversized, mapped or not. This is teardown, not a release: allocations that
      * were never released are freed along with the rest, because once the allocator is gone nothing can collect them.
      * Idempotent, and safe to call after the context is gone (destroying the logical device frees its children
-     * implicitly). Render thread only.
+     * implicitly).
      */
-    public void delete() {
+    public synchronized void delete() {
         if (this.deleted) {
             return;
         }

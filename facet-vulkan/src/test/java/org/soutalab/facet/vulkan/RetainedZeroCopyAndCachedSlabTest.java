@@ -99,7 +99,7 @@ class RetainedZeroCopyAndCachedSlabTest {
         String source = Files.readString(findRepoFile(
                 "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanContext.java"));
         int start = source.indexOf("public SlabAllocator facet$hostVisibleSlabs(int memoryTypeBits)");
-        int end = source.indexOf("return allocator;", start);
+        int end = source.indexOf("    /**", start);
         assertTrue(start >= 0 && end > start, "facet$hostVisibleSlabs method must exist");
         String body = source.substring(start, end);
         assertTrue(body.contains("memoryTypeIndexPreferring(") && body.contains("VK_MEMORY_PROPERTY_HOST_CACHED_BIT"),

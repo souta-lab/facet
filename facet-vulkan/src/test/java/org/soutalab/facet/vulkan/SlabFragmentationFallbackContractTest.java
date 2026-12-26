@@ -32,7 +32,7 @@ class SlabFragmentationFallbackContractTest {
     void theFallbackIsConsultedAfterTheRetryAndBeforeTheThrow() throws IOException {
         String source = readSource(findRepoFile(
                 "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/hal/SlabAllocator.java"));
-        int allocateStart = source.indexOf("public SlabAllocation allocate(long sizeBytes, long alignment)");
+        int allocateStart = source.indexOf("public synchronized SlabAllocation allocate(long sizeBytes, long alignment)");
         assertTrue(allocateStart >= 0, "the allocate entry exists");
         int allocateEnd = source.indexOf("public void bindBuffer(", allocateStart);
         assertTrue(allocateEnd > allocateStart, "the allocate entry's end is found");
@@ -90,7 +90,7 @@ class SlabFragmentationFallbackContractTest {
     void thePreRouteSitsAtTheEntranceAheadOfTheLedgerAndTheFallback() throws IOException {
         String source = readSource(findRepoFile(
                 "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/hal/SlabAllocator.java"));
-        int allocateStart = source.indexOf("public SlabAllocation allocate(long sizeBytes, long alignment)");
+        int allocateStart = source.indexOf("public synchronized SlabAllocation allocate(long sizeBytes, long alignment)");
         assertTrue(allocateStart >= 0, "the allocate entry exists");
         int allocateEnd = source.indexOf("public void bindBuffer(", allocateStart);
         assertTrue(allocateEnd > allocateStart, "the allocate entry's end is found");

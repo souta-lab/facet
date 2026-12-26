@@ -46,7 +46,7 @@ import java.util.function.LongSupplier;
  * counts them in its live slab count and used bytes through the same {@code VulkanContext.allocateMemory}
  * path as every other slab, so nothing here is an allocation outside the slab census.
  * <p>
- * <b>Threading:</b> not thread-safe; the owning allocator is confined to the render thread.
+ * <b>Threading:</b> not thread-safe; the owning allocator calls it under its own monitor.
  */
 public final class FixedPagePool {
 

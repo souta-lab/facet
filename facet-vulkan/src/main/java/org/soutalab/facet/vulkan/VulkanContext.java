@@ -9234,14 +9234,14 @@ public final class VulkanContext {
      * created lazily, the first time a buffer's requirements pick their type.
      */
     private final java.util.Map<Integer, SlabAllocator> deviceLocalSlabsByType =
-            new java.util.HashMap<Integer, SlabAllocator>();
+            new java.util.concurrent.ConcurrentHashMap<Integer, SlabAllocator>();
     /**
      * The host-visible slab pools {@link VulkanHostBuffer} allocates from: same fixed-slab shape as the
      * device-local pools, but host-visible/coherent and persistently mapped, so a host buffer no longer owns
      * a {@code vkAllocateMemory} of its own either. One pool per memory type, created lazily.
      */
     private final java.util.Map<Integer, SlabAllocator> hostVisibleSlabsByType =
-            new java.util.HashMap<Integer, SlabAllocator>();
+            new java.util.concurrent.ConcurrentHashMap<Integer, SlabAllocator>();
     /**
      * The device-local slab pools mirrored-texture <em>images</em> allocate from. Separate from the buffer
      * pools above on purpose: a {@code VkDeviceMemory} that backs both buffers and images must keep buffer
@@ -9250,7 +9250,7 @@ public final class VulkanContext {
      * type, created lazily.
      */
     private final java.util.Map<Integer, SlabAllocator> deviceLocalImageSlabsByType =
-            new java.util.HashMap<Integer, SlabAllocator>();
+            new java.util.concurrent.ConcurrentHashMap<Integer, SlabAllocator>();
     /**
      * The device-local slab pools the GL-less frame target's <em>chain pair</em> images and shared depth
      * images allocate from (prescription (f)). That population is driven by a shader pack's framebuffer
@@ -9264,7 +9264,7 @@ public final class VulkanContext {
      * diagnosis leg measured on the BSL scene (40 slabs live, build completed) with a 1.2 margin.
      */
     private final java.util.Map<Integer, SlabAllocator> frameTargetImageSlabsByType =
-            new java.util.HashMap<Integer, SlabAllocator>();
+            new java.util.concurrent.ConcurrentHashMap<Integer, SlabAllocator>();
     /**
      * One slab-backed buffer handed to the deferred list by {@link #facet$retireSlabBuffer}: the handle to
      * destroy, the sub-allocation to hand back, and the submission sequence current when it retired. The
@@ -9330,12 +9330,14 @@ public final class VulkanContext {
         if (handle == VK_NULL_HANDLE) {
             return;
         }
-        this.retiredBuffers.add(new long[] {handle, memory});
-        this.retiredBuffersOutstanding = this.retiredBuffers.size();
-        if (this.retiredBufferSites.size() < 8) {
-            this.retiredBufferSites.add(site);
-            System.out.println("[Facet] FACET_BUFFER_RETIRED site=" + site + " outstanding="
-                    + this.retiredBuffersOutstanding + " total=" + (this.retiredBuffersDestroyed + this.retiredBuffers.size()));
+        synchronized (this.retiredSlabBuffers) {
+            this.retiredBuffers.add(new long[] {handle, memory});
+            this.retiredBuffersOutstanding = this.retiredBuffers.size();
+            if (this.retiredBufferSites.size() < 8) {
+                this.retiredBufferSites.add(site);
+                System.out.println("[Facet] FACET_BUFFER_RETIRED site=" + site + " outstanding="
+                        + this.retiredBuffersOutstanding + " total=" + (this.retiredBuffersDestroyed + this.retiredBuffers.size()));
+            }
         }
     }
 
@@ -9349,33 +9351,35 @@ public final class VulkanContext {
         facet$collectSlabReleases();
         VkDevice device = this.device;
         int freed = 0;
-        for (int i = 0; i < this.retiredBuffers.size(); i++) {
-            long[] entry = this.retiredBuffers.get(i);
-            if (device != null) {
-                vkDestroyBuffer(device, entry[0], null);
-                if (entry[1] != VK_NULL_HANDLE) {
-                    VulkanContext.freeMemory(device, entry[1]);
+        synchronized (this.retiredSlabBuffers) {
+            for (int i = 0; i < this.retiredBuffers.size(); i++) {
+                long[] entry = this.retiredBuffers.get(i);
+                if (device != null) {
+                    vkDestroyBuffer(device, entry[0], null);
+                    if (entry[1] != VK_NULL_HANDLE) {
+                        VulkanContext.freeMemory(device, entry[1]);
+                    }
                 }
+                freed++;
             }
-            freed++;
-        }
-        this.retiredBuffers.clear();
-        // The slab form: destroy the buffer, then hand the sub-allocation back to its pool as a deferred
-        // release keyed on the current completion currency. This drain point is where nothing can be
-        // recording and the queue is idle, and the release itself only becomes reusable once the currency
-        // passes the keyed value - the same completion fact the raw path's vkFreeMemory here relied on,
-        // stated through the currency instead (see slabReleaseSerial).
-        for (int i = 0; i < this.retiredSlabBuffers.size(); i++) {
-            RetiredSlabBuffer entry = this.retiredSlabBuffers.get(i);
-            if (device != null) {
-                vkDestroyBuffer(device, entry.handle, null);
+            this.retiredBuffers.clear();
+            // The slab form: destroy the buffer, then hand the sub-allocation back to its pool as a deferred
+            // release keyed on the current completion currency. This drain point is where nothing can be
+            // recording and the queue is idle, and the release itself only becomes reusable once the currency
+            // passes the keyed value - the same completion fact the raw path's vkFreeMemory here relied on,
+            // stated through the currency instead (see slabReleaseSerial).
+            for (int i = 0; i < this.retiredSlabBuffers.size(); i++) {
+                RetiredSlabBuffer entry = this.retiredSlabBuffers.get(i);
+                if (device != null) {
+                    vkDestroyBuffer(device, entry.handle, null);
+                }
+                entry.allocation.owner().release(entry.allocation, facet$slabReleaseValue());
+                freed++;
             }
-            entry.allocation.owner().release(entry.allocation, facet$slabReleaseValue());
-            freed++;
+            this.retiredSlabBuffers.clear();
+            this.retiredBuffersDestroyed += freed;
+            this.retiredBuffersOutstanding = 0;
         }
-        this.retiredSlabBuffers.clear();
-        this.retiredBuffersDestroyed += freed;
-        this.retiredBuffersOutstanding = 0;
         // The drain ran under the caller's queue-idle guarantee, so every release keyed on the current
         // serial is provably GPU-dead from here on: advancing the serial is what lets the next collection
         // (the next drain, or an allocator's collect-on-allocate retry) reuse those ranges. On a timeline
@@ -9468,18 +9472,21 @@ public final class VulkanContext {
         // direct deferred releases must not wait for a slab buffer to
         // retire before their ranges become reusable again.
         facet$collectSlabReleases();
-        if (this.retiredSlabBuffers.isEmpty()) {
-            return 0;
-        }
         final VkDevice device = this.device;
-        final long completedValue = facet$slabCompletedValue();
-        int freed = facet$drainEligibleSlabPrefix(this.retiredSlabBuffers, currentCompletedSequence(),
-                entry -> {
-                    if (device != null) {
-                        vkDestroyBuffer(device, entry.handle, null);
-                    }
-                    entry.allocation.owner().release(entry.allocation, completedValue);
-                });
+        final int freed;
+        synchronized (this.retiredSlabBuffers) {
+            if (this.retiredSlabBuffers.isEmpty()) {
+                return 0;
+            }
+            final long completedValue = facet$slabCompletedValue();
+            freed = facet$drainEligibleSlabPrefix(this.retiredSlabBuffers, currentCompletedSequence(),
+                    entry -> {
+                        if (device != null) {
+                            vkDestroyBuffer(device, entry.handle, null);
+                        }
+                        entry.allocation.owner().release(entry.allocation, completedValue);
+                    });
+        }
         if (freed > 0) {
             this.retiredSlabGatedDrains++;
             this.retiredSlabGatedFreed += freed;
@@ -9500,9 +9507,13 @@ public final class VulkanContext {
      * pool held by live objects from one held by retire backlog.
      */
     public String facet$slabDrainSummary() {
-        int waiting = this.retiredSlabBuffers.size();
-        long oldestAgeMillis = waiting == 0 ? 0L
-                : (System.nanoTime() - this.retiredSlabBuffers.get(0).retiredNanos) / 1000000L;
+        int waiting;
+        long oldestAgeMillis;
+        synchronized (this.retiredSlabBuffers) {
+            waiting = this.retiredSlabBuffers.size();
+            oldestAgeMillis = waiting == 0 ? 0L
+                    : (System.nanoTime() - this.retiredSlabBuffers.get(0).retiredNanos) / 1000000L;
+        }
         return "slabDrain=[waiting=" + waiting + ",oldestAgeMillis=" + oldestAgeMillis
                 + ",gatedDrains=" + this.retiredSlabGatedDrains + ",gatedFreed=" + this.retiredSlabGatedFreed
                 + "]";
@@ -9520,12 +9531,10 @@ public final class VulkanContext {
     public SlabAllocator facet$deviceLocalSlabs(int memoryTypeBits) {
         int type = memoryTypeIndex(memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
                 "the device-local slab pool");
-        SlabAllocator allocator = this.deviceLocalSlabsByType.get(Integer.valueOf(type));
-        if (allocator == null) {
-            allocator = new SlabAllocator(this, "deviceLocal", type, facet$slabSizeBytes(), facet$slabCap(8), false);
-            this.deviceLocalSlabsByType.put(Integer.valueOf(type), allocator);
-        }
-        return allocator;
+        // Both threads may ask for the first pool of a type; two pools for one type would strand the loser's memory.
+        return this.deviceLocalSlabsByType.computeIfAbsent(Integer.valueOf(type),
+                key -> new SlabAllocator(this, "deviceLocal", type,
+                        facet$slabSizeBytes(), facet$slabCap(8), false));
     }
 
     /**
@@ -9541,12 +9550,9 @@ public final class VulkanContext {
                 VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
                 org.lwjgl.vulkan.VK10.VK_MEMORY_PROPERTY_HOST_CACHED_BIT,
                 "the host-visible slab pool");
-        SlabAllocator allocator = this.hostVisibleSlabsByType.get(Integer.valueOf(type));
-        if (allocator == null) {
-            allocator = new SlabAllocator(this, "hostVisible", type, facet$slabSizeBytes(), facet$slabCap(8), true);
-            this.hostVisibleSlabsByType.put(Integer.valueOf(type), allocator);
-        }
-        return allocator;
+        return this.hostVisibleSlabsByType.computeIfAbsent(Integer.valueOf(type),
+                key -> new SlabAllocator(this, "hostVisible", type,
+                        facet$slabSizeBytes(), facet$slabCap(8), true));
     }
 
     /**
@@ -9560,13 +9566,9 @@ public final class VulkanContext {
     public SlabAllocator facet$deviceLocalImageSlabs(int memoryTypeBits) {
         int type = memoryTypeIndex(memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
                 "the device-local image slab pool");
-        SlabAllocator allocator = this.deviceLocalImageSlabsByType.get(Integer.valueOf(type));
-        if (allocator == null) {
-            allocator = new SlabAllocator(this, "deviceLocalImage", type, facet$slabSizeBytes(), facet$slabCap(8),
-                    false);
-            this.deviceLocalImageSlabsByType.put(Integer.valueOf(type), allocator);
-        }
-        return allocator;
+        return this.deviceLocalImageSlabsByType.computeIfAbsent(Integer.valueOf(type),
+                key -> new SlabAllocator(this, "deviceLocalImage", type,
+                        facet$slabSizeBytes(), facet$slabCap(8), false));
     }
 
     /**
@@ -9582,13 +9584,9 @@ public final class VulkanContext {
     public SlabAllocator facet$frameTargetImageSlabs(int memoryTypeBits) {
         int type = memoryTypeIndex(memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
                 "the frame-target image slab pool");
-        SlabAllocator allocator = this.frameTargetImageSlabsByType.get(Integer.valueOf(type));
-        if (allocator == null) {
-            allocator = new SlabAllocator(this, "frameTargetImage", type, facet$slabSizeBytes(), facet$slabCap(48),
-                    false);
-            this.frameTargetImageSlabsByType.put(Integer.valueOf(type), allocator);
-        }
-        return allocator;
+        return this.frameTargetImageSlabsByType.computeIfAbsent(Integer.valueOf(type),
+                key -> new SlabAllocator(this, "frameTargetImage", type,
+                        facet$slabSizeBytes(), facet$slabCap(48), false));
     }
 
     /**
@@ -9782,13 +9780,15 @@ public final class VulkanContext {
             facet$retireBuffer(handle, VK_NULL_HANDLE, site);
             return;
         }
-        long sequence = facet$clampRetireSequence(this.lastRetiredSlabSequence, currentSubmitSequence());
-        this.lastRetiredSlabSequence = sequence;
-        this.retiredSlabBuffers.add(new RetiredSlabBuffer(handle, allocation, sequence, System.nanoTime()));
-        if (this.retiredBufferSites.size() < 8) {
-            this.retiredBufferSites.add(site);
-            System.out.println("[Facet] FACET_BUFFER_RETIRED site=" + site + " slab=true outstanding="
-                    + this.retiredSlabBuffers.size());
+        synchronized (this.retiredSlabBuffers) {
+            long sequence = facet$clampRetireSequence(this.lastRetiredSlabSequence, currentSubmitSequence());
+            this.lastRetiredSlabSequence = sequence;
+            this.retiredSlabBuffers.add(new RetiredSlabBuffer(handle, allocation, sequence, System.nanoTime()));
+            if (this.retiredBufferSites.size() < 8) {
+                this.retiredBufferSites.add(site);
+                System.out.println("[Facet] FACET_BUFFER_RETIRED site=" + site + " slab=true outstanding="
+                        + this.retiredSlabBuffers.size());
+            }
         }
     }
 
