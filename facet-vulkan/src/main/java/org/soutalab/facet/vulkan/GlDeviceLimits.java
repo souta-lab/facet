@@ -55,6 +55,12 @@ public final class GlDeviceLimits {
                                int maxVertexInputAttributes, int maxTextureImageUnits,
                                float pointSizeRangeMin, float pointSizeRangeMax, float pointSizeGranularity,
                                float lineWidthMin, float lineWidthMax, boolean wideLinesEnabled) {
+        requireRange("pointSizeRange", pointSizeRangeMin, pointSizeRangeMax);
+        if (!Float.isFinite(pointSizeGranularity) || pointSizeGranularity < 0.0f) {
+            throw new IllegalArgumentException(
+                    "pointSizeGranularity must be finite and non-negative: " + pointSizeGranularity);
+        }
+        requireRange("lineWidthRange", lineWidthMin, lineWidthMax);
         snapshot = new Snapshot(clampUint(maxImageDimension2D), clampUint(maxViewportWidth),
                 clampUint(maxViewportHeight), clampUint(maxVertexInputAttributes),
                 clampUint(maxTextureImageUnits),
@@ -169,6 +175,18 @@ public final class GlDeviceLimits {
         // the render path.
         return Math.clamp(requested, lower, Math.max(lower, deviceMax));
 
+    }
+
+    /**
+     * A published size range is answered to GL queries exactly as frozen, so it must be a
+     * finite, positive, ordered pair; a refused publish leaves the previous snapshot (or
+     * the Vulkan floor) answering instead of freezing a range no query can use.
+     */
+    private static void requireRange(String name, float min, float max) {
+        if (!Float.isFinite(min) || !Float.isFinite(max) || min <= 0.0f || max < min) {
+            throw new IllegalArgumentException(
+                    name + " must be a finite positive ordered range: [" + min + ", " + max + "]");
+        }
     }
 
     /** Vulkan limits are uint32; LWJGL hands them over as int bit patterns, so a value above 2^31-1 reads negative. */
