@@ -14,6 +14,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 
@@ -38,7 +39,15 @@ public class OptionMenuContainer {
     @Getter private final ProfileSet profiles2;
 
 	public OptionMenuContainer(ShaderProperties shaderProperties, ShaderPackOptions shaderPackOptions, ProfileSet profiles) {
-		this.profiles = profiles;
+		// The pack only ever hands over its real properties and options
+		// with the profile set ProfileSet.fromTree built, and the screens
+		// below dereference all three (profiles through the element
+		// factory's size check). A null profiles used to freeze here and
+		// only die unnamed on the first <profile> element; refuse each
+		// null by name instead.
+		Objects.requireNonNull(shaderProperties, "shaderProperties");
+		Objects.requireNonNull(shaderPackOptions, "shaderPackOptions");
+		this.profiles = Objects.requireNonNull(profiles, "profiles");
         this.profiles2 = ProfileSet.fromTree(shaderProperties.getProfiles2(), shaderPackOptions.getOptionSet());
 
 		// The pool of unused options is filled before any screen is built, so an option a screen
