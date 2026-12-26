@@ -2,6 +2,7 @@ package org.soutalab.facet.vulkan;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -16,7 +17,7 @@ import org.soutalab.facet.vulkan.terrain.lane1.LightGridBuilder;
 /**
  * Contract for the deferred Lane 1 op pools (#1822 next78): the production
  * helpers {@code facet$takePooledLane1Op}, {@code facet$takePooledLane1PassOp},
- * {@code facet$copyMatrix16Into} and {@code facet$fillDeferredLights} are
+ * {@code facet$copyMatrix16Into} and {@code facet$fillPreparedLights} are
  * executed directly. Ops pooled under one packet slot are distinct from the
  * ops of another slot (packets for different slots can be in flight at once),
  * the same slot re-takes the same op, out-of-range slots and ordinals fall
@@ -104,18 +105,24 @@ class DeferredLane1OpPoolContractTest {
                 10f, 11f, 12f, 3f, 0.1f, 0.2f, 0.3f, 0.4f,  // kept
                 13f, 14f, 15f, 0f, 0.5f, 0.6f, 0.7f, 0.8f,  // dropped: radius 0
         };
-        VulkanBackendAdapter.facet$fillDeferredLights(lights, gathered, 3, 100.0, 200.0, 300.0,
+        VulkanBackendAdapter.facet$fillPreparedLights(lights, gathered, 3, 100.0, 200.0, 300.0,
                 colored, 2);
         assertEquals(3, lights.size());
         LightGridBuilder.PointLight dyn0 = lights.get(0);
         assertEquals(101.0, dyn0.x());
         assertEquals(202.0, dyn0.y());
         assertEquals(303.0, dyn0.z());
-        assertEquals(17f, dyn0.radius());
+        // The reach is the light level itself, and the negative red tells the shader to raise the
+        // block light like a placed torch instead of adding a colour.
+        assertEquals(15f, dyn0.radius());
+        assertEquals(-1f, dyn0.red());
+        assertEquals(0f, dyn0.green());
+        assertEquals(0f, dyn0.blue());
         assertEquals(1f, dyn0.intensity());
         LightGridBuilder.PointLight dyn1 = lights.get(1);
         assertEquals(107.0, dyn1.x());
-        assertEquals(9.5f, dyn1.radius());
+        assertEquals(7.5f, dyn1.radius());
+        assertEquals(-1f, dyn1.red());
         assertEquals(0.25f, dyn1.intensity());
         LightGridBuilder.PointLight col = lights.get(2);
         assertEquals(10.0, col.x());
@@ -123,13 +130,13 @@ class DeferredLane1OpPoolContractTest {
         assertEquals(0.2f, col.green());
 
         // A smaller next frame re-arms the same instances and drops the tail.
-        VulkanBackendAdapter.facet$fillDeferredLights(lights, gathered, 1, 0.0, 0.0, 0.0,
+        VulkanBackendAdapter.facet$fillPreparedLights(lights, gathered, 1, 0.0, 0.0, 0.0,
                 null, 0);
         assertEquals(1, lights.size());
         assertSame(dyn0, lights.get(0));
         assertEquals(1.0, lights.get(0).x());
         // An empty frame leaves an empty list, not the previous frame's lights.
-        VulkanBackendAdapter.facet$fillDeferredLights(lights, null, 0, 0.0, 0.0, 0.0, null, 0);
+        VulkanBackendAdapter.facet$fillPreparedLights(lights, null, 0, 0.0, 0.0, 0.0, null, 0);
         assertTrue(lights.isEmpty());
     }
 
@@ -148,9 +155,21 @@ class DeferredLane1OpPoolContractTest {
                 "prep op must come from the per-slot pool");
         assertTrue(source.contains("facet$copyMatrix16Into(prepOp.projection, projection)"),
                 "projection must be copied into the pooled op's array");
-        assertTrue(source.contains("facet$fillDeferredLights(prepOp.lights,"),
+        assertTrue(source.contains("facet$fillPreparedLights(prepOp.lights,"),
                 "lights must be refilled through the pooled fill");
         assertTrue(source.contains("facet$takePooledLane1PassOp(\n                this.lane1PassOpPool,"),
                 "pass op must come from the per-slot/ordinal pool");
+    }
+
+    /** A frame recorded on the calling thread and one captured for the render thread carry the same lights. */
+    @Test
+    void bothPrepareSeatsFillTheirLightsThroughTheSameMethod() throws Exception {
+        String source = readAdapterSource();
+        String direct = source.substring(source.indexOf("    void facet$lane1PrepareFrame("));
+        direct = direct.substring(0, direct.indexOf("frontend.prepareFrame("));
+        assertTrue(direct.contains("facet$fillPreparedLights(lights,"),
+                "the calling thread's prepare must use the shared fill");
+        assertFalse(direct.contains("appendPrepareLight("),
+                "the calling thread's prepare must not build light records of its own");
     }
 }

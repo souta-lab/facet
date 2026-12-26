@@ -1213,19 +1213,17 @@ public final class VulkanBackendAdapter implements VulkanRenderer {
     }
 
     /**
-     * Refills a pooled lights list for one deferred prepare capture (#1822
-     * next78): the dynamic-service rows (in {@code gathered}, four floats per
-     * light, gathered around the camera) and the coloured rows (in
-     * {@code colored}, {@link #COLORED_LIGHT_FLOATS} floats per light, already
-     * in world space) are written through the same pooled-PointLight fill the
-     * synchronous prepare seat uses ({@link #appendPrepareLight}), and any
-     * tail left over from a larger previous frame is dropped, so the list
-     * afterwards holds exactly this frame's lights in the allocating form's
-     * order. The frontend's grid build reads the values synchronously inside
-     * the replay's prepareFrame call, so rewriting pooled instances is
-     * indistinguishable from fresh records.
+     * Refills a pooled lights list with exactly this frame's lights. Both prepare
+     * seats use it, the one that records on the calling thread and the one that
+     * captures for the render thread, so a frame is lit the same whichever of them
+     * draws it. The dynamic-service rows (in {@code gathered}, four floats per light,
+     * gathered around the camera) come first, then the coloured rows (in
+     * {@code colored}, {@link #COLORED_LIGHT_FLOATS} floats per light, already in
+     * world space); any tail left over from a larger previous frame is dropped. The
+     * pooled instances are rewritten in place, since the grid build reads the values
+     * synchronously inside the prepareFrame call.
      */
-    static void facet$fillDeferredLights(
+    static void facet$fillPreparedLights(
             java.util.List<org.soutalab.facet.vulkan.terrain.lane1.LightGridBuilder.PointLight> lights,
             float[] gathered, int gatheredCount, double cameraX, double cameraY, double cameraZ,
             float[] colored, int coloredCount) {
@@ -1236,11 +1234,15 @@ public final class VulkanBackendAdapter implements VulkanRenderer {
                 if (level <= 0.0f) {
                     continue;
                 }
+                // A Minecraft light source raises the block-light level like a placed torch
+                // (level minus distance, the brightest wins) instead of adding a colour: the
+                // negative red marks the record for the shader, the radius is the level (the
+                // reach), and the intensity only ranks the lights when the grid is full.
                 float strength = level / 15.0f;
                 slot = appendPrepareLight(lights, slot,
                         cameraX + gathered[i * 4], cameraY + gathered[i * 4 + 1],
-                        cameraZ + gathered[i * 4 + 2], level + 2.0f,
-                        1.0f, 0.92f, 0.78f, strength * strength);
+                        cameraZ + gathered[i * 4 + 2], level,
+                        -1.0f, 0.0f, 0.0f, strength * strength);
             }
         }
         if (colored != null) {
@@ -1311,7 +1313,7 @@ public final class VulkanBackendAdapter implements VulkanRenderer {
             DynamicLightService service = this.dynamicLightService;
             int gatheredCount = service == null ? 0
                     : service.gatherLights(this.prepareGathered, cameraX, cameraY, cameraZ);
-            facet$fillDeferredLights(prepOp.lights,
+            facet$fillPreparedLights(prepOp.lights,
                     service == null ? null : this.prepareGathered, gatheredCount,
                     cameraX, cameraY, cameraZ,
                     this.coloredLightCount > 0 ? this.coloredLightSources : null,
@@ -1610,28 +1612,9 @@ public final class VulkanBackendAdapter implements VulkanRenderer {
                                 .VULKAN_ZERO_TO_ONE, this.lane1ViewProjScratch);
         java.util.List<org.soutalab.facet.vulkan.terrain.lane1.LightGridBuilder.PointLight> lights =
                 this.prepareLights;
-        int lightSlot = 0;
         DynamicLightService service = this.dynamicLightService;
-        if (service != null) {
-            float[] gathered = this.prepareGathered;
-            int count = service.gatherLights(gathered, cameraX, cameraY, cameraZ);
-            for (int i = 0; i < count; i++) {
-                float level = gathered[i * 4 + 3];
-                if (level <= 0.0f) {
-                    continue;
-                }
-                // A Minecraft light source raises the block-light level like a placed torch
-                // (level minus distance, the brightest wins) instead of adding a colour: the
-                // negative red marks the record for the shader, the radius is the level (the
-                // reach), and the intensity only ranks the lights when the grid is full.
-                float strength = level / 15.0f;
-                lightSlot = appendPrepareLight(lights, lightSlot,
-                        cameraX + gathered[i * 4], cameraY + gathered[i * 4 + 1],
-                        cameraZ + gathered[i * 4 + 2], level,
-                        -1.0f, 0.0f, 0.0f, strength * strength);
-            }
-        }
-        int fogMode = 0;
+        int gatheredCount = service == null ? 0
+                : service.gatherLights(this.prepareGathered, cameraX, cameraY, cameraZ);
         // Mod-supplied coloured lights (Colored Lux integration, q-facet-v041-0062):
         // the forge driver republishes the supplying mod's gathered list through
         // facet$setColoredLightSources once per frame; the records are already in
@@ -1639,23 +1622,9 @@ public final class VulkanBackendAdapter implements VulkanRenderer {
         // and truncates the combined list, so an over-large supply costs nothing
         // downstream. An empty seat (no supplier, or the supplier stopped) adds
         // nothing and the frame shades exactly as it did before the seat existed.
-        int coloredCount = this.coloredLightCount;
-        if (coloredCount > 0) {
-            float[] colored = this.coloredLightSources;
-            for (int i = 0; i < coloredCount; i++) {
-                int base = i * COLORED_LIGHT_FLOATS;
-                float radius = colored[base + 3];
-                if (radius <= 0.0f) {
-                    continue;
-                }
-                lightSlot = appendPrepareLight(lights, lightSlot,
-                        colored[base], colored[base + 1], colored[base + 2], radius,
-                        colored[base + 4], colored[base + 5], colored[base + 6], colored[base + 7]);
-            }
-        }
-        while (lights.size() > lightSlot) {
-            lights.remove(lights.size() - 1);
-        }
+        facet$fillPreparedLights(lights, service == null ? null : this.prepareGathered, gatheredCount,
+                cameraX, cameraY, cameraZ,
+                this.coloredLightCount > 0 ? this.coloredLightSources : null, this.coloredLightCount);
         boolean fogEnabled = this.funnel.fog.enabled();
         // R-105 census: the value this latch read, once per prepared frame, beside the mixin's feed counts.
         this.funnel.fog.noteLatchRead(fogEnabled);

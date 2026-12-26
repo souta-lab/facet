@@ -88,7 +88,7 @@ class ProdWave21AllocContractTest {
                 "the render-target cache is keyed on the color view");
         assertTrue(source.contains("lights.get(slot).set(x, y, z, radius, red, green, blue, intensity)"),
                 "pooled lights are rewritten in place");
-        assertTrue(source.contains("while (lights.size() > lightSlot)"),
+        assertTrue(source.contains("while (lights.size() > slot)"),
                 "the pooled list is truncated to the frame's light count");
     }
 

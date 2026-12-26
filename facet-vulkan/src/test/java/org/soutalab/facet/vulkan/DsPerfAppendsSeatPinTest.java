@@ -79,7 +79,7 @@ class DsPerfAppendsSeatPinTest {
                 "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/VulkanBackendAdapter.java"));
         assertTrue(source.contains("private final float[] prepareGathered"),
                 "the gathered-lights array is a hoisted field");
-        assertTrue(source.contains("float[] gathered = this.prepareGathered;"),
+        assertTrue(source.contains("service.gatherLights(this.prepareGathered, cameraX, cameraY, cameraZ)"),
                 "the prepare entry reuses the hoisted array");
         assertTrue(source.contains("this.prepareLights"),
                 "the prepare entry reuses the hoisted light list");
