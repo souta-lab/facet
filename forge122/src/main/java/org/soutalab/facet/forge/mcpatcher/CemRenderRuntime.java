@@ -29,8 +29,10 @@ import org.soutalab.facet.core.cem.CemVariableType;
  * <p>State is strictly per entity instance (a {@link WeakHashMap} keyed by the entity, with the
  * entry's weak entity reference guarding against entity-id recycling, recreated when the loaded
  * program instance changes) — no global evaluation state is shared between entities, per the
- * PR #635 "no global state" rule. Custom (non-vanilla) parts carry geometry composition handled
- * by {@link CemProgram#compose}; this seat applies transforms to vanilla parts only.</p>
+ * PR #635 "no global state" rule. Additive custom geometry on {@code attach=true} parts is
+ * drawn by {@link CemAdditiveGeometry} under the root sheet this seat's entity-texture
+ * companion binds; {@code attach=false} replacement and per-part sheets stay named
+ * unsupported until phase 2 (issue #2767).</p>
  */
 public final class CemRenderRuntime {
 
@@ -53,6 +55,7 @@ public final class CemRenderRuntime {
     public static synchronized void invalidateAll() {
         STATES.clear();
         PART_CACHE.clear();
+        CemAdditiveGeometry.invalidateAll();
         CemAdapterRegistry.clearSharedAdapters();
     }
 
@@ -261,5 +264,7 @@ public final class CemRenderRuntime {
             renderer.rotateAngleY = state.get(i, CemVariableType.RY);
             renderer.rotateAngleZ = state.get(i, CemVariableType.RZ);
         }
+        CemAdditiveGeometry.ensureAttached(model, program, parts);
+        CemAdditiveGeometry.applyTransforms(model, program, state);
     }
 }
