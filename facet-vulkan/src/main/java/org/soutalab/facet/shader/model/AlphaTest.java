@@ -29,6 +29,15 @@ public class AlphaTest {
 	}
 
 	public String toExpression(String alphaAccessor, String alphaThreshold, String indentation) {
+		// A null or blank accessor/threshold was concatenated verbatim
+		// into the generated GLSL ("if (!(null < null))"), so the bad
+		// argument only surfaced as a shader compile error far from its
+		// cause; a null indentation did the same. Refuse each by name
+		// here instead. An empty indentation stays legal (the pack
+		// compiler passes one), and ALWAYS/NEVER keep their output.
+		requireGlslOperand(alphaAccessor, "alphaAccessor");
+		requireGlslOperand(alphaThreshold, "alphaThreshold");
+		Objects.requireNonNull(indentation, "indentation");
 		String expr = function.getExpression();
 
 		if (function == AlphaTestFunction.ALWAYS) {
@@ -40,6 +49,13 @@ public class AlphaTest {
 		return indentation + "if (!(" + alphaAccessor + " " + expr + " " + alphaThreshold + ")) {\n" +
 			indentation + "    discard;\n" +
 			indentation + "}\n";
+	}
+
+	private static void requireGlslOperand(String operand, String name) {
+		Objects.requireNonNull(operand, name);
+		if (operand.isBlank()) {
+			throw new IllegalArgumentException(name + " must not be blank");
+		}
 	}
 
 	@Override
