@@ -28,8 +28,12 @@ public class FileNode {
 	}
 
 	public FileNode(AbsolutePackPath path, ImmutableList<String> lines) {
-		this.path = path;
-		this.lines = lines;
+		// The include graph only ever hands over a queued pack path
+		// with the lines it just read for it. Refuse a null table
+		// here, naming it, instead of dying unnamed on the first
+		// dereference below.
+		this.path = Objects.requireNonNull(path, "path");
+		this.lines = Objects.requireNonNull(lines, "lines");
 
 		AbsolutePackPath currentDirectory = path.parent().orElseThrow(
 				() -> new IllegalArgumentException("Not a valid shader file name: " + path));
@@ -67,6 +71,12 @@ public class FileNode {
 	}
 
 	public FileNode map(LineTransform transform) {
+		// Refuse by name before the loop: an empty file never
+		// dereferenced a null transform and silently mapped to a
+		// copy of itself, while a file with lines died unnamed on
+		// the same call - whether a missing transform was an error
+		// depended on file emptiness.
+		Objects.requireNonNull(transform, "transform");
 		ImmutableList.Builder<String> newLines = ImmutableList.builder();
 		int index = 0;
 
