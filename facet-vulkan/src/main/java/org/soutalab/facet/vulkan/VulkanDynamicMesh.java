@@ -1522,7 +1522,7 @@ public final class VulkanDynamicMesh {
         if (lifecycleLogged > LIFECYCLE_LOG_LIMIT && !PeriodicLog.enabled()) {
             return;
         }
-        System.out.println("[Facet] FACET_MODEL_MESH " + event + " list=" + listId + " generation=" + generation
+        FacetLogLimiter.emit("[Facet] FACET_MODEL_MESH " + event + " list=" + listId + " generation=" + generation
                 + " " + describeModel() + " committed=" + COMMITTED.size());
     }
 

@@ -227,7 +227,7 @@ public final class OcclusionCullManager {
         }
         long frame = ++this.censusFrames;
         if (censusDue(frame) && (frame == 1L || org.soutalab.facet.vulkan.PeriodicLog.enabled())) {
-            System.out.println("[Facet] FACET_OCCLUSION_CENSUS " + censusSummary());
+            org.soutalab.facet.vulkan.FacetLogLimiter.emit("[Facet] FACET_OCCLUSION_CENSUS " + censusSummary());
         }
         if (!this.occlusionActive) {
             sectionOccludedStreak.clear();

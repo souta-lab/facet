@@ -114,7 +114,9 @@ public final class FacetLogLimiter {
             "FACET_PIPELINE_SLOW", "FACET_FREE_MEMORY_SLOW", "FACET_HAND_TRACE_DRAW",
             "FACET_PAIR_CLEAR_AUDIT",
             "FACET_ACQ_SUBMIT", "FACET_ACQ_AWAIT", "FACET_TERRAIN_STATS",
-            "FACET_CUTOUT_STREAM_CENSUS");
+            "FACET_CUTOUT_STREAM_CENSUS",
+            // One line per light level walked through; two per screen opened by a mod that rebuilds its shader.
+            "FACET_HAND_LIGHT", "FACET_SHADER_PROGRAM_REFUSED");
 
     private static final Map<String, AtomicLong> COUNTS = new ConcurrentHashMap<String, AtomicLong>();
 

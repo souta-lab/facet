@@ -58,7 +58,7 @@ public final class VulkanImmediateBlockRecordsPipeline {
                 : layout == org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL ? "SHADER_READ_ONLY"
                 : layout == org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL ? "TRANSFER_DST"
                 : Integer.toString(layout);
-        System.out.println("[Facet] FACET_DESC_WRITE layout=" + name + " image=0x" + Long.toHexString(image)
+        FacetLogLimiter.emit("[Facet] FACET_DESC_WRITE layout=" + name + " image=0x" + Long.toHexString(image)
                 + " view=" + (images == null ? "0" : Long.toHexString(images.get(0).imageView())) + " images="
                 + (images == null ? 0 : images.remaining()));
     }

@@ -3008,7 +3008,7 @@ public void setLastFrameReachedQueue(boolean reached) {
             if (this.boundaryFrames % 600 == 0) {
                 // Periodic telemetry is opt-in (PeriodicLog, default off); counters reset either way.
                 if (PeriodicLog.enabled()) {
-                    System.out.println("[Facet] FACET_BOUNDARY_SPLIT frames=" + this.boundaryFrames
+                    FacetLogLimiter.emit("[Facet] FACET_BOUNDARY_SPLIT frames=" + this.boundaryFrames
                             + " submitMillisPerFrame=" + (this.boundarySubmitNanos / 1_000_000L / 600L)
                             + " slotWaitMillisPerFrame=" + (this.slotWaitNanos / 1_000_000L / 600L));
                 }

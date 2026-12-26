@@ -337,7 +337,7 @@ public class TextureAtlasMixin implements TextureMapExtension {
     private static void facet$finishAnimationCount(boolean gated) {
         if (++facet$animCalls == FACET_ANIM_TICK_WINDOW) {
             if (org.soutalab.facet.vulkan.PeriodicLog.enabled()) {
-                System.out.println("[Facet] FACET_ANIM_TICK calls=" + FACET_ANIM_TICK_WINDOW
+                org.soutalab.facet.vulkan.FacetLogLimiter.emit("[Facet] FACET_ANIM_TICK calls=" + FACET_ANIM_TICK_WINDOW
                         + " total=" + facet$animTotal
                         + " ticked=" + facet$animTicked
                         + " gated=" + gated

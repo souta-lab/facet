@@ -1826,7 +1826,7 @@ public final class VulkanTextureRegistry {
         // white dynamic texture). Ordered against the int[] path's own line, this answers it without a hypothesis.
         if (lifecycleLogs < LIFECYCLE_LOG_LIMIT) {
             lifecycleLogs++;
-            System.out.println("[Facet] FACET_LIFECYCLE announceImage id=" + glTextureId
+            FacetLogLimiter.emit("[Facet] FACET_LIFECYCLE announceImage id=" + glTextureId
                     + " seq=" + (++this.lifecycleSerial)
                     + " size=" + (image == null ? "null" : image.getWidth() + "x" + image.getHeight())
                     + " hasEntry=" + this.entries.containsKey((int) (glTextureId)));
@@ -3236,7 +3236,7 @@ public final class VulkanTextureRegistry {
     public void forgetTexture(int glTextureId) {
         if (lifecycleLogs < LIFECYCLE_LOG_LIMIT) {
             lifecycleLogs++;
-            System.out.println("[Facet] FACET_LIFECYCLE forgetTexture id=" + glTextureId
+            FacetLogLimiter.emit("[Facet] FACET_LIFECYCLE forgetTexture id=" + glTextureId
                     + " seq=" + (++this.lifecycleSerial)
                     + " hadEntry=" + this.entries.containsKey(glTextureId)
                     + " announcedUnconsumed=" + announcementUnconsumed(glTextureId));

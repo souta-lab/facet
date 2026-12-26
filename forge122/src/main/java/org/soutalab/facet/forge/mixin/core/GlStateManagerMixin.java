@@ -81,7 +81,7 @@ public abstract class GlStateManagerMixin {
                         // Bounded, and printed from the cancelled path so it appears only in a run that really took a
                         // GL replay over. `executed` counts GL bodies that ran; equal counts with a non-zero
                         // cancellation count would mean the cancellation is not real.
-                        System.out.println("[Facet] FACET_CANCEL_STATE cancelled=" + facet$callListCancelled
+                        org.soutalab.facet.vulkan.FacetLogLimiter.emit("[Facet] FACET_CANCEL_STATE cancelled=" + facet$callListCancelled
                                 + " executed=" + facet$callListExecuted + " failures="
                                 + facet$callListCancelFailures);
                     }

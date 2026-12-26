@@ -2413,7 +2413,7 @@ public final class VulkanSwapchain {
         // Opt-in periodic line (PeriodicLog, default off): one line every 300 presents, so the
         // outside-the-bracket split has an artifact when asked for. Counters accumulate either way.
         if (this.presentCalls % 300 == 0 && PeriodicLog.enabled()) {
-            System.out.println("[Facet] FACET_PRESENT_TIMING " + presentTimingSummary()
+            FacetLogLimiter.emit("[Facet] FACET_PRESENT_TIMING " + presentTimingSummary()
                     + " " + presentStageSummary());
         }
     }

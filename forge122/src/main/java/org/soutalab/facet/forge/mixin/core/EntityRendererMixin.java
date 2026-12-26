@@ -330,7 +330,7 @@ public abstract class EntityRendererMixin {
                     && facet$handLightPrints < FACET_HAND_LIGHT_PRINT_LIMIT) {
                 facet$handLightLastPacked = packed;
                 facet$handLightPrints++;
-                System.out.println("[Facet] FACET_HAND_LIGHT packed=" + packed
+                org.soutalab.facet.vulkan.FacetLogLimiter.emit("[Facet] FACET_HAND_LIGHT packed=" + packed
                         + " x=" + (packed & 0xFFFF)
                         + " y=" + ((packed >> 16) & 0xFFFF));
             }

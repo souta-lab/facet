@@ -323,7 +323,7 @@ final class ModelReplay {
             // flood that pushed the game's log past 100,000 lines.
             if (VulkanDiagnostics.withinLimit(b.modelMatrixLines, b.MODEL_MATRIX_LINES)) {
                 b.modelMatrixLines++;
-                System.out.println("[Facet] FACET_MODEL_MATRIX list=" + listId
+                FacetLogLimiter.emit("[Facet] FACET_MODEL_MATRIX list=" + listId
                         + " liveMVt=(" + b.round3(modelViewNow[12]) + "," + b.round3(modelViewNow[13]) + ","
                         + b.round3(modelViewNow[14]) + ")"
                         + " capturedMVt=(" + org.soutalab.facet.vulkan.VulkanModelQuadCapture.firstStoredMatrixTranslation()

@@ -210,7 +210,7 @@ public final class DrawCounters {
         long bytesDelta = uploadBytes - lastReportedUploadBytes;
         lastReportedUploads = uploads;
         lastReportedUploadBytes = uploadBytes;
-        System.out.println("[Facet] FACET_DRAWS frame=" + frameId
+        FacetLogLimiter.emit("[Facet] FACET_DRAWS frame=" + frameId
                 + " indexed=" + indexed + " indirect=" + INDIRECT + " nonIndexed=" + NON_INDEXED
                 + " perFrame=" + (frames > 0 ? (delta / frames) : 0)
                 + " uploadsPerFrame=" + (frames > 0 ? (uploadDelta / frames) : 0)

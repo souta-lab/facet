@@ -1365,7 +1365,7 @@ public final class Lane2ImmediateState {
             } else {
                 unitLogs++;
             }
-            System.out.println("[Facet] FACET_UNIT_BIND bind texture=" + glTextureId
+            org.soutalab.facet.vulkan.FacetLogLimiter.emit("[Facet] FACET_UNIT_BIND bind texture=" + glTextureId
                     + " activeUnit=" + unit + " bindsOnUnit0=" + bindsOnUnitZero
                     + " bindsOnOtherUnits=" + bindsOnOtherUnits);
         }

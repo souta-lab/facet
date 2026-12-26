@@ -6900,7 +6900,7 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
         if (kept != 1 && (!PeriodicLog.enabled() || kept % 100 != 0)) {
             return;
         }
-        System.out.println("[Facet] FACET_GLESS_INVALIDATE kept=" + kept + " glTexture=" + glTextureId
+        FacetLogLimiter.emit("[Facet] FACET_GLESS_INVALIDATE kept=" + kept + " glTexture=" + glTextureId
                 + " atlasGlId=" + this.atlasSourceGlId + " lightmapGlId=" + this.lightmapSourceGlId
                 + " lazySupply=" + this.lazyMirrorSupplies + "/" + this.lazyMirrorFailures
                 + " lazyDeferred=" + this.lazyMirrorDeferrals
@@ -15515,7 +15515,7 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
         // program starts at 1 exactly as get(...) + 1 did, and an existing entry keeps its
         // insertion position (neither form moves it).
         this.shaderProgramRefusedPrograms.addTo(boundProgram, 1);
-        if (seenCount == null) {
+        if (seenCount == null && FacetLogLimiter.admitTag("FACET_SHADER_PROGRAM_REFUSED")) {
             System.out.println("[Facet] FACET_SHADER_PROGRAM_REFUSED program=" + boundProgram
                     + " format=" + formatId
                     + " (first batch refused with this program bound)");
@@ -31260,7 +31260,7 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
             if (restoredToFull) {
                 this.immediateNarrowViewportLogs++;
             }
-            System.out.println("[Facet] FACET_GROUP_VIEWPORT gl=" + viewport[0] + "," + viewport[1] + " "
+            FacetLogLimiter.emit("[Facet] FACET_GROUP_VIEWPORT gl=" + viewport[0] + "," + viewport[1] + " "
                     + viewport[2] + "x" + viewport[3] + " clipped=" + x0 + "," + y + " " + width + "x" + height
                     + " target=" + this.targetWidth + "x" + this.targetHeight
                     + " area=" + areaWidth + "x" + areaHeight
