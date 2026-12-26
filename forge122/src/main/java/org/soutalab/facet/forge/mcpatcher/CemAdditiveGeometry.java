@@ -12,6 +12,7 @@ import net.minecraft.client.model.ModelBox;
 import net.minecraft.client.model.ModelRenderer;
 import net.minecraft.client.model.PositionTextureVertex;
 import net.minecraft.client.model.TexturedQuad;
+import net.minecraft.util.math.Vec3d;
 import org.soutalab.facet.core.cem.CemBox;
 import org.soutalab.facet.core.cem.CemModelEntry;
 import org.soutalab.facet.core.cem.CemPart;
@@ -308,10 +309,10 @@ public final class CemAdditiveGeometry {
                 double vx = vertices[j].vector3D.x;
                 double vy = vertices[j].vector3D.y;
                 double vz = vertices[j].vector3D.z;
-                rebuilt[j] = new PositionTextureVertex(
-                        (float) remap(vx, x - sizeAdd, x + (int) width + sizeAdd, minX, maxX),
-                        (float) remap(vy, y - sizeAdd, y + (int) height + sizeAdd, minY, maxY),
-                        (float) remap(vz, z - sizeAdd, z + (int) depth + sizeAdd, minZ, maxZ),
+                rebuilt[j] = new PositionTextureVertex(new Vec3d(
+                        remap(vx, x - sizeAdd, x + (int) width + sizeAdd, minX, maxX),
+                        remap(vy, y - sizeAdd, y + (int) height + sizeAdd, minY, maxY),
+                        remap(vz, z - sizeAdd, z + (int) depth + sizeAdd, minZ, maxZ)),
                         0.0f, 0.0f);
             }
             float[] rect = face < 0 ? null : rects[face];
@@ -320,15 +321,29 @@ public final class CemAdditiveGeometry {
                 for (int j = 1; j < rebuilt.length; j++) {
                     rebuilt[j] = rebuilt[0];
                 }
-                quads[i] = new TexturedQuad(rebuilt, 0.0f, 0.0f, 0.0f, 0.0f,
+                quads[i] = new TexturedQuad(rebuilt, 0, 0, 0, 0,
                         part.textureWidth(), part.textureHeight());
             } else {
                 float u1 = mirrorU ? rect[2] : rect[0];
                 float u2 = mirrorU ? rect[0] : rect[2];
                 float v1 = mirrorV ? rect[3] : rect[1];
                 float v2 = mirrorV ? rect[1] : rect[3];
-                quads[i] = new TexturedQuad(rebuilt, u1, v1, u2, v2,
+                // The vanilla constructor takes an integer rectangle, but the
+                // authored rectangle is float; build with a zero rectangle and
+                // assign the exact corners in the vanilla order (u2,v1),
+                // (u1,v1), (u1,v2), (u2,v2) so fractional UVs survive.
+                TexturedQuad quad = new TexturedQuad(rebuilt, 0, 0, 0, 0,
                         part.textureWidth(), part.textureHeight());
+                PositionTextureVertex[] corners = quad.vertexPositions;
+                corners[0] = corners[0].setTexturePosition(
+                        u2 / part.textureWidth(), v1 / part.textureHeight());
+                corners[1] = corners[1].setTexturePosition(
+                        u1 / part.textureWidth(), v1 / part.textureHeight());
+                corners[2] = corners[2].setTexturePosition(
+                        u1 / part.textureWidth(), v2 / part.textureHeight());
+                corners[3] = corners[3].setTexturePosition(
+                        u2 / part.textureWidth(), v2 / part.textureHeight());
+                quads[i] = quad;
             }
         }
         return cube;
