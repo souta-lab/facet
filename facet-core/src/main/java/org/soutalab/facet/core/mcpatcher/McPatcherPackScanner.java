@@ -738,14 +738,18 @@ public final class McPatcherPackScanner {
      * any case ({@code water.png}, {@code WATER.png} or
      * {@code Water.PNG}).
      */
-    private static boolean isChannelColormap(String fileName, CustomColors.Channel channel) {
+    // Package-private so the contract test can pin it. The stem is
+    // compared on its span: this runs per channel for every colormap
+    // candidate path, and the old form copied the stem out with
+    // substring only to compare and discard it.
+    static boolean isChannelColormap(String fileName, CustomColors.Channel channel) {
         // ASCII-only stem match: regionMatches(ignoreCase) also folds
         // Unicode case, so a long-s gra\u017f\u017f.png or dotless-i
         // fol\u0131age.png installed as the grass/foliage palette (and
         // stayed out of the unsupported list) instead of staying dead
         // like any other mistyped stem.
         return fileName.length() == channel.key.length() + 4
-                && asciiEqualsIgnoreCase(fileName.substring(0, channel.key.length()), channel.key)
+                && asciiEqualsIgnoreCase(fileName, 0, channel.key.length(), channel.key)
                 && fileName.charAt(channel.key.length()) == '.'
                 && hasPngExtension(fileName);
     }
@@ -959,8 +963,14 @@ public final class McPatcherPackScanner {
         return false;
     }
 
-    /** Whether {@code fileName} ends in a {@code .properties} extension, any ASCII case. */
-    private static boolean hasPropertiesExtension(String fileName) {
+    /**
+     * Whether {@code fileName} ends in a {@code .properties} extension, any ASCII case.
+     * Package-private so the contract test can pin it. The extension
+     * is compared on its span: this runs for every scanned pack path
+     * (and again inside every stem check), and the old form copied
+     * the extension out with substring only to compare and discard it.
+     */
+    static boolean hasPropertiesExtension(String fileName) {
         // ASCII-only extension match: regionMatches(ignoreCase) also
         // folds Unicode case, so a dotless-i emissive.propert\u0131es or
         // long-s emissive.propertie\u017f declared the emissive suffix
@@ -969,9 +979,9 @@ public final class McPatcherPackScanner {
         // extension scanned as a rule, instead of staying dead like any
         // other mistyped extension.
         return fileName.length() >= ".properties".length()
-                && asciiEqualsIgnoreCase(
-                        fileName.substring(fileName.length() - ".properties".length()),
-                        ".properties");
+                && asciiEqualsIgnoreCase(fileName,
+                        fileName.length() - ".properties".length(),
+                        fileName.length(), ".properties");
     }
 
     /**
@@ -982,7 +992,12 @@ public final class McPatcherPackScanner {
      * config silently dead (or, for {@code NATURAL.properties}, never
      * even reported unsupported).
      */
-    private static boolean isStemProperties(String fileName, String stem) {
+    // Package-private so the contract test can pin it. The stem is
+    // compared on its span, as in isChannelColormap above: the fixed
+    // stems are probed in turn for root files, so the old substring
+    // stem copy (plus the extension copy inside the check below)
+    // was paid several times per file only to be discarded.
+    static boolean isStemProperties(String fileName, String stem) {
         // ASCII-only stem match: regionMatches(ignoreCase) also folds
         // Unicode case, so a dotless-i em\u0131ss\u0131ve.properties or
         // long-s emi\u017f\u017five.properties declared the emissive
@@ -990,7 +1005,7 @@ public final class McPatcherPackScanner {
         // as the CIT global config, instead of staying dead like any
         // other mistyped stem.
         return fileName.length() == stem.length() + ".properties".length()
-                && asciiEqualsIgnoreCase(fileName.substring(0, stem.length()), stem)
+                && asciiEqualsIgnoreCase(fileName, 0, stem.length(), stem)
                 && fileName.charAt(stem.length()) == '.'
                 && hasPropertiesExtension(fileName);
     }
@@ -1165,18 +1180,26 @@ public final class McPatcherPackScanner {
      * pack's spelling, and matching lowercases it.
      */
     static List<String> inferMatchBlocks(String propertiesPath) {
-        String file = propertiesPath.substring(propertiesPath.lastIndexOf('/') + 1);
+        // Scanned on bounds over the path itself, as
+        // filenameNumericId below already is: this runs for every
+        // CTM rule file, and the old form copied the file name out,
+        // then copied its block_ prefix out again, only to compare
+        // both and discard them; only the inferred name, when there
+        // is one, is copied out now.
+        int fileStart = propertiesPath.lastIndexOf('/') + 1;
+        int fileLength = propertiesPath.length() - fileStart;
         // ASCII-only prefix: regionMatches(ignoreCase) also folds the
         // Kelvin sign (U+212A) to k, so a kelvin-spelled blocK_ prefix
         // inferred a match block instead of staying an unrecognised
         // filename like any other Unicode spelling.
-        if (file.length() >= "block_".length()
-                && asciiEqualsIgnoreCase(file.substring(0, "block_".length()), "block_")
-                && hasPropertiesExtension(file)) {
-            String name = file.substring("block_".length(),
-                    file.length() - ".properties".length());
-            if (!name.isEmpty()) {
-                return List.of(name);
+        if (fileLength >= "block_".length()
+                && asciiEqualsIgnoreCase(propertiesPath, fileStart,
+                        fileStart + "block_".length(), "block_")
+                && hasPropertiesExtension(propertiesPath)) {
+            int nameStart = fileStart + "block_".length();
+            int nameEnd = propertiesPath.length() - ".properties".length();
+            if (nameEnd > nameStart) {
+                return List.of(propertiesPath.substring(nameStart, nameEnd));
             }
         }
         return List.of();
@@ -1296,17 +1319,25 @@ public final class McPatcherPackScanner {
                 || asciiEqualsIgnoreCase(layerValue, start, end, "cutout_mipped");
     }
 
-    /** Span form of {@link #asciiEqualsIgnoreCase(String, String)}. */
+    /**
+     * Span form of {@link #asciiEqualsIgnoreCase(String, String)}:
+     * both sides fold ASCII-only, exactly as that form rules, so a
+     * span of a longer string compares as its substring copy did.
+     */
     private static boolean asciiEqualsIgnoreCase(String s, int start, int end, String known) {
         if (end - start != known.length()) {
             return false;
         }
         for (int i = 0; i < known.length(); i++) {
             char a = s.charAt(start + i);
+            char b = known.charAt(i);
             if (a >= 'A' && a <= 'Z') {
                 a = (char) (a + ('a' - 'A'));
             }
-            if (a != known.charAt(i)) {
+            if (b >= 'A' && b <= 'Z') {
+                b = (char) (b + ('a' - 'A'));
+            }
+            if (a != b) {
                 return false;
             }
         }
