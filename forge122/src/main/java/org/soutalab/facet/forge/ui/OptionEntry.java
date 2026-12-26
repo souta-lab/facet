@@ -48,9 +48,7 @@ public abstract class OptionEntry<T> {
         this.nameKey = Objects.requireNonNull(nameKey, "nameKey");
         this.tooltipKey = Objects.requireNonNull(tooltipKey, "tooltipKey");
         this.target = Objects.requireNonNull(target, "target");
-        this.flags = flags == null || flags.isEmpty()
-                ? Collections.emptySet()
-                : Collections.unmodifiableSet(EnumSet.copyOf(flags));
+        this.flags = copyFlags(flags);
         this.getter = Objects.requireNonNull(getter, "getter");
         this.setter = Objects.requireNonNull(setter, "setter");
         refreshFromStorage();
@@ -67,6 +65,21 @@ public abstract class OptionEntry<T> {
 
     public boolean isEnabled() {
         return this.enabledWhen.getAsBoolean();
+    }
+
+    /**
+     * Freezes the side-effect flags. A null or empty set stays legal and means
+     * no flags, but a null element is refused by name instead of dying as an
+     * unnamed NPE inside {@code EnumSet.copyOf}.
+     */
+    private static Set<OptionFlag> copyFlags(Set<OptionFlag> flags) {
+        if (flags == null || flags.isEmpty()) {
+            return Collections.emptySet();
+        }
+        for (OptionFlag flag : flags) {
+            Objects.requireNonNull(flag, "flags element");
+        }
+        return Collections.unmodifiableSet(EnumSet.copyOf(flags));
     }
 
     /** Freezes a settings table, refusing a null table or element by name. */
