@@ -72,6 +72,24 @@ public final class TargetFormatCensus {
 
     /** The verdict and its reason token, as {@link #decide} returns them and the census line prints them. */
     public record Outcome(Verdict verdict, String reason) {
+
+        public Outcome {
+            // decide() only ever returns a verdict with a non-blank
+            // reason token ("none" for exact), and noteResolution()
+            // switches on both: a null verdict or reason froze here
+            // and died unnamed in that switch, and a blank reason
+            // counted a fallback under no reason bucket while the
+            // census line printed fallback= naming nothing. Refuse
+            // the unnamed outcome at the frozen entry.
+            if (verdict == null) {
+                throw new IllegalArgumentException(
+                        "TargetFormatCensus.Outcome verdict must not be null");
+            }
+            if (reason == null || reason.isBlank()) {
+                throw new IllegalArgumentException(
+                        "TargetFormatCensus.Outcome reason must not be null or blank");
+            }
+        }
     }
 
     /**
@@ -94,6 +112,28 @@ public final class TargetFormatCensus {
             boolean pinned,
             boolean forcedApplied,
             boolean deviceRefused) {
+
+        public Resolution {
+            // chosen is the class the pair is allocated in and
+            // widestRequested the widest class a mapped request
+            // asked for (the default when none did), so both are
+            // always a real class: decide() compares them and reads
+            // bytesPerPixel() off them, and the census line reads
+            // vkFormat() off chosen. A null class froze here and
+            // died unnamed in that arithmetic/printing, or worse,
+            // compared unequal to everything and was counted as a
+            // pinned/forced fallback no request made. slot0Gl keeps
+            // its documented 0/-1 sentinels. Refuse a missing class
+            // at the frozen entry.
+            if (chosen == null) {
+                throw new IllegalArgumentException(
+                        "TargetFormatCensus.Resolution chosen must not be null");
+            }
+            if (widestRequested == null) {
+                throw new IllegalArgumentException(
+                        "TargetFormatCensus.Resolution widestRequested must not be null");
+            }
+        }
     }
 
     // The GL internal formats whose every value RGBA8_UNORM represents (item 394 plan's WIDENED rows):
