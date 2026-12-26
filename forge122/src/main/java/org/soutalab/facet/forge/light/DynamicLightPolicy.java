@@ -194,55 +194,76 @@ public final class DynamicLightPolicy {
         if (entry == null) {
             return;
         }
-        String trimmed = asciiTrim(entry);
-        int equals = trimmed.lastIndexOf('=');
-        if (equals <= 0 || equals == trimmed.length() - 1) {
+        // Scan the entry's ASCII-whitespace bounds in place (perf seat 356
+        // under #1822) instead of copying it through a trim, a key
+        // substring and trim, and a level substring and trim: the stored
+        // key is the only string a usable entry needs. The bounds skip
+        // ASCII whitespace only (space/tab/CR/LF/VT/FF), the whitespace a
+        // config entry can carry. {@code String.trim} also removes every
+        // control at or below space, so a control-padded entry, key or
+        // level would land as the canonical override; with the pad kept
+        // inside the bounds, the entry is ignored like any other
+        // malformed one.
+        int start = 0;
+        int end = entry.length();
+        while (start < end && isAsciiWhitespace(entry.charAt(start))) {
+            start++;
+        }
+        while (end > start && isAsciiWhitespace(entry.charAt(end - 1))) {
+            end--;
+        }
+        int equals = start < end ? entry.lastIndexOf('=', end - 1) : -1;
+        if (equals <= start || equals == end - 1) {
             return;
         }
-        String key = asciiLower(asciiTrim(trimmed.substring(0, equals)));
-        String levelText = asciiTrim(trimmed.substring(equals + 1));
-        Integer parsedLevel = parseCanonicalInt(levelText);
+        int keyEnd = equals;
+        while (keyEnd > start && isAsciiWhitespace(entry.charAt(keyEnd - 1))) {
+            keyEnd--;
+        }
+        int levelStart = equals + 1;
+        while (levelStart < end && isAsciiWhitespace(entry.charAt(levelStart))) {
+            levelStart++;
+        }
+        Integer parsedLevel = parseCanonicalInt(entry, levelStart, end);
         if (parsedLevel == null) {
             return;
         }
         int level = parsedLevel;
-        if (key.isEmpty() || key.indexOf(':') < 0) {
+        if (keyEnd == start || !contains(entry, start, keyEnd, ':')) {
             return;
         }
         if (item) {
-            int at = key.lastIndexOf('@');
+            int at = lastIndexOf(entry, start, keyEnd, '@');
             if (at >= 0) {
-                String metaText = key.substring(at + 1);
-                if (parseCanonicalInt(metaText) == null) {
+                if (parseCanonicalInt(entry, at + 1, keyEnd) == null) {
                     return;
                 }
-                if (at == 0) {
+                if (at == start) {
                     return;
                 }
             }
-        } else if (key.indexOf('@') >= 0) {
+        } else if (contains(entry, start, keyEnd, '@')) {
             return;
         }
-        out.put(key, Math.max(0, Math.min(MAX_LEVEL, level)));
+        out.put(asciiLower(entry, start, keyEnd), Math.max(0, Math.min(MAX_LEVEL, level)));
     }
 
-    /**
-     * Trims ASCII whitespace only (space/tab/CR/LF/VT/FF), the whitespace a
-     * config entry can carry. {@code String.trim} also removes every
-     * control at or below space, so a control-padded entry, key or level
-     * would land as the canonical override; with the pad kept, the entry
-     * is ignored like any other malformed one.
-     */
-    private static String asciiTrim(String text) {
-        int start = 0;
-        int end = text.length();
-        while (start < end && isAsciiWhitespace(text.charAt(start))) {
-            start++;
+    private static boolean contains(String text, int start, int end, char wanted) {
+        for (int i = start; i < end; i++) {
+            if (text.charAt(i) == wanted) {
+                return true;
+            }
         }
-        while (end > start && isAsciiWhitespace(text.charAt(end - 1))) {
-            end--;
+        return false;
+    }
+
+    private static int lastIndexOf(String text, int start, int end, char wanted) {
+        for (int i = end - 1; i >= start; i--) {
+            if (text.charAt(i) == wanted) {
+                return i;
+            }
         }
-        return text.substring(start, end);
+        return -1;
     }
 
     /**
@@ -267,6 +288,22 @@ public final class DynamicLightPolicy {
         return lowered == null ? value : lowered.toString();
     }
 
+    /** The stored key for the bounds: one substring, or one lowered copy when a capital is present. */
+    private static String asciiLower(String value, int start, int end) {
+        for (int i = start; i < end; i++) {
+            char c = value.charAt(i);
+            if (c >= 'A' && c <= 'Z') {
+                StringBuilder lowered = new StringBuilder(end - start);
+                for (int j = start; j < end; j++) {
+                    char ch = value.charAt(j);
+                    lowered.append(ch >= 'A' && ch <= 'Z' ? (char) (ch + ('a' - 'A')) : ch);
+                }
+                return lowered.toString();
+            }
+        }
+        return value.substring(start, end);
+    }
+
     private static boolean isAsciiWhitespace(char c) {
         return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\u000b' || c == '\f';
     }
@@ -281,31 +318,44 @@ public final class DynamicLightPolicy {
      * different entry. A leading minus stays (levels clamp, metas may be
      * negative), but signed zero is not a canonical spelling either.
      */
-    private static Integer parseCanonicalInt(String text) {
-        if (text.isEmpty()) {
+    private static Integer parseCanonicalInt(String text, int start, int end) {
+        if (start == end) {
             return null;
         }
-        int start = text.charAt(0) == '-' ? 1 : 0;
-        if (start == text.length()) {
+        boolean negative = text.charAt(start) == '-';
+        int digits = negative ? start + 1 : start;
+        if (digits == end) {
             return null;
         }
-        for (int i = start; i < text.length(); i++) {
+        for (int i = digits; i < end; i++) {
             char c = text.charAt(i);
             if (c < '0' || c > '9') {
                 return null;
             }
         }
-        if (text.length() - start > 1 && text.charAt(start) == '0') {
+        if (end - digits > 1 && text.charAt(digits) == '0') {
             return null;
         }
-        if (start == 1 && text.charAt(1) == '0') {
+        if (negative && text.charAt(digits) == '0') {
             return null;
         }
-        try {
-            return Integer.parseInt(text);
-        } catch (NumberFormatException overflow) {
-            return null;
+        // Accumulate negatively, as Integer.parseInt does, so the
+        // Integer.MIN_VALUE spelling lands and one past either end is
+        // the same overflow null the substring form returned.
+        int limit = negative ? Integer.MIN_VALUE : -Integer.MAX_VALUE;
+        int result = 0;
+        for (int i = digits; i < end; i++) {
+            int digit = text.charAt(i) - '0';
+            if (result < limit / 10) {
+                return null;
+            }
+            result *= 10;
+            if (result < limit + digit) {
+                return null;
+            }
+            result -= digit;
         }
+        return negative ? result : -result;
     }
 
     /**
