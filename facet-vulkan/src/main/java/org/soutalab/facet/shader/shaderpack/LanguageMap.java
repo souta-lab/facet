@@ -215,8 +215,43 @@ public class LanguageMap {
 		return true;
 	}
 
-	private static String normaliseLanguage(String language) {
-		return asciiLowerCase(asciiTrim(language)).replace('-', '_');
+	/**
+	 * ASCII-trim, ASCII-lowercase and read {@code -} as {@code _} in one
+	 * pass: the chained form cut a trimmed copy, rebuilt it lowercased
+	 * when any letter was upper, then rebuilt it again for every hyphen,
+	 * on every {@code translate}/{@code getTranslations} lookup and every
+	 * {@code .lang} file at load. The bounds and folds are exactly the
+	 * ones the chain ruled (ASCII whitespace only, ASCII letters only,
+	 * so a Kelvin sign or control pad still misses), and an already
+	 * canonical code is returned as-is with no copy at all.
+	 */
+	// Package-private pure seat so the contract test judges the scan
+	// against the pre-change chain without a pack.
+	static String normaliseLanguage(String language) {
+		int start = 0;
+		int end = language.length();
+		while (start < end && isAsciiWhitespace(language.charAt(start))) {
+			start++;
+		}
+		while (end > start && isAsciiWhitespace(language.charAt(end - 1))) {
+			end--;
+		}
+		StringBuilder normalised = null;
+		for (int i = start; i < end; i++) {
+			char c = language.charAt(i);
+			char folded = c >= 'A' && c <= 'Z' ? (char) (c + ('a' - 'A')) : c == '-' ? '_' : c;
+			if (folded != c && normalised == null) {
+				normalised = new StringBuilder(end - start);
+				normalised.append(language, start, i);
+			}
+			if (normalised != null) {
+				normalised.append(folded);
+			}
+		}
+		if (normalised != null) {
+			return normalised.toString();
+		}
+		return start == 0 && end == language.length() ? language : language.substring(start, end);
 	}
 
 	/**
@@ -238,27 +273,6 @@ public class LanguageMap {
 			}
 		}
 		return lowered == null ? value : lowered.toString();
-	}
-
-	/**
-	 * Trim ASCII whitespace only: {@code String.trim} also removes every
-	 * control at or below space, so a control-padded {@code .lang} filename
-	 * or language request landed as the canonical code instead of missing
-	 * like an em-space pad.
-	 */
-	private static String asciiTrim(String value) {
-		int start = 0;
-		int end = value.length();
-
-		while (start < end && isAsciiWhitespace(value.charAt(start))) {
-			start++;
-		}
-
-		while (end > start && isAsciiWhitespace(value.charAt(end - 1))) {
-			end--;
-		}
-
-		return value.substring(start, end);
 	}
 
 	private static boolean isAsciiWhitespace(char c) {
