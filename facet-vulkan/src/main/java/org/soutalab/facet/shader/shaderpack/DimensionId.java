@@ -113,11 +113,30 @@ public enum DimensionId {
         // Every key in BY_NAME is already lower-case, so an exact hit is
         // the same entry the lower-cased lookup would return: vanilla
         // provider names ("overworld", "the_nether", "the_end") resolve
-        // without the locale lower-case scan on every call. Only a miss
-        // pays for the fold, which keeps mixed-case spellings
-        // resolving exactly as before.
+        // without the locale lower-case scan on every call.
         DimensionId exact = BY_NAME.get(dimensionName);
-        return exact != null ? exact : BY_NAME.get(dimensionName.toLowerCase(Locale.ROOT));
+        if (exact != null) {
+            return exact;
+        }
+        // This lookup runs at every world-pass head while a pack is
+        // active, and a custom dimension's name misses the exact table
+        // every time: it used to pay a lower-cased copy of the name on
+        // every frame just to miss again. A name that is already plain
+        // lower-case ASCII folds to itself, so the exact miss above
+        // already proves no key matches and nothing is materialised.
+        // Only a name carrying an upper-case or non-ASCII character
+        // can fold onto a key, and it keeps the original
+        // toLowerCase(Locale.ROOT) ruling whole (the Kelvin sign
+        // still folds to k, dotted capital I to i plus a combining
+        // dot), so mixed-case and Unicode spellings resolve exactly
+        // as before.
+        for (int i = 0; i < dimensionName.length(); i++) {
+            char c = dimensionName.charAt(i);
+            if (c > 0x7F || (c >= 'A' && c <= 'Z')) {
+                return BY_NAME.get(dimensionName.toLowerCase(Locale.ROOT));
+            }
+        }
+        return null;
     }
 
     /** This dimension's canonical shader-pack key. */
