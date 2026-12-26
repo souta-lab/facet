@@ -279,9 +279,13 @@ jobs:
       # names the field that disagrees.
       - name: Verify artifact versions
         run: python3 scripts/verify_version_consistency.py
+      # The artifact name carries the workflow run number (the build number):
+      # every run's download is facet-forge-1122-<number>.zip, so testers can
+      # tell builds apart on disk instead of overwriting the previous
+      # download under the same name (requested by geyesborg, 2026-12-26).
       - uses: actions/upload-artifact@v7
         with:
-          name: facet-forge-1122
+          name: facet-forge-1122-${{ github.run_number }}
           path: build-1122/build/libs/**/*.jar
       # The leg harness for this exact head (see the build step above).
       # Separate artifact, not part of the distributable: leg-run fetches it
@@ -290,7 +294,7 @@ jobs:
       # drop it and resurrect the stale-pin failure.
       - uses: actions/upload-artifact@v7
         with:
-          name: facet-validation-client-1122
+          name: facet-validation-client-1122-${{ github.run_number }}
           path: |
             forge122/build/libs/facet-validation-client-*.jar
             !forge122/build/libs/*-dev.jar
@@ -306,7 +310,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: facet-test-results-1122
+          name: facet-test-results-1122-${{ github.run_number }}
           path: |
             facet-core/build/test-results/test/*.xml
             facet-vulkan/build/test-results/test/*.xml
@@ -372,7 +376,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: facet-vulkan-crash-${{ runner.os }}
+          name: facet-vulkan-crash-${{ runner.os }}-${{ github.run_number }}
           path: |
             **/hs_err_pid*.log
             **/hs_err_pid*.mdmp

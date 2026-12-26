@@ -153,7 +153,8 @@ python3 scripts/check_celeritas_zero.py
 
 ## Trying a CI build (experimental)
 
-Every green CI run on `main` uploads a `facet-forge-1122` artifact containing
+Every green CI run on `main` uploads a `facet-forge-1122-<build number>`
+artifact (the build number is the workflow run number) containing
 the distribution jar built from that exact commit. These builds are
 **experimental snapshots, not releases**: they can contain unfinished work,
 break existing setups, and carry no support promise. They exist so testers
@@ -161,7 +162,7 @@ can verify fixes on hardware the maintainers do not have.
 
 To try one: open the [Actions tab](https://github.com/souta-lab/facet/actions),
 pick the latest successful `Facet` run on `main`, download the
-`facet-forge-1122` artifact, and put the jar in `mods/` as in
+`facet-forge-1122-<build number>` artifact, and put the jar in `mods/` as in
 [Installation](#installation). Always note the commit hash of the run when
 reporting anything about a CI build — "latest" is not a version. Back up your
 world before testing, and do not redistribute CI jars as releases.

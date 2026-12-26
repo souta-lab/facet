@@ -27,8 +27,9 @@ project's benchmark scenes; performance beyond that (the "2x" target) is a
 stretch goal, not a release blocker, unless limit-optimality is proven.
 Existing releases are old pre-releases marked **DO NOT USE**.
 
-Until 0.4.0, the way to test current `main` is the `facet-forge-1122`
-artifact from a green CI run (see the README's "Trying a CI build" section).
+Until 0.4.0, the way to test current `main` is the
+`facet-forge-1122-<build number>` artifact from a green CI run (see the
+README's "Trying a CI build" section).
 CI artifacts are experimental snapshots: always cite the commit hash when
 reporting results from one, and never present one as a release. Versioning is
 Semantic Versioning in 0.x form — minor bumps are the breaking boundary,
