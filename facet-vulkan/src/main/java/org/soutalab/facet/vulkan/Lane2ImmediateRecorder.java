@@ -29515,6 +29515,16 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
         return true;
     }
 
+    /** Ends an operation's ownership of its groups: a pass that took every one of them costs one comparison. */
+    private void facet$settleReplayedGroups(FullFrameRenderThread.Op op, int ownedBefore) {
+        int taken = this.frame.recordedImmediateGroups.size() + this.frame.retiredImmediateGroups.size() - ownedBefore;
+        if (op.groups != null && taken == op.groups.size()) {
+            op.groups = null;
+            return;
+        }
+        this.frame.retireUndrawnGroups(op);
+    }
+
     /** Wave 15: replays a captured OP_CLEAR_AND_DRAW_GROUPS on FullFrameRenderThread without touching MC's live queues. */
     void facet$replayDeferredGroupsOp(FullFrameRenderThread.Op op) {
         if (this.frame.gpuStalled || !this.frame.frameBufferOpen || !this.frame.commandState.recording()) {
@@ -29534,9 +29544,11 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
                 this.replayHudBackFaceOp = op;
                 this.replayExplicitGroups = op.groups != null ? op.groups : java.util.Collections.emptyList();
                 this.replayExplicitPreClear = null;
+                int owned = this.frame.recordedImmediateGroups.size() + this.frame.retiredImmediateGroups.size();
                 try (MemoryStack stack = MemoryStack.stackPush()) {
                     recordImmediateOnlyPass(stack);
                 } finally {
+                    facet$settleReplayedGroups(op, owned);
                     this.replayHudBackFaceOp = null;
                     this.replayExplicitGroups = null;
                     this.replayExplicitPreClear = null;
@@ -29573,9 +29585,11 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
                 this.reusingMainCoalescedPass = reuseMain;
                 this.replayExplicitGroups = op.groups != null ? op.groups : java.util.Collections.emptyList();
                 this.replayExplicitPreClear = op.deferredMainPreClear;
+                int owned = this.frame.recordedImmediateGroups.size() + this.frame.retiredImmediateGroups.size();
                 try (MemoryStack stack = MemoryStack.stackPush()) {
                     recordImmediateOnlyPass(stack);
                 } finally {
+                    facet$settleReplayedGroups(op, owned);
                     this.replayExplicitGroups = null;
                     this.replayExplicitPreClear = null;
                     this.reusingMainCoalescedPass = false;

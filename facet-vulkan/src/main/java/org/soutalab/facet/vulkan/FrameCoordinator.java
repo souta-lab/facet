@@ -4143,6 +4143,29 @@ public void setLastFrameReachedQueue(boolean reached) {
         }
     }
 
+    /**
+     * Retires every group of {@code op} that no list owns yet, and ends the operation's ownership. A group left behind
+     * keeps its hold on its frame slot's linear ring: the slot is then never emptied again, fills up, and every later
+     * frame on that slot is refused its uniforms.
+     */
+    void retireUndrawnGroups(FullFrameRenderThread.Op op) {
+        java.util.List<ImmediateGroup> groups = op.groups;
+        op.groups = null;
+        if (groups == null) {
+            return;
+        }
+        for (int i = 0; i < groups.size(); i++) {
+            ImmediateGroup group = groups.get(i);
+            // A submitted group already has its sequence.
+            if (group.retireSequence == 0L && !this.recordedImmediateGroups.contains(group)
+                    && !this.retiredImmediateGroups.contains(group)) {
+                // The open recording may name the mesh already, so it waits for the next submission.
+                group.retireSequence = this.scheduler.submitSequence() + 1L;
+                this.retiredImmediateGroups.add(group);
+            }
+        }
+    }
+
     void executeDeferredPacket(FullFrameRenderThread.DeferredFramePacket packet) {
         this.workerRecordingFrameId = packet.frameId;
         this.workerExpectedSlot = packet.slot;
@@ -4234,6 +4257,10 @@ public void setLastFrameReachedQueue(boolean reached) {
                 facet$pollCompletedSlots();
             }
         } finally {
+            // An operation that never ran, or refused, still owns its groups. Nothing else will ever see them.
+            for (int i = 0; i < packet.ops.size(); i++) {
+                retireUndrawnGroups(packet.ops.get(i));
+            }
             this.workerExpectedSlot = -1;
             this.workerRecordingFrameId = -1L;
         }
