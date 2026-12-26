@@ -2,6 +2,7 @@ package org.soutalab.facet.shader.shaderpack;
 
 import org.soutalab.facet.shader.model.BlendModeOverride;
 
+import java.util.Objects;
 import java.util.Optional;
 
 public class ProgramSource {
@@ -17,20 +18,20 @@ public class ProgramSource {
 	private ProgramSource(String name, String vertexSource, String geometrySource, String tessControlSource,
 						 String tessEvalSource, String fragmentSource,
 						 ProgramDirectives directives, ProgramSet parent) {
-		this.name = name;
+		this.name = Objects.requireNonNull(name, "name");
 		this.vertexSource = vertexSource;
 		this.geometrySource = geometrySource;
 		this.tessControlSource = tessControlSource;
 		this.tessEvalSource = tessEvalSource;
 		this.fragmentSource = fragmentSource;
-		this.directives = directives;
+		this.directives = Objects.requireNonNull(directives, "directives");
 		this.parent = parent;
 	}
 
 	public ProgramSource(String name, String vertexSource, String geometrySource, String tessControlSource,
 						 String tessEvalSource, String fragmentSource,
 						 ProgramSet parent, ShaderProperties properties, BlendModeOverride defaultBlendModeOverride) {
-		this.name = name;
+		this.name = Objects.requireNonNull(name, "name");
 		this.vertexSource = vertexSource;
 		this.geometrySource = geometrySource;
 		this.tessControlSource = tessControlSource;
