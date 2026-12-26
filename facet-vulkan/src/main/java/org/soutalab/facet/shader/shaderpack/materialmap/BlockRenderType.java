@@ -41,13 +41,13 @@ public enum BlockRenderType {
 		// every control at or below space, so a control-padded
 		// name would land as canonical even though properties
 		// whitespace is ASCII (an em-space pad already misses).
-		String trimmed = asciiTrim(name);
 		// Exact canonical spellings (the documented upper-case form and
 		// the lower-case form callers normalise to) resolve directly:
-		// lower-casing first copied every upper-case name and rescanned
-		// every lower-case one. Mixed-case spellings compare in place
-		// below instead of paying a lower-cased copy per layer entry.
-		switch (trimmed) {
+		// trimming first copied every padded name and lower-casing
+		// copied every upper-case one. Padded and mixed-case spellings
+		// compare the ASCII-trimmed bounds in place below instead of
+		// paying a trimmed substring copy per layer entry.
+		switch (name) {
 			case "SOLID":
 			case "solid":
 				return Optional.of(SOLID);
@@ -63,32 +63,41 @@ public enum BlockRenderType {
 			default:
 				break;
 		}
+		int start = 0;
+		int end = name.length();
+		while (start < end && isAsciiWhitespace(name.charAt(start))) {
+			start++;
+		}
+		while (end > start && isAsciiWhitespace(name.charAt(end - 1))) {
+			end--;
+		}
 		// No render-type name contains k, the one ASCII letter a
 		// non-ASCII character (the Kelvin sign) lower-cases to, so an
 		// ASCII in-place compare rules every spelling exactly as the
 		// lower-cased switch did: long-s, dotted-I and fullwidth
 		// lookalikes still miss.
-		if (asciiEqualsIgnoreCase(trimmed, "solid")) {
+		if (asciiEqualsIgnoreCase(name, start, end, "solid")) {
 			return Optional.of(SOLID);
 		}
-		if (asciiEqualsIgnoreCase(trimmed, "cutout")) {
+		if (asciiEqualsIgnoreCase(name, start, end, "cutout")) {
 			return Optional.of(CUTOUT);
 		}
-		if (asciiEqualsIgnoreCase(trimmed, "cutout_mipped")) {
+		if (asciiEqualsIgnoreCase(name, start, end, "cutout_mipped")) {
 			return Optional.of(CUTOUT_MIPPED);
 		}
-		if (asciiEqualsIgnoreCase(trimmed, "translucent")) {
+		if (asciiEqualsIgnoreCase(name, start, end, "translucent")) {
 			return Optional.of(TRANSLUCENT);
 		}
 		return Optional.empty();
 	}
 
-	private static boolean asciiEqualsIgnoreCase(String value, String lowerCaseAscii) {
-		if (value.length() != lowerCaseAscii.length()) {
+	private static boolean asciiEqualsIgnoreCase(
+			String value, int start, int end, String lowerCaseAscii) {
+		if (end - start != lowerCaseAscii.length()) {
 			return false;
 		}
-		for (int i = 0; i < value.length(); i++) {
-			char c = value.charAt(i);
+		for (int i = 0; i < lowerCaseAscii.length(); i++) {
+			char c = value.charAt(start + i);
 			if (c >= 'A' && c <= 'Z') {
 				c += 'a' - 'A';
 			}
@@ -97,18 +106,6 @@ public enum BlockRenderType {
 			}
 		}
 		return true;
-	}
-
-	private static String asciiTrim(String value) {
-		int start = 0;
-		int end = value.length();
-		while (start < end && isAsciiWhitespace(value.charAt(start))) {
-			start++;
-		}
-		while (end > start && isAsciiWhitespace(value.charAt(end - 1))) {
-			end--;
-		}
-		return value.substring(start, end);
 	}
 
 	private static boolean isAsciiWhitespace(char c) {
