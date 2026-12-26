@@ -312,7 +312,7 @@ public record CitRule(
             return fallback;
         }
         try {
-            return parsePlainInt(asciiTrim(v));
+            return parsePlainInt(v);
         } catch (NumberFormatException e) {
             return fallback;
         }
@@ -327,23 +327,54 @@ public record CitRule(
      * writes neither and a garbled weight already refuses the rule
      * whole.
      */
-    private static int parsePlainInt(String t) {
-        int start = t.startsWith("-") ? 1 : 0;
-        if (start == t.length()) {
-            throw new NumberFormatException(t);
+    // Package-private so the contract test can pin the scan. Scan the
+    // trimmed bounds in place (#1822): validInt (refusal check) and
+    // intValue (rule parse) each run per weight= on every CIT rule
+    // parse, and the old shape copied the trimmed token with
+    // asciiTrim, scanned the copy for the plain spelling, then let
+    // Integer.parseInt walk the digits again. One bounds scan
+    // accumulating the value rules identically: ASCII whitespace is
+    // the only padding, accumulation is negative exactly as
+    // Integer.parseInt does so -2147483648 lands and one past either
+    // end refuses, and a control or non-ASCII pad stays an edge.
+    static int parsePlainInt(String s) {
+        int lo = 0;
+        int hi = s.length();
+        while (lo < hi && isAsciiWhitespace(s.charAt(lo))) {
+            lo++;
+        }
+        while (hi > lo && isAsciiWhitespace(s.charAt(hi - 1))) {
+            hi--;
+        }
+        boolean negative = lo < hi && s.charAt(lo) == '-';
+        int start = negative ? lo + 1 : lo;
+        if (start == hi) {
+            throw new NumberFormatException(s);
         }
         boolean nonZero = false;
-        for (int i = start; i < t.length(); i++) {
-            char c = t.charAt(i);
+        int limit = negative ? Integer.MIN_VALUE : -Integer.MAX_VALUE;
+        int multmin = limit / 10;
+        int value = 0;
+        for (int i = start; i < hi; i++) {
+            char c = s.charAt(i);
             if (c < '0' || c > '9') {
-                throw new NumberFormatException(t);
+                throw new NumberFormatException(s);
             }
             nonZero |= c != '0';
+            int digit = c - '0';
+            if (value < multmin) {
+                throw new NumberFormatException(s);
+            }
+            value *= 10;
+            if (value < limit + digit) {
+                throw new NumberFormatException(s);
+            }
+            value -= digit;
         }
-        if (start == 1 && !nonZero) {
-            throw new NumberFormatException(t);
+        if (negative && !nonZero) {
+            throw new NumberFormatException(s);
         }
-        return Integer.parseInt(t);
+        return negative ? value : -value;
     }
 
     private static boolean booleanValue(McPatcherProperties props, String key, boolean fallback) {
@@ -916,7 +947,7 @@ public record CitRule(
 
     private static boolean validInt(String s) {
         try {
-            parsePlainInt(asciiTrim(s));
+            parsePlainInt(s);
             return true;
         } catch (NumberFormatException e) {
             return false;
