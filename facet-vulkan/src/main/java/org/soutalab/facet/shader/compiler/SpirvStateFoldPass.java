@@ -252,9 +252,6 @@ public final class SpirvStateFoldPass {
     private static final java.util.regex.Pattern PACK_BLOCK_PATTERN = java.util.regex.Pattern.compile(
             "binding\\s*=\\s*(\\d+)\\s*,\\s*std140\\)\\s*uniform\\s+FacetModUniforms\\s*\\{([^}]*)\\}");
 
-    private static final java.util.regex.Pattern ARRAY_SUFFIX_PATTERN = java.util.regex.Pattern.compile(
-            "\\[[^]]*\\]\\s*$");
-
     /**
      * Resolves the fold target for {@code fieldNames} from a lowered
      * fragment source: the {@code FacetModUniforms} block the translator
@@ -279,39 +276,78 @@ public final class SpirvStateFoldPass {
         }
         int binding = Integer.parseInt(block.group(1));
         Set<Integer> members = new java.util.HashSet<>();
-        String[] declarations = block.group(2).split(";");
+        // Scan the block body in place instead of copying it out and
+        // splitting, trimming and regex-stripping a fresh string per
+        // declaration at every program compile. The rulings are the
+        // same: ';' separates declarations, an ASCII-blank segment
+        // takes no member index (a control or em-space pad is not
+        // ASCII whitespace and stays), one trailing [...] group comes
+        // off the name, and the name is the ASCII-trimmed text after
+        // the last plain space. Only the name itself is copied, for
+        // the field-set lookup.
+        int bodyStart = block.start(2);
+        int bodyEnd = block.end(2);
         int index = -1;
-        for (String rawDeclaration : declarations) {
-            String declaration = asciiTrim(rawDeclaration);
-            if (declaration.isEmpty()) {
-                continue;
+        int segmentStart = bodyStart;
+        while (true) {
+            int semi = loweredFragment.indexOf(';', segmentStart);
+            int segmentEnd = semi < 0 || semi > bodyEnd ? bodyEnd : semi;
+            int start = segmentStart;
+            int end = segmentEnd;
+            while (start < end && isAsciiWhitespace(loweredFragment.charAt(start))) {
+                start++;
             }
-            index++;
-            // The suffix pattern requires '[', so a declaration without
-            // one cannot match it and keeps its name as-is.
-            String name = declaration.indexOf('[') < 0
-                    ? declaration
-                    : ARRAY_SUFFIX_PATTERN.matcher(declaration).replaceAll("");
-            int lastSpace = name.lastIndexOf(' ');
-            name = asciiTrim(lastSpace >= 0 ? name.substring(lastSpace + 1) : name);
-            if (fieldNames.contains(name)) {
-                members.add(index);
+            while (end > start && isAsciiWhitespace(loweredFragment.charAt(end - 1))) {
+                end--;
             }
+            if (start < end) {
+                index++;
+                int nameEnd = end;
+                if (loweredFragment.charAt(end - 1) == ']') {
+                    // The old suffix pattern \[[^]]*\]\s*$ on the
+                    // trimmed declaration: the match is the leftmost
+                    // '[' after the last ']' before the final one,
+                    // because [^]]* cannot cross a ']' and the
+                    // trimmed end leaves no \s* tail. No such '['
+                    // (wetness], wetness[[2]]) strips nothing, and
+                    // [2][3] strips only [3].
+                    int afterLastClose = start;
+                    for (int i = end - 2; i >= start; i--) {
+                        if (loweredFragment.charAt(i) == ']') {
+                            afterLastClose = i + 1;
+                            break;
+                        }
+                    }
+                    for (int i = afterLastClose; i < end - 1; i++) {
+                        if (loweredFragment.charAt(i) == '[') {
+                            nameEnd = i;
+                            break;
+                        }
+                    }
+                }
+                int nameStart = start;
+                for (int i = nameEnd - 1; i >= start; i--) {
+                    if (loweredFragment.charAt(i) == ' ') {
+                        nameStart = i + 1;
+                        break;
+                    }
+                }
+                while (nameStart < nameEnd && isAsciiWhitespace(loweredFragment.charAt(nameStart))) {
+                    nameStart++;
+                }
+                while (nameEnd > nameStart && isAsciiWhitespace(loweredFragment.charAt(nameEnd - 1))) {
+                    nameEnd--;
+                }
+                if (fieldNames.contains(loweredFragment.substring(nameStart, nameEnd))) {
+                    members.add(index);
+                }
+            }
+            if (segmentEnd == bodyEnd) {
+                break;
+            }
+            segmentStart = segmentEnd + 1;
         }
         return members.isEmpty() ? null : new FoldTarget(binding, Set.copyOf(members));
-    }
-
-    /** Trims ASCII whitespace only; a control pad is kept, like an em-space pad. */
-    private static String asciiTrim(String value) {
-        int start = 0;
-        int end = value.length();
-        while (start < end && isAsciiWhitespace(value.charAt(start))) {
-            start++;
-        }
-        while (end > start && isAsciiWhitespace(value.charAt(end - 1))) {
-            end--;
-        }
-        return value.substring(start, end);
     }
 
     private static boolean isAsciiWhitespace(char c) {
