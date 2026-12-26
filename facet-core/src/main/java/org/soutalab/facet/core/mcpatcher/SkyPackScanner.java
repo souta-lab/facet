@@ -47,10 +47,47 @@ public final class SkyPackScanner {
 
     /** A rejected or out-of-range sky entry recorded during scanning. */
     public record RejectedEntry(String path, String reason) {
+
+        public RejectedEntry {
+            // The scan only builds this from a sky file or world
+            // directory it found and a diagnostic naming why that
+            // entry was not loaded. A directly built entry froze a
+            // null or blank path or reason unchecked instead, so the
+            // rejected-entries line named no file, or no reason, and
+            // the pack author could not find the broken sky entry.
+            // Refuse where the entry freezes, by name, like the
+            // sibling CelestialOverride and MobPackScanner entries.
+            if (path == null || path.isBlank()) {
+                throw new IllegalArgumentException(
+                        "sky rejected path must not be null or blank");
+            }
+            if (reason == null || reason.isBlank()) {
+                throw new IllegalArgumentException(
+                        "sky rejected reason must not be null or blank");
+            }
+        }
     }
 
     /** A non-fatal parse warning (fallback applied) recorded during scanning. */
     public record WarningEntry(String path, String warning) {
+
+        public WarningEntry {
+            // The scan only builds this from a sky file it found and
+            // a SkyLayer diagnostic naming the fallback it applied.
+            // A directly built entry froze a null or blank path or
+            // warning unchecked instead, so the parse-warnings line
+            // named no file, or no reason, and the pack author could
+            // not find the entry that fell back. Refuse where the
+            // entry freezes, by name.
+            if (path == null || path.isBlank()) {
+                throw new IllegalArgumentException(
+                        "sky warning path must not be null or blank");
+            }
+            if (warning == null || warning.isBlank()) {
+                throw new IllegalArgumentException(
+                        "sky warning warning must not be null or blank");
+            }
+        }
     }
 
     /** MCPatcher-only celestial texture override ({@code sun.properties} / {@code moon_phases.properties}). */
