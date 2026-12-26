@@ -126,23 +126,30 @@ public final class PackFont {
                 boolean canonical = key.startsWith("width.");
                 if ((pass == 0) != canonical) continue;
                 try {
-                    int index = parseWidthIndex(key.substring("width.".length()));
+                    int index = parseWidthIndex(key, "width.".length());
                     if (index < 0 || index >= overrides.length) continue;
                     if (canonical) {
                         canonicalWidth[index] = true;
                     } else if (canonicalWidth[index] || overrides[index] >= 0) {
                         continue;
                     }
-                    String widthValue = asciiTrim(properties.getProperty(key));
+                    // Scan the ASCII-trimmed bounds in place: the value
+                    // is only compared and parsed, never kept, so cutting
+                    // a trimmed copy out of every width entry (and a
+                    // suffix copy out of every width key above) paid for
+                    // strings nothing retained.
+                    String widthValue = properties.getProperty(key);
+                    int valueStart = asciiTrimStart(widthValue);
+                    int valueEnd = asciiTrimEnd(widthValue, valueStart);
                     // Float.parseFloat trims with String.trim itself, so a
                     // control pad would still land; refuse a value whose
                     // edges carry a non-ASCII-whitespace pad.
-                    if (!widthValue.isEmpty()
-                            && (isPad(widthValue.charAt(0))
-                                    || isPad(widthValue.charAt(widthValue.length() - 1)))) {
+                    if (valueStart < valueEnd
+                            && (isPad(widthValue.charAt(valueStart))
+                                    || isPad(widthValue.charAt(valueEnd - 1)))) {
                         throw new NumberFormatException("padded width");
                     }
-                    float width = parseWidthValue(widthValue);
+                    float width = parseWidthValue(widthValue, valueStart, valueEnd);
                     if (Float.isFinite(width) && width >= 0 && width <= 64) {
                         overrides[index] = Math.round(width);
                         hasOverrides = true;
@@ -162,9 +169,15 @@ public final class PackFont {
                 }
             }
         }
-        blur = blur == null ? "" : asciiTrim(blur);
-        boolean blurOn = asciiEqualsIgnoreCase(blur, "true") || asciiEqualsIgnoreCase(blur, "on");
-        boolean blurOff = asciiEqualsIgnoreCase(blur, "false") || asciiEqualsIgnoreCase(blur, "off");
+        // The blur value is only compared against the four spellings,
+        // never kept, so compare its ASCII-trimmed bounds in place
+        // instead of cutting a trimmed copy out of it.
+        boolean blurOn = blur != null
+                && (asciiTrimmedEqualsIgnoreCase(blur, "true")
+                        || asciiTrimmedEqualsIgnoreCase(blur, "on"));
+        boolean blurOff = blur != null
+                && (asciiTrimmedEqualsIgnoreCase(blur, "false")
+                        || asciiTrimmedEqualsIgnoreCase(blur, "off"));
         if (!alternate && !hd && !hasOverrides && !blurOn) return null;
         boolean linear = !blurOff && (hd || blurOn);
         int cell = image.getWidth() / GRID;
@@ -195,29 +208,35 @@ public final class PackFont {
     // digits for the index, a plain decimal for the width; .5, 5. and
     // a decimal exponent stay accepted, a sign does not (widths are
     // non-negative, refused by the range check either way).
-    private static int parseWidthIndex(String value) {
-        if (value.isEmpty()) {
+    private static int parseWidthIndex(String key, int start) {
+        if (start >= key.length()) {
             throw new NumberFormatException("empty width index");
         }
-        for (int i = 0; i < value.length(); i++) {
-            char c = value.charAt(i);
+        long index = 0;
+        for (int i = start; i < key.length(); i++) {
+            char c = key.charAt(i);
             if (c < '0' || c > '9') {
-                throw new NumberFormatException("not a plain width index: " + value);
+                throw new NumberFormatException("not a plain width index: " + key);
+            }
+            index = index * 10 + (c - '0');
+            if (index > Integer.MAX_VALUE) {
+                // Integer.parseInt refused the same overflow.
+                throw new NumberFormatException("not a plain width index: " + key);
             }
         }
-        return Integer.parseInt(value);
+        return (int) index;
     }
 
-    private static float parseWidthValue(String value) {
-        int i = 0;
+    private static float parseWidthValue(String value, int start, int end) {
+        int i = start;
         boolean digits = false;
-        while (i < value.length() && value.charAt(i) >= '0' && value.charAt(i) <= '9') {
+        while (i < end && value.charAt(i) >= '0' && value.charAt(i) <= '9') {
             i++;
             digits = true;
         }
-        if (i < value.length() && value.charAt(i) == '.') {
+        if (i < end && value.charAt(i) == '.') {
             i++;
-            while (i < value.length() && value.charAt(i) >= '0' && value.charAt(i) <= '9') {
+            while (i < end && value.charAt(i) >= '0' && value.charAt(i) <= '9') {
                 i++;
                 digits = true;
             }
@@ -225,13 +244,13 @@ public final class PackFont {
         if (!digits) {
             throw new NumberFormatException("not a plain width: " + value);
         }
-        if (i < value.length() && (value.charAt(i) == 'e' || value.charAt(i) == 'E')) {
+        if (i < end && (value.charAt(i) == 'e' || value.charAt(i) == 'E')) {
             i++;
-            if (i < value.length() && (value.charAt(i) == '+' || value.charAt(i) == '-')) {
+            if (i < end && (value.charAt(i) == '+' || value.charAt(i) == '-')) {
                 i++;
             }
             boolean exponentDigits = false;
-            while (i < value.length() && value.charAt(i) >= '0' && value.charAt(i) <= '9') {
+            while (i < end && value.charAt(i) >= '0' && value.charAt(i) <= '9') {
                 i++;
                 exponentDigits = true;
             }
@@ -239,10 +258,13 @@ public final class PackFont {
                 throw new NumberFormatException("not a plain width: " + value);
             }
         }
-        if (i != value.length()) {
+        if (i != end) {
             throw new NumberFormatException("not a plain width: " + value);
         }
-        return Float.parseFloat(value);
+        // Only an accepted padded value is cut out, for parseFloat's
+        // exact rounding; an unpadded value parses as itself and a
+        // refused one never materialises a copy.
+        return Float.parseFloat(value.substring(start, end));
     }
 
     // Sidecar keys/values are ASCII: regionMatches(true)/equalsIgnoreCase
@@ -268,13 +290,30 @@ public final class PackFont {
     // Properties whitespace is ASCII: String.strip also removes Unicode
     // whitespace and the FS-GS-RS-US controls, so an escaped control or
     // em-space pad surviving the properties layer would land as the
-    // canonical width/blur value. Trim ASCII whitespace only.
-    private static String asciiTrim(String value) {
+    // canonical width/blur value. Trim ASCII whitespace only, as bounds
+    // scanned in place rather than a trimmed copy.
+    private static int asciiTrimStart(String value) {
         int start = 0;
+        while (start < value.length() && isAsciiWhitespace(value.charAt(start))) start++;
+        return start;
+    }
+
+    private static int asciiTrimEnd(String value, int start) {
         int end = value.length();
-        while (start < end && isAsciiWhitespace(value.charAt(start))) start++;
         while (end > start && isAsciiWhitespace(value.charAt(end - 1))) end--;
-        return value.substring(start, end);
+        return end;
+    }
+
+    private static boolean asciiTrimmedEqualsIgnoreCase(String value, String canonical) {
+        int start = asciiTrimStart(value);
+        int end = asciiTrimEnd(value, start);
+        if (end - start != canonical.length()) return false;
+        for (int i = 0; i < canonical.length(); i++) {
+            char c = value.charAt(start + i);
+            if (c >= 'A' && c <= 'Z') c = (char) (c + ('a' - 'A'));
+            if (c != canonical.charAt(i)) return false;
+        }
+        return true;
     }
 
     private static boolean isPad(char c) {
