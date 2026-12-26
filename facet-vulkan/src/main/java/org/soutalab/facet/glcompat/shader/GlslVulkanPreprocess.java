@@ -78,8 +78,30 @@ public final class GlslVulkanPreprocess {
         }
     }
 
-    /** Replace {@code [startIdx, stopIdx]} with {@code replacement}. */
-    public record Edit(int startIdx, int stopIdx, String replacement) {}
+    /**
+     * Replace {@code [startIdx, stopIdx]} with {@code replacement}. An
+     * insertion is {@code stopIdx == startIdx - 1}; an empty replacement
+     * deletes the range. Anything else {@code applyEdits} cannot honour:
+     * a negative start is silently skipped, a stop before the insertion
+     * point moves the cursor backwards and duplicates source text, and a
+     * null replacement is appended as the literal text {@code "null"}.
+     */
+    public record Edit(int startIdx, int stopIdx, String replacement) {
+        public Edit {
+            if (startIdx < 0) {
+                throw new IllegalArgumentException(
+                        "Edit startIdx must not be negative: " + startIdx);
+            }
+            if (stopIdx < startIdx - 1) {
+                throw new IllegalArgumentException(
+                        "Edit stopIdx " + stopIdx + " must not end before startIdx "
+                                + startIdx + " (insertion is stopIdx == startIdx - 1)");
+            }
+            if (replacement == null) {
+                throw new IllegalArgumentException("Edit replacement must not be null");
+            }
+        }
+    }
 
     public static int startIdx(ParserRuleContext ctx) {
         return ctx.getStart().getStartIndex();
