@@ -1189,26 +1189,40 @@ public final class McPatcherPackScanner {
      * {@code block20.properties} instead of silently matching nothing.
      */
     static Integer filenameNumericId(String propertiesPath) {
-        String file = propertiesPath.substring(propertiesPath.lastIndexOf('/') + 1);
-        // ASCII-only prefix and digits, as in inferMatchBlocks:
-        // regionMatches(ignoreCase) folds the Kelvin sign to k, and
-        // Character.isDigit/Integer.parseInt read non-ASCII digits, so
-        // kelvin- and Arabic-Indic-spelled filenames resolved a legacy
-        // id instead of staying unrecognised.
-        if (file.length() >= "block".length()
-                && asciiEqualsIgnoreCase(file.substring(0, "block".length()), "block")
-                && hasPropertiesExtension(file)) {
-            String digits = file.substring("block".length(),
-                    file.length() - ".properties".length());
-            if (!digits.isEmpty() && digits.chars().allMatch(c -> c >= '0' && c <= '9')) {
-                try {
-                    return Integer.parseInt(digits);
-                } catch (NumberFormatException e) {
-                    return null;
-                }
-            }
+        // In-place span scan over the path itself: this runs for every
+        // scanned properties path, and the file-name and digit-span
+        // substring copies plus the chars() stream were paid even by
+        // the overwhelmingly common non-numeric names.
+        int fileStart = propertiesPath.lastIndexOf('/') + 1;
+        int digitsStart = fileStart + "block".length();
+        int digitsEnd = propertiesPath.length() - ".properties".length();
+        // ASCII-only prefix, extension and digits, as in
+        // inferMatchBlocks: regionMatches(ignoreCase) folds the Kelvin
+        // sign to k, and Character.isDigit/Integer.parseInt read
+        // non-ASCII digits, so kelvin- and Arabic-Indic-spelled
+        // filenames resolved a legacy id instead of staying
+        // unrecognised. The span comparisons keep those rulings.
+        if (digitsEnd <= digitsStart
+                || !asciiEqualsIgnoreCase(propertiesPath, fileStart, digitsStart, "block")
+                || !asciiEqualsIgnoreCase(propertiesPath, digitsEnd,
+                        propertiesPath.length(), ".properties")) {
+            return null;
         }
-        return null;
+        int value = 0;
+        for (int i = digitsStart; i < digitsEnd; i++) {
+            char c = propertiesPath.charAt(i);
+            if (c < '0' || c > '9') {
+                return null;
+            }
+            int digit = c - '0';
+            // Overflow refuses exactly as Integer.parseInt did; long
+            // leading-zero runs still parse, as they did before.
+            if (value > (Integer.MAX_VALUE - digit) / 10) {
+                return null;
+            }
+            value = value * 10 + digit;
+        }
+        return value;
     }
 
     private record Layout(String namespace, String root, String kind, String subpath) {
