@@ -1158,8 +1158,42 @@ public class ShaderProperties {
 	// neighbouring directives strip/split and case-fold
 	// (weather, particles.ordering). Normalise the one token the same way;
 	// garbage still warns and keeps the default.
-	private static String singleToken(String value) {
-		return asciiStrip(value).toLowerCase(Locale.ROOT);
+	// The strip bounds are found in place and an all-ASCII token is
+	// lower-cased straight out of them, so the common spelling
+	// allocates only the result (and an already-canonical token
+	// allocates nothing) instead of a stripped copy feeding a
+	// lower-cased copy. A token carrying a non-ASCII character
+	// keeps the copying path whole, so Unicode folds (a Kelvin
+	// sign to k, dotted capital I to i plus combining dot) resolve
+	// exactly as before.
+	static String singleToken(String value) {
+		int start = 0;
+		int end = value.length();
+		while (start < end && isAsciiWhitespace(value.charAt(start))) {
+			start++;
+		}
+		while (end > start && isAsciiWhitespace(value.charAt(end - 1))) {
+			end--;
+		}
+		boolean upper = false;
+		for (int i = start; i < end; i++) {
+			char c = value.charAt(i);
+			if (c > 0x7f) {
+				return asciiStrip(value).toLowerCase(Locale.ROOT);
+			}
+			if (c >= 'A' && c <= 'Z') {
+				upper = true;
+			}
+		}
+		if (!upper) {
+			return start == 0 && end == value.length() ? value : value.substring(start, end);
+		}
+		char[] out = new char[end - start];
+		for (int i = start; i < end; i++) {
+			char c = value.charAt(i);
+			out[i - start] = c >= 'A' && c <= 'Z' ? (char) (c + ('a' - 'A')) : c;
+		}
+		return new String(out);
 	}
 
 	// Properties whitespace is ASCII: String.strip also removes
