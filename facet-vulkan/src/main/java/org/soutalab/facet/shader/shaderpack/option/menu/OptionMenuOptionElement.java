@@ -5,6 +5,8 @@ import org.soutalab.facet.shader.shaderpack.ShaderProperties;
 import org.soutalab.facet.shader.shaderpack.option.values.OptionValues;
 import org.soutalab.facet.shader.shaderpack.option.values.PendingOptionValues;
 
+import java.util.Objects;
+
 public abstract class OptionMenuOptionElement extends OptionMenuElement {
 	public final boolean slider;
 	public final OptionMenuContainer container;
@@ -13,6 +15,16 @@ public abstract class OptionMenuOptionElement extends OptionMenuElement {
 	private final OptionValues packAppliedValues;
 
 	public OptionMenuOptionElement(String elementString, OptionMenuContainer container, ShaderProperties shaderProperties, OptionValues packAppliedValues) {
+		// The factory always supplies an option id, the pack properties
+		// and the applied values; a null id or applied-values table froze
+		// unchecked and only surfaced unnamed when the screen drew the
+		// row, and a null properties table died unnamed on the slider
+		// lookup below. Refuse each by name where the element freezes.
+		// A null container stays legal: standalone elements are built
+		// without one and nothing here dereferences it.
+		Objects.requireNonNull(elementString, "elementString");
+		Objects.requireNonNull(shaderProperties, "shaderProperties");
+		Objects.requireNonNull(packAppliedValues, "packAppliedValues");
 		this.slider = shaderProperties.isSliderOption(elementString);
 		this.container = container;
 		this.optionId = elementString;
