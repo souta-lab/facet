@@ -147,6 +147,17 @@ public record CitRule(
         List<IntRange> stackRanges = rangesOf(value(props, "stackSize"), 0);
         int[] damage = hull(damageRanges);
         int[] stack = hull(stackRanges);
+        // Tokenize each enchantment list once (#1822): parse split
+        // enchantmentLevels= three times (levels, level ranges and the
+        // modded-name thresholds) and the enchantments=/enchantmentIDs=
+        // list twice (ids and name thresholds), and every split also
+        // re-scanned the property map to find its value. The lists are
+        // pure reads of the same properties, so one tokenization feeds
+        // every consumer identically, alias choice included.
+        List<String> levelTokens = tokens(props, "enchantmentLevels");
+        List<String> idTokens = tokens(props, "enchantmentIDs");
+        List<String> enchantmentTokens = contains(props, "enchantments")
+                ? tokens(props, "enchantments") : idTokens;
         return new CitRule(
                 Type.parse(value(props, "type")),
                 tokens(props, "items"),
@@ -159,14 +170,14 @@ public record CitRule(
                 stack[0], stack[1],
                 damageRanges,
                 stackRanges,
-                enchantmentIds(props),
-                levels(tokens(props, "enchantmentLevels")),
-                ranges(tokens(props, "enchantmentIDs")),
-                ranges(tokens(props, "enchantmentLevels")),
+                enchantmentIds(enchantmentTokens),
+                levels(levelTokens),
+                ranges(idTokens),
+                ranges(levelTokens),
                 orderedCopy(nbt),
                 intValue(props, "weight", 0),
                 sourceName,
-                enchantmentNameLevels(props));
+                enchantmentNameLevels(enchantmentTokens, levelTokens));
     }
 
     /**
@@ -1285,10 +1296,8 @@ public record CitRule(
      * in the matcher); no paired token means any level. A repeated name
      * keeps the highest threshold.
      */
-    private static Map<String, Integer> enchantmentNameLevels(McPatcherProperties props) {
-        List<String> tokens = contains(props, "enchantments")
-                ? tokens(props, "enchantments") : tokens(props, "enchantmentIDs");
-        List<String> levelTokens = tokens(props, "enchantmentLevels");
+    private static Map<String, Integer> enchantmentNameLevels(
+            List<String> tokens, List<String> levelTokens) {
         Map<String, Integer> out = new LinkedHashMap<>();
         for (int i = 0; i < tokens.size(); i++) {
             String name = moddedEnchantmentName(tokens.get(i));
@@ -1312,10 +1321,8 @@ public record CitRule(
      * position): {@code enchantments=} names, or its legacy alias
      * {@code enchantmentIDs=} with numeric, range and name tokens mixed.
      */
-    private static List<Integer> enchantmentIds(McPatcherProperties props) {
+    private static List<Integer> enchantmentIds(List<String> tokens) {
         java.util.ArrayList<Integer> out = new java.util.ArrayList<>();
-        List<String> tokens = contains(props, "enchantments")
-                ? tokens(props, "enchantments") : tokens(props, "enchantmentIDs");
         for (String token : tokens) {
             Integer named = vanillaEnchantmentId(token);
             if (named != null) {
