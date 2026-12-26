@@ -134,7 +134,7 @@ public record TileRef(Kind kind, String path) {
                 out.add(DEFAULT_REF);
                 continue;
             }
-            int[] range = numericRange(t);
+            int[] range = numericRange(t, 0, t.length());
             if (range != null && Math.abs((long) range[1] - (long) range[0]) > 65_536L) {
                 out.add(SKIP_REF);
                 continue;
@@ -174,11 +174,15 @@ public record TileRef(Kind kind, String path) {
         long total = 0;
         for (String raw : tokens) {
             Objects.requireNonNull(raw, "tokens element");
-            String s = TileRange.asciiTrim(raw);
-            if (s.isEmpty()) {
+            // Trim bounds, not a trimmed copy: the count runs on every
+            // expand (via budgetRefusal) as well as on its own, and
+            // only the bounds are ever read.
+            int lo = trimLo(raw, 0, raw.length());
+            int hi = trimHi(raw, lo, raw.length());
+            if (lo == hi) {
                 continue;
             }
-            int[] range = numericRange(s);
+            int[] range = numericRange(raw, lo, hi);
             if (range != null && Math.abs((long) range[1] - (long) range[0]) <= 65_536L) {
                 total += Math.abs((long) range[1] - (long) range[0]) + 1;
             } else {
@@ -290,19 +294,95 @@ public record TileRef(Kind kind, String path) {
         return false;
     }
 
-    /** {@code a} or {@code a-b} with both sides numeric; null otherwise. */
-    private static int[] numericRange(String t) {
-        int dash = t.indexOf('-', 1);
-        try {
-            if (dash > 0) {
-                return new int[]{TileRange.parseTileIndex(TileRange.asciiTrim(t.substring(0, dash))),
-                        TileRange.parseTileIndex(TileRange.asciiTrim(t.substring(dash + 1)))};
+    /**
+     * {@code a} or {@code a-b} with both sides numeric, within
+     * {@code [lo, hi)}; null otherwise. Scanned in place: the old form
+     * copied each range end with {@code substring}, copied it again in
+     * {@code asciiTrim}, walked the copy checking digits, and walked
+     * it a second time in {@code Integer.parseInt} - per token on
+     * every count and expand. The dash is the first {@code -} after
+     * the first character, each end is ASCII-trimmed by bounds, and
+     * the index ruling mirrors {@link TileRange#parseTileIndex}
+     * exactly: plain ASCII digits with an optional leading {@code -},
+     * plus-signed and signed-zero refused, overflow refused,
+     * {@code -2147483648} lands. TileRange keeps its String forms;
+     * this seat touches TileRef only, so the two merge in any order.
+     */
+    private static int[] numericRange(String t, int lo, int hi) {
+        int dash = -1;
+        for (int i = lo + 1; i < hi; i++) {
+            if (t.charAt(i) == '-') {
+                dash = i;
+                break;
             }
-            int single = TileRange.parseTileIndex(t);
+        }
+        try {
+            if (dash > lo) {
+                return new int[]{
+                        parseTileIndex(t, trimLo(t, lo, dash), trimHi(t, lo, dash)),
+                        parseTileIndex(t, trimLo(t, dash + 1, hi), trimHi(t, dash + 1, hi))};
+            }
+            int single = parseTileIndex(t, lo, hi);
             return new int[]{single, single};
         } catch (NumberFormatException e) {
             return null;
         }
+    }
+
+    /** Bounds form of {@link TileRange#parseTileIndex}; see above. */
+    private static int parseTileIndex(String t, int lo, int hi) {
+        int i = lo;
+        boolean negative = i < hi && t.charAt(i) == '-';
+        if (negative) {
+            i++;
+        }
+        if (i >= hi) {
+            throw new NumberFormatException();
+        }
+        long magnitude = 0;
+        boolean nonZero = false;
+        for (; i < hi; i++) {
+            char c = t.charAt(i);
+            if (c < '0' || c > '9') {
+                throw new NumberFormatException();
+            }
+            nonZero |= c != '0';
+            // Capped every step, so the multiply cannot overflow the
+            // long however many digits follow; long leading zeros
+            // still land, exactly as parseInt ruled.
+            magnitude = magnitude * 10 + (c - '0');
+            if (magnitude > 2_147_483_648L) {
+                throw new NumberFormatException();
+            }
+        }
+        if (negative && !nonZero) {
+            throw new NumberFormatException();
+        }
+        if (!negative && magnitude > Integer.MAX_VALUE) {
+            throw new NumberFormatException();
+        }
+        return negative ? (int) -magnitude : (int) magnitude;
+    }
+
+    /** First index in {@code [lo, hi)} not ASCII whitespace. */
+    private static int trimLo(String t, int lo, int hi) {
+        while (lo < hi && isAsciiWhitespace(t.charAt(lo))) {
+            lo++;
+        }
+        return lo;
+    }
+
+    /** One past the last index in {@code [lo, hi)} not ASCII whitespace. */
+    private static int trimHi(String t, int lo, int hi) {
+        while (hi > lo && isAsciiWhitespace(t.charAt(hi - 1))) {
+            hi--;
+        }
+        return hi;
+    }
+
+    /** The pad set {@link TileRange#asciiTrim} applies. */
+    private static boolean isAsciiWhitespace(char c) {
+        return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == 0x0B || c == '\f';
     }
 
     /**
