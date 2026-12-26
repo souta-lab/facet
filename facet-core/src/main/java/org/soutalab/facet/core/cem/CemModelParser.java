@@ -380,10 +380,10 @@ public final class CemModelParser {
             if (invertAxis == null) {
                 invertAxis = "";
             }
-            validateAxisLetters(invertAxis, "invertAxis", "xyz");
-            boolean invX = invertAxis.indexOf('x') >= 0 || invertAxis.indexOf('X') >= 0;
-            boolean invY = invertAxis.indexOf('y') >= 0 || invertAxis.indexOf('Y') >= 0;
-            boolean invZ = invertAxis.indexOf('z') >= 0 || invertAxis.indexOf('Z') >= 0;
+            int invertMask = validateAxisLetters(invertAxis, "invertAxis", "xyz");
+            boolean invX = (invertMask & 1) != 0;
+            boolean invY = (invertMask & 2) != 0;
+            boolean invZ = (invertMask & 4) != 0;
 
             float[] translate = optionalFloatTriple(obj, "translate", 0f, 0f, 0f);
             float tx = invX ? -translate[0] : translate[0];
@@ -400,11 +400,10 @@ public final class CemModelParser {
             float[] offset = optionalFloatTriple(obj, "offset", 0f, 0f, 0f);
 
             String mirrorTex = optionalString(obj, "mirrorTexture");
-            if (mirrorTex != null) {
-                validateAxisLetters(mirrorTex, "mirrorTexture", "uv");
-            }
-            boolean mirrorU = mirrorTex != null && (mirrorTex.indexOf('u') >= 0 || mirrorTex.indexOf('U') >= 0);
-            boolean mirrorV = mirrorTex != null && (mirrorTex.indexOf('v') >= 0 || mirrorTex.indexOf('V') >= 0);
+            int mirrorMask = mirrorTex == null
+                    ? 0 : validateAxisLetters(mirrorTex, "mirrorTexture", "uv");
+            boolean mirrorU = (mirrorMask & 1) != 0;
+            boolean mirrorV = (mirrorMask & 2) != 0;
 
             List<CemBox> boxes = parseBoxes(obj, invX, invY, invZ, mirrorU, mirrorV);
             List<CemSprite> sprites = parseSprites(obj, invX, invY, invZ);
@@ -745,15 +744,33 @@ public final class CemModelParser {
         // a letter outside the set (or any other non-separator) refuses
         // the model instead of silently flipping. Case, duplicates and
         // separators keep their existing meaning.
-        private static void validateAxisLetters(String value, String key, String allowed) {
+        // Returns a mask with one bit per letter in {@code allowed}
+        // (bit i for allowed.charAt(i)), gathered during the validation
+        // walk itself. Callers used to rescan the value with up to six
+        // indexOf probes (lower and upper case per letter) after this
+        // walk had already seen every character. A bit is set only for
+        // the exact ASCII letter in either case, exactly what those
+        // probes matched; validation (including its Unicode-aware
+        // lower-casing) and refusal text are unchanged.
+        private static int validateAxisLetters(String value, String key, String allowed) {
+            int mask = 0;
             for (int i = 0; i < value.length(); i++) {
-                char c = Character.toLowerCase(value.charAt(i));
-                if (allowed.indexOf(c) >= 0 || " ,;/-_".indexOf(c) >= 0) {
+                char raw = value.charAt(i);
+                char c = Character.toLowerCase(raw);
+                int index = allowed.indexOf(c);
+                if (index >= 0) {
+                    if (raw == c || raw == Character.toUpperCase(c)) {
+                        mask |= 1 << index;
+                    }
+                    continue;
+                }
+                if (" ,;/-_".indexOf(c) >= 0) {
                     continue;
                 }
                 throw new CemParseException("Field '" + key + "' may only contain the letters '"
                         + allowed + "', got '" + value + "'");
             }
+            return mask;
         }
 
         private static String optionalString(CemJson.Obj obj, String key) {
