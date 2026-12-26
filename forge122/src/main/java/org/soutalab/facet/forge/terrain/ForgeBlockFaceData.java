@@ -1737,6 +1737,18 @@ public final class ForgeBlockFaceData implements BlockFaceData {
                                 ByteList cullFaces, ByteList layerFaces,
                                 @org.jetbrains.annotations.Nullable
                                 org.soutalab.facet.shader.block_rendering.BlockRenderingSettings packSettings) {
+        fillRow(t, sprites, id, state, positions, meta, uvs, atlasUvs, needsCorrection, cullFaces, layerFaces,
+                packSettings, ForgeBlockFaceData::modelFor);
+    }
+
+    /** The row recording with its model lookup named, so a test can record a model without a running game. */
+    static void fillRow(Tables t, AtlasSpriteIndex sprites, int id, IBlockState state,
+                        FloatList positions, IntList meta, IntList uvs,
+                        FloatList atlasUvs, IntList needsCorrection,
+                        ByteList cullFaces, ByteList layerFaces,
+                        @org.jetbrains.annotations.Nullable
+                        org.soutalab.facet.shader.block_rendering.BlockRenderingSettings packSettings,
+                        java.util.function.Function<IBlockState, IBakedModel> models) {
         Block block = state.getBlock();
         Material material = state.getMaterial();
         t.air[id] = material == Material.AIR;
@@ -1795,7 +1807,7 @@ public final class ForgeBlockFaceData implements BlockFaceData {
             // State-derived answers only; a block that needs a real world keeps the defaults.
         }
         boolean opaqueCube = opaque && fullBox;
-        IBakedModel model = modelFor(state);
+        IBakedModel model = models.apply(state);
         // A CTM mod model whose textures Facet's CTM engine draws itself bakes from its plain
         // model instead: the mesher picks the joined, pattern and random tiles per face, so the
         // state needs no per-cell capture on the main thread (see CtmAtlas.staticCtmParent).
@@ -1906,6 +1918,10 @@ public final class ForgeBlockFaceData implements BlockFaceData {
             for (int dir = 0; dir < TerrainDirs.COUNT; dir++) {
                 List<BakedQuad> quads = safeQuads(model, state, EnumFacing.VALUES[dir]);
                 if (quads.isEmpty() && variants == 1) {
+                    // Nothing to draw on this side: a 3D model that names no cullface lists every
+                    // surface as unculled. Left on the axis board, the side was drawn as a full
+                    // face of the unknown sprite in the same plane as the model.
+                    t.faceGeneral[id * 6 + dir] = true;
                     continue;
                 }
                 int variantClass = t.layer[id] == TerrainLayer.SOLID.ordinal() ? variantClassOf(model, state, dir) : FaceVariants.NONE;
