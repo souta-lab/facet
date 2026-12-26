@@ -48,6 +48,40 @@ public final class CtmResolver {
 
     /** One resolved face: the winning rule, the slot chosen, and the tile it names. */
     public record Resolved(ScannedCtmRule scanned, int slot, TileRef tile) {
+
+        public Resolved {
+            // The three fields are one fact, not three: resolve() only
+            // ever wins with a real rule, a slot inside that rule's tile
+            // table, and the exact tile sitting in that slot, and a
+            // <skip> slot never wins at all (the walk continues). A
+            // desynced entry froze anyway: a null tile died unnamed in
+            // useDefaultTexture, an out-of-range slot died in a
+            // consumer's tiles().get(slot), a tile from another slot
+            // silently rendered while slot readers indexed a different
+            // one, and a SKIP tile reached tileFor() as if it named a
+            // texture. Refuse it where it is built.
+            if (scanned == null) {
+                throw new IllegalArgumentException("CtmResolver.Resolved scanned must not be null");
+            }
+            if (tile == null) {
+                throw new IllegalArgumentException("CtmResolver.Resolved tile must not be null");
+            }
+            if (scanned.tiles() == null || slot < 0 || slot >= scanned.tiles().size()) {
+                throw new IllegalArgumentException(
+                        "CtmResolver.Resolved slot " + slot + " is outside the winning rule's "
+                                + (scanned.tiles() == null ? 0 : scanned.tiles().size()) + " tiles");
+            }
+            if (!tile.equals(scanned.tiles().get(slot))) {
+                throw new IllegalArgumentException(
+                        "CtmResolver.Resolved tile " + tile + " is not the tile at slot " + slot
+                                + " (" + scanned.tiles().get(slot) + ")");
+            }
+            if (tile.kind() == TileRef.Kind.SKIP) {
+                throw new IllegalArgumentException(
+                        "CtmResolver.Resolved tile must not be <skip>: a skip slot never wins");
+            }
+        }
+
         public boolean useDefaultTexture() {
             return tile.kind() == TileRef.Kind.DEFAULT;
         }
