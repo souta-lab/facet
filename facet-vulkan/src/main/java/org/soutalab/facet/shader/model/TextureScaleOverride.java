@@ -36,16 +36,30 @@ public class TextureScaleOverride {
 	 * a non-ASCII-whitespace pad after the ASCII trim.
 	 */
 	private static float parseRelative(String value) {
-		String trimmed = asciiTrim(value);
-		if (!trimmed.isEmpty()
-				&& (isPad(trimmed.charAt(0))
-						|| isPad(trimmed.charAt(trimmed.length() - 1)))) {
+		// Scan the ASCII-trimmed bounds in place instead of building
+		// the trimmed substring copy for every padded spelling:
+		// Float.parseFloat trims the ASCII pads itself (its trim
+		// strips every character at or below space), and the bounds
+		// scan below has already refused any non-ASCII pad at the
+		// edges and any non-plain-decimal spelling inside them, so
+		// it reads exactly the token the trimmed copy carried.
+		int start = 0;
+		int end = value.length();
+		while (start < end && isAsciiWhitespace(value.charAt(start))) {
+			start++;
+		}
+		while (end > start && isAsciiWhitespace(value.charAt(end - 1))) {
+			end--;
+		}
+		if (start < end
+				&& (isPad(value.charAt(start))
+						|| isPad(value.charAt(end - 1)))) {
 			throw new NumberFormatException("padded relative size: " + value);
 		}
-		if (!isPlainDecimal(trimmed)) {
+		if (!isPlainDecimal(value, start, end)) {
 			throw new NumberFormatException("not a plain relative size: " + value);
 		}
-		return Float.parseFloat(trimmed);
+		return Float.parseFloat(value);
 	}
 
 	/**
@@ -74,31 +88,31 @@ public class TextureScaleOverride {
 	 * stay accepted, a sign does not (sizes are positive, refused
 	 * below either way).
 	 */
-	private static boolean isPlainDecimal(String value) {
-		int i = 0;
+	private static boolean isPlainDecimal(String value, int start, int end) {
+		int i = start;
 		boolean digits = false;
-		while (i < value.length() && value.charAt(i) >= '0' && value.charAt(i) <= '9') {
+		while (i < end && value.charAt(i) >= '0' && value.charAt(i) <= '9') {
 			i++;
 			digits = true;
 		}
-		if (i >= value.length() || value.charAt(i) != '.') {
+		if (i >= end || value.charAt(i) != '.') {
 			return false;
 		}
 		i++;
-		while (i < value.length() && value.charAt(i) >= '0' && value.charAt(i) <= '9') {
+		while (i < end && value.charAt(i) >= '0' && value.charAt(i) <= '9') {
 			i++;
 			digits = true;
 		}
 		if (!digits) {
 			return false;
 		}
-		if (i < value.length() && (value.charAt(i) == 'e' || value.charAt(i) == 'E')) {
+		if (i < end && (value.charAt(i) == 'e' || value.charAt(i) == 'E')) {
 			i++;
-			if (i < value.length() && (value.charAt(i) == '+' || value.charAt(i) == '-')) {
+			if (i < end && (value.charAt(i) == '+' || value.charAt(i) == '-')) {
 				i++;
 			}
 			boolean exponentDigits = false;
-			while (i < value.length() && value.charAt(i) >= '0' && value.charAt(i) <= '9') {
+			while (i < end && value.charAt(i) >= '0' && value.charAt(i) <= '9') {
 				i++;
 				exponentDigits = true;
 			}
@@ -106,23 +120,11 @@ public class TextureScaleOverride {
 				return false;
 			}
 		}
-		return i == value.length();
+		return i == end;
 	}
 
 	private static boolean isPad(char c) {
 		return c <= ' ' || Character.isWhitespace(c);
-	}
-
-	private static String asciiTrim(String value) {
-		int start = 0;
-		int end = value.length();
-		while (start < end && isAsciiWhitespace(value.charAt(start))) {
-			start++;
-		}
-		while (end > start && isAsciiWhitespace(value.charAt(end - 1))) {
-			end--;
-		}
-		return value.substring(start, end);
 	}
 
 	private static boolean isAsciiWhitespace(char c) {
