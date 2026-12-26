@@ -5,6 +5,8 @@ import org.soutalab.facet.shader.model.InternalTextureFormat;
 import org.soutalab.facet.shader.model.PixelFormat;
 import org.soutalab.facet.shader.model.PixelType;
 
+import java.util.Objects;
+
 /**
  * A pack custom texture's declared data.
  * <p>
@@ -31,8 +33,16 @@ public abstract class CustomTextureData {
 		private final byte[] content;
 
 		public PngData(TextureFilteringData filteringData, byte[] content) {
-			this.filteringData = filteringData;
-			this.content = content;
+			// ShaderPack only ever hands over the mcmeta filtering it
+			// built and bytes it read (or the resource bridge's fresh
+			// array), and the cap accounting dereferences the content
+			// length unconditionally. Refuse a null part here, naming
+			// it, instead of freezing an entry that dies unnamed when
+			// the pack's texture bytes are totalled or uploaded. The
+			// array itself is still taken over, never cloned (see the
+			// ownership contract above).
+			this.filteringData = Objects.requireNonNull(filteringData, "filteringData");
+			this.content = Objects.requireNonNull(content, "content");
 		}
 
     }
@@ -55,8 +65,12 @@ public abstract class CustomTextureData {
         private final String location;
 
 		public ResourceData(String namespace, String location) {
-			this.namespace = namespace;
-			this.location = location;
+			// Only built from the two halves of a resource location
+			// the parser already split, so neither half is ever null;
+			// a null half froze in as a marker no lookup could match
+			// and the sampler silently fell to the white fallback.
+			this.namespace = Objects.requireNonNull(namespace, "namespace");
+			this.location = Objects.requireNonNull(location, "location");
 		}
 
     }
@@ -70,11 +84,18 @@ public abstract class CustomTextureData {
 		private final PixelType pixelType;
 
 		protected RawData(byte[] content, TextureFilteringData filteringData, InternalTextureFormat internalFormat, PixelFormat pixelFormat, PixelType pixelType) {
-			this.content = content;
-			this.filteringData = filteringData;
-			this.internalFormat = internalFormat;
-			this.pixelFormat = pixelFormat;
-			this.pixelType = pixelType;
+			// ShaderPack only ever hands over bytes it read, the
+			// mcmeta filtering it built, and the formats a
+			// RawDefinition already refused to freeze null. Refuse a
+			// null part here, naming it, instead of freezing an
+			// entry that dies unnamed at cap accounting or upload.
+			// The array itself is still taken over, never cloned
+			// (see the ownership contract above).
+			this.content = Objects.requireNonNull(content, "content");
+			this.filteringData = Objects.requireNonNull(filteringData, "filteringData");
+			this.internalFormat = Objects.requireNonNull(internalFormat, "internalFormat");
+			this.pixelFormat = Objects.requireNonNull(pixelFormat, "pixelFormat");
+			this.pixelType = Objects.requireNonNull(pixelType, "pixelType");
 		}
 	}
 
