@@ -49,7 +49,7 @@ class TerrainDrawStageTest {
         return FrustumPlanes.of(coefficients);
     }
 
-    private static final class FakeStream implements VulkanCommandStream {
+    static final class FakeStream implements VulkanCommandStream {
         final List<String> calls = new ArrayList<>();
 
         @Override

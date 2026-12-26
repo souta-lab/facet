@@ -988,7 +988,11 @@ public final class TerrainDrawStage implements PackTerrainDriver {
         }
         int layer = layerOf(kind);
         TerrainSectionStore store = world.store();
-        long generation = translucentOnly ? store.translucentGeneration() : store.generation();
+        TerrainSectionStore.SlotView frameView = kind.isShadow() ? null : world.frameView();
+        long translucentGeneration = frameView != null
+                ? frameView.translucentGeneration : store.translucentGeneration();
+        long generation = translucentOnly ? translucentGeneration
+                : frameView != null ? frameView.generation : store.generation();
         // The published frustum planes are camera-relative, so the cull test needs the view's
         // pose to shift section AABBs by the camera origin (NEON-G1-DEPTH-RULING defect #1).
         // The pose is part of the cache key: a reused FrustumPlanes instance must not pin a
@@ -1028,7 +1032,7 @@ public final class TerrainDrawStage implements PackTerrainDriver {
             // Read directly from the store's persistent stable slot table (zero array allocation).
             // When GPU indirect handled opaque passes, a translucent-only pass iterates ONLY the
             // compact translucentSlots list (~50-150 entries vs ~2,500) and skips opaque sorting.
-            TerrainSectionStore.SlotView view = store.snapshotSlotView();
+            TerrainSectionStore.SlotView view = frameView != null ? frameView : store.snapshotSlotView();
             int[] candidateSlots = translucentOnly ? view.translucentSlots : view.activeSlots;
             int candidateCount = translucentOnly ? view.translucentCount : view.activeCount;
             SectionDesc[] descriptors = view.descs;
@@ -1356,7 +1360,7 @@ public final class TerrainDrawStage implements PackTerrainDriver {
         boolean tdsBrackets = org.soutalab.facet.vulkan.FramePassTimings.enabled()
                 || org.soutalab.facet.vulkan.FramePassTimings.countsCallsEnabled();
         if (translucent) {
-            ensureTranslucentOrder(sort, pose, store.translucentGeneration());
+            ensureTranslucentOrder(sort, pose, translucentGeneration);
             if (tdsBrackets) org.soutalab.facet.vulkan.FramePassTimings.beginUnclassified("tdsEmitPlanCopy");
             // The packed array is sized for two commands per cached section; plans split
             // a section's ranges into runs, so grow it to this pass's exact command total

@@ -31,6 +31,7 @@ public final class TerrainWorld {
     private long[] denseKeys = new long[8];
     private int denseSize;
 
+    private volatile TerrainSectionStore.SlotView frameView;
     private CameraPose mainPose;
     private FrustumPlanes mainFrustum;
     private long mainFrameId = -1L;
@@ -145,10 +146,28 @@ public final class TerrainWorld {
 
     // -- view state -------------------------------------------------------------
 
+    /**
+     * Fixes the residency every main pass of the frame being recorded draws from. The game thread uploads and removes
+     * sections while the full-frame worker records, so passes that each read the live store mix two versions.
+     *
+     * The next {@link #setMainView} ends it.
+     *
+     * @param view a {@link TerrainSectionStore#snapshotSlotView()}, or null when each pass reads the store itself
+     */
+    void setFrameView(TerrainSectionStore.SlotView view) {
+        this.frameView = view;
+    }
+
+    /** {@return the residency this frame's main passes draw from, or null when each pass reads the store itself}. */
+    TerrainSectionStore.SlotView frameView() {
+        return this.frameView;
+    }
+
     public synchronized void setMainView(CameraPose pose, FrustumPlanes frustum, long frameId) {
         this.mainPose = pose;
         this.mainFrustum = frustum;
         this.mainFrameId = frameId;
+        this.frameView = null;
     }
 
     public synchronized void setShadowView(CameraPose pose, FrustumPlanes frustum, float distance, long frameId) {

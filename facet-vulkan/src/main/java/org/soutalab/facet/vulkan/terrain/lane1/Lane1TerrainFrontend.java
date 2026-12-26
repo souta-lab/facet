@@ -914,6 +914,8 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
     private long hiZSampler;
     private boolean hiZGuarded;
     private boolean hiZValid;
+    /** The frame slot whose tables hold {@link TerrainWorld#frameView()}. */
+    private int frameViewSlot;
     /** Store generation when the current Hi-Z pyramid was built (-1 = none). */
     private long hiZPyramidStoreGeneration = -1L;
     private int hiZGuardCount;
@@ -1527,7 +1529,9 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
     }
 
     public void collectCompleted(long completedSubmitWatermark) {
-        store.collectCompleted(completedSubmitWatermark);
+        // A range is stamped with the newest submission, but a frame still being recorded can name it too and is
+        // submitted after that. Its successor's upload must not land first, so wait for one submission more.
+        store.collectCompleted(completedSubmitWatermark - 1L);
         if (stagingPool != null) {
             // UO-2: retired staging chunks return only at or below the completed
             // submit watermark - the same watermark the store's ranges retire by.
@@ -2052,7 +2056,10 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
         }
         int kindOrdinal = kind.ordinal();
         int slot = Math.floorMod(frameSlot, FRAME_SLOTS);
-        uploadFrameDescriptors(slot);
+        if (world.frameView() == null || frameViewSlot != slot) {
+            world.setFrameView(null);
+            uploadFrameDescriptors(slot);
+        }
         // The atlas mip reach can change between solid, cutout and translucent.
         // Earlier layers are already bound to this command buffer.
         int descriptorIndex = imageDescriptorIndex(slot, kindOrdinal);
@@ -3331,6 +3338,39 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
         }
     }
 
+    /**
+     * Brings the slot's tables to one version of the store and fixes the frame's main passes to it, so a section the
+     * game thread replaces while this frame is recorded shows up whole in the next one. The pack path supplies its own
+     * tables per pass and keeps reading the store.
+     *
+     * @param culled whether the GPU cull runs, which also reads the region and face-count tables
+     * @return the store generation the slot's tables hold
+     */
+    long fixFrameTerrain(int slot, boolean culled) {
+        // Most of the work happens before the store is held; inside, only what landed in between is left.
+        uploadFrameDescriptors(slot);
+        TerrainSectionStore.SlotView view;
+        synchronized (store) {
+            uploadFrameDescriptors(slot);
+            if (culled) {
+                syncRegionRecords(slot);
+                // A-9: the main cull's run split reads the same per-section face counts
+                // the shadow cull uploads for itself; incrementally sync dirty slots only.
+                syncFaceCounts(slot, cullFaceCounts[slot], syncedCullFaceSeq);
+            }
+            view = store.snapshotSlotView();
+        }
+        if (!lastViewWasPack) {
+            world.setFrameView(view);
+            frameViewSlot = slot;
+        }
+        if (hiZPyramidStoreGeneration >= 0L && hiZPyramidStoreGeneration != view.generation) {
+            // Same rule as facet$shouldGuardTemporalHiZ, for a section that landed after prepareFrame asked.
+            hiZValid = false;
+        }
+        return view.generation;
+    }
+
     private void uploadFrameDescriptors(int slot) {
         if (descStore != store) {
             invalidateSlotSync();
@@ -3683,6 +3723,9 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
         if (!canCull() || frustum == null || descStore != store || descCount == 0
                 || descCount * MAX_AXIS_RUNS_PER_SECTION > maxAxisIndirectCount()) {
             drawStage.disarmIndirect();
+            if (!lastViewWasPack) {
+                fixFrameTerrain(Math.floorMod(frameSlot, FRAME_SLOTS), false);
+            }
             return;
         }
         int slot = Math.floorMod(frameSlot, FRAME_SLOTS);
@@ -3730,12 +3773,8 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
         }
         drainCompletedShadowCullCounters(slot);
         drainCompletedClusterCullCounters(slot);
-        uploadFrameDescriptors(slot);
         ensureCullResources(slot);
-        syncRegionRecords(slot);
-        // A-9: the main cull's run split reads the same per-section face counts
-        // the shadow cull uploads for itself; incrementally sync dirty slots only.
-        syncFaceCounts(slot, cullFaceCounts[slot], syncedCullFaceSeq);
+        long generation = fixFrameTerrain(slot, true);
         uploadMainVisMask(slot, world.mainPose(), frustum);
 
         boolean hiZActive = this.hiZ && hiZValid && hasPrevView
@@ -3795,7 +3834,7 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
         // inputs, so a fog-only change must not reuse the prior dispatch.
         if (cullRecorded[slot]
                 && !org.soutalab.facet.vulkan.SectionQuadCensus.hasWatchedSections()
-                && staticCullGate.canReuse(slot, store.generation(), descCount,
+                && staticCullGate.canReuse(slot, generation, descCount,
                         cameraSection, frustum, twoStageForGate, hiZActive,
                         fogTupleValid,
                         fogTupleValid ? lastFogTuple[6] : 0,
@@ -3934,7 +3973,7 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
             cullRecorded[slot] = true;
             cullRecordedFrame[slot] = frameId;
             clusterCullDrained[slot] = false;
-            staticCullGate.recordDispatch(slot, store.generation(), descCount,
+            staticCullGate.recordDispatch(slot, generation, descCount,
                     cameraSection, frustum, twoStage, hiZActive,
                     fogTupleValid,
                     fogTupleValid ? lastFogTuple[6] : 0,
@@ -5082,7 +5121,9 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
         // false (its depthtex0 is never the borrowed present image).
         boolean sourceYFlipped = !packSource
                 && FrameCoordinator.mainTargetFlipLatchedAny();
-        long buildStoreGeneration = store.generation();
+        // The depth holds the sections this frame drew, not whatever the store took in since.
+        TerrainSectionStore.SlotView drawn = world.frameView();
+        long buildStoreGeneration = drawn != null ? drawn.generation : store.generation();
         if (split) {
             long seedFrame = frameId;
             return graphicsValue -> submitHiZReduction(async, graphicsValue, image, slot, seedFrame,
@@ -5457,7 +5498,8 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
     private void uploadMainVisMask(int slot, CameraPose pose, FrustumPlanes mainFrustum) {
         MemorySegment dst = mapped(cullVisMask[slot], SECTION_BITS_BYTES);
         int words = (descCount + 31) >>> 5;
-        TerrainSectionStore.SlotView view = store.snapshotSlotView();
+        TerrainSectionStore.SlotView fixed = world.frameView();
+        TerrainSectionStore.SlotView view = fixed != null ? fixed : store.snapshotSlotView();
         if (view.slotHighWater == descCount && pose != null && mainFrustum != null) {
             SectionVisibilityGraph vg = drawStage.visibilityGraph();
             int[] bits = vg.computeMainVisibility(view, pose, mainFrustum);
