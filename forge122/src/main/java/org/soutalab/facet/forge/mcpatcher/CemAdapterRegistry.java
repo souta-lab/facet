@@ -258,6 +258,80 @@ public final class CemAdapterRegistry {
         register("magma_cube", EntityMagmaCube.class, magmaCube);
     }
 
+
+    /**
+     * Production (SRG) spellings of every vanilla part field in the tables
+     * above, keyed by the MCP name the tables use. The shipped jar runs
+     * against SRG-named Minecraft classes and its string literals are not
+     * remapped, so looking up only "bipedHead" finds nothing in production:
+     * resolveParts returned an empty table, the vanilla pose write and the
+     * additive-geometry attach both skipped every part, and only the root
+     * sheet bind still applied (the vanilla model textured with the CEM
+     * sheet). Dev/CI classes are MCP-named, which is why the contract tests
+     * passed. Generic names (head/body/leg1..leg4) are declared by several
+     * model classes under different SRG names, so each maps to every
+     * candidate among the registered kinds' models; SRG names are globally
+     * unique, and the lookup walks the class chain nearest-first exactly as
+     * the MCP lookup did, so a candidate can only match the class that
+     * declares that part. Same dual-name pattern as
+     * CemAdditiveGeometry's quadList/field_78254_i resolution.
+     */
+    private static final Map<String, List<String>> SRG_FIELD_NAMES = Map.ofEntries(
+            Map.entry("bipedHead", List.of("field_78116_c")),
+            Map.entry("bipedBody", List.of("field_78115_e")),
+            Map.entry("bipedRightArm", List.of("field_178723_h")),
+            Map.entry("bipedLeftArm", List.of("field_178724_i")),
+            Map.entry("bipedRightLeg", List.of("field_178721_j")),
+            Map.entry("bipedLeftLeg", List.of("field_178722_k")),
+            // ModelQuadruped, ModelChicken, ModelCreeper heads.
+            Map.entry("head", List.of("field_78150_a", "field_78142_a", "field_78135_a")),
+            // ModelQuadruped, ModelChicken, ModelCreeper, ModelGhast bodies.
+            Map.entry("body", List.of(
+                    "field_78148_b", "field_78140_b", "field_78134_c", "field_78128_a")),
+            Map.entry("leg1", List.of("field_78149_c", "field_78131_d")),
+            Map.entry("leg2", List.of("field_78146_d", "field_78132_e")),
+            Map.entry("leg3", List.of("field_78147_e", "field_78129_f")),
+            Map.entry("leg4", List.of("field_78144_f", "field_78130_g")),
+            Map.entry("spiderHead", List.of("field_78209_a")),
+            Map.entry("spiderNeck", List.of("field_78207_b")),
+            Map.entry("spiderBody", List.of("field_78208_c")),
+            Map.entry("spiderLeg1", List.of("field_78205_d")),
+            Map.entry("spiderLeg2", List.of("field_78206_e")),
+            Map.entry("spiderLeg3", List.of("field_78203_f")),
+            Map.entry("spiderLeg4", List.of("field_78204_g")),
+            Map.entry("spiderLeg5", List.of("field_78212_h")),
+            Map.entry("spiderLeg6", List.of("field_78213_i")),
+            Map.entry("spiderLeg7", List.of("field_78210_j")),
+            Map.entry("spiderLeg8", List.of("field_78211_k")),
+            Map.entry("rightLeg", List.of("field_78141_c")),
+            Map.entry("leftLeg", List.of("field_78138_d")),
+            Map.entry("rightWing", List.of("field_78139_e")),
+            Map.entry("leftWing", List.of("field_78136_f")),
+            Map.entry("bill", List.of("field_78137_g")),
+            Map.entry("chin", List.of("field_78143_h")),
+            Map.entry("wolfHeadMain", List.of("field_78185_a")),
+            Map.entry("wolfBody", List.of("field_78183_b")),
+            Map.entry("wolfLeg1", List.of("field_78184_c")),
+            Map.entry("wolfLeg2", List.of("field_78181_d")),
+            Map.entry("wolfLeg3", List.of("field_78182_e")),
+            Map.entry("wolfLeg4", List.of("field_78179_f")),
+            Map.entry("villagerHead", List.of("field_78191_a")),
+            Map.entry("villagerBody", List.of("field_78189_b")),
+            Map.entry("villagerNose", List.of("field_82898_f")),
+            Map.entry("villagerArms", List.of("field_78190_c")),
+            Map.entry("rightVillagerLeg", List.of("field_78187_d")),
+            Map.entry("leftVillagerLeg", List.of("field_78188_e")),
+            Map.entry("witchHat", List.of("field_82902_i")),
+            Map.entry("blazeHead", List.of("field_78105_b")),
+            Map.entry("blazeSticks", List.of("field_78106_a")),
+            Map.entry("tentacles", List.of("field_78127_b")),
+            Map.entry("slimeBodies", List.of("field_78200_a")),
+            Map.entry("slimeLeftEye", List.of("field_78199_c")),
+            Map.entry("slimeRightEye", List.of("field_78198_b")),
+            Map.entry("slimeMouth", List.of("field_78197_d")),
+            Map.entry("core", List.of("field_78108_b")),
+            Map.entry("segments", List.of("field_78109_a")));
+
     private CemAdapterRegistry() {}
 
     /**
@@ -469,17 +543,35 @@ public final class CemAdapterRegistry {
     }
 
     private static Field lookUpField(Class<?> cls, String name) {
+        // MCP name first (dev/CI), then the production SRG spellings, per
+        // class nearest-first so a subclass redeclaring the part wins over
+        // its superclass exactly as the MCP-only lookup behaved.
+        List<String> srgNames = SRG_FIELD_NAMES.getOrDefault(name, List.of());
         Class<?> cur = cls;
         while (cur != null) {
-            try {
-                Field field = cur.getDeclaredField(name);
-                field.setAccessible(true);
+            Field field = declaredField(cur, name);
+            if (field != null) {
                 return field;
-            } catch (NoSuchFieldException ignored) {
-                cur = cur.getSuperclass();
             }
+            for (String srgName : srgNames) {
+                field = declaredField(cur, srgName);
+                if (field != null) {
+                    return field;
+                }
+            }
+            cur = cur.getSuperclass();
         }
         LOGGER.debug("CEM: no field {} on {}", name, cls.getName());
         return null;
+    }
+
+    private static Field declaredField(Class<?> cls, String name) {
+        try {
+            Field field = cls.getDeclaredField(name);
+            field.setAccessible(true);
+            return field;
+        } catch (NoSuchFieldException ignored) {
+            return null;
+        }
     }
 }
