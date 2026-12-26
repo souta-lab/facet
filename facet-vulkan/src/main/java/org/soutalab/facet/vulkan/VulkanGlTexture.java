@@ -2103,14 +2103,20 @@ public final class VulkanGlTexture {
      * and the old base level standing for the next call to retry.
      */
     public void setGuestBaseLevel(int baseLevel) {
+        if (facet$applyGuestBaseLevel(baseLevel)) {
+            facet$noteHandlesChanged();
+        }
+    }
+
+    private synchronized boolean facet$applyGuestBaseLevel(int baseLevel) {
         int wanted = Math.max(0, baseLevel);
         if (wanted == this.guestBaseLevel) {
-            return;
+            return false;
         }
         int was = this.guestBaseLevel;
         this.guestBaseLevel = wanted;
         if (this.sampler == 0L) {
-            return;
+            return false;
         }
         long createdSampler;
         try {
@@ -2122,7 +2128,7 @@ public final class VulkanGlTexture {
         retireSampler();
         this.sampler = createdSampler;
         advanceGeneration();
-        facet$noteHandlesChanged();
+        return true;
     }
 
     /** The base level the sampler is built with: the guest's while one stands, else the record's. */
@@ -2918,6 +2924,24 @@ public final class VulkanGlTexture {
         if (parameterVersion == this.confirmedParameterVersion) {
             return;
         }
+        // The client thread and the full-frame worker both look textures up. Without the lock, two flips at once
+        // could leave one sampler in both the live and the spare field, and it was then destroyed twice.
+        boolean replaced;
+        synchronized (this) {
+            replaced = facet$applyRecordedSamplerState(glTextureId);
+        }
+        // Outside the lock: the hook goes back into the registry and its bindless binding.
+        if (replaced) {
+            facet$noteHandlesChanged();
+        }
+    }
+
+    /** The locked half of {@link #confirmSamplerStateFromRecord}; {@return whether the live sampler was replaced}. */
+    private boolean facet$applyRecordedSamplerState(int glTextureId) {
+        int parameterVersion = VulkanTextureRegistry.captureStore().textureParameterVersion(glTextureId);
+        if (parameterVersion == this.confirmedParameterVersion) {
+            return false;
+        }
         // The version is consumed only once the rebuild below has actually happened (or turned out to be
         // unnecessary). Consuming it here, before the rebuild, made a failed vkCreateSampler permanent:
         // the version said "confirmed" and the parameter fields said "new", while the sampler itself was
@@ -3066,7 +3090,7 @@ public final class VulkanGlTexture {
                 && !baseLevelChanges && !borderChanges && !compareChanges) {
             holdReach(nonMipmapMinFilter, this.samplerMaxLod);
             this.confirmedParameterVersion = parameterVersion;
-            return;
+            return false;
         }
         String source = "mag=" + (magRecorded ? "record" : "inference") + " min=" + (minRecorded ? "record" : "inference");
         String was = "wasMag=" + (this.nearestFilter ? "NEAREST" : "LINEAR")
@@ -3176,9 +3200,8 @@ public final class VulkanGlTexture {
                         + " samplers stay disabled (the count is in the sampler filter census)");
             }
         }
-        facet$noteHandlesChanged();
         if (swapped) {
-            return;
+            return true;
         }
         SamplerLodRange.Resolved lod = lodResolved();
         FacetLogLimiter.emit("[Facet] FACET_SAMPLER_FILTER glTexture=" + glTextureId + " wrapU=" + SamplerWrapMode.nameOf(modeU)
@@ -3194,6 +3217,7 @@ public final class VulkanGlTexture {
                         + (nonMipmapMinFilter ? " from the recorded non-mipmap min filter"
                                 : " from the record's GL_TEXTURE_MAX_LEVEL " + recordedMaxLevel) + ")" : "")
                 + " (" + source + "; the sampler was built before the game set it) " + was);
+        return true;
     }
 
     /** Starts or ends the hold a non-mipmap min filter has on {@code reach}; see {@link #reachHeldByMinFilter}. */
@@ -3300,6 +3324,12 @@ public final class VulkanGlTexture {
      * wrote - is served by the caller only ever passing a level it has content for.
      */
     private void setSamplerReach(int maxLod) {
+        if (facet$applySamplerReach(maxLod)) {
+            facet$noteHandlesChanged();
+        }
+    }
+
+    private synchronized boolean facet$applySamplerReach(int maxLod) {
         // Every caller passes a level it has content for (the game's captured levels, a per-level
         // upload, a patch that supplied its own chain), so reaching this method at all is the record
         // that levels above a shallow patch's depth are defined for this image.
@@ -3308,10 +3338,10 @@ public final class VulkanGlTexture {
         if (this.reachHeldByMinFilter >= 0) {
             // The game is asking for the base level only right now. The content still counts, once it asks for more.
             this.reachHeldByMinFilter = Math.max(this.reachHeldByMinFilter, wanted);
-            return;
+            return false;
         }
         if (wanted <= this.samplerMaxLod) {
-            return;
+            return false;
         }
         int reachWas = this.samplerMaxLod;
         this.samplerMaxLod = wanted;
@@ -3332,10 +3362,10 @@ public final class VulkanGlTexture {
         // destroyed, which validation reports and sampling reads as undefined. Bumped after the new sampler exists,
         // so a reader that sees the new key also sees a live handle.
         advanceGeneration();
-        facet$noteHandlesChanged();
         System.out.println("[Facet] FACET_SAMPLER_REACH glTextureReach=" + wanted + " imageLevels=" + this.mipLevels
                 + " (the mirror holds the game's own levels 0.." + wanted + "; a generated chain keeps the default "
                 + SAMPLER_MAX_LOD_DEFAULT + ")");
+        return true;
     }
 
     /**
@@ -3345,9 +3375,15 @@ public final class VulkanGlTexture {
      * against the new one.
      */
     private void lowerReachToPatchDepth() {
+        if (facet$applyPatchDepthReach()) {
+            facet$noteHandlesChanged();
+        }
+    }
+
+    private synchronized boolean facet$applyPatchDepthReach() {
         if (this.reachHeldByMinFilter >= 0) {
             this.reachHeldByMinFilter = 0;
-            return;
+            return false;
         }
         int reachWas = this.samplerMaxLod;
         this.samplerMaxLod = 0;
@@ -3365,10 +3401,10 @@ public final class VulkanGlTexture {
             this.sampler = createdSampler;
         }
         advanceGeneration();
-        facet$noteHandlesChanged();
         System.out.println("[Facet] FACET_SAMPLER_REACH glTextureReach=0 (patch-only supply: no"
                 + " generated chain and no producer levels above 0, so the default reach would"
                 + " sample an undefined level)");
+        return true;
     }
 
     /**
@@ -3477,13 +3513,10 @@ public final class VulkanGlTexture {
         // The shared layout fact is dropped with the last wrapper that named the image, so a later image that reuses
         // the handle starts from its own declaration rather than from a retired one (audit N05).
         releaseForeignImage();
-        retireSampler(this.spareSampler);
-        this.spareSampler = 0L;
-        if (sampler != 0L) {
-            final long retiredSampler = sampler;
-            context.noteImageViewRetired(retiredSampler);
-            VulkanRetireQueue.retire(context.device().address(), () -> vkDestroySampler(context.device(), retiredSampler, null));
-            sampler = 0L;
+        synchronized (this) {
+            retireSampler(this.spareSampler);
+            this.spareSampler = 0L;
+            retireSampler();
         }
         width = 0;
         height = 0;
