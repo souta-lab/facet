@@ -50,7 +50,7 @@ public class StringOption extends BaseOption {
 		// ASCII set \s uses, so no bracket copy, regex compile or stream
 		// per option at pack load.
 		String[] allowedValues = bracketValues(comment, openingBracket + 1, closingBracket);
-		comment = comment.substring(0, openingBracket) + comment.substring(closingBracket + 1);
+		String trimmedComment = trimmedCommentWithoutBracket(comment, openingBracket, closingBracket);
 		boolean allowedValuesContainsDefaultValue = false;
 
 		for (String value : allowedValues) {
@@ -84,7 +84,7 @@ public class StringOption extends BaseOption {
 			builder.add(defaultValue);
 		}
 
-		return new StringOption(type, name, asciiTrim(comment), defaultValue, builder.build());
+		return new StringOption(type, name, trimmedComment, defaultValue, builder.build());
 	}
 
 	private static String[] bracketValues(String comment, int start, int end) {
@@ -105,24 +105,55 @@ public class StringOption extends BaseOption {
 		return values.toArray(String[]::new);
 	}
 
+	// The retained comment is the text outside the bracket, ASCII-trimmed.
 	// Shaderpack whitespace is ASCII: String.trim also strips the
 	// FS-GS-RS-US controls and every other control at or below space,
 	// so a comment padded with one landed as the canonical
 	// description even though the bracket split and the slider-token
 	// guard in this file leave such a pad in place (an em-space pad
 	// already stays). Strip space/tab/CR/LF/VT/FF only; control
-	// padding stays in the comment text.
-	private static String asciiTrim(String value) {
-		int start = 0;
-		int end = value.length();
-		while (start < end && isAsciiWhitespace(value.charAt(start))) {
-			start++;
+	// padding stays in the comment text. Scanned in place over the
+	// two sides of the bracket: the old reading cut both sides out,
+	// concatenated them, then copied the result again to trim it, for
+	// every string option at pack load. The common one-sided comment
+	// now costs the single retained substring; text on both sides is
+	// joined once, interior padding at the bracket seam included.
+	private static String trimmedCommentWithoutBracket(String comment, int openingBracket, int closingBracket) {
+		int prefixStart = 0;
+		while (prefixStart < openingBracket && isAsciiWhitespace(comment.charAt(prefixStart))) {
+			prefixStart++;
 		}
-		while (end > start && isAsciiWhitespace(value.charAt(end - 1))) {
-			end--;
+		int suffixStart = closingBracket + 1;
+		int suffixEnd = comment.length();
+		while (suffixEnd > suffixStart && isAsciiWhitespace(comment.charAt(suffixEnd - 1))) {
+			suffixEnd--;
 		}
-		return value.substring(start, end);
+		boolean prefixHasText = prefixStart < openingBracket;
+		// suffixEnd only stops past a non-whitespace char, so a
+		// non-empty suffix range is exactly suffix text.
+		boolean suffixHasText = suffixEnd > suffixStart;
+		if (!prefixHasText && !suffixHasText) {
+			return "";
+		}
+		if (!suffixHasText) {
+			int prefixEnd = openingBracket;
+			while (prefixEnd > prefixStart && isAsciiWhitespace(comment.charAt(prefixEnd - 1))) {
+				prefixEnd--;
+			}
+			return comment.substring(prefixStart, prefixEnd);
+		}
+		if (!prefixHasText) {
+			while (suffixStart < suffixEnd && isAsciiWhitespace(comment.charAt(suffixStart))) {
+				suffixStart++;
+			}
+			return comment.substring(suffixStart, suffixEnd);
+		}
+		return new StringBuilder((openingBracket - prefixStart) + (suffixEnd - closingBracket - 1))
+				.append(comment, prefixStart, openingBracket)
+				.append(comment, closingBracket + 1, suffixEnd)
+				.toString();
 	}
+
 
 	private static boolean isAsciiWhitespace(char c) {
 		return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == 0x0b || c == '\f';
