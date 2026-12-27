@@ -543,8 +543,23 @@ final class ModelReplay {
             // lightmap pair it actually registered (the full-bright fallback when the hand-over was null),
             // and the lightmap unit's enabled state at this moment - the two values that decide whether a
             // lit neighbour can brighten the arm inside the bracket or only outside it.
+            // The blend flag is the exact value handed to the capture registration below as the
+            // input's translucent argument, which Lane2CaptureLedger.Input.programName() maps to
+            // gbuffers_hand_water (blend on) vs gbuffers_hand (blend off) for HAND inputs. Printing
+            // it per input - with the per-frame ordinal and the vertex count, which separate the
+            // arm body from the armwear overlay - pins which of the frame's HAND inputs carries
+            // blend into the translucent hand program (issue #6485 follow-up).
+            boolean captureBlend = b.immediateState.blendEnabled();
+            if (b.frame.frameId != captureModelLightFrameId) {
+                captureModelLightFrameId = b.frame.frameId;
+                captureModelLightOrdinal = 0;
+            }
             System.out.println("[Facet] FACET_CAPTURE_MODEL_LIGHT frame=" + b.frame.frameId
                     + " kind=" + kind
+                    + " inputIndex=" + captureModelLightOrdinal++
+                    + " blend=" + captureBlend
+                    + " program=" + (captureBlend ? "gbuffers_hand_water" : "gbuffers_hand")
+                    + " vertices=" + vertexCount
                     + " lightCoord=" + (lightCoord == null ? "null" : java.util.Arrays.toString(lightCoord))
                     + " lightmap=" + java.util.Arrays.toString(lightmap)
                     + " unitEnabled=" + b.lightmapUnitEnabled
@@ -848,11 +863,16 @@ final class ModelReplay {
      * instrument above never fires on the pack path - {@code facet$tryCaptureModel} returns early into the
      * capture seat - so the pack path's HAND registration needs its own readout of the two values the seat
      * decides by: the light coordinate it was handed and whether the lightmap unit is enabled at that moment.
+     * Each line also carries the live blend flag at capture (the input's translucent argument, which
+     * routes HAND inputs to gbuffers_hand_water vs gbuffers_hand), the per-frame input ordinal and the
+     * vertex count, so the arm body and the armwear overlay can be told apart per input.
      * Pair with the same frame's FACET_HAND_LIGHT lines to separate an in-bracket overwrite from a
      * world-pass / group-open leak.
      */
     private static final long CAPTURE_MODEL_LIGHT_DEBUG_FRAME = org.soutalab.facet.core.FacetDebugFlags.probeLong("facet.debug.captureModelLightFrame", 0L).longValue();
     private static int captureModelLightLines;
+    private static long captureModelLightFrameId = -1L;
+    private static int captureModelLightOrdinal;
 
     /**
      * Appends a model replay to the native instance run, preserving its lighting and alpha-test semantics.
