@@ -205,6 +205,11 @@ public final class FacetGllessHint {
             return;
         }
         org.soutalab.facet.vulkan.GlsmNameLedger.NameKind ledgerKind = kindOfOrdinal(kind);
+        if (ledgerKind == org.soutalab.facet.vulkan.GlsmNameLedger.NameKind.TEXTURE) {
+            // Raw texture generation retires the deferred texture deletes, the same
+            // lifetime point GLSMTextures.glGenTextures serves on the GLSM path.
+            org.soutalab.facet.glcompat.GLSMTextureLifetime.flushDeferredTextureDeletes();
+        }
         for (int i = 0; i < count; i++) {
             int name = glGenName();
             org.soutalab.facet.vulkan.GlsmNameLedger.current().addName(name, ledgerKind);

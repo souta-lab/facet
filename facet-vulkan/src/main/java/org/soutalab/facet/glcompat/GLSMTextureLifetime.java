@@ -318,8 +318,14 @@ public final class GLSMTextureLifetime {
         }
     }
 
-    /** Flush deferred deletes so the driver can recycle names. */
-    static void flushDeferredTextureDeletes() {
+    /**
+     * Flush deferred deletes so the driver can recycle names. The GLSM
+     * {@code glGenTextures} seat calls this, and the raw generation seats
+     * ({@code FacetGllessHint.glGenNames} and the capture entry's texture rows)
+     * reach it directly because their names come from the shared identity window
+     * rather than the executor's texture counter.
+     */
+    public static void flushDeferredTextureDeletes() {
         if (!isSplashComplete() || deferredDeleteTextures.isEmpty()) return;
         if (Tracy.ENABLED) Tracy.beginZone(Z_TEX_FLUSH_DELETES);
         try {

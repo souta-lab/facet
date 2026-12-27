@@ -6,19 +6,24 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.nio.IntBuffer;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.lwjgl.system.MemoryUtil;
+import org.soutalab.facet.core.state.LightStateRegister;
 import org.soutalab.facet.glcompat.backend.DirectGlExecutor;
 import org.soutalab.facet.glcompat.capture.DirectGlCaptureEntry;
+import org.soutalab.facet.glcompat.capture.GlFn;
 import org.soutalab.facet.glcompat.texture.TextureInfoCache;
 import org.soutalab.facet.vulkan.FramebufferAttachmentTable;
 import org.soutalab.facet.vulkan.GlsmClientArrayState;
 import org.soutalab.facet.vulkan.GlsmNameLedger;
 import org.soutalab.facet.vulkan.NativeTextureBindings;
+import org.soutalab.facet.vulkan.lane2.Lane2StateMirror;
+import org.soutalab.facet.vulkan.lane2.RenderStateTable;
 
 /**
  * Raw GL delete routes must settle the owning GLSM and executor state, not just the name
@@ -54,6 +59,7 @@ class RawGlDeleteGlsmStateContractTest {
 
     @BeforeEach
     void installCaptureEntryAndSplash() throws Exception {
+        GLSMTextureLifetime.resetForTesting();
         this.splashField = GLStateManager.class.getDeclaredField("splashComplete");
         this.splashField.setAccessible(true);
         this.savedSplash = this.splashField.getBoolean(null);
@@ -229,7 +235,7 @@ class RawGlDeleteGlsmStateContractTest {
     }
 
     @Test
-    void rawTextureDeletesSettleCaptureRecordsCacheAndDeferredExecutorRecord() {
+    void rawTextureDeletesSettleCaptureRecordsCacheAndDeferredExecutorRecord() throws Exception {
         IntBuffer names = MemoryUtil.memAllocInt(1);
         int fbo = GLSMFramebuffer.glGenFramebuffers();
         int texByArray = 0;
@@ -265,17 +271,14 @@ class RawGlDeleteGlsmStateContractTest {
         }
     }
 
-    private int createBoundTexture() {
-        int texture = GLSMTextures.glGenTextures();
-        GlsmNameLedger.current().addName(texture, GlsmNameLedger.NameKind.TEXTURE);
-        GLSMTextures.glActiveTexture(GL_TEXTURE0);
-        GLSMTextures.glBindTexture(GL_TEXTURE_2D, texture);
-        TextureInfoCache.INSTANCE.getInfo(texture);
-        NativeTextureBindings.current().bindTexture(GL_TEXTURE_2D, texture);
+    private int createBoundTexture() throws Exception {
+        int texture = generateRawTexture();
+        DirectGlCaptureEntry.activeTextureRoute(GL_TEXTURE0);
+        DirectGlCaptureEntry.bindTextureRoute(GL_TEXTURE_2D, texture);
         return texture;
     }
 
-    private void assertTextureSettledAfterFlush(int texture, int deletesBefore) {
+    private void assertTextureSettledAfterFlush(int texture, int deletesBefore) throws Exception {
         assertNull(TextureInfoCache.INSTANCE.peekInfo(texture),
                 "TextureInfoCache drops the deleted texture's parameter record");
         assertTrue(TextureInfoCache.INSTANCE.deleteCount() > deletesBefore,
@@ -287,16 +290,135 @@ class RawGlDeleteGlsmStateContractTest {
                 "the native texture binding is cleared");
         assertTrue(this.executor.isTexture(texture),
                 "the deferred delete keeps the executor record until the lifetime flush");
-        int flushed = GLSMTextures.glGenTextures();
+        int flushed = generateRawTexture();
         try {
             assertFalse(this.executor.isTexture(texture),
-                    "the executor texture record is removed after the deferred flush");
+                    "the executor texture record is removed after the raw generation flush");
             assertEquals(0, GLSMTextures.getBoundTextureForServerState(),
                     "GLSM cached texture bindings are cleared by the deferred flush");
+            assertEquals(0, GLSMTextureLifetime.deferredTexturesAwaitingRelease(),
+                    "the deferred delete map is retired by the raw texture generation");
         } finally {
-            this.executor.deleteTextures(flushed);
+            retireTextureIfPresent(flushed);
         }
         retireTextureIfPresent(texture);
+    }
+
+    @Test
+    void rawTextureDeleteClearsPublishedBindingsForTheNextExcursion() throws Exception {
+        LightStateRegister register = Lane2StateMirror.current().register();
+        LightStateRegister previousRegister = DirectGlDispatcher.register();
+        RenderStateTable table = RenderStateTable.current();
+        NativeTextureBindings ledger = NativeTextureBindings.current();
+        int savedTableUnit = table.activeTextureUnit();
+        int[] savedTableBindings = new int[RenderStateTable.TEXTURE_UNITS];
+        for (int unit = 0; unit < savedTableBindings.length; unit++) {
+            savedTableBindings[unit] = table.boundTextureId(unit);
+        }
+        int savedLedgerUnit = ledger.activeUnit();
+        int[] savedLedgerBindings = new int[NativeTextureBindings.UNIT_COUNT];
+        for (int unit = 0; unit < savedLedgerBindings.length; unit++) {
+            savedLedgerBindings[unit] = ledger.texture2d(unit);
+        }
+        int savedRegisterTexture = register.boundTextureId();
+        int savedGlsm0 = GLStateManager.getTextures().getTextureUnitBindings(0).getBinding();
+        int savedGlsm1 = GLStateManager.getTextures().getTextureUnitBindings(1).getBinding();
+        int texture = 0;
+        try {
+            table.setActiveTextureUnit(0);
+            for (int unit = 0; unit < RenderStateTable.TEXTURE_UNITS; unit++) {
+                table.bindTexture(unit, 0);
+            }
+            register.setBoundTextureId(0);
+            for (int unit = 0; unit < NativeTextureBindings.UNIT_COUNT; unit++) {
+                ledger.activeUnit(unit);
+                ledger.bindTexture2d(0);
+            }
+            ledger.activeUnit(0);
+            DirectGlDispatcher.attachRegister(register);
+
+            texture = generateRawTexture();
+            DirectGlCaptureEntry.activeTextureRoute(GL_TEXTURE0 + 1);
+            DirectGlCaptureEntry.bindTextureRoute(GL_TEXTURE_2D, texture);
+            DirectGlCaptureEntry.activeTextureRoute(GL_TEXTURE0);
+            DirectGlCaptureEntry.bindTextureRoute(GL_TEXTURE_2D, texture);
+            assertEquals(texture, table.boundTextureId(0));
+            assertEquals(texture, table.boundTextureId(1));
+            assertEquals(texture, register.boundTextureId());
+            assertEquals(texture, ledger.texture2d(0));
+            assertEquals(texture, ledger.texture2d(1));
+
+            IntBuffer names = MemoryUtil.memAllocInt(1);
+            try {
+                names.put(0, texture);
+                DirectGlCaptureEntry.deleteTexturesRoute(1, MemoryUtil.memAddress(names));
+            } finally {
+                MemoryUtil.memFree(names);
+            }
+
+            assertEquals(0, table.boundTextureId(0), "the active unit slot drops the deleted name");
+            assertEquals(0, table.boundTextureId(1), "every unit slot naming the deleted texture is cleared");
+            assertEquals(0, register.boundTextureId(), "the register drops the deleted name");
+            assertEquals(0, ledger.texture2d(0), "the native ledger drops unit 0's deleted name");
+            assertEquals(0, ledger.texture2d(1), "the native ledger drops unit 1's deleted name");
+
+            DirectGlDispatcher.enterLane3();
+            DirectGlDispatcher.exitLane3();
+
+            assertEquals(0, table.boundTextureId(0),
+                    "the next syncToHousehold must not resurrect the deleted name on unit 0");
+            assertEquals(0, table.boundTextureId(1),
+                    "the next syncToHousehold must not resurrect the deleted name on unit 1");
+            assertEquals(0, register.boundTextureId(),
+                    "the next excursion must seed a zero binding");
+            assertEquals(0, ledger.texture2d(0),
+                    "the household adoption must republish zero on unit 0");
+            assertEquals(0, ledger.texture2d(1),
+                    "the household adoption must republish zero on unit 1");
+            assertEquals(0, GLStateManager.getTextures().getTextureUnitBindings(0).getBinding(),
+                    "the GLSM unit state is unbound");
+            assertEquals(0, GLStateManager.getTextures().getTextureUnitBindings(1).getBinding(),
+                    "the second GLSM unit state is unbound");
+        } finally {
+            retireTextureIfPresent(texture);
+            DirectGlDispatcher.attachRegister(previousRegister);
+            register.setBoundTextureId(savedRegisterTexture);
+            table.setActiveTextureUnit(savedTableUnit);
+            for (int unit = 0; unit < savedTableBindings.length; unit++) {
+                table.bindTexture(unit, savedTableBindings[unit]);
+            }
+            for (int unit = 0; unit < savedLedgerBindings.length; unit++) {
+                ledger.activeUnit(unit);
+                ledger.bindTexture2d(savedLedgerBindings[unit]);
+            }
+            ledger.activeUnit(savedLedgerUnit);
+            GLSMTextures.glActiveTexture(GL_TEXTURE0);
+            GLSMTextures.glBindTexture(GL_TEXTURE_2D, savedGlsm0);
+            GLSMTextures.glActiveTexture(GL_TEXTURE0 + 1);
+            GLSMTextures.glBindTexture(GL_TEXTURE_2D, savedGlsm1);
+        }
+    }
+
+    private int generateRawTexture() throws Exception {
+        IntBuffer out = MemoryUtil.memAllocInt(1);
+        try {
+            callEntry("glGenTextures", 1, MemoryUtil.memAddress(out));
+            int texture = out.get(0);
+            assertTrue(texture > 0, "raw texture generation returns a non-zero name");
+            return texture;
+        } finally {
+            MemoryUtil.memFree(out);
+        }
+    }
+
+    private static void callEntry(String name, long... callArgs) throws Exception {
+        Method dispatch = DirectGlCaptureEntry.class.getDeclaredMethod(
+                "dispatchArgs", GlFn.class, long[].class);
+        dispatch.setAccessible(true);
+        long[] args = new long[16];
+        System.arraycopy(callArgs, 0, args, 0, callArgs.length);
+        dispatch.invoke(DirectGlCaptureEntry.installed(),
+                DirectGlCaptureEntry.row(DirectGlCaptureEntry.ids().get(name)), args);
     }
 
     private static void retireTextureIfPresent(int texture) {
