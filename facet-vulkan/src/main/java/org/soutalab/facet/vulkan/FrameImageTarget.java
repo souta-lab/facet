@@ -30,6 +30,18 @@ public interface FrameImageTarget {
     }
 
     /**
+     * {@return the borrowed image as one validity-checked snapshot}, or {@code null} when no
+     * borrow is live: the present bodies derive the presented image, its layout and the
+     * direct-vs-composed decision from this single read (#2087), never from repeated
+     * {@link #borrowedPresentImage()} reads, whose raw handle a swapchain recreation may
+     * already have retired. The default target holds no lender, so its raw read is the
+     * snapshot; {@link GllessFrameTarget} overrides this with its validity-checked read.
+     */
+    default org.soutalab.facet.vulkan.hal.PresentEngine.BorrowedImage liveBorrowedPresentImage() {
+        return borrowedPresentImage();
+    }
+
+    /**
      * Ends the frame's borrow of a swapchain image: the target forgets the handle and destroys nothing
      * (the image and its view are the lender's). Called by the present path once the present that ends the
      * borrow has been attempted, and when a borrow is dropped unpresented.

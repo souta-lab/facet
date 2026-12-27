@@ -988,26 +988,31 @@ final class PresentSwapchain {
                 return;
             }
             long presentImageStartedNanos = System.nanoTime();
-            long presentedCandidateImage = funnel.frameTarget.borrowedPresentImage() != null
-                    ? funnel.frameTarget.borrowedPresentImage().image()
+            // One validity-checked snapshot decides this present (#2087): a handle a swapchain
+            // recreation retired stays in the raw field until the present thread releases it,
+            // and the raw read would serve that retired image directly while the flip latch -
+            // which reads through the validity lens - already answered for the composed path.
+            org.soutalab.facet.vulkan.hal.PresentEngine.BorrowedImage presentBorrow =
+                    funnel.frameTarget.liveBorrowedPresentImage();
+            long presentedCandidateImage = presentBorrow != null
+                    ? presentBorrow.image()
                     : funnel.frameTarget.colorImage();
-            int presentedCandidateLayout = funnel.frameTarget.borrowedPresentImage() != null
+            int presentedCandidateLayout = presentBorrow != null
                     ? org.lwjgl.vulkan.KHRSwapchain.VK_IMAGE_LAYOUT_PRESENT_SRC_KHR
                     : GllessFrameTarget.COLOR_RENDER_LAYOUT;
-            boolean presentedCandidateBorrowed = funnel.frameTarget.borrowedPresentImage() != null;
+            boolean presentedCandidateBorrowed = presentBorrow != null;
             Lane3FrameTargetCensus.notePresent(presentedCandidateImage, presentedCandidateBorrowed,
                     funnel.frameTarget.colorImage());
             Lane3ArmCensus.notePresent(packetFrameId, presentedCandidateImage);
             Discrim1494PresentProbe.logPresent(packetFrameId, presentedCandidateImage,
                     presentedCandidateBorrowed,
-                    funnel.frameTarget.borrowedPresentImage() != null
-                            ? funnel.frameTarget.borrowedPresentImage().image() : 0L,
+                    presentBorrow != null ? presentBorrow.image() : 0L,
                     funnel.frameTarget.colorImage(),
                     funnel.frameTarget instanceof GllessFrameTarget presentTarget
                             ? presentTarget.facet$ownedColorImage() : 0L,
                     funnel.frameTarget instanceof GllessFrameTarget borrowTarget
                             && borrowTarget.hasLivePresentBorrow());
-            if (funnel.frameTarget.borrowedPresentImage() != null) {
+            if (presentBorrow != null) {
                 funnel.lastPresentResult = funnel.swapchain.presentDirect(funnel.frameTarget);
             } else {
                 int presentSourceLayout = funnel.frameTarget.colorImageLayout();
@@ -1352,13 +1357,19 @@ final class PresentSwapchain {
             }
             // Record the image identity before releasing the borrow. A borrowed
             // handle is diagnostic only after present. F2 captures before this point.
-            long presentedCandidateImage = funnel.frameTarget.borrowedPresentImage() != null
-                    ? funnel.frameTarget.borrowedPresentImage().image()
+            // One validity-checked snapshot decides this present (#2087): a handle a swapchain
+            // recreation retired stays in the raw field until the present thread releases it,
+            // and the raw read would serve that retired image directly while the flip latch -
+            // which reads through the validity lens - already answered for the composed path.
+            org.soutalab.facet.vulkan.hal.PresentEngine.BorrowedImage presentBorrow =
+                    funnel.frameTarget.liveBorrowedPresentImage();
+            long presentedCandidateImage = presentBorrow != null
+                    ? presentBorrow.image()
                     : funnel.frameTarget.colorImage();
-            int presentedCandidateLayout = funnel.frameTarget.borrowedPresentImage() != null
+            int presentedCandidateLayout = presentBorrow != null
                     ? org.lwjgl.vulkan.KHRSwapchain.VK_IMAGE_LAYOUT_PRESENT_SRC_KHR
                     : GllessFrameTarget.COLOR_RENDER_LAYOUT;
-            boolean presentedCandidateBorrowed = funnel.frameTarget.borrowedPresentImage() != null;
+            boolean presentedCandidateBorrowed = presentBorrow != null;
             // The C-03 composition census's present seat (q-facet-v040-1613): the image
             // this present serves, beside the frame target's own colour image, so a leg
             // can separate "draws landed in the target" from "the present showed it".
@@ -1370,8 +1381,7 @@ final class PresentSwapchain {
             Lane3ArmCensus.notePresent(frame.frameId, presentedCandidateImage);
             Discrim1494PresentProbe.logPresent(frame.frameId, presentedCandidateImage,
                     presentedCandidateBorrowed,
-                    funnel.frameTarget.borrowedPresentImage() != null
-                            ? funnel.frameTarget.borrowedPresentImage().image() : 0L,
+                    presentBorrow != null ? presentBorrow.image() : 0L,
                     funnel.frameTarget.colorImage(),
                     funnel.frameTarget instanceof GllessFrameTarget presentTarget
                             ? presentTarget.facet$ownedColorImage() : 0L,
@@ -1434,7 +1444,7 @@ final class PresentSwapchain {
                 Discrim1494PresentProbe.logK17Readback(seatOwner.framePresentedFromVulkan + 1,
                         frame.frameId, presentedCandidateImage, k17Pixels);
             }
-            if (funnel.frameTarget.borrowedPresentImage() != null) {
+            if (presentBorrow != null) {
                 funnel.lastPresentResult = funnel.swapchain.presentDirect(funnel.frameTarget);
             } else {
                 int presentSourceLayout = funnel.frameTarget.colorImageLayout();

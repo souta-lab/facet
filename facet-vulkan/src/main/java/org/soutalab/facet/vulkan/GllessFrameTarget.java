@@ -1153,6 +1153,18 @@ public final class GllessFrameTarget implements FrameImageTarget {
         return livePresentBorrow() != null;
     }
 
+    /**
+     * {@return the live present borrow as one validity-checked snapshot, or {@code null} when
+     * the field's handle is absent or its generation was retired}: the present bodies take
+     * their image, layout and borrowed-ness from this single read (#2087), so a handle a
+     * swapchain recreation invalidated - the field keeps it until the present thread releases
+     * it - selects the composed present instead of a direct present of a retired image.
+     */
+    @Override
+    public PresentEngine.BorrowedImage liveBorrowedPresentImage() {
+        return livePresentBorrow();
+    }
+
     @Override
     public PresentEngine.BorrowedImage borrowedPresentImage() {
         return this.presentBorrow;

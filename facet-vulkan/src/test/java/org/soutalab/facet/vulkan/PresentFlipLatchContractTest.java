@@ -233,6 +233,8 @@ class PresentFlipLatchContractTest {
             "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/terrain/lane1/Lane1TerrainFrontend.java";
     private static final String COORDINATOR =
             "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/FrameCoordinator.java";
+    private static final String PRESENT_SWAPCHAIN =
+            "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/PresentSwapchain.java";
 
     private static String read(String repoRelative) throws IOException {
         return Files.readString(findRepoFile(repoRelative)).replace("\r\n", "\n");
@@ -411,6 +413,43 @@ class PresentFlipLatchContractTest {
                 "the funnel viewport must consume the frame's latched flip");
         assertTrue(funnel.contains("FrameCoordinator.facet$isBorrowedColorView("),
                 "the funnel flip must be guarded to windows over the borrowed image");
+    }
+
+    @Test
+    void presentBodiesDecideFromOneValidityCheckedSnapshot() throws IOException {
+        // #2087 fix 2: both per-frame present bodies (the worker's deferred present and the
+        // main present body) used to re-read the raw borrow field half a dozen times per
+        // present. A swapchain recreation retires the handle's generation without clearing
+        // the field, so the raw read could pick the direct present for a retired image while
+        // the flip latch - which reads through the validity lens - answered for the composed
+        // path, and the recorded candidate identity described the retired image. The pin is
+        // source shape because both bodies only exist inside device-bound present paths, so
+        // no device-free call can execute them: each body takes exactly one
+        // liveBorrowedPresentImage() snapshot and derives image, layout, borrowed-ness and
+        // the direct-vs-composed decision from it.
+        String swapchain = read(PRESENT_SWAPCHAIN);
+        String workerBody = bodyBetween(swapchain,
+                "void facet$presentDeferredFrameOnWorker(long packetFrameId)",
+                "private boolean facet$presentFrameBody()");
+        String mainBody = bodyBetween(swapchain,
+                "private boolean facet$presentFrameBody()",
+                "private void dumpFrameIfRequested(int presented)");
+        for (String body : new String[] {workerBody, mainBody}) {
+            assertEquals(1, countOccurrences(body, "liveBorrowedPresentImage()"),
+                    "each present body takes exactly one validity-checked borrow snapshot");
+            assertFalse(body.contains("borrowedPresentImage()"),
+                    "no present body may re-read the raw borrow field after the #2087 fix");
+            assertTrue(body.contains("if (presentBorrow != null)"),
+                    "the direct-vs-composed decision must consume the snapshot");
+        }
+    }
+
+    private static String bodyBetween(String text, String startMarker, String endMarker) {
+        int start = text.indexOf(startMarker);
+        int end = text.indexOf(endMarker, start);
+        assertTrue(start >= 0 && end > start,
+                "cannot locate the method body between " + startMarker + " and " + endMarker);
+        return text.substring(start, end);
     }
 
     private static int countOccurrences(String text, String needle) {
