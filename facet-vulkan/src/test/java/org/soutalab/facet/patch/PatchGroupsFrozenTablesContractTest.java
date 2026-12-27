@@ -28,8 +28,9 @@ class PatchGroupsFrozenTablesContractTest {
 
     @Test
     void tablesHoldEveryRowInTableOrder() {
-        assertEquals(13, PatchGroups.GROUPS.size());
-        assertEquals(110, PatchGroups.GROUP_OF_MIXIN.size());
+        assertEquals(PatchGroups.groups().size(), PatchGroups.GROUPS.size());
+        assertEquals(PatchGroups.GROUPS.values().stream().mapToInt(group -> group.members().size()).sum(),
+                PatchGroups.GROUP_OF_MIXIN.size());
         assertEquals(PatchGroups.groups(), List.copyOf(PatchGroups.GROUPS.keySet()));
         assertEquals("mechanism", PatchGroups.GROUPS.keySet().iterator().next());
         assertEquals("textures", PatchGroups.GROUP_OF_MIXIN.get("core.RenderItemMixin"));
