@@ -63,9 +63,25 @@ class PackMipSpdTest {
 
     @Test
     void integratedGpuDisablesComputeSpdToPreserveCcsCompression() {
-        assertFalse(PackAttachments.shouldUseComputeSpdMip(VK13.VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU),
+        // The driver id is pinned explicitly through the seam (issue #6435):
+        // the one-arg form reads the live VulkanContext.driverId() static,
+        // which any device-creating test earlier in the JVM fork can set.
+        assertFalse(PackAttachments.shouldUseComputeSpdMip(VK13.VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU, -1),
                 "iGPU must not attach VK_IMAGE_USAGE_STORAGE_BIT for Compute SPD (disables Intel Gen9.5 CCS_E)");
-        assertTrue(PackAttachments.shouldUseComputeSpdMip(VK13.VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU),
-                "dGPU keeps Compute SPD mipmap generation enabled");
+        assertFalse(PackAttachments.shouldUseComputeSpdMip(VK13.VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU,
+                org.lwjgl.vulkan.KHRDriverProperties.VK_DRIVER_ID_MESA_RADV_KHR),
+                "iGPU stays off Compute SPD regardless of the driver");
+        assertTrue(PackAttachments.shouldUseComputeSpdMip(VK13.VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU, -1),
+                "dGPU with an unqueried driver id keeps Compute SPD mipmap generation enabled");
+        assertTrue(PackAttachments.shouldUseComputeSpdMip(VK13.VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU,
+                org.lwjgl.vulkan.KHRDriverProperties.VK_DRIVER_ID_NVIDIA_PROPRIETARY_KHR),
+                "dGPU on a non-RADV driver keeps Compute SPD mipmap generation enabled");
+    }
+
+    @Test
+    void radvDiscreteGpuTakesBlitPathForComputeSpd() {
+        assertFalse(PackAttachments.shouldUseComputeSpdMip(VK13.VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU,
+                org.lwjgl.vulkan.KHRDriverProperties.VK_DRIVER_ID_MESA_RADV_KHR),
+                "dGPU on Mesa RADV takes the blit path: the STORAGE bit taxes mipmapped colour targets (DCC loss)");
     }
 }
