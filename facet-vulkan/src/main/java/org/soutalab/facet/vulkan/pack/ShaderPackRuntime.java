@@ -103,6 +103,12 @@ public final class ShaderPackRuntime {
         }
         return frozen;
     }
+    private java.util.function.Supplier<PackLoadProgress> progress = () -> null;
+
+    public void setLoadProgress(java.util.function.Supplier<PackLoadProgress> progress) {
+        this.progress = progress;
+    }
+
     private final FacetPackCompiler compiler = new FacetPackCompiler();
     private final Map<String, String> pendingOptionValues = new LinkedHashMap<>();
     /** (pack, option) pairs whose dropped null override was already warned about. */
@@ -525,9 +531,10 @@ public final class ShaderPackRuntime {
             // for any device whose clip/cull limits or geometry support differ
             // from the defaults. Before a device exists the floor still applies.
             PackCompilerCapabilities caps = PackCompilerCapabilities.deviceOrDefault();
-            CompiledShaderPack compiled = compiler.compile(shadersRoot,
-                    optionOverridesForCompile(packName),
-                    FacetPackCompiler.defaultEnvironmentDefines(caps), dimension, caps);
+            var options = optionOverridesForCompile(packName);
+            var defines = FacetPackCompiler.defaultEnvironmentDefines(caps);
+            CompiledShaderPack compiled = PackLoadProgress.run(progress.get(), compiler::loadStage,
+                    () -> compiler.compile(shadersRoot, options, defines, dimension, caps));
             this.compiledPack = compiled;
             this.activePackName = packName;
             this.activePackShadersRoot = shadersRoot;

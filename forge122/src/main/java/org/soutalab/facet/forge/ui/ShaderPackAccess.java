@@ -13,6 +13,8 @@ import org.soutalab.facet.forge.terrain.FacetTerrainDriver;
 import org.soutalab.facet.vulkan.pack.PackActivationMachine;
 import org.soutalab.facet.vulkan.pack.PackFrameEnvironment;
 import org.soutalab.facet.vulkan.pack.ShaderPackRuntime;
+import org.soutalab.facet.vulkan.pack.PackLoadProgress;
+import org.lwjgl.opengl.Display;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -81,6 +83,29 @@ public final class ShaderPackAccess {
         if (runtime == null) {
             Path gameDir = Minecraft.getMinecraft().gameDir.toPath();
             runtime = new ShaderPackRuntime(gameDir.resolve("shaderpacks"));
+            runtime.setLoadProgress(() -> {
+                if (!Minecraft.getMinecraft().isCallingFromMinecraftThread() || !Display.isCreated()) {
+                    return null;
+                }
+                return new PackLoadProgress() {
+                    private final String title = Display.getTitle();
+                    private String previous;
+
+                    @Override
+                    public void update(String stage) {
+                        Display.processMessages();
+                        if (!stage.equals(previous)) {
+                            Display.setTitle(title + " - " + stage + "...");
+                            previous = stage;
+                        }
+                    }
+
+                    @Override
+                    public void restore() {
+                        Display.setTitle(title);
+                    }
+                };
+            });
             runtime.addTransitionListener((packName, from, to, reason, failures, frame) -> {
                 if (to == PackActivationMachine.State.FAILED) {
                     notifyPackFailed(packName, reason);
