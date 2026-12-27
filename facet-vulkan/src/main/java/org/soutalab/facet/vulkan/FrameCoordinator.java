@@ -4241,12 +4241,6 @@ public void setLastFrameReachedQueue(boolean reached) {
     void executeDeferredPacket(FullFrameRenderThread.DeferredFramePacket packet) {
         this.workerRecordingFrameId = packet.frameId;
         this.workerExpectedSlot = packet.slot;
-        if (packet.slot >= 0) {
-            // The recording this replay opens answers the flip seats with the direction the
-            // packet captured at its frame head, not the shared latch value the client has
-            // since re-armed for a later frame (#2087).
-            this.mainTargetFlipLatch.beginSlotRecording(packet.slot, packet.flip);
-        }
         // The game thread may already have issued the next frame's clear: this frame sees only its own.
         GllessFrameTarget replayTarget = this.funnel != null
                 && this.funnel.frameTarget instanceof GllessFrameTarget target ? target : null;
@@ -4255,6 +4249,13 @@ public void setLastFrameReachedQueue(boolean reached) {
             replayTarget.beginPacketReplay();
         }
         try {
+            if (packet.slot >= 0 && this.mainTargetFlipLatch != null) {
+                // The recording this replay opens answers the flip seats with the direction the
+                // packet captured at its frame head, not the shared latch value the client has
+                // since re-armed for a later frame (#2087). The latch is null only on instances
+                // allocated without the constructor, which replay no seats.
+                this.mainTargetFlipLatch.beginSlotRecording(packet.slot, packet.flip);
+            }
             if (packet.slot >= 0 && this.presentSwapchain != null && !this.frameBufferOpen) {
                 this.presentSwapchain.facet$ensureBorrowedFrameImage();
             }
