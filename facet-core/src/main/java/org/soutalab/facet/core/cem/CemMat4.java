@@ -25,6 +25,17 @@ public final class CemMat4 {
             float m10, float m11, float m12, float m13,
             float m20, float m21, float m22, float m23,
             float m30, float m31, float m32, float m33) {
+        // Affine is the contract every reader trusts: transformPoint drops
+        // the bottom row (w is 1 by construction) and toColumnMajor exports
+        // it verbatim, so a projective bottom row froze a matrix whose two
+        // readers disagreed about the same transform. Refuse it by name
+        // instead of silently transforming as if w were 1. The producers
+        // (IDENTITY, localTransform, multiply) always pass 0, 0, 0, 1.
+        if (m30 != 0.0f || m31 != 0.0f || m32 != 0.0f || m33 != 1.0f) {
+            throw new IllegalArgumentException(
+                    "CemMat4 is affine: bottom row must be 0, 0, 0, 1, got "
+                            + m30 + ", " + m31 + ", " + m32 + ", " + m33);
+        }
         this.m00 = m00; this.m01 = m01; this.m02 = m02; this.m03 = m03;
         this.m10 = m10; this.m11 = m11; this.m12 = m12; this.m13 = m13;
         this.m20 = m20; this.m21 = m21; this.m22 = m22; this.m23 = m23;
@@ -92,10 +103,12 @@ public final class CemMat4 {
                 m20 * r.m02 + m21 * r.m12 + m22 * r.m22 + m23 * r.m32,
                 m20 * r.m03 + m21 * r.m13 + m22 * r.m23 + m23 * r.m33,
 
-                m30 * r.m00 + m31 * r.m10 + m32 * r.m20 + m33 * r.m30,
-                m30 * r.m01 + m31 * r.m11 + m32 * r.m21 + m33 * r.m31,
-                m30 * r.m02 + m31 * r.m12 + m32 * r.m22 + m33 * r.m32,
-                m30 * r.m03 + m31 * r.m13 + m32 * r.m23 + m33 * r.m33);
+                // The product of two affine matrices is affine, so the
+                // bottom row is 0, 0, 0, 1 by construction. Recomputing it
+                // let 0 * NaN / 0 * Infinity from a bad part value pollute
+                // the row the constructor now guards, turning a NaN part
+                // transform into a throw instead of NaN geometry.
+                0.0f, 0.0f, 0.0f, 1.0f);
     }
 
     /** Transforms point {@code (x, y, z, 1)} and returns {@code float[3]}. */
