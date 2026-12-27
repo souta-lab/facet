@@ -58,6 +58,28 @@ public final class PackWorkerPacket {
         this.frameSlot = frameSlot;
         this.frameContext = Objects.requireNonNull(frameContext, "frameContext");
         this.environment = Objects.requireNonNull(environment, "environment");
+        // The packet carries the frame's identity three times: its own
+        // frameId/frameSlot (the outcome, batch and timings are filed
+        // under them), the frameContext the worker records from, and
+        // the terrain snapshot's own frameId/frameSlot (captured for
+        // that frame's slot). Nothing checked they agree, so a packet
+        // frozen from mismatched pieces recorded one frame's context
+        // and terrain and settled it as another frame. Refuse the
+        // desync where the packet freezes; the sole producer passes
+        // the seat's one frameId/frameSlot to all three.
+        if (frameContext.frameId() != frameId) {
+            throw new IllegalArgumentException(
+                    "pack worker packet frameContext names frame " + frameContext.frameId()
+                            + " but the packet names frame " + frameId);
+        }
+        if (terrainSnapshot != null
+                && (terrainSnapshot.frameId() != frameId
+                        || terrainSnapshot.frameSlot() != frameSlot)) {
+            throw new IllegalArgumentException(
+                    "pack worker packet terrain snapshot names frame "
+                            + terrainSnapshot.frameId() + " slot " + terrainSnapshot.frameSlot()
+                            + " but the packet names frame " + frameId + " slot " + frameSlot);
+        }
         this.terrainSnapshot = terrainSnapshot;
         this.depthSeedSnapshot = depthSeedSnapshot != null
                 ? depthSeedSnapshot : PackDepthSeedSnapshot.NONE;
