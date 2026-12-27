@@ -200,8 +200,7 @@ public class CompatibilityTransformer {
             if (lineEnd < 0) {
                 lineEnd = source.length();
             }
-            String line = asciiTrim(source.substring(lineStart, lineEnd));
-            if (!line.isEmpty() && !line.startsWith("//") && !line.startsWith("#extension")) {
+            if (!isHeaderLine(source, lineStart, lineEnd)) {
                 break;
             }
             insertAt = lineEnd;
@@ -210,20 +209,29 @@ public class CompatibilityTransformer {
         return insertAt;
     }
 
-    // GLSL whitespace is ASCII: String.trim also strips every control at
-    // or below space, which would let a control-padded #extension,
-    // comment or blank line extend the header block as canonical while
-    // an em-space pad ends it.
-    private static String asciiTrim(String s) {
-        int start = 0;
-        int end = s.length();
-        while (start < end && isAsciiWhitespace(s.charAt(start))) {
+    // A header line is blank, a line comment or an #extension directive
+    // once ASCII whitespace is trimmed from both ends. GLSL whitespace is
+    // ASCII: String.trim also strips every control at or below space,
+    // which would let a control-padded #extension, comment or blank line
+    // extend the header block as canonical while an em-space pad ends it.
+    // The bounds are scanned in place in the source; no line copy is cut.
+    private static boolean isHeaderLine(String source, int lineStart, int lineEnd) {
+        int start = lineStart;
+        int end = lineEnd;
+        while (start < end && isAsciiWhitespace(source.charAt(start))) {
             start++;
         }
-        while (end > start && isAsciiWhitespace(s.charAt(end - 1))) {
+        while (end > start && isAsciiWhitespace(source.charAt(end - 1))) {
             end--;
         }
-        return s.substring(start, end);
+        if (start >= end) {
+            return true;
+        }
+        if (end - start >= 2 && source.charAt(start) == '/' && source.charAt(start + 1) == '/') {
+            return true;
+        }
+        return end - start >= "#extension".length()
+            && source.regionMatches(start, "#extension", 0, "#extension".length());
     }
 
     private static boolean isAsciiWhitespace(char c) {

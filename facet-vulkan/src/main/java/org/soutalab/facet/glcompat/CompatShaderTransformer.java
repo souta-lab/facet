@@ -757,8 +757,7 @@ public class CompatShaderTransformer {
     private static final Pattern MACRO_OPERAND_PATTERN = Pattern.compile("[ \\t]*([A-Za-z_][A-Za-z0-9_]*)");
 
     private static String macroOperand(String line, int directiveOffset) {
-        final Matcher matcher = MACRO_OPERAND_PATTERN
-                .matcher(line.substring(directiveOffset + 1));
+        final Matcher matcher = directiveMatcher(MACRO_OPERAND_PATTERN, line, directiveOffset);
         if (!matcher.lookingAt()) {
             throw new IllegalArgumentException("Malformed macro operand in directive: " + line.trim());
         }
@@ -771,7 +770,7 @@ public class CompatShaderTransformer {
             String directiveName,
             Map<String, String> macros
     ) {
-        final Matcher matcher = MACRO_NAME_PATTERN.matcher(line.substring(directiveOffset + 1));
+        final Matcher matcher = directiveMatcher(MACRO_NAME_PATTERN, line, directiveOffset);
         if (!matcher.lookingAt()) {
             return;
         }
@@ -779,7 +778,7 @@ public class CompatShaderTransformer {
             macros.remove(matcher.group(1));
             return;
         }
-        final String body = line.substring(directiveOffset + 1 + matcher.end());
+        final String body = line.substring(matcher.end());
         // Value-less macros exist for defined()/ifdef only; function-like macros stay opaque (their
         // use inside an #if expression will then fail evaluation and fall back, as before).
         final String trimmed = macroBody(body);
@@ -1129,9 +1128,24 @@ public class CompatShaderTransformer {
         return depth;
     }
 
-    private static String directiveName(String line, int directiveOffset) {
-        final Matcher matcher = DIRECTIVE_NAME_PATTERN.matcher(line.substring(directiveOffset + 1));
+    // Package-private seam so the contract test can judge directive-name
+    // rulings without a shader.
+    static String directiveName(String line, int directiveOffset) {
+        final Matcher matcher = directiveMatcher(DIRECTIVE_NAME_PATTERN, line, directiveOffset);
         return matcher.lookingAt() ? matcher.group(1).toLowerCase(Locale.ROOT) : "";
+    }
+
+    /**
+     * A matcher anchored just after the {@code '#'} at {@code directiveOffset},
+     * ruling exactly as matching {@code line.substring(directiveOffset + 1)}
+     * did: every directive pattern here is {@code lookingAt}-anchored with no
+     * boundary or lookbehind that could read before its start, so setting the
+     * region start there decides identically without copying the rest of the
+     * line (a long {@code #define} body included) on every directive line at
+     * pack load. Match indices are then absolute in {@code line}.
+     */
+    private static Matcher directiveMatcher(Pattern pattern, String line, int directiveOffset) {
+        return pattern.matcher(line).region(directiveOffset + 1, line.length());
     }
 
     private static boolean canRelocateLateMacro(
@@ -1145,7 +1159,7 @@ public class CompatShaderTransformer {
             return false;
         }
 
-        final Matcher matcher = MACRO_NAME_PATTERN.matcher(line.substring(directiveOffset + 1));
+        final Matcher matcher = directiveMatcher(MACRO_NAME_PATTERN, line, directiveOffset);
         if (!matcher.lookingAt()) {
             return false;
         }

@@ -40,6 +40,7 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.LongSupplier;
 
 import static org.lwjgl.vulkan.VK13.*;
 
@@ -164,6 +165,39 @@ final class PackPipelineFactory implements AutoCloseable {
     }
 
     /**
+     * Cache key for {@link #shaderModules}: equality compares the complete SPIR-V
+     * word sequence, not only a 32-bit hash. Distinct modules can collide in
+     * {@link Arrays#hashCode}, and a hash-only key then served one module's
+     * {@code VkShaderModule} for another module's code. The constructor clones the
+     * words so mutation of the caller's array after keying cannot corrupt the key.
+     */
+    static final class ShaderModuleKey {
+        private final int[] words;
+        private final int hash;
+
+        ShaderModuleKey(int[] words) {
+            this.words = words.clone();
+            this.hash = Arrays.hashCode(this.words);
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            if (this == other) {
+                return true;
+            }
+            if (!(other instanceof ShaderModuleKey key)) {
+                return false;
+            }
+            return this.hash == key.hash && Arrays.equals(this.words, key.words);
+        }
+
+        @Override
+        public int hashCode() {
+            return this.hash;
+        }
+    }
+
+    /**
      * The depth bias the destroy-progress overlay carries in vanilla: the break
      * overlay's bracket enables {@code glPolygonOffset(-3, -3)} (factor, units), and
      * the GL-to-Vulkan mapping the Lane 2 immediate path already uses
@@ -236,7 +270,8 @@ final class PackPipelineFactory implements AutoCloseable {
     }
 
     private final VulkanContext context;
-    private final Map<Integer, Long> shaderModules = new java.util.concurrent.ConcurrentHashMap<>();
+    private final Map<ShaderModuleKey, Long> shaderModules =
+            new java.util.concurrent.ConcurrentHashMap<>();
     private final Map<String, Long> pipelines = new java.util.concurrent.ConcurrentHashMap<>();
     /**
      * Per-key creation locks (q-facet-v040-1697): pipeline creation used to be
@@ -513,12 +548,30 @@ final class PackPipelineFactory implements AutoCloseable {
     }
 
     private long shaderModuleLocked(int[] words) {
-        int key = Arrays.hashCode(words) * 31 + words.length;
-        Long existing = shaderModules.get(key);
+        return cachedShaderModule(this.shaderModules, words, () -> createShaderModule(words));
+    }
+
+    /**
+     * Cache hit/miss core of {@link #shaderModule(int[])}: looks the words up by
+     * their full-content key, creates only on a miss, and stores the created
+     * handle only after creation succeeds. Package-private so the cache contract
+     * is testable without a Vulkan device; callers serialise on
+     * {@link #shaderModuleLock}.
+     */
+    static long cachedShaderModule(Map<ShaderModuleKey, Long> cache, int[] words,
+            LongSupplier creator) {
+        ShaderModuleKey key = new ShaderModuleKey(words);
+        Long existing = cache.get(key);
         if (existing != null) {
             return existing;
         }
-        VkDevice device = context.device();
+        long module = creator.getAsLong();
+        cache.put(key, module);
+        return module;
+    }
+
+    private long createShaderModule(int[] words) {
+        VkDevice device = this.context.device();
         // The code buffer lives on the heap, not the MemoryStack: a real pack's
         // module can be far larger than the stack (Complementary's
         // gbuffers_entities fragment is 55,496 words = 222 KB against a 64 KiB
@@ -534,7 +587,6 @@ final class PackPipelineFactory implements AutoCloseable {
             if (vkCreateShaderModule(device, moduleInfo, null, handle) != VK_SUCCESS) {
                 throw new IllegalStateException("vkCreateShaderModule failed");
             }
-            shaderModules.put(key, handle.get(0));
             return handle.get(0);
         } finally {
             org.lwjgl.system.MemoryUtil.memFree(code);

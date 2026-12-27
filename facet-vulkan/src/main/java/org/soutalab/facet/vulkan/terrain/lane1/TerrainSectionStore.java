@@ -92,6 +92,20 @@ public final class TerrainSectionStore {
     private static long auxAllocBytes(long rawBytes) {
         return (rawBytes + 3L) & ~3L;
     }
+
+    /**
+     * Copies one mc_Entity column into its {@link #AUX_ALIGNMENT}-rounded aux segment and
+     * zeroes any alignment tail (an odd total quad count leaves one trailing short) so the
+     * padded allocation uploads fallback entity id 0 instead of uninitialized transient-staging
+     * bytes.
+     */
+    private static void copyAuxColumn(MemorySegment auxSegment, short[] ids, long auxAllocBytes) {
+        MemorySegment.copy(ids, 0, auxSegment, ValueLayout.JAVA_SHORT, 0L, ids.length);
+        long rawBytes = ids.length * 2L;
+        for (long offset = rawBytes; offset < auxAllocBytes; offset += 2L) {
+            auxSegment.set(ValueLayout.JAVA_SHORT, offset, (short) 0);
+        }
+    }
     private static final long LIGHT_ALIGNMENT = 4L;
     private static final long MID_ALIGNMENT = 8L;
     private static final long MID_BLOCK_ALIGNMENT = 4L;
@@ -861,7 +875,7 @@ public final class TerrainSectionStore {
         @Override
         public void writeAuxColumn(short[] ids, long auxOffset, long auxAllocBytes) {
             MemorySegment auxSegment = auxSpace.segment(auxOffset, auxAllocBytes);
-            MemorySegment.copy(ids, 0, auxSegment, ValueLayout.JAVA_SHORT, 0L, ids.length);
+            copyAuxColumn(auxSegment, ids, auxAllocBytes);
             auxSpace.flushRange(auxOffset, auxAllocBytes);
         }
 
@@ -1470,8 +1484,7 @@ public final class TerrainSectionStore {
                         long auxOffset = auxRegion.allocate(auxAllocBytes, AUX_ALIGNMENT);
                         if (auxOffset >= 0L) {
                             MemorySegment auxSegment = auxSpace.segment(auxOffset, auxAllocBytes);
-                            MemorySegment.copy(ids, 0, auxSegment, ValueLayout.JAVA_SHORT, 0L,
-                                    ids.length);
+                            copyAuxColumn(auxSegment, ids, auxAllocBytes);
                             auxSpace.flushRange(auxOffset, auxAllocBytes);
                             resident.auxBytes = auxAllocBytes;
                             resident.desc = withAux(resident.desc, (int) (auxOffset / 2L));

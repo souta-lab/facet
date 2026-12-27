@@ -119,21 +119,35 @@ public record PackedAxisQuad(int word0, int word1, int word2, int word3) {
                 | ((cellU >>> 8) << 21) | ((cellV >>> 8) << 25) | ((alpha >>> 7) << 29);
     }
 
-    /** Adds a merged face's {@link FaceVariants} class (0..7) to a packed word 1. */
+    /**
+     * Adds a merged face's {@link FaceVariants} class (0..7) to a packed word 1.
+     * The class is three bits split across word 1, so a value outside 0..7 has
+     * no seat in the record: unguarded, class 8 set the orientation swap bit
+     * and a negative class set bits across the extent and texture fields.
+     * Refuse it by name instead of freezing a different face. The mesher's
+     * classes come from {@code FaceVariants.classify} (0..4), inside the width.
+     */
     public static int withVariantClass(int word1, int variantClass) {
+        requireRange("variantClass", variantClass, 0, 7);
         return word1 | ((variantClass & 3) << 10) | ((variantClass >>> 2) << 4);
     }
 
     /**
      * The word 0 bits of a single-block face's {@link FaceVariants} orientation; the swap bit goes
-     * to word 1 through {@link #withOrientationSwap}.
+     * to word 1 through {@link #withOrientationSwap}. The orientation is three
+     * bits (swap/flipU/flipV); a value outside 0..7 is refused by name here and
+     * in {@link #withOrientationSwap}, where unguarded it set the V-extent and
+     * texture bits instead of an orientation. Producers compose orientations
+     * from those three bits, so they stay inside the width.
      */
     public static int withOrientationFlips(int word0, int orientation) {
+        requireRange("orientation", orientation, 0, 7);
         return word0 | ((orientation & 3) << 30);
     }
 
-    /** Adds the swap bit of a single-block face's orientation to a packed word 1. */
+    /** Adds the swap bit of a single-block face's orientation (0..7) to a packed word 1. */
     public static int withOrientationSwap(int word1, int orientation) {
+        requireRange("orientation", orientation, 0, 7);
         return word1 | ((orientation >>> 2) << 5);
     }
 

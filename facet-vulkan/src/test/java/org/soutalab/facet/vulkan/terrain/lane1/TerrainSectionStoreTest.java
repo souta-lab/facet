@@ -82,6 +82,37 @@ class TerrainSectionStoreTest {
                 midBlock);
     }
 
+    private static final byte AUX_PREFILL = (byte) 0x5A;
+    private static final int NEUTRAL_LIGHT_WORD = SectionGeometry.NEUTRAL_CORNER_FIELD
+            | (SectionGeometry.NEUTRAL_CORNER_FIELD << 16);
+
+    /** Fills the whole auxiliary slab with 0x5A bytes so unwritten padding is visible. */
+    private static void prefillAuxSpace(TerrainSectionStore store) {
+        MemorySegment aux = store.auxSpace().segment(0L, store.auxSpace().capacity());
+        long size = aux.byteSize();
+        for (long offset = 0L; offset < size; offset += 2L) {
+            aux.set(ValueLayout.JAVA_SHORT, offset, (short) 0x5A5A);
+        }
+    }
+
+    private static byte auxByteAt(TerrainSectionStore store, long byteOffset) {
+        return store.auxSpace().segment(byteOffset, 1L).get(ValueLayout.JAVA_BYTE, 0L);
+    }
+
+    private static int auxIntAt(TerrainSectionStore store, long byteOffset) {
+        return store.auxSpace().segment(byteOffset, 4L).get(ValueLayout.JAVA_INT, 0L);
+    }
+
+    private static void assertAuxSpacePrefilledFrom(TerrainSectionStore store, long fromOffset) {
+        MemorySegment aux = store.auxSpace().segment(fromOffset,
+                store.auxSpace().capacity() - fromOffset);
+        long size = aux.byteSize();
+        for (long offset = 0L; offset < size; offset += 2L) {
+            assertEquals((short) 0x5A5A, aux.get(ValueLayout.JAVA_SHORT, offset),
+                    "aux slab byte at " + (fromOffset + offset) + " was not touched");
+        }
+    }
+
     @Test
     void uploadWritesDescriptorAndLayerRanges() {
         TerrainSectionStore store = newStore();
@@ -191,6 +222,88 @@ class TerrainSectionStoreTest {
         SectionDesc desc = store.upload(0, 0, 0, geometry(3, new short[0]), 1L);
         assertEquals(SectionDesc.NO_AUXILIARY, desc.mcEntityBase(),
                 "no source ids: unarmed fallback, never garbage");
+    }
+
+    @Test
+    void auxColumnUploadZeroesItsAlignmentPadForOddQuadCounts() {
+        TerrainSectionStore store = newStore();
+        prefillAuxSpace(store);
+        store.setRequirements(MC_ENTITY, 1L);
+        // 4 axis + 1 general = 5 quads (odd): the 10-byte column lives in a 12-byte aux range.
+        short[] ids = {10, 11, 12, 13, 14};
+        SectionDesc desc = store.upload(0, 0, 0, geometry(4, ids), 1L);
+        assertTrue(desc.hasAuxiliaryColumn());
+        long auxBase = (long) desc.mcEntityBase() * 2L;
+        MemorySegment column = store.auxSpace().segment(auxBase, 12L);
+        for (int i = 0; i < ids.length; i++) {
+            assertEquals(ids[i], column.get(ValueLayout.JAVA_SHORT, (long) i * 2L));
+        }
+        assertEquals((short) 0, column.get(ValueLayout.JAVA_SHORT, 10L),
+                "trailing pad short uploads as fallback entity id 0, not prefill garbage");
+        assertEquals((byte) 0, column.get(ValueLayout.JAVA_BYTE, 10L));
+        assertEquals((byte) 0, column.get(ValueLayout.JAVA_BYTE, 11L));
+        assertEquals(NEUTRAL_LIGHT_WORD, auxIntAt(store, (long) desc.lightDataBase() * 4L),
+                "the zeroing stops at the allocation's 4-byte boundary");
+    }
+
+    @Test
+    void auxColumnMaterializedOnRequirementsSwitchZeroesItsAlignmentPad() {
+        TerrainSectionStore store = newStore();
+        short[] ids = {20, 21, 22, 23, 24};
+        SectionDesc before = store.upload(0, 0, 0, geometry(4, ids), 1L);
+        assertEquals(SectionDesc.NO_AUXILIARY, before.mcEntityBase());
+        prefillAuxSpace(store);
+
+        store.setRequirements(MC_ENTITY, 2L);
+        SectionDesc armed = store.descriptor(0, 0, 0);
+        assertTrue(armed.hasAuxiliaryColumn());
+        long auxBase = (long) armed.mcEntityBase() * 2L;
+        MemorySegment column = store.auxSpace().segment(auxBase, 12L);
+        for (int i = 0; i < ids.length; i++) {
+            assertEquals(ids[i], column.get(ValueLayout.JAVA_SHORT, (long) i * 2L));
+        }
+        assertEquals((short) 0, column.get(ValueLayout.JAVA_SHORT, 10L),
+                "materialized column's pad short is zeroed before the full-range flush");
+        assertEquals((byte) 0, column.get(ValueLayout.JAVA_BYTE, 10L));
+        assertEquals((byte) 0, column.get(ValueLayout.JAVA_BYTE, 11L));
+        assertEquals(AUX_PREFILL, auxByteAt(store, auxBase + 12L));
+    }
+
+    @Test
+    void evenAuxColumnAndNonAuxSectionsLeaveNeighborBytesUnchanged() {
+        TerrainSectionStore store = newStore();
+        prefillAuxSpace(store);
+        store.setRequirements(MC_ENTITY, 1L);
+        // 3 axis + 1 general = 4 quads (even): the 8-byte column needs no pad.
+        short[] ids = {30, 31, 32, 33};
+        SectionDesc desc = store.upload(0, 0, 0, geometry(3, ids), 1L);
+        assertTrue(desc.hasAuxiliaryColumn());
+        long auxBase = (long) desc.mcEntityBase() * 2L;
+        MemorySegment column = store.auxSpace().segment(auxBase, 8L);
+        for (int i = 0; i < ids.length; i++) {
+            assertEquals(ids[i], column.get(ValueLayout.JAVA_SHORT, (long) i * 2L));
+        }
+        assertEquals(NEUTRAL_LIGHT_WORD, auxIntAt(store, (long) desc.lightDataBase() * 4L),
+                "even quad count: no byte beyond the 8-byte column is written");
+        assertEquals(8L + 4L * 8L, store.auxUsedBytes(), "8 B of entity ids + 32 B of light");
+
+        TerrainSectionStore unarmed = newStore();
+        prefillAuxSpace(unarmed);
+        unarmed.setRequirements(MC_ENTITY, 1L);
+        SectionDesc noIds = unarmed.upload(0, 0, 0, geometry(3, new short[0]), 1L);
+        assertEquals(SectionDesc.NO_AUXILIARY, noIds.mcEntityBase(),
+                "no source ids: section stays unarmed");
+        assertEquals(4L * 8L, unarmed.auxUsedBytes(), "only the corner-light column is written");
+        assertAuxSpacePrefilledFrom(unarmed, 4L * 8L);
+
+        TerrainSectionStore off = newStore();
+        prefillAuxSpace(off);
+        SectionDesc noRequirement = off.upload(0, 0, 0,
+                geometry(4, new short[]{40, 41, 42, 43, 44}), 1L);
+        assertEquals(SectionDesc.NO_AUXILIARY, noRequirement.mcEntityBase(),
+                "requirement off: no aux column is materialized");
+        assertEquals(5L * 8L, off.auxUsedBytes(), "only the corner-light column is written");
+        assertAuxSpacePrefilledFrom(off, 5L * 8L);
     }
 
     @Test

@@ -121,8 +121,24 @@ public final class PackFrameBracket {
         boolean packSucceeded = false;
 
         if (prepared.recordingBegun()) {
+            // The outcome (and its batch) must name this prepared seat's frame:
+            // settling or promoting this seat from another frame's recording
+            // would present that frame's output as this one's. The batch's
+            // frame slot is not compared - the worker builds it under the
+            // floored slot while the outcome carries the seat's own slot.
+            boolean outcomeMismatch = outcome != null
+                    && (outcome.frameId() != frameId
+                            || outcome.frameSlot() != prepared.frameSlot()
+                            || (outcome.commandBatch() != null
+                                    && outcome.commandBatch().frameId() != frameId));
+            if (outcomeMismatch) {
+                ShaderLogger.LOGGER.warn("Shader pack '{}' seated frame {} slot {} "
+                                + "refusing outcome for frame {} slot {}: frame mismatch",
+                        activePackName, frameId, prepared.frameSlot(),
+                        outcome.frameId(), outcome.frameSlot());
+            }
             try {
-                if (outcome != null && outcome.fatalError() == null) {
+                if (outcome != null && !outcomeMismatch && outcome.fatalError() == null) {
                     PackCommandBatch batch = outcome.commandBatch();
                     if (batch != null && !batch.isEmpty() && sink != null) {
                         batchSubmitted = sink.submitExternalBatch(batch.primaryBuffers());
