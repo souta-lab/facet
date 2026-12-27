@@ -1019,6 +1019,8 @@ public final class FrameCoordinator implements org.soutalab.facet.vulkan.pack.Pa
         private boolean value;
         private boolean armed;
         private boolean recordingValue;
+        private final boolean[] slotRecordingValues = new boolean[FRAME_SLOTS];
+        private final boolean[] slotRecordingArmed = new boolean[FRAME_SLOTS];
 
         synchronized boolean resolve(long frameId, java.util.function.BooleanSupplier liveRead) {
             if (this.armed && this.frameId == frameId) {
@@ -1048,6 +1050,29 @@ public final class FrameCoordinator implements org.soutalab.facet.vulkan.pack.Pa
             return this.recordingValue;
         }
 
+        /**
+         * Opens a deferred packet's recording on {@code slot} with the direction the packet
+         * captured at its own frame head (#2087). The worker replays one frame behind the
+         * client, and the client arms {@link #recordingValue} for its next frame while the
+         * replay is still open, so a replayed recording must read its own slot's value, never
+         * the shared one.
+         */
+        synchronized void beginSlotRecording(int slot, boolean value) {
+            if (slot < 0 || slot >= FRAME_SLOTS) {
+                return;
+            }
+            this.slotRecordingValues[slot] = value;
+            this.slotRecordingArmed[slot] = true;
+        }
+
+        /** The direction of the recording open on {@code slot}, or the shared recording value before any packet opened it. */
+        synchronized boolean recordingValue(int slot) {
+            if (slot < 0 || slot >= FRAME_SLOTS || !this.slotRecordingArmed[slot]) {
+                return this.recordingValue;
+            }
+            return this.slotRecordingValues[slot];
+        }
+
         /** The frame the latch is armed for, or {@code Long.MIN_VALUE} before the first resolve. */
         synchronized long armedFrameId() {
             return this.armed ? this.frameId : Long.MIN_VALUE;
@@ -1063,9 +1088,18 @@ public final class FrameCoordinator implements org.soutalab.facet.vulkan.pack.Pa
      * <p>
      * While a recording is open its own value answers, whatever the frame id says. The client thread advances
      * the id, and can resolve the latch for the frame it is queueing, while the frame worker still records an
-     * earlier frame; keyed by the id alone, that recording could change direction halfway.
+     * earlier frame; keyed by the id alone, that recording could change direction halfway. A recording the
+     * worker opened for a deferred packet answers with the packet's own captured direction, held per slot in
+     * the latch, because the client's next frame head re-arms the shared value while the replay is still open.
      */
     boolean mainTargetFlipLatched() {
+        if (this.fullFrameRenderThread != null && this.fullFrameRenderThread.isCurrentThreadWorker()
+                && this.workerExpectedSlot >= 0) {
+            // The worker is replaying a deferred packet: the recording it draws into belongs to
+            // the packet's frame and keeps the direction that frame's head decided, however far
+            // the client has since armed the shared latch for later frames (#2087).
+            return this.mainTargetFlipLatch.recordingValue(this.workerExpectedSlot);
+        }
         if (this.frameBufferOpen) {
             return this.mainTargetFlipLatch.recordingValue();
         }
@@ -4117,8 +4151,15 @@ public void setLastFrameReachedQueue(boolean reached) {
         this.deferredProducerSlot = slot;
         java.util.function.Consumer<FullFrameRenderThread.DeferredFramePacket> executor =
                 this.deferredPacketExecutor;
+        // The packet carries this frame's flip direction, resolved from the latch the frame head
+        // armed for this frame id (#2087): by the time the worker replays the packet, the latch's
+        // shared recording value belongs to a later frame.
+        java.util.function.BooleanSupplier probe = this.mainTargetBorrowedProbe;
+        boolean packetFlip = this.mainTargetFlipLatch.resolve(this.frameId,
+                probe != null ? probe : this::mainTargetBorrowed);
         this.activeDeferredPacket = new FullFrameRenderThread.DeferredFramePacket(
-                this.frameId, slot, executor != null ? executor : this::executeDeferredPacket);
+                this.frameId, slot, executor != null ? executor : this::executeDeferredPacket,
+                packetFlip);
         this.deferredFrameActive = true;
     }
 
@@ -4200,6 +4241,12 @@ public void setLastFrameReachedQueue(boolean reached) {
     void executeDeferredPacket(FullFrameRenderThread.DeferredFramePacket packet) {
         this.workerRecordingFrameId = packet.frameId;
         this.workerExpectedSlot = packet.slot;
+        if (packet.slot >= 0) {
+            // The recording this replay opens answers the flip seats with the direction the
+            // packet captured at its frame head, not the shared latch value the client has
+            // since re-armed for a later frame (#2087).
+            this.mainTargetFlipLatch.beginSlotRecording(packet.slot, packet.flip);
+        }
         // The game thread may already have issued the next frame's clear: this frame sees only its own.
         GllessFrameTarget replayTarget = this.funnel != null
                 && this.funnel.frameTarget instanceof GllessFrameTarget target ? target : null;

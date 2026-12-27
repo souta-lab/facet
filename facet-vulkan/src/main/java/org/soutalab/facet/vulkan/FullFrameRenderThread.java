@@ -88,8 +88,11 @@ final class FullFrameRenderThread {
         HudCacheTarget hudTarget;
         int hudFrontFace;
 
-        // No op carries the frame's flip: at capture the worker has not acquired the frame's present image
-        // yet, so the client can only guess it. Replay asks the recording it draws into
+        // No op carries the frame's flip: an op is captured mid-frame and cannot know the direction of
+        // the image its frame will draw into. The packet does carry it: a packet is created at the
+        // frame's head decision point, after the frame's borrow was ensured and latched, so the
+        // direction it holds is the frame's own decided direction (#2087), and replay reads the
+        // packet's value through the recording it draws into
         // (FrameCoordinator.mainTargetFlipLatched).
 
         // OP_TEXTURE_PATCH_BATCH_END
@@ -120,15 +123,28 @@ final class FullFrameRenderThread {
     static final class DeferredFramePacket {
         final long frameId;
         final int slot;
+        /**
+         * The frame's borrowed-present flip direction, captured on the client at packet creation
+         * from the frame-head latch (#2087): the borrow for this frame is decided at its head,
+         * before the packet exists. The worker replays this packet one frame behind the client,
+         * so the latch's shared recording value may already carry the next frame's direction by
+         * replay time; the packet's own value is the only read that cannot cross frames.
+         */
+        final boolean flip;
         final ArrayList<Op> ops = new ArrayList<>(16);
         final Consumer<DeferredFramePacket> executor;
         boolean hasFinishAndPresent;
         boolean lane1CullHoisted;
 
         DeferredFramePacket(long frameId, int slot, Consumer<DeferredFramePacket> executor) {
+            this(frameId, slot, executor, false);
+        }
+
+        DeferredFramePacket(long frameId, int slot, Consumer<DeferredFramePacket> executor, boolean flip) {
             this.frameId = frameId;
             this.slot = slot;
             this.executor = executor;
+            this.flip = flip;
         }
 
         void addOp(Op op) {
