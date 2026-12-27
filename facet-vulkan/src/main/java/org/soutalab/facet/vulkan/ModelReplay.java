@@ -536,6 +536,22 @@ final class ModelReplay {
                         : org.soutalab.facet.vulkan.FramePassTimings.blockEntitiesSectionActive()
                         ? org.soutalab.facet.core.shader.Lane2CaptureLedger.InputKind.TESR
                         : org.soutalab.facet.core.shader.Lane2CaptureLedger.InputKind.MODEL;
+        if (CAPTURE_MODEL_LIGHT_DEBUG_FRAME > 0
+                && kind == org.soutalab.facet.core.shader.Lane2CaptureLedger.InputKind.HAND
+                && b.frame.frameId >= CAPTURE_MODEL_LIGHT_DEBUG_FRAME && captureModelLightLines++ < 80) {
+            // The pack-path HAND readout (issue #6485): the light coordinate this seat was handed, the
+            // lightmap pair it actually registered (the full-bright fallback when the hand-over was null),
+            // and the lightmap unit's enabled state at this moment - the two values that decide whether a
+            // lit neighbour can brighten the arm inside the bracket or only outside it.
+            System.out.println("[Facet] FACET_CAPTURE_MODEL_LIGHT frame=" + b.frame.frameId
+                    + " kind=" + kind
+                    + " lightCoord=" + (lightCoord == null ? "null" : java.util.Arrays.toString(lightCoord))
+                    + " lightmap=" + java.util.Arrays.toString(lightmap)
+                    + " unitEnabled=" + b.lightmapUnitEnabled
+                    + " entity=" + b.facet$currentEntityId()
+                    + " item=" + b.facet$currentRenderedItemId()
+                    + " texture=" + texture);
+        }
         if (session.exclusiveCapture()) {
             // The exclusive registration (final-form Step 4), on the batch seat's
             // terms: the mesh bytes go straight from the mesh's own buffer into
@@ -825,6 +841,18 @@ final class ModelReplay {
     /** {@code -Dfacet.debug.modelLightFrame=N}: print the lighting inputs of the first 80 model instances from frame N on. */
     private static final long MODEL_LIGHT_DEBUG_FRAME = org.soutalab.facet.core.FacetDebugFlags.probeLong("facet.debug.modelLightFrame", 0L).longValue();
     private static int modelLightLines;
+
+    /**
+     * {@code -Dfacet.debug.captureModelLightFrame=N}: print the lightmap inputs of the first 80 HAND inputs
+     * registered through {@code facet$captureModelInput} from frame N on (issue #6485). The native model-light
+     * instrument above never fires on the pack path - {@code facet$tryCaptureModel} returns early into the
+     * capture seat - so the pack path's HAND registration needs its own readout of the two values the seat
+     * decides by: the light coordinate it was handed and whether the lightmap unit is enabled at that moment.
+     * Pair with the same frame's FACET_HAND_LIGHT lines to separate an in-bracket overwrite from a
+     * world-pass / group-open leak.
+     */
+    private static final long CAPTURE_MODEL_LIGHT_DEBUG_FRAME = org.soutalab.facet.core.FacetDebugFlags.probeLong("facet.debug.captureModelLightFrame", 0L).longValue();
+    private static int captureModelLightLines;
 
     /**
      * Appends a model replay to the native instance run, preserving its lighting and alpha-test semantics.
