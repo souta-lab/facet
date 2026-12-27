@@ -207,7 +207,10 @@ class PatchGroupTableTests(unittest.TestCase):
     def test_repository_table_matches_the_mixin_tree(self):
         self.assertEqual(groups.check(), [])
         _, summary = groups.analyze()
-        self.assertEqual(len(summary["discovered"]), 110)
+        # The table is the one owner of the census: discovered and listed
+        # name sets must match exactly, with no hardcoded total to restate.
+        self.assertEqual(set(summary["discovered"]), set(summary["listed"]))
+        self.assertEqual(len(summary["discovered"]), len(summary["listed"]))
         self.assertEqual(sorted(summary["collisions"]),
                          ["RenderItemMixin", "TextureAtlasSpriteMixin", "TextureUtilMixin"])
         self.assertEqual(summary["shadow"], ["core.GLAllocationMixin", "core.SplashProgressMixin"])
