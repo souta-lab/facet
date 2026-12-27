@@ -207,10 +207,16 @@ class PatchGroupTableTests(unittest.TestCase):
     def test_repository_table_matches_the_mixin_tree(self):
         self.assertEqual(groups.check(), [])
         _, summary = groups.analyze()
-        # The table is the one owner of the census: discovered and listed
-        # name sets must match exactly, with no hardcoded total to restate.
-        self.assertEqual(set(summary["discovered"]), set(summary["listed"]))
-        self.assertEqual(len(summary["discovered"]), len(summary["listed"]))
+        # check() above already entails discovered == listed, so restating
+        # that could never fail. What check() does not pin is group identity
+        # and order: renaming, reordering, adding, or dropping a group passes
+        # check() clean and must fail here. The member census itself is
+        # pinned once, in PatchGroupsTest, not restated here.
+        self.assertEqual([group["id"] for group in summary["groups"]],
+                         ["mechanism", "terrain_geometry", "entities", "textures",
+                          "model_phase_instrument", "hud_census_instrument", "text",
+                          "particles", "sky", "shaders", "tweaks",
+                          "compat_littletiles", "compat_mcpatcher"])
         self.assertEqual(sorted(summary["collisions"]),
                          ["RenderItemMixin", "TextureAtlasSpriteMixin", "TextureUtilMixin"])
         self.assertEqual(summary["shadow"], ["core.GLAllocationMixin", "core.SplashProgressMixin"])
