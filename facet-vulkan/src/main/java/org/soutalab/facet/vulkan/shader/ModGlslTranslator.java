@@ -2607,9 +2607,8 @@ public final class ModGlslTranslator {
             List<String> tokens = new ArrayList<>();
             boolean hasStandard = false;
             if (decl.layoutText != null) {
-                for (String token : decl.layoutText.split(",")) {
-                    String trimmed = layoutToken(token);
-                    if (trimmed.isEmpty() || LAYOUT_PAIR_TOKEN.matcher(trimmed).matches()) {
+                for (String trimmed : layoutCommaTokens(decl.layoutText, false)) {
+                    if (LAYOUT_PAIR_TOKEN.matcher(trimmed).matches()) {
                         continue;
                     }
                     if (trimmed.equals("std140") || trimmed.equals("std430")
@@ -2643,6 +2642,49 @@ public final class ModGlslTranslator {
      */
     static String layoutToken(String token) {
         return asciiTrim(token);
+    }
+
+    /**
+     * The non-empty comma-separated tokens of one layout qualifier list,
+     * each trimmed, in written order. The commas and the trim bounds are
+     * found in {@code layoutText} itself and each kept token is copied out
+     * once, instead of {@code split(",")} copying every raw token into an
+     * array and the trim then copying each padded token again (the usual
+     * {@code std140, binding = 1} spelling pads every token after the
+     * first). Both callers skipped empty tokens, so the split's
+     * trailing-empty ruling is unobservable here. The two callers trim
+     * differently and keep doing so: the block rewrite trims ASCII token
+     * whitespace only ({@link #layoutToken}), while the image-format scan
+     * strips Unicode whitespace ({@code String.strip}, whose alphabet is
+     * {@link Character#isWhitespace(char)} for the BMP pads a layout can
+     * carry); {@code unicodeStrip} selects that alphabet, never a merged
+     * one. Pure, so the contract test judges it without a shader.
+     */
+    static List<String> layoutCommaTokens(String layoutText, boolean unicodeStrip) {
+        List<String> tokens = new ArrayList<>();
+        int partStart = 0;
+        for (int i = 0; i <= layoutText.length(); i++) {
+            if (i < layoutText.length() && layoutText.charAt(i) != ',') {
+                continue;
+            }
+            int start = partStart;
+            int end = i;
+            partStart = i + 1;
+            while (start < end && isLayoutPad(layoutText.charAt(start), unicodeStrip)) {
+                start++;
+            }
+            while (end > start && isLayoutPad(layoutText.charAt(end - 1), unicodeStrip)) {
+                end--;
+            }
+            if (start < end) {
+                tokens.add(layoutText.substring(start, end));
+            }
+        }
+        return tokens;
+    }
+
+    private static boolean isLayoutPad(char c, boolean unicodeStrip) {
+        return unicodeStrip ? Character.isWhitespace(c) : isAsciiWhitespace(c);
     }
 
     /**
@@ -4988,11 +5030,7 @@ public final class ModGlslTranslator {
             Matcher m = LAID_OUT_IMAGE.matcher(stage);
             while (m.find()) {
                 String format = null;
-                for (String token : m.group(1).split(",")) {
-                    String trimmed = token.strip();
-                    if (trimmed.isEmpty()) {
-                        continue;
-                    }
+                for (String trimmed : layoutCommaTokens(m.group(1), true)) {
                     if (IMAGE_FORMAT_QUALIFIERS.contains(trimmed)) {
                         format = trimmed;
                         continue;
