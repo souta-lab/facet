@@ -141,14 +141,35 @@ public final class FacetFrameRelease {
         return selectReleaseProp(direct, probe);
     }
 
-    /** The exclusion tokens in one raw property value; pure, so the contract test judges it directly. */
+    /**
+     * The exclusion tokens in one raw property value; pure, so the contract test judges it directly.
+     * Comma segments and their ASCII-trim bounds are scanned in the raw value itself instead of
+     * {@code split(",")} copying every raw segment into an array and {@link #asciiTrim} copying
+     * each padded segment again: only a kept token is copied out, once. Empty segments (leading,
+     * interior or trailing) are skipped exactly as the split-plus-empty-filter ruled, and a
+     * control/Unicode pad stays on its token because the trim alphabet is unchanged.
+     */
     static String[] parseExcluded(String raw) {
         List<String> out = new ArrayList<>();
-        for (String part : raw.split(",")) {
-            String trimmed = asciiTrim(part);
-            if (!trimmed.isEmpty()) {
-                out.add(trimmed);
+        int segmentStart = 0;
+        while (true) {
+            int comma = raw.indexOf(',', segmentStart);
+            int segmentEnd = comma < 0 ? raw.length() : comma;
+            int start = segmentStart;
+            int end = segmentEnd;
+            while (start < end && isAsciiWhitespace(raw.charAt(start))) {
+                start++;
             }
+            while (end > start && isAsciiWhitespace(raw.charAt(end - 1))) {
+                end--;
+            }
+            if (end > start) {
+                out.add(raw.substring(start, end));
+            }
+            if (comma < 0) {
+                break;
+            }
+            segmentStart = comma + 1;
         }
         return out.toArray(new String[0]);
     }
