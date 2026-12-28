@@ -149,14 +149,21 @@ public final class CemExprParser {
         return switch (tok.kind()) {
             case NUMBER -> {
                 advance();
-                float val;
-                try {
-                    val = Float.parseFloat(tok.text());
-                } catch (NumberFormatException e) {
-                    throw new CemParseException("Invalid float literal '" + tok.text() + "'", e);
-                }
-                if (!Float.isFinite(val)) {
-                    throw new CemParseException("Non-finite float literal '" + tok.text() + "'");
+                // A plain integer of at most nine digits arrives with
+                // its value already accumulated by the tokenizer scan;
+                // it is always finite, so neither refusal below can
+                // apply to it. Every other literal keeps the
+                // parseFloat path and both refusals.
+                float val = tok.numberValue();
+                if (Float.isNaN(val)) {
+                    try {
+                        val = Float.parseFloat(tok.text());
+                    } catch (NumberFormatException e) {
+                        throw new CemParseException("Invalid float literal '" + tok.text() + "'", e);
+                    }
+                    if (!Float.isFinite(val)) {
+                        throw new CemParseException("Non-finite float literal '" + tok.text() + "'");
+                    }
                 }
                 yield countNode(new CemExpr.FloatConst(val));
             }

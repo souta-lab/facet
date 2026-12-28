@@ -25,7 +25,18 @@ final class CemExprTokenizer {
         EOF
     }
 
-    record Token(Kind kind, String text, int position) {}
+    /**
+     * {@code numberValue} carries a plain integer literal's value,
+     * accumulated by the tokenizer scan (see below); it is
+     * {@link Float#NaN} for every other token, including fraction and
+     * longer-integer literals, whose value the parser still reads with
+     * {@link Float#parseFloat}.
+     */
+    record Token(Kind kind, String text, int position, float numberValue) {
+        Token(Kind kind, String text, int position) {
+            this(kind, text, position, Float.NaN);
+        }
+    }
 
     private CemExprTokenizer() {}
 
@@ -53,9 +64,23 @@ final class CemExprTokenizer {
             if (isAsciiDigit(c)) {
                 int start = i++;
                 int dots = 0;
+                // Accumulate a plain integer's magnitude in this scan
+                // instead of leaving the parser to rescan the substring
+                // with Float.parseFloat. Nine digits fit an int exactly
+                // and (float) of that int rounds exactly as parseFloat
+                // rounds the same digits, so the carried value is the
+                // parseFloat value bit for bit. Accumulation stops at
+                // the first dot and past nine digits; a fraction or a
+                // longer integer carries NaN and keeps the parser's
+                // parseFloat path whole, including its non-finite
+                // refusal for a huge literal.
+                int magnitude = c - '0';
                 while (i < len) {
                     char n = expr.charAt(i);
                     if (isAsciiDigit(n)) {
+                        if (dots == 0 && i - start < 9) {
+                            magnitude = magnitude * 10 + (n - '0');
+                        }
                         i++;
                     } else if (n == '.') {
                         dots++;
@@ -68,7 +93,8 @@ final class CemExprTokenizer {
                     throw new CemParseException("Invalid numeric literal '" + expr.substring(start, i)
                             + "' at position " + start);
                 }
-                add(tokens, new Token(Kind.NUMBER, expr.substring(start, i), start));
+                float numberValue = dots == 0 && i - start <= 9 ? (float) magnitude : Float.NaN;
+                add(tokens, new Token(Kind.NUMBER, expr.substring(start, i), start, numberValue));
                 continue;
             }
             if (c == '(') {
