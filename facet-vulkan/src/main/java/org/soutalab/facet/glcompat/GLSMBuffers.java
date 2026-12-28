@@ -16,6 +16,7 @@ import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
 import java.nio.LongBuffer;
 import java.nio.ShortBuffer;
+import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL21;
 import org.lwjgl.opengl.GL30;
@@ -112,8 +113,25 @@ public final class GLSMBuffers {
         return buffer != 0 && EXECUTOR.isBufferDeletePending(buffer) ? 0 : buffer;
     }
 
-    /** Indexed bind: track the slot first, then issue the executor bind. */
+    /**
+     * Indexed bind: track the slot first, then issue the executor bind. A
+     * negative index is past every indexed binding point's range (the GL
+     * index is unsigned), so it records {@code GL_INVALID_VALUE} and returns
+     * before the exit capture, the tracked slot, the generic target bind or
+     * the executor's indexed ledger can move; unguarded, the generic bind
+     * still landed and the executor stored the buffer under the negative
+     * index with {@code GL_NO_ERROR}. Only the negative index is refused:
+     * the upper bound differs by target and indices past the tracked slots
+     * are defined-but-untracked here, so no valid index is over-refused. An
+     * indexed buffer bind has no display-list command here (a valid call
+     * executes at once, compile included), so the refusal likewise errors
+     * at once in every record mode.
+     */
     private static void bindIndexedBuffer(int target, int index, int buffer, Runnable executorBind) {
+        if (index < 0) {
+            EXECUTOR.recordError(GL11.GL_INVALID_VALUE);
+            return;
+        }
         rejectExitCapture();
         buffer = liveBuffer(buffer);
         trackIndexedBufferBinding(ctx(), target, index, buffer);
