@@ -145,6 +145,22 @@ public final class GLSMTexEnvGen {
         };
     }
 
+    /**
+     * Whether a float/double generation-mode value names a defined mode
+     * exactly. Truncating first accepted GL_EYE_LINEAR + 0.5 as
+     * GL_EYE_LINEAR in the tracked state while the raw/capture mirrors
+     * rounded it to a different value, with no error either way (the
+     * texenv float spelling already refuses this); a non-integral,
+     * non-finite or out-of-int-range value is no mode at all.
+     */
+    private static boolean validTexGenModeValue(float param) {
+        return param == (float) (int) param && validTexGenMode((int) param);
+    }
+
+    private static boolean validTexGenModeValue(double param) {
+        return param == (double) (int) param && validTexGenMode((int) param);
+    }
+
     private static boolean validTexGenPname(int pname) {
         return pname == GL11.GL_TEXTURE_GEN_MODE
                 || pname == GL11.GL_OBJECT_PLANE || pname == GL11.GL_EYE_PLANE;
@@ -537,6 +553,11 @@ public final class GLSMTexEnvGen {
                 recordRefusal(GL11.GL_INVALID_ENUM);
                 return false;
             }
+            return executeTexGenMode(coord, param);
+        }
+
+    /** Applies a validated generation mode: mirror, then tracked state. */
+    private static boolean executeTexGenMode(int coord, int param) {
             mirrorTexGenMode(coord, param);
             beforeUncapturedStateChange();
             if (!isCachingEnabled()) return true;
@@ -548,12 +569,48 @@ public final class GLSMTexEnvGen {
         }
 
     public static boolean glTexGenf(int coord, int pname, float param) {
-            // Single-float form only valid for GL_TEXTURE_GEN_MODE
-            return glTexGeni(coord, pname, (int) param);
+            // Single-float form only valid for GL_TEXTURE_GEN_MODE, and
+            // the value must name the mode exactly: recording goes
+            // through the int command (there is no float scalar texgen
+            // display-list command), so a non-integral mode records 0 --
+            // no mode -- and replay refuses it with the same
+            // GL_INVALID_ENUM instead of executing the truncated mode.
+            // Compile-only stays silent; compile-and-execute errors at
+            // once and again on replay. Nothing mirrors or moves on a
+            // refusal, so the rounding raw/capture mirrors (which run
+            // only on acceptance) cannot desync from the tracked state.
+            final boolean integral = param == (float) (int) param;
+            final RecordMode mode = DisplayListManager.getRecordMode();
+            if (mode != RecordMode.NONE) {
+                DisplayListManager.recordTexGeni(coord, pname, integral ? (int) param : 0);
+                if (mode == RecordMode.COMPILE) {
+                    return false;
+                }
+            }
+            if (!validCoord(coord) || pname != GL11.GL_TEXTURE_GEN_MODE
+                    || !validTexGenModeValue(param)) {
+                recordRefusal(GL11.GL_INVALID_ENUM);
+                return false;
+            }
+            return executeTexGenMode(coord, (int) param);
         }
 
     public static boolean glTexGend(int coord, int pname, double param) {
-            return glTexGeni(coord, pname, (int) param);
+            // Double spelling of glTexGenf, judged the same way.
+            final boolean integral = param == (double) (int) param;
+            final RecordMode mode = DisplayListManager.getRecordMode();
+            if (mode != RecordMode.NONE) {
+                DisplayListManager.recordTexGeni(coord, pname, integral ? (int) param : 0);
+                if (mode == RecordMode.COMPILE) {
+                    return false;
+                }
+            }
+            if (!validCoord(coord) || pname != GL11.GL_TEXTURE_GEN_MODE
+                    || !validTexGenModeValue(param)) {
+                recordRefusal(GL11.GL_INVALID_ENUM);
+                return false;
+            }
+            return executeTexGenMode(coord, (int) param);
         }
 
     public static boolean glTexGen(int coord, int pname, FloatBuffer params) {
@@ -573,7 +630,7 @@ public final class GLSMTexEnvGen {
                     recordRefusal(GL11.GL_INVALID_VALUE);
                     return false;
                 }
-                if (!validTexGenMode((int) params.get(params.position()))) {
+                if (!validTexGenModeValue(params.get(params.position()))) {
                     recordRefusal(GL11.GL_INVALID_ENUM);
                     return false;
                 }
@@ -641,7 +698,7 @@ public final class GLSMTexEnvGen {
                     recordRefusal(GL11.GL_INVALID_VALUE);
                     return false;
                 }
-                if (!validTexGenMode((int) params.get(pos))) {
+                if (!validTexGenModeValue(params.get(pos))) {
                     recordRefusal(GL11.GL_INVALID_ENUM);
                     return false;
                 }
