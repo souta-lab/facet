@@ -142,10 +142,21 @@ public final class GLSMFog {
      */
     private static boolean validScalar(int pname, float param) {
         return switch (pname) {
-            case GL11.GL_FOG_MODE, GL11.GL_FOG_DENSITY, GL11.GL_FOG_START, GL11.GL_FOG_END ->
+            // The mode is an enum carried in a float: it must name a
+            // defined mode exactly. GL_LINEAR + 0.5 truncated to
+            // GL_LINEAR in validParameter and landed with GL_NO_ERROR,
+            // the texgen/texenv non-integral shape; refuse it instead.
+            case GL11.GL_FOG_MODE -> integralEnum(param)
+                    && ImmediateFogState.validParameter(pname, param);
+            case GL11.GL_FOG_DENSITY, GL11.GL_FOG_START, GL11.GL_FOG_END ->
                     ImmediateFogState.validParameter(pname, param);
             default -> false;
         };
+    }
+
+    /** Whether a float-carried enum names its value exactly, with no fraction to truncate. */
+    private static boolean integralEnum(float param) {
+        return Float.isFinite(param) && param == (float) (int) param;
     }
 
     /**
@@ -162,7 +173,9 @@ public final class GLSMFog {
         return switch (pname) {
             case GL11.GL_FOG_DENSITY -> GL11.GL_INVALID_VALUE;
             case GL11.GL_FOG_INDEX -> GL11.GL_NO_ERROR;
-            case 0x855A -> (int) param == 0x855B || (int) param == 0x855C
+            // Exact, not truncated: GL_EYE_RADIAL_NV + 0.5 names no
+            // defined distance mode, so it is an undefined enum.
+            case 0x855A -> param == 0x855B || param == 0x855C
                     ? GL11.GL_NO_ERROR : GL11.GL_INVALID_ENUM;
             default -> GL11.GL_INVALID_ENUM;
         };
@@ -198,6 +211,13 @@ public final class GLSMFog {
      * records at once rather than on a replay that never happens.
      */
     public static boolean refuseRawScalar(int pname, float param) {
+        // The owner's validParameter truncates a float-carried enum, so
+        // a non-integral fog/distance mode would land there as the
+        // truncated mode; refuse it here with the GLSM seat's error.
+        if ((pname == GL11.GL_FOG_MODE || pname == 0x855A) && !integralEnum(param)) {
+            recordRefusal(GL11.GL_INVALID_ENUM);
+            return true;
+        }
         if (ImmediateFogState.validParameter(pname, param)) {
             return false;
         }
