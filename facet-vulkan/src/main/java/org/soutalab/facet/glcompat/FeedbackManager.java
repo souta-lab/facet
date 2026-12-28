@@ -79,7 +79,11 @@ public class FeedbackManager {
             return;
         }
         if (renderMode == GL11.GL_FEEDBACK) {
-            GLStateManager.LOGGER.error("glFeedbackBuffer called while already in feedback mode");
+            // GL defines re-specifying the feedback buffer while already in
+            // feedback mode as GL_INVALID_OPERATION. The refusal left the
+            // installed buffer, size, mask and collected count standing, but
+            // only logged, so glGetError answered GL_NO_ERROR.
+            EXECUTOR.recordError(GL11.GL_INVALID_OPERATION);
             return;
         }
         feedbackBuffer = buffer;
@@ -96,6 +100,16 @@ public class FeedbackManager {
         // so glGetError still answered GL_NO_ERROR.
         if (mode != GL11.GL_RENDER && mode != GL11.GL_SELECT && mode != GL11.GL_FEEDBACK) {
             EXECUTOR.recordError(GL11.GL_INVALID_ENUM);
+            return 0;
+        }
+        if (mode == GL11.GL_FEEDBACK && feedbackBuffer == null) {
+            // GL defines entering feedback mode before glFeedbackBuffer has
+            // ever been called as GL_INVALID_OPERATION. The seat entered
+            // feedback anyway with no buffer installed, so feedback tokens
+            // had nowhere to land and glGetError answered GL_NO_ERROR.
+            // Refuse before the count/mode move, leaving the current mode
+            // (and anything collected in it) standing.
+            EXECUTOR.recordError(GL11.GL_INVALID_OPERATION);
             return 0;
         }
         int result = switch (renderMode) {
