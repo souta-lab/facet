@@ -183,7 +183,28 @@ public final class GLSMPrograms {
         EXECUTOR.deleteShader(shader);
     }
 
+    // GL_MAX_VERTEX_ATTRIBS as every query route advertises it (16, the
+    // VAOManager table width) and GL_MAX_DRAW_BUFFERS as advertised (8,
+    // the colour-attachment ledger). A bind-location index outside the
+    // advertised range is GL_INVALID_VALUE: unguarded, a negative or
+    // over-max attribute index was stored in the program's pre-link
+    // table (to surface only at link), and an out-of-range fragment
+    // colour number vanished into the empty store, both GL_NO_ERROR.
+    // The guard runs before the exit capture is rejected, so a refused
+    // call moves no pre-link binding and leaves the capture valid.
+    // Neither call has a display-list command here (a valid call
+    // executes at once, compile included), so the refusal likewise
+    // records its error at once in every record mode. The store
+    // repeats the guard so the routes that bypass this seat
+    // (GLStateManager's fragment form, RenderSystem) converge.
+    private static boolean refuseBindLocation(int index, int max) {
+        if (index >= 0 && index < max) return false;
+        EXECUTOR.recordError(GL11.GL_INVALID_VALUE);
+        return true;
+    }
+
     public static void glBindAttribLocation(int program, int index, CharSequence name) {
+        if (refuseBindLocation(index, 16)) return;
         rejectExitCapture();
         EXECUTOR.bindAttribLocation(program, index, name);
     }
@@ -662,7 +683,11 @@ public final class GLSMPrograms {
             return ctx().activeProgram;
         }
 
-    public static void glBindFragDataLocation(int program, int colorNumber, CharSequence name) { rejectExitCapture(); EXECUTOR.bindFragDataLocation(program, colorNumber, name); }
+    public static void glBindFragDataLocation(int program, int colorNumber, CharSequence name) {
+        if (refuseBindLocation(colorNumber, 8)) return;
+        rejectExitCapture();
+        EXECUTOR.bindFragDataLocation(program, colorNumber, name);
+    }
 
     // Program-setup remainder (e230): indexed fragment-output binding (dual-source
     // blending), shader-storage block binding and subroutine selection have no

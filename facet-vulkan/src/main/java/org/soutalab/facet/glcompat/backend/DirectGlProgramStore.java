@@ -941,6 +941,13 @@ final class DirectGlProgramStore {
     }
 
     public void bindAttribLocation(int program, int index, CharSequence name) {
+        // Convergence guard for the routes that bypass the GLSM seat:
+        // an index outside the advertised GL_MAX_VERTEX_ATTRIBS (16)
+        // is GL_INVALID_VALUE and stores no pre-link binding.
+        if (index < 0 || index >= 16) {
+            this.shell.stateTracker.recordError(0x0501); // GL_INVALID_VALUE
+            return;
+        }
         DirectGlRecords.Program rec = this.programs.get(program);
         if (rec != null) {
             rec.preLinkAttribLocations.put(name.toString(), index);
@@ -948,6 +955,11 @@ final class DirectGlProgramStore {
     }
 
     public void bindFragDataLocation(int program, int colorNumber, CharSequence name) {
+        // Same convergence guard against the advertised
+        // GL_MAX_DRAW_BUFFERS (8); the store itself stays empty.
+        if (colorNumber < 0 || colorNumber >= 8) {
+            this.shell.stateTracker.recordError(0x0501); // GL_INVALID_VALUE
+        }
     }
 
     public int getAttribLocation(int program, CharSequence name) {
