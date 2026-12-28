@@ -284,6 +284,10 @@ public final class GLSMAttribStack {
         EXECUTOR.depthRange(glCtx.viewportState.depthRangeNear, glCtx.viewportState.depthRangeFar);
         EXECUTOR.scissor(glCtx.scissorState.x, glCtx.scissorState.y, glCtx.scissorState.width, glCtx.scissorState.height);
         EXECUTOR.lineWidth(Math.max(lineWidthMin, Math.min(lineWidthMax, glCtx.lineState.getWidth())));
+        // The tracker pair answers the bypass-cache stipple queries, so a
+        // context rebind must replay the bound context's pair or those
+        // queries keep answering the previous context's stipple.
+        EXECUTOR.lineStipple(glCtx.lineState.getStippleFactor(), glCtx.lineState.getStipplePattern());
         applyPointState(glCtx);
         applyHintState(glCtx);
 

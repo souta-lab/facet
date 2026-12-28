@@ -170,6 +170,13 @@ public final class DirectGlStateTracker {
     // the blanket 0/false. GL initial values are 1.0 and false.
     float sampleCoverageValue = 1.0f;
     boolean sampleCoverageInvert;
+    // glLineStipple's pair, mirrored from the GLSM seat (which clamps the
+    // factor into [1,256] before calling the executor): the bypass-cache
+    // query route answers GL_LINE_STIPPLE_REPEAT / GL_LINE_STIPPLE_PATTERN
+    // from here, so without this record it answered the blanket 0. GL
+    // initial values are factor 1 and pattern 0xFFFF.
+    int lineStippleFactor = 1;
+    int lineStipplePattern = 0xFFFF;
     int logicOp = 0x1503; // GL_COPY
     // Default return value Integer.MIN_VALUE (set in the constructor): the
     // sentinel pixelStoreAnswer tells absence by. No valid family value is
@@ -1647,6 +1654,11 @@ public final class DirectGlStateTracker {
         this.sampleCoverageInvert = invert;
     }
 
+    public void lineStipple(int factor, short pattern) {
+        this.lineStippleFactor = factor;
+        this.lineStipplePattern = pattern & 0xFFFF;
+    }
+
     // -- generic state queries ---------------------------------------------------------
 
     public int getInteger(int pname) {
@@ -1703,6 +1715,8 @@ public final class DirectGlStateTracker {
             case 0x0B91 -> this.clearStencil; // GL_STENCIL_CLEAR_VALUE
             case 0x0B72 -> this.depthMask ? 1 : 0; // GL_DEPTH_WRITEMASK
             case 0x80AB -> this.sampleCoverageInvert ? 1 : 0; // GL_SAMPLE_COVERAGE_INVERT
+            case 0x0B26 -> this.lineStippleFactor; // GL_LINE_STIPPLE_REPEAT
+            case 0x0B25 -> this.lineStipplePattern; // GL_LINE_STIPPLE_PATTERN
             case 0x0BC2 -> (int) (GLStateManager.ctx().alphaState.getReference() * (double) Integer.MAX_VALUE); // GL_ALPHA_TEST_REF, fixed point
             case 0x0C01 -> this.shell.framebufferController.drawBuffer(); // GL_DRAW_BUFFER
             case 0x0C02 -> this.shell.framebufferController.readBuffer(); // GL_READ_BUFFER
@@ -1881,6 +1895,8 @@ public final class DirectGlStateTracker {
             case 0x2A00 -> this.polygonOffsetUnits; // GL_POLYGON_OFFSET_UNITS
             case 0x0B73 -> (float) this.clearDepth; // GL_DEPTH_CLEAR_VALUE
             case 0x80AA -> this.sampleCoverageValue; // GL_SAMPLE_COVERAGE_VALUE
+            case 0x0B26 -> (float) this.lineStippleFactor; // GL_LINE_STIPPLE_REPEAT
+            case 0x0B25 -> (float) this.lineStipplePattern; // GL_LINE_STIPPLE_PATTERN
             default -> 0.0f;
         };
     }
@@ -1953,6 +1969,12 @@ public final class DirectGlStateTracker {
         }
         if (pname == 0x80AB) { // GL_SAMPLE_COVERAGE_INVERT
             return this.sampleCoverageInvert;
+        }
+        if (pname == 0x0B26) { // GL_LINE_STIPPLE_REPEAT
+            return this.lineStippleFactor != 0;
+        }
+        if (pname == 0x0B25) { // GL_LINE_STIPPLE_PATTERN
+            return this.lineStipplePattern != 0;
         }
         return this.enabledCaps.contains(pname);
     }

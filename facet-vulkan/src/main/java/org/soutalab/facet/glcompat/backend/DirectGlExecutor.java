@@ -393,6 +393,13 @@ public final class DirectGlExecutor {
         this.runtime.stateTracker.lineWidth(width);
     }
 
+    public void lineStipple(int factor, short pattern) {
+        // Record the pair the GLSM seat already clamped, so the
+        // bypass-cache GL_LINE_STIPPLE_REPEAT/PATTERN queries answer the
+        // stipple that was set instead of the blanket 0.
+        this.runtime.stateTracker.lineStipple(factor, pattern);
+    }
+
     public void pointSize(float size) {
         this.runtime.stateTracker.pointSize(size);
     }

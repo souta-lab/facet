@@ -235,8 +235,18 @@ public final class GLSMRasterizer {
                 return;
             }
         }
-        mod(ctx().lineState).setStippleFactor(factor);
+        // GL clamps the repeat factor into [1,256] rather than erroring, so
+        // clamp once here: this seat's recorded factor (mirrored into the
+        // executor tracker for the bypass-cache query route, and packed
+        // into the stipple uniform) is what GL_LINE_STIPPLE_REPEAT answers
+        // from, so storing the raw factor made the query report a repeat
+        // GL never held and packed an out-of-range repeat into the shader.
+        // Recording above still comes first, so compile-only records the
+        // call silently and the clamp lands on replay.
+        final int clamped = Math.max(1, Math.min(256, factor));
+        mod(ctx().lineState).setStippleFactor(clamped);
         mod(ctx().lineState).setStipplePattern(pattern);
+        EXECUTOR.lineStipple(clamped, pattern);
     }
 
     public static void glPointSize(float size) {

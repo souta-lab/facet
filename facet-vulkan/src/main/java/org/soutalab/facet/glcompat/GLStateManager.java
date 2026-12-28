@@ -2112,6 +2112,10 @@ public class GLStateManager {
         }
         if (restoreChanged(restore, changed, StateSet.R_LINE)) {
             EXECUTOR.lineWidth(Math.max(lineWidthMin, Math.min(lineWidthMax, glCtx.lineState.getWidth())));
+            // The restored stipple pair must move the tracker mirror with
+            // it, or the bypass-cache stipple queries keep answering the
+            // popped level's pair.
+            EXECUTOR.lineStipple(glCtx.lineState.getStippleFactor(), glCtx.lineState.getStipplePattern());
         }
         if (restoreChanged(restore, changed, StateSet.R_POINT)) {
             applyPointState(glCtx);
