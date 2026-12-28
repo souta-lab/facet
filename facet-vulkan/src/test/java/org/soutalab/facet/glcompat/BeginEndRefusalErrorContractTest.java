@@ -54,10 +54,13 @@ final class BeginEndRefusalErrorContractTest {
         savedBypass = GLStateManager.BYPASS_CACHE;
         GLStateManager.setDrawableGLHolder(Thread.currentThread());
         savedUnit23 = GLStateManager.ctx().unit23TexCoordSetDuringDraw;
-        // Normalise the shared tessellator: an empty begin/end pair leaves it not drawing.
+        // Normalise the shared tessellator: an empty begin/end pair leaves it not drawing,
+        // and the reset empties it, so a compiling list's capture callback cannot bake a
+        // stale draw left by an earlier test into this test's list at glEndList.
         if (ImmediateModeRecorder.isDrawing()) {
             ImmediateModeRecorder.end();
         }
+        ImmediateModeRecorder.reset();
         error();
 
         var ctor = DirectGlCaptureEntry.class.getDeclaredConstructor();
@@ -75,6 +78,7 @@ final class BeginEndRefusalErrorContractTest {
             if (ImmediateModeRecorder.isDrawing()) {
                 ImmediateModeRecorder.end();
             }
+            ImmediateModeRecorder.reset();
             DisplayListManager.glDeleteLists(LIST_ID, 1);
             DisplayListManager.abortIfLeaked();
             GLStateManager.ctx().unit23TexCoordSetDuringDraw = savedUnit23;
@@ -207,8 +211,11 @@ final class BeginEndRefusalErrorContractTest {
         assertEquals(1, ImmediateModeRecorder.getInternalTessellator().getVertexCount(),
                 "the compiling primitive keeps its vertices");
         GLSMDraws.glEnd();
-        DisplayListManager.glEndList();
         assertEquals(GL11.GL_NO_ERROR, error(), "the valid compiling pair records no error");
+        // Abort instead of glEndList: closing a list that holds a valid draw builds its
+        // baked VBOs through native GL, which a headless test JVM cannot do.
+        DisplayListManager.abortIfLeaked();
+        org.soutalab.facet.vulkan.GlsmImmediateState.current().discardCompileSave();
     }
 
     private void dispatch(String name, long... callArgs) throws Exception {
