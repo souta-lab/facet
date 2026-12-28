@@ -236,7 +236,43 @@ public class FileNode {
 	 * opens no comment either; GLSL has no other quoted text.
 	 */
 	private static boolean blockCommentStateAfter(String line, boolean inBlockComment) {
+		// Most shader lines carry no comment token at all, and this ran
+		// a startsWith pair at every character of every line to learn
+		// that. Outside a block comment, no '/' means nothing can open
+		// or line-comment; inside one, no "*/" means it cannot close,
+		// and the first "*/" is the close (block comments do not nest
+		// and quotes inside one are prose), so the scan can start
+		// after it. Outside, the text before the first '/' is inert
+		// unless a quote opens before it, so a far first '/' lets the
+		// scan start there; token-bearing lines otherwise keep the
+		// exact scan below, quoted spans included.
 		int i = 0;
+
+		if (inBlockComment) {
+			int close = line.indexOf("*/");
+
+			if (close < 0) {
+				return true;
+			}
+
+			i = close + 2;
+			inBlockComment = false;
+		} else {
+			int slash = line.indexOf('/');
+
+			if (slash < 0) {
+				return false;
+			}
+
+			if (slash >= 8) {
+				int quote = line.indexOf('"');
+
+				if (quote < 0 || quote > slash) {
+					i = slash;
+				}
+			}
+		}
+
 		while (i < line.length()) {
 			if (inBlockComment) {
 				if (line.startsWith("*/", i)) {
