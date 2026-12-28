@@ -170,7 +170,7 @@ public class ShaderProperties {
 	// TODO: Is there a better solution than having ShaderPack pass a root path to ShaderProperties to be able to read textures?
 	public ShaderProperties(String contents, ShaderPackOptions shaderPackOptions, Iterable<StringPair> environmentDefines,
 							BufferBlendingSupport bufferBlendingSupport) {
-        final String preprocessedContents = PropertiesPreprocessor.preprocessSource(contents, shaderPackOptions, environmentDefines);
+        final String preprocessedContents = PropertiesPreprocessor.preprocessShaderPropertiesSource(contents, shaderPackOptions, environmentDefines);
 
 		String dumpDir = org.soutalab.facet.core.FacetDebugFlags.probeString("facet.shader.dumpPropertiesDir");
 		if (dumpDir != null && !dumpDir.isEmpty()) {
@@ -980,9 +980,12 @@ public class ShaderProperties {
 		// Layout directives parse from the preprocessed text like every other
 		// directive (#4064): a pack that gates its screen/profile/slider layout
 		// with #if/#else gets the active branch the author wrote, not
-		// duplicate-key last-wins over both branches on the raw file. Macro
-		// expansion inside layout values is therefore accepted as written
-		// intent, the same as every other directive family.
+		// duplicate-key last-wins over both branches on the raw file.
+		// Layout lines
+		// themselves are shielded from macro expansion on the way through
+		// preprocessing (see preprocessShaderPropertiesSource): their
+		// values name options, and an option name is also a macro here,
+		// so unshielded screen=BLOOM would lose the BLOOM token.
 		preprocessed.forEach((keyObject, valueObject) -> {
             final String key = (String) keyObject;
             final String value = (String) valueObject;
