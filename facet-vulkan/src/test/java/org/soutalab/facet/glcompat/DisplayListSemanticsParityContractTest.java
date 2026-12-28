@@ -54,14 +54,28 @@ final class DisplayListSemanticsParityContractTest {
     void getIntegerAnswersListIndex() throws Exception {
         Field glListId = DisplayListManager.class.getDeclaredField("glListId");
         glListId.setAccessible(true);
-        int previous = glListId.getInt(null);
+        Field glListMode = DisplayListManager.class.getDeclaredField("glListMode");
+        glListMode.setAccessible(true);
+        int previousId = glListId.getInt(null);
+        int previousMode = glListMode.getInt(null);
         try {
+            // The compiling state is the id/mode pair every production
+            // writer moves together (idle is -1/0); seed both halves, as
+            // glNewList does, not the id alone.
+            glListId.setInt(null, -1);
+            glListMode.setInt(null, 0);
+            assertEquals(0, DisplayListManager.getRecordingListId(),
+                    "GL_LIST_INDEX answers 0 when no list is being compiled");
+            assertEquals(0, GLSMQueries.glGetInteger(GL11.GL_LIST_INDEX),
+                    "the GLSM query answers 0 when no list is being compiled");
             glListId.setInt(null, 4242);
+            glListMode.setInt(null, GL11.GL_COMPILE);
             assertEquals(4242, DisplayListManager.getRecordingListId());
             assertEquals(4242, GLSMQueries.glGetInteger(GL11.GL_LIST_INDEX),
                     "GL_LIST_INDEX must answer the recording list id, like GL_LIST_MODE beside it");
         } finally {
-            glListId.setInt(null, previous);
+            glListId.setInt(null, previousId);
+            glListMode.setInt(null, previousMode);
         }
     }
 
