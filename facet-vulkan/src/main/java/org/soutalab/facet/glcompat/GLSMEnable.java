@@ -410,6 +410,13 @@ public final class GLSMEnable {
 
     public static boolean glIsEnabledi(int cap, int index) {
         GLStateManager.rejectExitCapture();
+        // A getter is an immediate query: a negative index (an unsigned index
+        // past every indexed capability's range) records GL_INVALID_VALUE
+        // unconditionally, including during GL_COMPILE, and answers false.
+        if (index < 0) {
+            EXECUTOR.recordError(GL11.GL_INVALID_VALUE);
+            return false;
+        }
         return EXECUTOR.isEnabledIndexed(cap, index);
     }
 
@@ -421,6 +428,15 @@ public final class GLSMEnable {
             if (mode == RecordMode.COMPILE) {
                 return;
             }
+        }
+        // Record first, then validate: compile-only stays silent above, and
+        // an executing refusal records GL_INVALID_VALUE before the executor
+        // or the cached blend/scissor enable can move. The tracker already
+        // dropped a negative index silently while markIndexedCapUnknown
+        // still invalidated the cached scalar enable.
+        if (index < 0) {
+            EXECUTOR.recordError(GL11.GL_INVALID_VALUE);
+            return;
         }
         EXECUTOR.enablei(cap, index);
         markIndexedCapUnknown(cap);
@@ -434,6 +450,10 @@ public final class GLSMEnable {
             if (mode == RecordMode.COMPILE) {
                 return;
             }
+        }
+        if (index < 0) {
+            EXECUTOR.recordError(GL11.GL_INVALID_VALUE);
+            return;
         }
         EXECUTOR.disablei(cap, index);
         markIndexedCapUnknown(cap);
