@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL14;
@@ -32,6 +33,7 @@ final class ClampNaNRefusalErrorContractTest {
     private static final int LIST_ID = 780281;
 
     private final boolean savedBypassCache = GLStateManager.BYPASS_CACHE;
+    private final Thread savedHolder = GLStateManager.getDrawableGLHolder();
     private final float[] savedBlend = query(GL14.GL_BLEND_COLOR);
     private final float[] savedClear = query(GL11.GL_COLOR_CLEAR_VALUE);
     private final double savedClearDepth = GLSMQueries.glGetDouble(GL11.GL_DEPTH_CLEAR_VALUE);
@@ -64,6 +66,16 @@ final class ClampNaNRefusalErrorContractTest {
         return DirectGlExecutor.EXECUTOR.getError();
     }
 
+    @BeforeEach
+    void pinCachingGate() {
+        // The alpha pair only lands in the ctx the query reads when
+        // caching is enabled (this thread is the drawable holder, or
+        // splash is complete); pin the holder so the seed cannot
+        // silently skip depending on which test class ran before.
+        GLStateManager.setDrawableGLHolder(Thread.currentThread());
+        error();
+    }
+
     @AfterEach
     void cleanup() {
         DisplayListManager.glDeleteLists(LIST_ID, 1);
@@ -79,6 +91,7 @@ final class ClampNaNRefusalErrorContractTest {
                 savedLatch[0], savedLatch[1], savedLatch[2], savedLatch[3]);
         GLStateManager.ctx().fragmentGeneration = savedFragmentGeneration;
         GLStateManager.ctx().batchStateGeneration = savedBatchGeneration;
+        GLStateManager.setDrawableGLHolder(savedHolder);
         error();
     }
 
