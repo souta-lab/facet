@@ -345,6 +345,21 @@ public class ConstDirectiveParser {
 		// landed as genuine values instead of refusing like the
 		// other non-GLSL spellings (08, 12u). Only ASCII digits for
 		// the radix may remain after the one sign and prefix above.
+		// The magnitude accumulates in that validation scan instead
+		// of rescanning the same digits with Long.parseLong after
+		// it, on every const/compute directive value at pack load.
+		// Accumulation stops once the magnitude would pass
+		// Long.MAX_VALUE (limit is Long.MAX_VALUE / radix and
+		// limitDigit its remainder), but the scan finishes, so a
+		// garbled tail still refuses as invalid and an all-digit
+		// long overflow still throws parseLong's own message from
+		// the delegation below; a magnitude that fits a long but
+		// not an int keeps the out-of-range refusal.
+		long magnitude = 0;
+		long limit = radix == 10 ? 922337203685477580L
+				: radix == 16 ? 576460752303423487L : 1152921504606846975L;
+		int limitDigit = radix == 16 ? 15 : 7;
+		boolean longOverflow = false;
 		for (int i = start; i < end; i++) {
 			char character = text.charAt(i);
 			int digit = character >= '0' && character <= '9' ? character - '0'
@@ -354,9 +369,19 @@ public class ConstDirectiveParser {
 			if (digit < 0 || digit >= radix) {
 				throw new NumberFormatException("invalid integer literal: " + text);
 			}
+			if (!longOverflow) {
+				if (magnitude > limit || (magnitude == limit && digit > limitDigit)) {
+					longOverflow = true;
+				} else {
+					magnitude = magnitude * radix + digit;
+				}
+			}
 		}
 
-		long magnitude = Long.parseLong(text, start, end, radix);
+		if (longOverflow) {
+			// Never returns: preserves parseLong's exact message.
+			Long.parseLong(text, start, end, radix);
+		}
 		long value = negative ? -magnitude : magnitude;
 
 		if (value < Integer.MIN_VALUE || value > Integer.MAX_VALUE) {
