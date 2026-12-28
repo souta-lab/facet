@@ -66,8 +66,9 @@ public final class GLSMBlend {
     // Lane 2 ledgers) answered a colour no blend or clear ever used, and a NaN
     // component -- which no clamp orders -- poisoned the recorded colour
     // outright. Clamp once here so cache, executor/tracker and ledgers agree;
-    // a NaN in any component refuses the whole call with state standing (the
-    // glClearDepth/glAlphaFunc shape). Recording stays first with the raw
+    // a NaN in any component refuses the whole call with GL_INVALID_VALUE and
+    // state standing (the glSampleCoverage shape; the glClearDepth/glAlphaFunc
+    // seats record the same error). Recording stays first with the raw
     // values, so GL_COMPILE is silent and replay clamps/refuses again.
     private static float clamp01(float value) {
         return Math.max(0.0f, Math.min(1.0f, value));
@@ -83,6 +84,7 @@ public final class GLSMBlend {
             return;
         }
         if (anyNaN(red, green, blue, alpha)) {
+            EXECUTOR.recordError(GL11.GL_INVALID_VALUE);
             return;
         }
         // Final locals, not the parameters: the record lambda above captures
@@ -249,6 +251,7 @@ public final class GLSMBlend {
             return;
         }
         if (anyNaN(red, green, blue, alpha)) {
+            EXECUTOR.recordError(GL11.GL_INVALID_VALUE);
             return;
         }
         final float clampedRed = clamp01(red);

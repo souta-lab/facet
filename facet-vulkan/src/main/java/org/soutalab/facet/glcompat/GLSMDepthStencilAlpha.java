@@ -91,9 +91,13 @@ public final class GLSMDepthStencilAlpha {
     // value instead (only the FramebufferClearState ledger clamped the
     // clear depth), so an out-of-range call left the query answering a
     // value the clear never used, and NaN -- which no clamp orders --
-    // poisoned the recorded state outright. Clamp once here, refuse NaN,
-    // and every mirror (cache, ledger, executor, deferred handler) sees
-    // the same value.
+    // poisoned the recorded state outright. Clamp once here, refuse NaN
+    // with GL_INVALID_VALUE (the glSampleCoverage shape; recording stays
+    // first, so compile-only is silent and replay records the error), and
+    // every mirror (cache, ledger, executor, deferred handler) sees the
+    // same value. glDepthRange below still refuses NaN silently: it has no
+    // display-list record yet, so an error there would fire at compile
+    // time; it joins this shape with its recording seat.
     private static double clamp01(double value) {
         return Math.max(0.0D, Math.min(1.0D, value));
     }
@@ -174,6 +178,7 @@ public final class GLSMDepthStencilAlpha {
             }
         }
         if (Double.isNaN(depth)) {
+            EXECUTOR.recordError(GL11.GL_INVALID_VALUE);
             return;
         }
         final double clamped = clamp01(depth);
@@ -196,6 +201,7 @@ public final class GLSMDepthStencilAlpha {
             return;
         }
         if (Float.isNaN(reference)) {
+            EXECUTOR.recordError(GL11.GL_INVALID_VALUE);
             return;
         }
         reference = clamp01(reference);
