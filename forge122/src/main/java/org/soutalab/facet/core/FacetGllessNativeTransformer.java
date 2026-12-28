@@ -3473,11 +3473,15 @@ public class FacetGllessNativeTransformer implements IClassTransformer {
             return true;
         }
         if ("(IJ)V".equals(descriptor) && name.endsWith("glGetPointerv")) {
+            // The GLSM seat owns the pname validation: a refused pname
+            // records GL_INVALID_ENUM and writes nothing, a defined one
+            // writes its pointer address. Zeroing unconditionally answered
+            // null for a live client pointer and stayed silent on an
+            // undefined pname.
+            method.visitVarInsn(Opcodes.ILOAD, 0);
             method.visitVarInsn(Opcodes.LLOAD, 1);
-            method.visitInsn(Opcodes.ICONST_1);
-            method.visitInsn(Opcodes.ICONST_1);
             method.visitMethodInsn(Opcodes.INVOKESTATIC, "org/soutalab/facet/core/FacetGllessHint",
-                    "glZeroOut", "(JIZ)V", false);
+                    "glGetPointerv", "(IJ)V", false);
             method.visitInsn(Opcodes.RETURN);
             return true;
         }

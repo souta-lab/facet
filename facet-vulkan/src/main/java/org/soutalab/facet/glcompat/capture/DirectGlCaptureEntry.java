@@ -3790,6 +3790,19 @@ public final class DirectGlCaptureEntry implements FunctionProvider {
             }
             return;
         }
+        if (fn.name.equals("glGetPointerv")) {
+            // (pname, params*) - the one status row whose out slot is c[1].
+            // The generic arm below would read c[2] as the out pointer and
+            // drop the call silently: no answer written, no error recorded
+            // for an undefined pname. The GLSM seat owns the validation; a
+            // refused pname writes nothing, a defined one writes its
+            // address (0 when no pointer is installed).
+            long address = GLSMVertexInput.glGetPointerv((int) c[0]);
+            if (address >= 0L && c[1] != 0L) {
+                MemoryUtil.memPutLong(c[1], address);
+            }
+            return;
+        }
         long out = c[2];
         if (out == 0L) {
             return;

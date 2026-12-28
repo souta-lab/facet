@@ -223,14 +223,47 @@ public final class GLSMVertexInput {
         ffpClientArrayPointer(VAOManager.CONV_SECONDARY_COLOR, size, type, true, stride, data);
     }
 
+    /**
+     * The address a {@code glGetPointerv} query answers, or -1 when the pname
+     * is refused. Only the eight conventional client-array pointer pnames and
+     * the feedback/selection buffer pointer pnames are defined for this
+     * query; anything else -- an undefined enum, a client-array size/type/
+     * stride/binding pname, {@code GL_VERTEX_ATTRIB_ARRAY_POINTER} (that one
+     * belongs to {@code glGetVertexAttribPointerv}) -- is
+     * {@code GL_INVALID_ENUM}. The seat answered null for every refused pname
+     * and recorded no error, so {@code glGetError} reported
+     * {@code GL_NO_ERROR} for a call GL defines as an error, and the raw
+     * routes answered a written 0 (transformer) or nothing at all (capture)
+     * the same silent way. A getter is an immediate query, not a display-list
+     * command, so the refusal records its error unconditionally, including
+     * inside {@code GL_COMPILE}, and moves no state; the raw routes write
+     * nothing for a refused pname and the answered address (0 for a defined
+     * pname with no pointer installed) otherwise. The feedback and selection
+     * buffer pointers are defined but not tracked as query seats here
+     * (selection is not emulated), so they answer 0 with no error rather
+     * than being refused as undefined. An address-form client pointer is
+     * stored as {@code clientAddress}, not in {@code offset}, so the query
+     * reads it too instead of answering null for a live pointer.
+     */
+    public static long glGetPointerv(int pname) {
+        if (pname == 0x0DF0 || pname == 0x0DF3) { // GL_FEEDBACK_BUFFER_POINTER / GL_SELECTION_BUFFER_POINTER
+            return 0L;
+        }
+        final int key = VAOManager.clientArrayField(pname, ctx().clientActiveTextureUnit);
+        if (key < 0 || (key & ~0xFF) != VAOManager.FIELD_POINTER) {
+            EXECUTOR.recordError(GL11.GL_INVALID_ENUM);
+            return -1L;
+        }
+        final VAOManager.Attrib a = ctx().vaos.conventional(key & 0xFF);
+        if (a == null) return 0L;
+        if (a.clientPointer != null) return MemoryUtilities.memAddress(a.clientPointer);
+        return a.clientAddress != 0L ? a.clientAddress : a.offset;
+    }
+
     public static ByteBuffer glGetPointer(int pname, long result_size) {
         rejectExitCapture();
-        final int key = VAOManager.clientArrayField(pname, ctx().clientActiveTextureUnit);
-        if ((key & ~0xFF) != VAOManager.FIELD_POINTER) return null;
-        final VAOManager.Attrib a = ctx().vaos.conventional(key & 0xFF);
-        if (a == null) return null;
-        final long address = a.clientPointer != null ? MemoryUtilities.memAddress(a.clientPointer) : a.offset;
-        return address == 0 ? null : MemoryUtilities.memByteBuffer(address, (int) result_size);
+        final long address = glGetPointerv(pname);
+        return address <= 0L ? null : MemoryUtilities.memByteBuffer(address, (int) result_size);
     }
 
     public static void glEnableClientState(int cap) {

@@ -1506,6 +1506,19 @@ public final class FacetGllessHint {
         org.soutalab.facet.glcompat.capture.DirectGlCaptureEntry.getBooleans(pname, params);
     }
 
+    /**
+     * A raw {@code glGetPointerv}: the GLSM seat validates the pname and
+     * answers the pointer address. A refused pname records
+     * {@code GL_INVALID_ENUM} there and leaves the caller's slot untouched;
+     * a defined pname writes its address, 0 when no pointer is installed.
+     */
+    public static void glGetPointerv(int pname, long params) {
+        long address = org.soutalab.facet.glcompat.GLSMVertexInput.glGetPointerv(pname);
+        if (address >= 0L && params != 0L) {
+            org.lwjgl.system.MemoryUtil.memPutLong(params, address);
+        }
+    }
+
     /** A raw {@code glIsEnabled}: answered by the same capability record the stub's queries use. */
     public static boolean glIsEnabled(int capability) {
         return org.soutalab.facet.glcompat.capture.DirectGlCaptureEntry.sharedEnabled(capability);
