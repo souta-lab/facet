@@ -35,6 +35,7 @@ import net.minecraft.entity.passive.EntityCow;
 import net.minecraft.entity.passive.EntityMooshroom;
 import net.minecraft.entity.passive.EntityPig;
 import net.minecraft.entity.passive.EntitySheep;
+import net.minecraft.entity.passive.EntitySquid;
 import net.minecraft.entity.passive.EntityVillager;
 import net.minecraft.entity.passive.EntityWolf;
 import net.minecraft.entity.player.EntityPlayer;
@@ -256,6 +257,20 @@ public final class CemAdapterRegistry {
             magmaCube.put("segment" + i, "segments[" + (i - 1) + "]");
         }
         register("magma_cube", EntityMagmaCube.class, magmaCube);
+
+        // Squid batch (issue #5926): OptiFine cem_model.txt part ids are
+        // body + tentacle1..tentacle8. Vanilla fields (MCP 1.12.2 names,
+        // per the Forge 1.12.2 javadoc): ModelSquid squidBody +
+        // squidTentacles[]. Squid has no registered parent kind to fall
+        // back to, so a squid.jem program was inert-named until now; the
+        // remaining unregistered kinds and bed stay inert-named for later
+        // batches.
+        Map<String, String> squid = new LinkedHashMap<>();
+        squid.put("body", "squidBody");
+        for (int i = 1; i <= 8; i++) {
+            squid.put("tentacle" + i, "squidTentacles[" + (i - 1) + "]");
+        }
+        register("squid", EntitySquid.class, squid);
     }
 
 
@@ -330,7 +345,9 @@ public final class CemAdapterRegistry {
             Map.entry("slimeRightEye", List.of("field_78198_b")),
             Map.entry("slimeMouth", List.of("field_78197_d")),
             Map.entry("core", List.of("field_78108_b")),
-            Map.entry("segments", List.of("field_78109_a")));
+            Map.entry("segments", List.of("field_78109_a")),
+            Map.entry("squidBody", List.of("field_78202_a")),
+            Map.entry("squidTentacles", List.of("field_78201_b")));
 
     private CemAdapterRegistry() {}
 
