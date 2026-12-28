@@ -9,6 +9,7 @@ import net.minecraft.client.model.ModelCow;
 import net.minecraft.client.model.ModelGhast;
 import net.minecraft.client.model.ModelMagmaCube;
 import net.minecraft.client.model.ModelSlime;
+import net.minecraft.client.model.ModelSquid;
 import net.minecraft.client.model.ModelRenderer;
 import net.minecraft.client.model.ModelSpider;
 import net.minecraft.client.model.ModelVillager;
@@ -23,6 +24,7 @@ import net.minecraft.entity.monster.EntitySpider;
 import net.minecraft.entity.monster.EntityWitch;
 import net.minecraft.entity.passive.EntityCow;
 import net.minecraft.entity.passive.EntityMooshroom;
+import net.minecraft.entity.passive.EntitySquid;
 import net.minecraft.entity.passive.EntityVillager;
 import org.junit.jupiter.api.Test;
 
@@ -52,7 +54,9 @@ class CemAdapterRegistryTest {
                 // blaze/ghast/slime batch (round 23 F12)
                 "blaze", "ghast", "slime",
                 // magma cube batch (round 23 F35)
-                "magma_cube"}) {
+                "magma_cube",
+                // squid batch (issue #5926)
+                "squid"}) {
             assertNotNull(CemAdapterRegistry.adapterForModel(kind), kind);
         }
         assertNull(CemAdapterRegistry.adapterForModel("unknown_kind"));
@@ -258,5 +262,28 @@ class CemAdapterRegistryTest {
         // Own kind first, inherited slime program remains the fallback.
         assertEquals(List.of("magma_cube", "slime"),
                 CemAdapterRegistry.modelNamesForClass(EntityMagmaCube.class));
+    }
+
+    @Test
+    void squidPartsResolveAgainstVanillaModelFields() {
+        // Issue #5926: every registered part id resolves against the vanilla
+        // ModelSquid (resolved key set equals the table key set, so a
+        // renamed/missing vanilla field or out-of-range tentacle index
+        // fails), and each tentacle is a distinct renderer. ModelSquid's
+        // fields are package-private, so identity is pinned by distinctness
+        // and the boundary parts rather than direct field access.
+        Map<String, ModelRenderer> parts = CemAdapterRegistry.resolveParts(
+                new ModelSquid(), CemAdapterRegistry.adapterForModel("squid"));
+        assertEquals(CemAdapterRegistry.adapterForModel("squid").partFields().keySet(),
+                parts.keySet());
+        assertEquals(9, parts.size());
+        assertEquals(9, new java.util.HashSet<>(parts.values()).size());
+        assertNotNull(parts.get("body"));
+        assertNotNull(parts.get("tentacle1"));
+        assertNotNull(parts.get("tentacle8"));
+
+        // No registered parent kind: squid resolves to itself only.
+        assertEquals(List.of("squid"),
+                CemAdapterRegistry.modelNamesForClass(EntitySquid.class));
     }
 }
