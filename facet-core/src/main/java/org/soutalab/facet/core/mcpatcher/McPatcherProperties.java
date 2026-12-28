@@ -375,23 +375,36 @@ public final class McPatcherProperties {
         // leading + and non-ASCII digits (Arabic-Indic, fullwidth),
         // landing each as the canonical value instead of falling back
         // like other garbled values. Optional - then ASCII digits
-        // only; plain forms (5, 05, -3) and overflow fallback are
-        // unchanged.
-        int digits = start < end && v.charAt(start) == '-' ? start + 1 : start;
+        // only; plain forms (5, 05, -3, -0) and overflow fallback are
+        // unchanged. Accumulate the magnitude in the digit scan
+        // itself (#1822) instead of validating the digits and then
+        // letting parseInt walk them again, throwing on overflow:
+        // the capped long cannot wrap however many digits follow,
+        // long leading zeros still land, and past the negative
+        // bound the fallback is already decided - a garbled tail
+        // falls back too - so the scan can stop there; a positive
+        // magnitude of exactly that bound is one past the maximum
+        // and falls back at the end.
+        boolean negative = start < end && v.charAt(start) == '-';
+        int digits = negative ? start + 1 : start;
         if (digits >= end) {
             return fallback;
         }
+        long magnitude = 0;
         for (int i = digits; i < end; i++) {
             char c = v.charAt(i);
             if (c < '0' || c > '9') {
                 return fallback;
             }
+            magnitude = magnitude * 10 + (c - '0');
+            if (magnitude > 2_147_483_648L) {
+                return fallback;
+            }
         }
-        try {
-            return Integer.parseInt(v, start, end, 10);
-        } catch (NumberFormatException e) {
+        if (!negative && magnitude > 2_147_483_647L) {
             return fallback;
         }
+        return negative ? (int) -magnitude : (int) magnitude;
     }
 
     public boolean getBoolean(String key, boolean fallback) {
