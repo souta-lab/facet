@@ -61,8 +61,35 @@ public final class GLSMDraws {
     /** Number of draw submissions issued through GLSM. */
     public static long drawCalls;
 
+    /** Whether {@code mode} names a primitive GL defines for glBegin (GL_POINTS..GL_POLYGON). */
+    public static boolean validBeginMode(int mode) {
+        return mode >= GL11.GL_POINTS && mode <= GL11.GL_POLYGON;
+    }
+
     public static void glBegin(int mode) {
         rejectExitCapture();
+        // GL defines only the ten primitive modes above; any other mode is
+        // GL_INVALID_ENUM, and a glBegin inside an open glBegin/glEnd pair
+        // is GL_INVALID_OPERATION with the open primitive unchanged. The
+        // seat previously opened the tessellator for any mode (so a bogus
+        // primitive was baked into a compiling display list and drawn on
+        // replay), and a nested glBegin reset the tessellator, silently
+        // discarding the open primitive's vertices; glGetError reported
+        // GL_NO_ERROR for both. The guards sit before the batch guard, the
+        // unit-2/3 texcoord flag and the tessellator, so a refused call
+        // moves no state. Immediate geometry is captured at compile time
+        // rather than recorded as a display-list command, so there is no
+        // replay re-entry to defer the error to: a refused glBegin inside
+        // GL_COMPILE records its error at once and bakes no draw, instead
+        // of baking a primitive replay would draw without an error.
+        if (!validBeginMode(mode)) {
+            EXECUTOR.recordError(GL11.GL_INVALID_ENUM);
+            return;
+        }
+        if (ImmediateModeRecorder.isDrawing()) {
+            EXECUTOR.recordError(GL11.GL_INVALID_OPERATION);
+            return;
+        }
         final boolean recording = DisplayListManager.isRecording();
         if (!recording) BatchStateGuard.beforeDraw();
         ctx().unit23TexCoordSetDuringDraw = false;
@@ -75,6 +102,15 @@ public final class GLSMDraws {
 
     public static void glEnd() {
         rejectExitCapture();
+        // A glEnd with no open glBegin is GL_INVALID_OPERATION and changes
+        // nothing; the seat previously let ImmediateModeRecorder.end()
+        // throw IllegalStateException out of the GL call (including on the
+        // raw capture and hint routes), so a mod's stray glEnd crashed it
+        // instead of recording the error GL defines.
+        if (!ImmediateModeRecorder.isDrawing()) {
+            EXECUTOR.recordError(GL11.GL_INVALID_OPERATION);
+            return;
+        }
         if (DisplayListManager.isRecording()) {
             final DirectTessellator result = ImmediateModeRecorder.end();
             if (result != null) {
