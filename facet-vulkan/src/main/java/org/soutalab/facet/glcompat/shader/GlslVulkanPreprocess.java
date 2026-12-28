@@ -290,40 +290,59 @@ public final class GlslVulkanPreprocess {
      * of landing as 8.
      */
     static int layoutQualifierValue(String text) {
+        // Sign, u suffix and radix prefix are bounds in place, and the
+        // magnitude accumulates in the validation scan itself: every
+        // layout(location =/binding = constant at shader compile used
+        // to pay up to three substring copies, a Character.digit
+        // validation scan, then Long.parseLong rescanning the same
+        // digits (with an overflow exception past the long bound).
+        // ASCII digits only, as before: a non-ASCII digit (Arabic-
+        // Indic, fullwidth) is not in the ranges below and refuses
+        // like any other garble. A magnitude past Integer.MAX_VALUE
+        // refuses at once - more digits only grow it and a garbled
+        // tail refuses either way, so the -1 is the same one the
+        // overflow catch and the range check returned. A negative
+        // nonzero magnitude likewise ends at -1; signed zero lands.
         int start = 0;
+        int end = text.length();
         boolean negative = false;
-        if (text.startsWith("+") || text.startsWith("-")) {
+        if (end > 0 && (text.charAt(0) == '+' || text.charAt(0) == '-')) {
             negative = text.charAt(0) == '-';
             start = 1;
         }
-        String digits = text.substring(start);
-        if (digits.endsWith("u") || digits.endsWith("U")) {
-            digits = digits.substring(0, digits.length() - 1);
+        if (end > start && (text.charAt(end - 1) == 'u' || text.charAt(end - 1) == 'U')) {
+            end--;
         }
         final int radix;
-        if (digits.startsWith("0x") || digits.startsWith("0X")) {
+        if (end - start >= 2 && text.charAt(start) == '0'
+                && (text.charAt(start + 1) == 'x' || text.charAt(start + 1) == 'X')) {
             radix = 16;
-            digits = digits.substring(2);
-        } else if (digits.length() > 1 && digits.charAt(0) == '0') {
+            start += 2;
+        } else if (end - start > 1 && text.charAt(start) == '0') {
             radix = 8;
-            digits = digits.substring(1);
+            start++;
         } else {
             radix = 10;
         }
-        if (digits.isEmpty()) return -1;
-        for (int i = 0; i < digits.length(); i++) {
-            if (Character.digit(digits.charAt(i), radix) < 0
-                    || digits.charAt(i) > 0x7F) {
+        if (start >= end) return -1;
+        int value = 0;
+        for (int i = start; i < end; i++) {
+            char c = text.charAt(i);
+            int digit;
+            if (c >= '0' && c <= '9') {
+                digit = c - '0';
+            } else if (c >= 'a' && c <= 'f') {
+                digit = c - 'a' + 10;
+            } else if (c >= 'A' && c <= 'F') {
+                digit = c - 'A' + 10;
+            } else {
                 return -1;
             }
+            if (digit >= radix) return -1;
+            if (value > (Integer.MAX_VALUE - digit) / radix) return -1;
+            value = value * radix + digit;
         }
-        try {
-            long value = Long.parseLong(digits, radix);
-            if (negative) value = -value;
-            return value < 0 || value > Integer.MAX_VALUE ? -1 : (int) value;
-        } catch (NumberFormatException overflow) {
-            return -1;
-        }
+        return negative && value != 0 ? -1 : value;
     }
 
     public static boolean renamesIdentifier(String name) {
