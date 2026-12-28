@@ -177,12 +177,20 @@ final class LegacyQueries {
         throw untracked(pname);
     }
 
-    /** Writes the whole vector at the buffer's current position; returns false when the pname is not handled here. */
+    /**
+     * Writes the vector at the buffer's current position, capped at the elements remaining
+     * there; returns false when the pname is not handled here. A buffer shorter than the
+     * pname's width takes the prefix that fits, as the array flavour below and the bypass
+     * tracker's vector answers already do: writing the whole width regardless threw
+     * {@code IndexOutOfBoundsException} after partially overwriting the caller's buffer, so
+     * the same query answered, capped, or crashed depending on the cache mode and spelling.
+     */
     static boolean getIntegerv(GLContextState glCtx, int pname, IntBuffer params) {
         final int desc = desc(pname);
         if (desc == 0) return false;
         final int pos = params.position();
-        writeInts(fillScratch(glCtx, pname), type(desc), count(desc), params, pos);
+        writeInts(fillScratch(glCtx, pname), type(desc),
+                Math.min(count(desc), params.remaining()), params, pos);
         return true;
     }
 
@@ -198,12 +206,17 @@ final class LegacyQueries {
         return true;
     }
 
-    /** Writes the whole vector at the buffer's current position; returns false when the pname is not handled here. */
+    /**
+     * Writes the vector at the buffer's current position, capped at the elements remaining
+     * there, for the same reason as {@link #getIntegerv(GLContextState, int, IntBuffer)};
+     * returns false when the pname is not handled here.
+     */
     static boolean getBooleanv(GLContextState glCtx, int pname, ByteBuffer params) {
         final int desc = desc(pname);
         if (desc == 0) return false;
         final int pos = params.position();
-        writeBooleans(fillScratch(glCtx, pname), count(desc), params, pos);
+        writeBooleans(fillScratch(glCtx, pname),
+                Math.min(count(desc), params.remaining()), params, pos);
         return true;
     }
 
