@@ -975,27 +975,14 @@ public final class SkyLayer {
         return value;
     }
 
-    // Plain-digit guards in this class run for every time field, range end and
-    // plain integer a sky layer declares on pack load. Each used to
-    // allocate a chars() stream (plus its lambda) just to scan a short
-    // token; these in-place scans accept exactly the same spellings:
-    // non-empty, every char in '0'..'9' (fullwidth and other Unicode
-    // digits still miss), and for signed zero every char '0'.
-    // Package-private pure seats so the contract test judges the scans
+    // Plain-digit guards in this class run for every time field and range
+    // end a sky layer declares on pack load. Each used to allocate a
+    // chars() stream (plus its lambda) just to scan a short token; these
+    // in-place scans accept exactly the same spellings: non-empty, every
+    // char in '0'..'9' (fullwidth and other Unicode digits still miss),
+    // and for signed zero every char '0'.
+    // Package-private pure seat so the contract test judges the scan
     // directly against the old stream form.
-    static boolean isPlainDigits(String text) {
-        if (text.isEmpty()) {
-            return false;
-        }
-        for (int i = 0; i < text.length(); i++) {
-            char c = text.charAt(i);
-            if (c < '0' || c > '9') {
-                return false;
-            }
-        }
-        return true;
-    }
-
     static boolean isAllZeroDigits(String text) {
         if (text.isEmpty()) {
             return false;
@@ -1464,12 +1451,39 @@ public final class SkyLayer {
      * even though the grammar writes plain digits, mirroring the sky
      * range ends. Garbled forms throw like {@code parseInt} did, so
      * callers keep their existing invalid/rejected handling.
+     *
+     * <p>The value accumulates in the digit scan itself instead of
+     * validating first and letting {@code Integer.parseInt} walk the
+     * same digits a second time (throwing on overflow). Accumulation
+     * stops once the value passes {@code Integer.MAX_VALUE} but the
+     * scan finishes, so a garbled tail still reports as garbled and
+     * only an all-digit overflow reports the {@code parseInt}
+     * overflow message; long leading zeros still land on their value.
      */
     private static int parsePlainInt(String text) {
-        if (!isPlainDigits(text)) {
+        if (text.isEmpty()) {
             throw new NumberFormatException("not plain digits: " + text);
         }
-        return Integer.parseInt(text);
+        int value = 0;
+        boolean overflow = false;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c < '0' || c > '9') {
+                throw new NumberFormatException("not plain digits: " + text);
+            }
+            if (!overflow) {
+                int digit = c - '0';
+                if (value > (Integer.MAX_VALUE - digit) / 10) {
+                    overflow = true;
+                } else {
+                    value = value * 10 + digit;
+                }
+            }
+        }
+        if (overflow) {
+            throw new NumberFormatException("For input string: \"" + text + "\"");
+        }
+        return value;
     }
 
     /**
