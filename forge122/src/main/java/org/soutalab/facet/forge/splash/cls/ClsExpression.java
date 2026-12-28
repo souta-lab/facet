@@ -364,71 +364,108 @@ final class ClsExpression {
             int start = cursor;
             if (source.startsWith("0x", cursor) || source.startsWith("0X", cursor)) {
                 cursor += 2;
-                while (cursor < source.length()
-                        && (isAsciiHexDigit(source.charAt(cursor)) || source.charAt(cursor) == '_')) cursor++;
-                // Parse the hex digits from their bounds: the substring
-                // plus underscore strip this replaces allocated a copy
-                // (and rescanned it) for every hex literal compiled,
-                // although only an underscore needs stripping at all.
-                int underscoreAt = source.indexOf('_', start + 2);
-                if (underscoreAt < 0 || underscoreAt >= cursor) {
-                    try {
-                        return Long.parseUnsignedLong(source, start + 2, cursor, 16);
-                    } catch (NumberFormatException overflow) {
-                        // Only overflow reaches here (the scan above
-                        // admits hex digits alone; the empty form's
-                        // message already matches). The bounds parse
-                        // names the whole source in its message, so
-                        // restore the literal-only wording the
-                        // substring parse produced.
-                        if (cursor == start + 2) throw overflow;
-                        throw new NumberFormatException("String value "
-                                + source.substring(start + 2, cursor)
-                                + " exceeds range of unsigned long.");
+                // Accumulate the unsigned magnitude in the digit scan
+                // itself: the bounds parse (and, with an underscore,
+                // the substring copy plus strip) rescanned digits
+                // this scan already walked, for every hex literal
+                // compiled. A digit that would shift past 64 bits
+                // marks overflow and the scan finishes, so the
+                // refusal below names the whole literal exactly as
+                // the parse did; the copy is paid only there.
+                long value = 0;
+                boolean overflow = false;
+                boolean anyDigit = false;
+                boolean underscore = false;
+                while (cursor < source.length()) {
+                    char c = source.charAt(cursor);
+                    if (c == '_') {
+                        underscore = true;
+                        cursor++;
+                        continue;
                     }
+                    if (!isAsciiHexDigit(c)) break;
+                    anyDigit = true;
+                    int digit = c <= '9' ? c - '0' : (c | 32) - 'a' + 10;
+                    if (!overflow) {
+                        if ((value >>> 60) != 0) overflow = true;
+                        else value = (value << 4) | digit;
+                    }
+                    cursor++;
                 }
-                return Long.parseUnsignedLong(source.substring(start + 2, cursor).replace("_", ""), 16);
+                if (!anyDigit) {
+                    // Empty and underscore-only forms both stripped
+                    // to the empty string the parse refused.
+                    throw new NumberFormatException(
+                            "For input string: \"\" under radix 16");
+                }
+                if (overflow) {
+                    String digits = source.substring(start + 2, cursor);
+                    if (underscore) digits = digits.replace("_", "");
+                    throw new NumberFormatException("String value " + digits
+                            + " exceeds range of unsigned long.");
+                }
+                return value;
             }
-            digits();
+            // Accumulate a plain integer's magnitude in its digit
+            // scan: the shape scan and the bounds parse (or, with an
+            // underscore, the substring copy plus strip plus parse)
+            // each rescanned digits this scan already walked, for
+            // every number literal compiled. Growth stops at the
+            // overflow bound and the scan finishes, so a garbled or
+            // floating tail still rules the shape; a floating
+            // literal discards the magnitude and keeps its string
+            // for Double, paying the strip only when an underscore
+            // is actually present.
+            long magnitude = 0;
+            boolean overflow = false;
+            boolean underscore = false;
+            boolean anyDigit = false;
+            while (cursor < source.length()) {
+                char c = source.charAt(cursor);
+                if (c == '_') {
+                    underscore = true;
+                    cursor++;
+                    continue;
+                }
+                if (!isAsciiDigit(c)) break;
+                anyDigit = true;
+                int digit = c - '0';
+                if (!overflow) {
+                    if (magnitude > (Long.MAX_VALUE - digit) / 10) overflow = true;
+                    else magnitude = magnitude * 10 + digit;
+                }
+                cursor++;
+            }
+            boolean floating = false;
             if (cursor < source.length() && source.charAt(cursor) == '.'
                     && fractionDot(start)) {
+                floating = true;
                 cursor++;
-                digits();
+                underscore |= digits();
             }
             if (cursor < source.length() && (source.charAt(cursor) == 'e' || source.charAt(cursor) == 'E')) {
+                floating = true;
                 cursor++;
                 if (cursor < source.length() && (source.charAt(cursor) == '-' || source.charAt(cursor) == '+')) cursor++;
-                digits();
+                underscore |= digits();
             }
-            // One bounds scan decides the shape the substring copy used
-            // to: floating (dot or exponent marker) and whether any
-            // underscore needs stripping. A plain integer then parses
-            // from its bounds with no copy at all; a floating literal
-            // still needs its string for Double, but only pays the
-            // strip when an underscore is actually present.
-            boolean floating = false;
-            boolean underscore = false;
-            for (int i = start; i < cursor; i++) {
-                char c = source.charAt(i);
-                if (c == '.' || c == 'e' || c == 'E') floating = true;
-                else if (c == '_') underscore = true;
-            }
-            if (!floating && !underscore) {
-                try {
-                    return Long.parseLong(source, start, cursor, 10);
-                } catch (NumberFormatException overflow) {
-                    // Digits alone reach here, so only overflow: restore
-                    // the substring parse's message wording.
-                    throw new NumberFormatException(
-                            "For input string: \"" + source.substring(start, cursor) + "\"");
+            if (!floating) {
+                if (!anyDigit) {
+                    // A bare dot the fraction rule refused leaves an
+                    // empty literal, which the bounds parse refused.
+                    throw new NumberFormatException("For input string: \"\"");
                 }
+                if (overflow) {
+                    String digits = source.substring(start, cursor);
+                    if (underscore) digits = digits.replace("_", "");
+                    throw new NumberFormatException(
+                            "For input string: \"" + digits + "\"");
+                }
+                return magnitude;
             }
             String value = source.substring(start, cursor);
             if (underscore) value = value.replace("_", "");
-            if (floating) {
-                return number(Double.valueOf(value));
-            }
-            return Long.valueOf(value);
+            return number(Double.valueOf(value));
         }
 
         /**
@@ -465,9 +502,15 @@ final class ClsExpression {
                     || !Character.isJavaIdentifierStart(source.charAt(next));
         }
 
-        private void digits() {
+        /** Consumes digits/underscores; reports whether an underscore was among them. */
+        private boolean digits() {
+            boolean underscore = false;
             while (cursor < source.length()
-                    && (isAsciiDigit(source.charAt(cursor)) || source.charAt(cursor) == '_')) cursor++;
+                    && (isAsciiDigit(source.charAt(cursor)) || source.charAt(cursor) == '_')) {
+                if (source.charAt(cursor) == '_') underscore = true;
+                cursor++;
+            }
+            return underscore;
         }
 
         // Numeric literals write ASCII digits only, like the ASCII
