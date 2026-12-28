@@ -20,8 +20,6 @@ import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Predicate;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 public class ShaderTransformer {
     private static final float MID_TEX_SCALE = 1.0f;
@@ -87,7 +85,6 @@ public class ShaderTransformer {
     // whenever the active capabilities change; under a single set of caps the
     // derived tables are exactly the ones the old class-init derivation built.
     private static volatile PackCompilerCapabilities hoistCaps;
-    private static volatile Pattern hoistPattern;
     private static volatile VersionRequirement[] hoistRequirements;
     private static volatile int maxSupportedHoistVersion;
 
@@ -105,18 +102,12 @@ public class ShaderTransformer {
     }
 
     private static void buildHoistState(PackCompilerCapabilities caps) {
-        StringBuilder patternBuilder = new StringBuilder();
         VersionRequirement[] supported = new VersionRequirement[VERSION_REQUIREMENTS.length];
         int supportedCount = 0;
         int maxVersion = 0;
 
         for (VersionRequirement req : VERSION_REQUIREMENTS) {
             if (req.supported.test(caps)) {
-                if (!patternBuilder.isEmpty()) {
-                    patternBuilder.append('|');
-                }
-                patternBuilder.append("\\b").append(Pattern.quote(req.keyword))
-                        .append(req.keyword.endsWith("image") ? "\\w*\\b" : "\\b");
                 supported[supportedCount++] = req;
                 maxVersion = Math.max(maxVersion, req.minVersion);
             }
@@ -126,7 +117,6 @@ public class ShaderTransformer {
         java.util.Arrays.sort(supported, 0, supportedCount,
                 java.util.Comparator.comparingInt(VersionRequirement::minVersion).reversed());
 
-        hoistPattern = patternBuilder.isEmpty() ? null : Pattern.compile(patternBuilder.toString());
         hoistRequirements = supportedCount == 0 ? null
                 : java.util.Arrays.copyOf(supported, supportedCount);
         maxSupportedHoistVersion = maxVersion;
@@ -140,50 +130,61 @@ public class ShaderTransformer {
     }
 
     // Package-private for the contract test; the scan itself is unchanged
-    // in what it decides, only in how a match is identified.
+    // in what it decides, only in how a match is found.
     static int getRequiredVersion(String shaderSource, int declaredVersion) {
         ensureHoistState();
-        Pattern pat = hoistPattern;
         VersionRequirement[] requirements = hoistRequirements;
-        if (pat == null || requirements == null || declaredVersion >= maxSupportedHoistVersion) {
+        if (requirements == null || declaredVersion >= maxSupportedHoistVersion) {
             return declaredVersion;
         }
 
-        Matcher m = pat.matcher(shaderSource);
+        // Second-round perf fix for seat 430 under #1822: find each
+        // keyword with the intrinsic indexOf instead of scanning the
+        // whole source with the keyword-alternation regex, whose
+        // backtracking matcher paid per character of shader whether or
+        // not any keyword was present. Requirements are sorted highest
+        // first, so the first entry at or below the version already
+        // required ends the scan, and a keyword that cannot raise the
+        // version is never searched for. The rulings are the regex's:
+        // a keyword needs a word boundary on the left (the start of the
+        // source or a non-word character, word characters being the
+        // regex \w set [a-zA-Z0-9_]), an image keyword matches by
+        // prefix (iimage2D counts as iimage, the \w* tail), and every
+        // other keyword needs the boundary on the right too, so
+        // lookalikes (uintx, xuint, std4300) do not hoist.
         int required = declaredVersion;
-        while (m.find()) {
-            // Identify the matched keyword by its bounds in the source
-            // instead of copying the token out with group() and hashing
-            // it into a map: uint/flat-style keywords occur throughout a
-            // shader and this scan runs per stage, twice per transform.
-            // The rulings are the old ones: an image keyword matches by
-            // prefix (iimage2D counts as iimage), every other keyword
-            // matches the whole token, and only a requirement above the
-            // version already required can raise it - entries are sorted
-            // highest first, so the first entry at or below it ends the
-            // identification for this match.
-            int start = m.start();
-            int length = m.end() - start;
-            for (VersionRequirement req : requirements) {
-                if (req.minVersion <= required) {
+        for (VersionRequirement req : requirements) {
+            if (req.minVersion <= required) {
+                break;
+            }
+            String keyword = req.keyword;
+            boolean image = keyword.endsWith("image");
+            int from = 0;
+            while (true) {
+                int at = shaderSource.indexOf(keyword, from);
+                if (at < 0) {
                     break;
                 }
-                String keyword = req.keyword;
-                boolean matches = keyword.endsWith("image")
-                        ? length >= keyword.length()
-                                && shaderSource.regionMatches(start, keyword, 0, keyword.length())
-                        : length == keyword.length()
-                                && shaderSource.regionMatches(start, keyword, 0, keyword.length());
-                if (matches) {
+                int end = at + keyword.length();
+                boolean left = at == 0 || !isKeywordWordChar(shaderSource.charAt(at - 1));
+                boolean right = image || end >= shaderSource.length()
+                        || !isKeywordWordChar(shaderSource.charAt(end));
+                if (left && right) {
                     required = req.minVersion;
                     break;
                 }
+                from = at + 1;
             }
             if (required >= maxSupportedHoistVersion) {
                 break;
             }
         }
         return required;
+    }
+
+    /** Whether {@code c} is in the regex {@code \w} set the old scan's boundaries used. */
+    private static boolean isKeywordWordChar(char c) {
+        return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_';
     }
 
     public static <P extends Parameters> Map<PatchShaderType, String> transform(
