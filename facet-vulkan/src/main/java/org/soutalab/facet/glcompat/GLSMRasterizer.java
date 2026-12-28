@@ -235,18 +235,22 @@ public final class GLSMRasterizer {
                 return;
             }
         }
-        // GL clamps the repeat factor into [1,256] rather than erroring, so
-        // clamp once here: this seat's recorded factor (mirrored into the
-        // executor tracker for the bypass-cache query route, and packed
-        // into the stipple uniform) is what GL_LINE_STIPPLE_REPEAT answers
-        // from, so storing the raw factor made the query report a repeat
-        // GL never held and packed an out-of-range repeat into the shader.
-        // Recording above still comes first, so compile-only records the
-        // call silently and the clamp lands on replay.
-        final int clamped = Math.max(1, Math.min(256, factor));
-        mod(ctx().lineState).setStippleFactor(clamped);
+        // GL rejects a repeat factor outside [1,256] with
+        // GL_INVALID_VALUE; it does not clamp. Recording above still
+        // comes first, so compile-only records the call silently and the
+        // refusal (and its error) lands on replay, while
+        // compile-and-execute refuses at once and again on replay. A
+        // refused call moves nothing: neither the recorded pair (which
+        // GL_LINE_STIPPLE_REPEAT/PATTERN answer from and the stipple
+        // uniform packs) nor its executor-tracker mirror for the
+        // bypass-cache query route.
+        if (factor < 1 || factor > 256) {
+            EXECUTOR.recordError(GL11.GL_INVALID_VALUE);
+            return;
+        }
+        mod(ctx().lineState).setStippleFactor(factor);
         mod(ctx().lineState).setStipplePattern(pattern);
-        EXECUTOR.lineStipple(clamped, pattern);
+        EXECUTOR.lineStipple(factor, pattern);
     }
 
     public static void glPointSize(float size) {

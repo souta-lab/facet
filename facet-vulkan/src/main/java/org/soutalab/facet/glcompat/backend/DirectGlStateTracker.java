@@ -170,8 +170,8 @@ public final class DirectGlStateTracker {
     // the blanket 0/false. GL initial values are 1.0 and false.
     float sampleCoverageValue = 1.0f;
     boolean sampleCoverageInvert;
-    // glLineStipple's pair, mirrored from the GLSM seat (which clamps the
-    // factor into [1,256] before calling the executor): the bypass-cache
+    // glLineStipple's pair, mirrored from the GLSM seat (which refuses a
+    // factor outside [1,256] before calling the executor): the bypass-cache
     // query route answers GL_LINE_STIPPLE_REPEAT / GL_LINE_STIPPLE_PATTERN
     // from here, so without this record it answered the blanket 0. GL
     // initial values are factor 1 and pattern 0xFFFF.
