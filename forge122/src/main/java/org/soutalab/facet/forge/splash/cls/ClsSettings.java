@@ -44,6 +44,15 @@ record ClsSettings(boolean enabled, String root, List<String> random, int fps) {
     // every \R line-break spelling, ASCII-only stripping (a Unicode
     // pad keeps its pad and misses), comments and blank lines skipped
     // inside the random list too, and the 128-entry cap.
+    //
+    // Second-round seat 409: the bounds scan still tested every
+    // character against all seven line-break spellings, and rescanned
+    // each key line for its '='. A large config whose only breaks are
+    // LF or CRLF now finds line ends and separators with indexOf; the
+    // guard that proves that shape costs more than it saves on a
+    // small config (measured), so small configs and any config with
+    // a rarer break keep a scalar scan whose break test is one mask
+    // dispatch instead of seven comparisons. Same rulings either way.
     static ClsSettings parse(String config) {
         boolean enabled = true;
         String root = "sample/default";
@@ -51,11 +60,18 @@ record ClsSettings(boolean enabled, String root, List<String> random, int fps) {
         List<String> random = new ArrayList<>();
         boolean list = false;
         int length = config.length();
+        boolean indexOfLines = length >= 4096 && onlyLfOrCrlfBreaks(config);
         int pos = 0;
         while (pos <= length) {
-            int lineEnd = pos;
-            while (lineEnd < length && !isLineBreak(config.charAt(lineEnd))) {
-                lineEnd++;
+            int lineEnd;
+            if (indexOfLines) {
+                int newline = config.indexOf('\n', pos);
+                lineEnd = newline < 0 ? length : newline;
+            } else {
+                lineEnd = pos;
+                while (lineEnd < length && !isLineBreak(config.charAt(lineEnd))) {
+                    lineEnd++;
+                }
             }
             int start = stripStart(config, pos, lineEnd);
             int end = stripEnd(config, start, lineEnd);
@@ -69,11 +85,17 @@ record ClsSettings(boolean enabled, String root, List<String> random, int fps) {
                 } else if (isRandomConfigsOpen(config, start, end)) {
                     list = true;
                 } else {
-                    int separator = -1;
-                    for (int i = start; i < end; i++) {
-                        if (config.charAt(i) == '=') {
-                            separator = i;
-                            break;
+                    int separator;
+                    if (indexOfLines) {
+                        int equals = config.indexOf('=', start);
+                        separator = equals >= 0 && equals < end ? equals : -1;
+                    } else {
+                        separator = -1;
+                        for (int i = start; i < end; i++) {
+                            if (config.charAt(i) == '=') {
+                                separator = i;
+                                break;
+                            }
                         }
                     }
                     if (separator >= 0) {
@@ -106,10 +128,36 @@ record ClsSettings(boolean enabled, String root, List<String> random, int fps) {
         return new ClsSettings(enabled, root, List.copyOf(random), fps);
     }
 
+    /**
+     * Whether every line break in the config is LF or CRLF, so an
+     * {@code indexOf('\n')} line end (with the CR stripped as
+     * whitespace, as before) splits exactly where the scalar
+     * {@code \R} scan would. Any rarer break spelling, or a CR not
+     * followed by LF, keeps the scalar scan.
+     */
+    private static boolean onlyLfOrCrlfBreaks(String config) {
+        if (config.indexOf('\u000b') >= 0 || config.indexOf('\f') >= 0
+                || config.indexOf('\u0085') >= 0 || config.indexOf('\u2028') >= 0
+                || config.indexOf('\u2029') >= 0) {
+            return false;
+        }
+        int length = config.length();
+        int cr = config.indexOf('\r');
+        while (cr >= 0) {
+            if (cr + 1 >= length || config.charAt(cr + 1) != '\n') {
+                return false;
+            }
+            cr = config.indexOf('\r', cr + 1);
+        }
+        return true;
+    }
+
     /** The {@code \R} line-break spellings: CR, LF, VT, FF, NEL, LS, PS. */
     private static boolean isLineBreak(char c) {
-        return c == '\r' || c == '\n' || c == '\u000b' || c == '\f'
-                || c == '\u0085' || c == '\u2028' || c == '\u2029';
+        // Bits 10-13 of the mask are LF, VT, FF, CR; the three
+        // non-ASCII spellings are checked by name.
+        return c < 64 ? ((0x3C00L >>> c) & 1L) != 0
+                : c == '\u0085' || c == '\u2028' || c == '\u2029';
     }
 
     /**
