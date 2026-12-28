@@ -1010,42 +1010,59 @@ public record CtmRule(
         // Ends are plain digits, a negative end only as -N (or (-N)):
         // parseInt would also accept a leading '+' (+64) and signed
         // zero (-0), landing them as the plain form, mirroring CIT
-        // range ends.
+        // range ends. The magnitude accumulates in the digit scan
+        // itself instead of the scan, a zero scan and parseInt each
+        // re-reading the digits: at most ten digits accumulate
+        // unchecked into a long, a longer run stops growing once
+        // past the bound (so it cannot wrap) but the scan finishes,
+        // so a garbled tail and an all-digit overflow both refuse,
+        // and signed zero is the accumulated zero under '-'.
         int digitsFrom = start < end && text.charAt(start) == '-' ? start + 1 : start;
-        if (digitsFrom == end || !allAsciiDigits(text, digitsFrom, end)
-                || (digitsFrom > start && allZeros(text, digitsFrom, end))) {
+        if (digitsFrom == end) {
             return null;
         }
-        try {
-            int value = Integer.parseInt(text, start, end, 10);
-            // Parentheses are only the negative-end spelling
-            // ((-64)-(-1)); a parenthesised non-negative end such as
-            // (64) or (-0) is garbled, not the plain 64/0 form.
-            return parenthesised && value >= 0 ? null : value;
-        } catch (NumberFormatException e) {
+        long magnitude = 0;
+        if (end - digitsFrom <= 10) {
+            for (int i = digitsFrom; i < end; i++) {
+                char c = text.charAt(i);
+                if (c < '0' || c > '9') {
+                    return null;
+                }
+                magnitude = magnitude * 10 + (c - '0');
+            }
+        } else {
+            for (int i = digitsFrom; i < end; i++) {
+                char c = text.charAt(i);
+                if (c < '0' || c > '9') {
+                    return null;
+                }
+                if (magnitude <= 2147483648L) {
+                    magnitude = magnitude * 10 + (c - '0');
+                }
+            }
+        }
+        boolean negative = digitsFrom > start;
+        if (magnitude > (negative ? 2147483648L : Integer.MAX_VALUE)
+                || (negative && magnitude == 0)) {
             return null;
         }
+        int value = negative ? (int) -magnitude : (int) magnitude;
+        // Parentheses are only the negative-end spelling
+        // ((-64)-(-1)); a parenthesised non-negative end such as
+        // (64) or (-0) is garbled, not the plain 64/0 form.
+        return parenthesised && value >= 0 ? null : value;
     }
 
-    // In-place digit scans over a bounds range: the chars() streams
-    // these replace built a stream pipeline per weights= token /
-    // heights= end at pack scan. An empty range reads true, exactly
-    // as allMatch ruled it; callers keep their own emptiness checks.
-    // ASCII only, so a Unicode digit still refuses like the stream
+    // In-place digit scan over a bounds range: the chars() stream
+    // this replaces built a stream pipeline per weights= token at
+    // pack scan. An empty range reads true, exactly as allMatch
+    // ruled it; callers keep their own emptiness checks. ASCII
+    // only, so a Unicode digit still refuses like the stream
     // predicate ruled it.
     private static boolean allAsciiDigits(String text, int from, int to) {
         for (int i = from; i < to; i++) {
             char c = text.charAt(i);
             if (c < '0' || c > '9') {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    private static boolean allZeros(String text, int from, int to) {
-        for (int i = from; i < to; i++) {
-            if (text.charAt(i) != '0') {
                 return false;
             }
         }
