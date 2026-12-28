@@ -11,6 +11,7 @@ import org.anarres.cpp.StringLexerSource;
 import org.anarres.cpp.Token;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -22,9 +23,33 @@ public class PropertiesPreprocessor {
 	// jcpp would eat or misread survive preprocessing verbatim.
 	private static final String BACKSLASH_MARKER = "IRIS_PASSTHROUGHBACKSLASH";
 	private static final String HASH_MARKER = "IRIS_PASSTHROUGHHASH";
+	// Whole layout-directive lines (sliders/profile/screen family) are
+	// swapped for this marker plus hex before jcpp and restored after,
+	// in preprocessShaderPropertiesSource only; see shieldLayoutLines.
+	private static final String LAYOUT_LINE_MARKER = "IRISLAYOUTLINE";
 
 	// Derived from ShaderProcessor.glslPreprocessSource, which is derived from GlShader from Canvas, licenced under LGPL
 	public static String preprocessSource(String source, ShaderPackOptions shaderPackOptions, Iterable<StringPair> environmentDefines) {
+		return preprocessSource(source, shaderPackOptions, environmentDefines, false);
+	}
+
+	/**
+	 * shaders.properties only (#4064): layout directives parse from the
+	 * preprocessed text so #if-gated layout resolves as written, but their
+	 * lines are shielded from macro expansion and line cleaning on the way
+	 * through. A layout value names options, and an option name is also a
+	 * preprocessor macro here (boolean options expand to nothing, string
+	 * options to their value), so unshielded {@code screen=BLOOM} lost the
+	 * BLOOM token entirely; a Unicode line separator padding a column
+	 * count was likewise cleaned into a canonical count the raw parse
+	 * refuses. Gating still applies: a shielded line inside an inactive
+	 * branch is removed with the branch.
+	 */
+	public static String preprocessShaderPropertiesSource(String source, ShaderPackOptions shaderPackOptions, Iterable<StringPair> environmentDefines) {
+		return preprocessSource(source, shaderPackOptions, environmentDefines, true);
+	}
+
+	private static String preprocessSource(String source, ShaderPackOptions shaderPackOptions, Iterable<StringPair> environmentDefines, boolean shieldLayoutLines) {
 		if (source.contains(PropertyCollectingListener.PROPERTY_MARKER) || source.contains(BACKSLASH_MARKER) || source.contains(HASH_MARKER)) {
 			throw new RuntimeException("Some shader author is trying to exploit internal Iris implementation details, stop!");
 		}
@@ -41,7 +66,7 @@ public class PropertiesPreprocessor {
 		}
 		stringValues.forEach((name, value) -> macros.add(new StringPair(name, value)));
 
-		final PreprocessedSourceCache.Key cacheKey = PreprocessedSourceCache.key("properties", source, macros);
+		final PreprocessedSourceCache.Key cacheKey = PreprocessedSourceCache.key(shieldLayoutLines ? "properties-layout-shielded" : "properties", source, macros);
 		final String cached = PreprocessedSourceCache.get(cacheKey);
 		if (cached != null) {
 			return cached;
@@ -74,7 +99,7 @@ public class PropertiesPreprocessor {
 				}
 			});
 
-			final String preprocessed = process(pp, source);
+			final String preprocessed = process(pp, source, shieldLayoutLines);
 			PreprocessedSourceCache.put(cacheKey, preprocessed);
 
 			return preprocessed;
@@ -102,13 +127,20 @@ public class PropertiesPreprocessor {
 			}
 		}
 
-		return process(preprocessor, source);
+		return process(preprocessor, source, false);
 	}
 
-	private static String process(Preprocessor preprocessor, String source) {
+	private static String process(Preprocessor preprocessor, String source, boolean shieldLayoutLines) {
 		preprocessor.setListener(new PropertiesCommentListener());
 		PropertyCollectingListener listener = new PropertyCollectingListener();
 		preprocessor.setListener(listener);
+
+		if (shieldLayoutLines) {
+			if (source.contains(LAYOUT_LINE_MARKER)) {
+				throw new RuntimeException("Some shader author is trying to exploit internal Iris implementation details, stop!");
+			}
+			source = shieldLayoutLines(source);
+		}
 
 		// This removes trailing whitespace on lines, fixing an issue with whitespace after
 		// line continuations (see PreprocessorTest#testWeirdPropertiesLineContinuation)
@@ -153,7 +185,176 @@ public class PropertiesPreprocessor {
 
 		source = builder.toString();
 
-		return (listener.collectLines() + source).replace(BACKSLASH_MARKER, "\\").replace(HASH_MARKER, "#");
+		String result = (listener.collectLines() + source).replace(BACKSLASH_MARKER, "\\").replace(HASH_MARKER, "#");
+		// Restore last: a shielded layout line comes back verbatim, # and
+		// backslashes included, exactly as the raw parse read it.
+		return shieldLayoutLines ? restoreLayoutLines(result) : result;
+	}
+
+
+	/**
+	 * Swap every layout-directive logical line for one marker token
+	 * carrying the line hex-encoded, so jcpp gating still decides
+	 * whether the line survives but macro expansion and line cleaning
+	 * cannot touch its key or value. A logical line is a physical line
+	 * plus its backslash continuations; a layout-looking continuation
+	 * of another directive is part of that directive's value and is
+	 * not shielded on its own. Comment and directive lines do not
+	 * continue, matching the properties grammar.
+	 */
+	private static String shieldLayoutLines(String source) {
+		StringBuilder out = new StringBuilder(source.length());
+		int start = 0;
+		while (start < source.length()) {
+			int end = source.indexOf('\n', start);
+			if (end < 0) {
+				end = source.length();
+			}
+			StringBuilder logical = new StringBuilder(source.substring(start, end));
+			boolean comment = isCommentLine(logical.toString());
+			int next = end + 1;
+			while (!comment && endsWithContinuation(stripCarriageReturn(logical.toString())) && next <= source.length()) {
+				int contEnd = source.indexOf('\n', next);
+				if (contEnd < 0) {
+					contEnd = source.length();
+				}
+				logical.append('\n').append(source, next, contEnd);
+				next = contEnd + 1;
+				if (contEnd == source.length()) {
+					break;
+				}
+			}
+			String line = logical.toString();
+			if (!comment && isLayoutLine(line)) {
+				out.append(LAYOUT_LINE_MARKER);
+				for (byte b : line.getBytes(StandardCharsets.UTF_8)) {
+					out.append(Character.forDigit((b >> 4) & 0xF, 16));
+					out.append(Character.forDigit(b & 0xF, 16));
+				}
+			} else {
+				out.append(line);
+			}
+			out.append('\n');
+			start = next;
+		}
+		return out.toString();
+	}
+
+	private static String restoreLayoutLines(String source) {
+		int marker = source.indexOf(LAYOUT_LINE_MARKER);
+		if (marker < 0) {
+			return source;
+		}
+		StringBuilder out = new StringBuilder(source.length());
+		int pos = 0;
+		while (marker >= 0) {
+			out.append(source, pos, marker);
+			int hexStart = marker + LAYOUT_LINE_MARKER.length();
+			int hexEnd = hexStart;
+			while (hexEnd < source.length() && isHexDigit(source.charAt(hexEnd))) {
+				hexEnd++;
+			}
+			if (hexEnd == hexStart || ((hexEnd - hexStart) & 1) != 0) {
+				// Not a shielded line this pass wrote; leave it as read.
+				out.append(source, marker, hexEnd);
+			} else {
+				byte[] bytes = new byte[(hexEnd - hexStart) / 2];
+				for (int i = 0; i < bytes.length; i++) {
+					bytes[i] = (byte) ((Character.digit(source.charAt(hexStart + 2 * i), 16) << 4)
+							| Character.digit(source.charAt(hexStart + 2 * i + 1), 16));
+				}
+				out.append(new String(bytes, StandardCharsets.UTF_8));
+			}
+			pos = hexEnd;
+			marker = source.indexOf(LAYOUT_LINE_MARKER, pos);
+		}
+		out.append(source, pos, source.length());
+		return out.toString();
+	}
+
+	private static String stripCarriageReturn(String line) {
+		return line.endsWith("\r") ? line.substring(0, line.length() - 1) : line;
+	}
+
+	private static boolean isHexDigit(char c) {
+		return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+	}
+
+	private static boolean isCommentLine(String line) {
+		int i = 0;
+		while (i < line.length() && (line.charAt(i) == ' ' || line.charAt(i) == '\t' || line.charAt(i) == '\f')) {
+			i++;
+		}
+		return i < line.length() && (line.charAt(i) == '#' || line.charAt(i) == '!');
+	}
+
+	/**
+	 * The layout family ShaderProperties dispatches after preprocessing:
+	 * sliders, profile., profile2., screen and screen. (the last also
+	 * covers screen.columns and screen.&lt;name&gt;.columns). The key is
+	 * read with properties escapes undone and ASCII case folded, like
+	 * the handlers, so an escaped or upper-case spelling shields too; a
+	 * malformed unicode escape in the key shields nothing, and that
+	 * line stops the properties load either way.
+	 */
+	private static boolean isLayoutLine(String line) {
+		int i = 0;
+		while (i < line.length() && (line.charAt(i) == ' ' || line.charAt(i) == '\t' || line.charAt(i) == '\f')) {
+			i++;
+		}
+		StringBuilder key = new StringBuilder();
+		while (i < line.length()) {
+			char c = line.charAt(i);
+			if (c == '\\') {
+				if (i + 1 >= line.length()) {
+					return false;
+				}
+				char escaped = line.charAt(i + 1);
+				if (escaped == 'u') {
+					int j = i + 1;
+					while (j < line.length() && line.charAt(j) == 'u') {
+						j++;
+					}
+					if (j + 4 > line.length()) {
+						return false;
+					}
+					int code = 0;
+					for (int k = 0; k < 4; k++) {
+						int digit = Character.digit(line.charAt(j + k), 16);
+						if (digit < 0) {
+							return false;
+						}
+						code = (code << 4) | digit;
+					}
+					key.append((char) code);
+					i = j + 4;
+				} else {
+					key.append(switch (escaped) {
+						case 't' -> '\t';
+						case 'n' -> '\n';
+						case 'r' -> '\r';
+						case 'f' -> '\f';
+						default -> escaped;
+					});
+					i += 2;
+				}
+			} else if (c == '=' || c == ':' || c == ' ' || c == '\t' || c == '\f' || c == '\r') {
+				break;
+			} else {
+				key.append(c);
+				i++;
+			}
+		}
+		String folded = key.toString();
+		StringBuilder lower = new StringBuilder(folded.length());
+		for (int k = 0; k < folded.length(); k++) {
+			char c = folded.charAt(k);
+			lower.append(c >= 'A' && c <= 'Z' ? (char) (c + ('a' - 'A')) : c);
+		}
+		String name = lower.toString();
+		return name.equals("sliders") || name.equals("screen")
+				|| name.startsWith("profile.") || name.startsWith("profile2.")
+				|| name.startsWith("screen.");
 	}
 
 	/**
