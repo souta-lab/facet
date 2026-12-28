@@ -1999,12 +1999,48 @@ public final class ModGlslTranslator {
 
     /** Whether a lowered fragment body reads any window coordinate the borrowed-present flip rewrites. */
     static boolean facet$fragCoordFlipReferenced(String fragmentBody) {
-        for (int i = 0; i < fragmentBody.length(); i++) {
-            if (fragCoordFlipTokenAt(fragmentBody, i) >= 0) {
+        int from = 0;
+        int candidates = 0;
+        while (true) {
+            int at = nextFragCoordFlipCandidate(fragmentBody, from);
+            if (at < 0) {
+                return false;
+            }
+            if (at < 512 && ++candidates >= 8) {
+                // Candidate-dense head: the scalar scan is cheaper than repeated indexOf jumps.
+                for (int i = from; i < fragmentBody.length(); i++) {
+                    if (fragCoordFlipTokenAt(fragmentBody, i) >= 0) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+            if (fragCoordFlipTokenAt(fragmentBody, at) >= 0) {
                 return true;
             }
+            from = at + 1;
         }
-        return false;
+    }
+
+    /**
+     * The next index at or after {@code from} where a flip token could start, or -1. Every token
+     * starts with one of these three spellings ({@code dFdy} also prefixes {@code dFdyFine} and
+     * {@code dFdyCoarse}), so jumping between their {@code indexOf} hits visits every position
+     * {@link #fragCoordFlipTokenAt} could accept and no ruling changes: a hit that is not a
+     * whole word is refused there exactly as in the scalar scan.
+     */
+    private static int nextFragCoordFlipCandidate(String fragment, int from) {
+        int fragCoord = fragment.indexOf(FRAG_COORD_FLIP_TOKENS[0], from);
+        int derivative = fragment.indexOf(FRAG_COORD_FLIP_TOKENS[1], from);
+        int pointCoord = fragment.indexOf(FRAG_COORD_FLIP_TOKENS[4], from);
+        int at = fragCoord;
+        if (derivative >= 0 && (at < 0 || derivative < at)) {
+            at = derivative;
+        }
+        if (pointCoord >= 0 && (at < 0 || pointCoord < at)) {
+            at = pointCoord;
+        }
+        return at;
     }
 
     /**
@@ -2038,13 +2074,54 @@ public final class ModGlslTranslator {
     }
 
     /**
-     * One in-place scan renaming every whole-word flip token and recording which tokens were
-     * present, instead of a {@code find} scan per token followed by a {@code replaceAll} scan
-     * per present token. A fragment with no token comes back as the same string; occurrences
-     * are consumed left to right and a replacement is never rescanned, exactly as the old
-     * sequential patterns ruled (no replacement contains a later token as a whole word).
+     * Renames every whole-word flip token and records which tokens were present. The scan jumps
+     * between {@link #nextFragCoordFlipCandidate} hits instead of walking every character, so a
+     * fragment that reads no window coordinate (the common case) costs three intrinsic
+     * {@code indexOf} passes rather than a scalar pass, and still comes back as the same string.
+     * A candidate-dense head (eight candidate starts inside the first 512 characters) restarts
+     * as the scalar scan below, which is cheaper there than repeated jumps; short fragments take
+     * the scalar scan directly. Occurrences are consumed left to right and a replacement is
+     * never rescanned, exactly as the old sequential patterns ruled (no replacement contains a
+     * later token as a whole word).
      */
     static String facet$renameFragCoordFlipTokens(String fragment, boolean[] present) {
+        java.util.Arrays.fill(present, false);
+        if (fragment.length() < 64) {
+            return renameFragCoordFlipTokensScalar(fragment, present);
+        }
+        StringBuilder renamed = null;
+        int copied = 0;
+        int from = 0;
+        int candidates = 0;
+        while (true) {
+            int at = nextFragCoordFlipCandidate(fragment, from);
+            if (at < 0) {
+                break;
+            }
+            if (at < 512 && ++candidates >= 8) {
+                return renameFragCoordFlipTokensScalar(fragment, present);
+            }
+            int token = fragCoordFlipTokenAt(fragment, at);
+            if (token < 0) {
+                from = at + 1;
+                continue;
+            }
+            if (renamed == null) {
+                renamed = new StringBuilder(fragment.length() + 16);
+            }
+            renamed.append(fragment, copied, at).append(FRAG_COORD_FLIP_REPLACEMENTS[token]);
+            present[token] = true;
+            from = at + FRAG_COORD_FLIP_TOKENS[token].length();
+            copied = from;
+        }
+        if (renamed == null) {
+            return fragment;
+        }
+        return renamed.append(fragment, copied, fragment.length()).toString();
+    }
+
+    /** The scalar whole-word scan: short fragments and candidate-dense heads. */
+    private static String renameFragCoordFlipTokensScalar(String fragment, boolean[] present) {
         java.util.Arrays.fill(present, false);
         StringBuilder renamed = null;
         int copied = 0;

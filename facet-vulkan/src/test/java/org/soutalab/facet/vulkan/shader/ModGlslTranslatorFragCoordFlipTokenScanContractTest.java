@@ -16,7 +16,10 @@ import org.junit.jupiter.api.Test;
  * scan per present token to rename it - up to ten whole-fragment scans - and the
  * referenced check ahead of it ran up to five more. One in-place whole-word scan now
  * renames every token and records which were present, and the referenced check is the
- * same scan stopping at the first token. The ruling is exactly the old
+ * same scan stopping at the first token. Second-round audit of seat 422: both scans now
+ * jump between indexOf candidate starts (gl_FragCoord / dFdy / gl_PointCoord), with a
+ * scalar restart for a candidate-dense head, so a token-free fragment costs intrinsic
+ * passes instead of a character walk. The ruling is exactly the old
  * {@code \b token \b} patterns.
  */
 class ModGlslTranslatorFragCoordFlipTokenScanContractTest {
@@ -87,5 +90,35 @@ class ModGlslTranslatorFragCoordFlipTokenScanContractTest {
                 inject(new StringBuilder(), "dFdy dFdy,gl_FragCoord"));
         assertThrows(NullPointerException.class,
                 () -> ModGlslTranslator.facet$fragCoordFlipReferenced(null));
+    }
+
+    @Test
+    void candidateDenseHeadAndLateTokenKeepTheSameRulings() throws Exception {
+        // Eight-plus candidate starts inside the first 512 characters take the scalar
+        // restart; near misses among them still refuse and real tokens still rename.
+        String dense = "gl_FragCoord dFdy gl_PointCoord dFdyFine dFdyCoarse "
+                + "xgl_FragCoord dFdy2 gl_FragCoord gl_PointCoord dFdy "
+                + "void main() { color = texture(tex, uv); }";
+        StringBuilder fs = new StringBuilder();
+        assertEquals("facet_fragCoord() facet_dFdy facet_pointCoord() facet_dFdyFine "
+                + "facet_dFdyCoarse xgl_FragCoord dFdy2 facet_fragCoord() "
+                + "facet_pointCoord() facet_dFdy void main() { color = texture(tex, uv); }",
+                inject(fs, dense));
+        assertTrue(ModGlslTranslator.facet$fragCoordFlipReferenced(dense));
+
+        // A long token-free head with one late token takes the indexOf jumps.
+        String late = "void main() { color = texture(tex, uv); }\n".repeat(30)
+                + "a = gl_FragCoord.xy;";
+        assertEquals("void main() { color = texture(tex, uv); }\n".repeat(30)
+                        + "a = facet_fragCoord().xy;",
+                inject(new StringBuilder(), late));
+        assertTrue(ModGlslTranslator.facet$fragCoordFlipReferenced(late));
+
+        // Overlapping and glued candidates are refused, the next whole word renames.
+        String glued = "// a long enough head to take the jump scan\n"
+                + "ggl_FragCoord gl_FragCoord dFdFdy dFdyFine2 dFdyFine";
+        assertEquals("// a long enough head to take the jump scan\n"
+                        + "ggl_FragCoord facet_fragCoord() dFdFdy dFdyFine2 facet_dFdyFine",
+                inject(new StringBuilder(), glued));
     }
 }
