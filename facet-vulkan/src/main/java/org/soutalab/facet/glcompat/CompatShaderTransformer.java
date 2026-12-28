@@ -1210,8 +1210,7 @@ public class CompatShaderTransformer {
             while (pos < source.length() && isAsciiLiteralChar(source.charAt(pos))) {
                 pos++;
             }
-            final String token = source.substring(start, pos);
-            if (token.isEmpty()) {
+            if (pos == start) {
                 if (pos < source.length() && Character.isDigit(source.charAt(pos))) {
                     throw new IllegalArgumentException(
                             "Malformed integer literal '" + source.charAt(pos) + "' in #if expression");
@@ -1219,48 +1218,73 @@ public class CompatShaderTransformer {
                 pos = start;
                 return null;
             }
-            if (token.charAt(0) < '0' || token.charAt(0) > '9') {
+            if (source.charAt(start) < '0' || source.charAt(start) > '9') {
                 pos = start;
                 return null;
             }
-            // Strip optional integer suffixes (1u, 10l, 0x1Full) and digit
-            // separators by scanning in place: the old reading compiled a
-            // regex and copied the token twice for every literal. The
-            // order is the old reading's exactly -- the trailing suffix
-            // run goes first, so a quote after the suffix (1u') leaves
-            // the suffix in the digit string and still refuses, while
-            // 1'000u reads as 1000. The token starts with a digit, so
-            // the scan never empties it.
-            int end = token.length();
-            while (end > 0 && isIntegerSuffix(token.charAt(end - 1))) {
+            // The suffix run, digit separators and radix prefix are
+            // bounds in place and the magnitude accumulates in the
+            // scan below, instead of copying the token, the digit
+            // string and the magnitude for Long.parseLong to rescan.
+            // The order is the old reading's exactly -- the trailing
+            // suffix run goes first, so a quote after the suffix (1u')
+            // leaves the suffix in the digit string and still refuses,
+            // while 1'000u reads as 1000; separators come out before
+            // the radix is read, so 0'x1 is hex. The token starts with
+            // a digit, so the suffix scan never empties it. The token
+            // is copied only on refusal, for the message.
+            int end = pos;
+            while (end > start && isIntegerSuffix(source.charAt(end - 1))) {
                 end--;
             }
-            final String digits;
-            if (token.indexOf('\'') < 0) {
-                digits = end == token.length() ? token : token.substring(0, end);
-            } else {
-                final StringBuilder unseparated = new StringBuilder(end);
-                for (int i = 0; i < end; i++) {
-                    final char c = token.charAt(i);
-                    if (c != '\'') {
-                        unseparated.append(c);
-                    }
-                }
-                digits = unseparated.toString();
-            }
-            final int radix = digits.startsWith("0x") || digits.startsWith("0X") ? 16
-                    : digits.length() > 1 && digits.startsWith("0") ? 8 : 10;
             // The value is the radix value, not the digit string: the
             // caller used to re-parse the returned string in decimal, so
             // a hex literal (0x10) threw out of the whole transform and
             // an octal literal (010) silently evaluated as decimal 10.
-            final String magnitude = radix == 16 ? digits.substring(2)
-                    : radix == 8 ? digits.substring(1) : digits;
-            try {
-                return Long.parseLong(magnitude, radix);
-            } catch (NumberFormatException e) {
-                throw new IllegalArgumentException("Malformed integer literal '" + token + "' in #if expression");
+            int radix = 10;
+            int prefix = 0;
+            if (source.charAt(start) == '0') {
+                int second = start + 1;
+                while (second < end && source.charAt(second) == '\'') {
+                    second++;
+                }
+                if (second < end && (source.charAt(second) == 'x' || source.charAt(second) == 'X')) {
+                    radix = 16;
+                    prefix = 2;
+                } else if (second < end) {
+                    radix = 8;
+                    prefix = 1;
+                }
             }
+            long value = 0;
+            final long limit = Long.MAX_VALUE / radix;
+            final int remainder = (int) (Long.MAX_VALUE % radix);
+            int logical = 0;
+            int magnitudeDigits = 0;
+            for (int i = start; i < end; i++) {
+                final char c = source.charAt(i);
+                if (c == '\'') {
+                    continue;
+                }
+                if (logical++ < prefix) {
+                    continue;
+                }
+                final int digit = c >= '0' && c <= '9' ? c - '0'
+                        : c >= 'a' && c <= 'z' ? c - 'a' + 10
+                        : c >= 'A' && c <= 'Z' ? c - 'A' + 10 : -1;
+                if (digit < 0 || digit >= radix
+                        || value > limit || value == limit && digit > remainder) {
+                    throw new IllegalArgumentException("Malformed integer literal '"
+                            + source.substring(start, pos) + "' in #if expression");
+                }
+                value = value * radix + digit;
+                magnitudeDigits++;
+            }
+            if (magnitudeDigits == 0) {
+                throw new IllegalArgumentException("Malformed integer literal '"
+                        + source.substring(start, pos) + "' in #if expression");
+            }
+            return value;
         }
 
         private static boolean isAsciiLiteralChar(char c) {
