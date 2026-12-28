@@ -949,6 +949,19 @@ public final class GLSMTextures {
         rejectExitCapture();
         final RecordMode mode = recordUnlessNone(() -> DisplayListManager.recordPixelStorei(pname, param));
         if (mode == RecordMode.COMPILE) return;
+        if (!PixelStoreState.isKnownPname(pname)
+                && (pname < 0x9127 || pname > 0x912E)) {
+            // GL refuses a pixel-store pname outside the defined families
+            // with GL_INVALID_ENUM. The compressed-block family
+            // (GL_UNPACK_COMPRESSED_BLOCK_WIDTH..GL_PACK_COMPRESSED_BLOCK_SIZE,
+            // 0x9127-0x912E) is defined but untracked here, so it stays
+            // accepted without error exactly as before; only a truly
+            // undefined pname is refused, and it moves no tracked state
+            // (previously it fell through silently and the executor ledger
+            // stored the bogus pname/value).
+            EXECUTOR.recordError(GL11.GL_INVALID_ENUM);
+            return;
+        }
         if (PixelStoreState.isKnownPname(pname) && !PixelStoreState.isValidParam(pname, param)) {
             // GL refuses an illegal pixel-store value with GL_INVALID_VALUE and leaves the
             // tracked state everywhere untouched (the previously stored value still answers).
