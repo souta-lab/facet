@@ -26,13 +26,22 @@ import com.google.common.collect.ImmutableList;
  * branch was written later, its screen tree, profiles and slider
  * list applied. Layout now parses from the preprocessed text like
  * every other directive family (#4064); ungated files load
- * identically and duplicate active keys stay last-wins.
+ * identically and duplicate active keys stay last-wins. Layout
+ * lines are shielded from macro expansion on the way through:
+ * their values name options, and an option name is also a
+ * preprocessor macro (boolean options expand to nothing), so
+ * unshielded {@code screen=BLOOM} lost the BLOOM token.
  */
 class ShaderPropertiesLayoutPreprocessContractTest {
 
     private static ShaderProperties properties(Path tempDir, String contents) {
         IncludeGraph graph = new IncludeGraph(tempDir, ImmutableList.of());
         return new ShaderProperties(contents, new ShaderPackOptions(graph, Map.of()), List.of(), () -> true);
+    }
+
+    private static ShaderProperties properties(Path tempDir, String contents, List<StringPair> defines) {
+        IncludeGraph graph = new IncludeGraph(tempDir, ImmutableList.of());
+        return new ShaderProperties(contents, new ShaderPackOptions(graph, Map.of()), defines, () -> true);
     }
 
     @Test
@@ -155,6 +164,41 @@ class ShaderPropertiesLayoutPreprocessContractTest {
         assertEquals(List.of("First", "Second"),
                 List.copyOf(p.getSubScreenOptions().keySet()),
                 "gated-out entries are absent, surviving menu order is file order");
+        assertEquals(List.of(), p.getUnknownKeys());
+    }
+
+    @Test
+    void optionNamesInLayoutValuesAreNotMacroExpanded(@TempDir Path tempDir) {
+        // BLOOM as a boolean macro expands to nothing and QUALITY as a
+        // string macro to its value; layout values name options, so
+        // both tokens must survive verbatim, gated or not.
+        ShaderProperties p = properties(tempDir, """
+                sliders=BLOOM QUALITY
+                profile.High=BLOOM QUALITY
+                screen=BLOOM [Quality]
+                screen.Quality=BLOOM
+                #if 1
+                profile2.Med=BLOOM
+                #else
+                profile2.Med=QUALITY
+                #endif
+                """, List.of(new StringPair("BLOOM", ""), new StringPair("QUALITY", "high")));
+        assertEquals(List.of("BLOOM", "QUALITY"), p.getSliderOptions());
+        assertEquals(List.of("BLOOM", "QUALITY"), p.getProfiles().get("High"));
+        assertEquals(Optional.of(List.of("BLOOM", "[Quality]")), p.getMainScreenOptions());
+        assertEquals(List.of("BLOOM"), p.getSubScreenOptions().get("Quality"));
+        assertEquals(List.of("BLOOM"), p.getProfiles2().get("Med"));
+        assertEquals(List.of(), p.getUnknownKeys());
+    }
+
+    @Test
+    void unicodeLineSeparatorPaddingAColumnCountStillRefuses(@TempDir Path tempDir) {
+        ShaderProperties p = properties(tempDir,
+                "screen.Sub.columns=3\u2028\n"
+                        + "screen.Other.columns=2\n");
+        assertFalse(p.getSubScreenColumnCount().containsKey("Sub"),
+                "line-separator trailing column count stores nothing");
+        assertEquals(2, p.getSubScreenColumnCount().get("Other"));
         assertEquals(List.of(), p.getUnknownKeys());
     }
 }
