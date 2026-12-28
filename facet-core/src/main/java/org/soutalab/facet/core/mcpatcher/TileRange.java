@@ -43,15 +43,13 @@ public final class TileRange {
             int dash = dashIndex(token, start, end);
             long contribution = 1;
             if (dash > start) {
-                try {
-                    int a = parseTileIndex(token,
-                            trimStart(token, start, dash), trimEnd(token, start, dash));
-                    int b = parseTileIndex(token,
-                            trimStart(token, dash + 1, end), trimEnd(token, dash + 1, end));
-                    long span = Math.abs((long) b - (long) a);
+                long a = parseTileIndexPacked(token,
+                        trimStart(token, start, dash), trimEnd(token, start, dash));
+                long b = parseTileIndexPacked(token,
+                        trimStart(token, dash + 1, end), trimEnd(token, dash + 1, end));
+                if ((a >>> 32) != 0 && (b >>> 32) != 0) {
+                    long span = Math.abs((long) (int) b - (long) (int) a);
                     contribution = span > MAX_RANGE_SPAN ? 1 : span + 1;
-                } catch (NumberFormatException ignored) {
-                    contribution = 1;
                 }
             }
             total += contribution;
@@ -85,21 +83,31 @@ public final class TileRange {
         // range token twice -- once in budgetRefusal's slot count and
         // again to emit it -- and let the output list grow by
         // doubling, copying its backing array on the way to as many
-        // as MAX_EXPANDED_SLOTS slots. Each token is now parsed once
-        // into a kind plus its one or two values while the same total
-        // is counted, the budget refusal fires with the same wording
-        // before anything is emitted, and the output is presized to
-        // that total. expandedSlotCount/budgetRefusal keep their own
-        // counting pass for callers that only need the count.
+        // as MAX_EXPANDED_SLOTS slots. Each token is parsed once
+        // while the same total is counted, the budget refusal fires
+        // with the same wording before anything is emitted, and the
+        // output is presized to that total.
+        // Second-round seat 347: the parsed tokens were kept in three
+        // parallel arrays (kind byte[], first int[], second int[])
+        // and every unparseable token paid a NumberFormatException
+        // with its substring message, thrown and caught here. One
+        // int[2 * count] now holds each token as a pair: a range
+        // keeps its two ends, a single index repeats itself, and
+        // skip/null/unparseable/too-wide all keep the SKIP pair, so
+        // emitting needs no kind at all (a pair with equal ends is
+        // one slot either way). The index parse reports refusal in
+        // its packed return instead of throwing on this path.
+        // expandedSlotCount/budgetRefusal keep their own counting
+        // pass for callers that only need the count.
         Objects.requireNonNull(tokens, "tokens");
         int count = tokens.size();
-        byte[] kinds = new byte[count];
-        int[] first = new int[count];
-        int[] second = new int[count];
+        int[] pair = new int[count * 2];
         long total = 0;
         for (int t = 0; t < count; t++) {
             String token = tokens.get(t);
             Objects.requireNonNull(token, "token");
+            pair[2 * t] = SKIP;
+            pair[2 * t + 1] = SKIP;
             int start = trimStart(token, 0, token.length());
             int end = trimEnd(token, start, token.length());
             // Any case, matching TileRef: <SKIP> is the slot marker, not
@@ -110,31 +118,26 @@ public final class TileRange {
             }
             int dash = dashIndex(token, start, end);
             if (dash > start) {
-                try {
-                    int a = parseTileIndex(token,
-                            trimStart(token, start, dash), trimEnd(token, start, dash));
-                    int b = parseTileIndex(token,
-                            trimStart(token, dash + 1, end), trimEnd(token, dash + 1, end));
-                    long span = Math.abs((long) b - (long) a);
-                    if (span > MAX_RANGE_SPAN) {
-                        total++;
+                long a = parseTileIndexPacked(token,
+                        trimStart(token, start, dash), trimEnd(token, start, dash));
+                long b = parseTileIndexPacked(token,
+                        trimStart(token, dash + 1, end), trimEnd(token, dash + 1, end));
+                if ((a >>> 32) != 0 && (b >>> 32) != 0) {
+                    long span = Math.abs((long) (int) b - (long) (int) a);
+                    if (span <= MAX_RANGE_SPAN) {
+                        pair[2 * t] = (int) a;
+                        pair[2 * t + 1] = (int) b;
+                        total += span + 1;
                         continue;
                     }
-                    kinds[t] = 2;
-                    first[t] = a;
-                    second[t] = b;
-                    total += span + 1;
-                    continue;
-                } catch (NumberFormatException e) {
-                    total++;
-                    continue;
                 }
+                total++;
+                continue;
             }
-            try {
-                first[t] = parseTileIndex(token, start, end);
-                kinds[t] = 1;
-            } catch (NumberFormatException e) {
-                // kind stays 0: one SKIP slot.
+            long value = parseTileIndexPacked(token, start, end);
+            if ((value >>> 32) != 0) {
+                pair[2 * t] = (int) value;
+                pair[2 * t + 1] = (int) value;
             }
             total++;
         }
@@ -145,22 +148,16 @@ public final class TileRange {
         }
         List<Integer> out = new ArrayList<>((int) total);
         for (int t = 0; t < count; t++) {
-            if (kinds[t] == 2) {
-                int a = first[t];
-                int b = second[t];
-                if (b >= a) {
-                    for (long i = a; i <= b; i++) {
-                        out.add((int) i);
-                    }
-                } else {
-                    for (long i = a; i >= b; i--) {
-                        out.add((int) i);
-                    }
+            int a = pair[2 * t];
+            int b = pair[2 * t + 1];
+            if (b >= a) {
+                for (long i = a; i <= b; i++) {
+                    out.add((int) i);
                 }
-            } else if (kinds[t] == 1) {
-                out.add(first[t]);
             } else {
-                out.add(SKIP);
+                for (long i = a; i >= b; i--) {
+                    out.add((int) i);
+                }
             }
         }
         return out;
@@ -185,16 +182,20 @@ public final class TileRange {
      * place: the trimmed token and each range end used to be copied
      * with {@code substring}, re-trimmed into another copy, walked
      * for the digit check, then walked again by
-     * {@link Integer#parseInt}. The bounds now scan once, accumulating
+     * {@link Integer#parseInt}. The bounds scan once, accumulating
      * negatively so {@code -2147483648} lands and overflow refuses
-     * exactly as {@code parseInt} ruled; the refusal message still
-     * names the trimmed token, built only on that cold path.
+     * exactly as {@code parseInt} ruled. Refusal is reported in the
+     * packed return -- {@code (1L << 32) | (value & 0xffffffffL)}
+     * when the token lands, {@code 0} when it refuses -- so the
+     * expand/count paths pay no exception for an unparseable token;
+     * the throwing entry below keeps the refusal message naming the
+     * trimmed token for {@link TileRef}'s seat.
      */
-    private static int parseTileIndex(String s, int start, int end) {
+    private static long parseTileIndexPacked(String s, int start, int end) {
         boolean negative = start < end && s.charAt(start) == '-';
         int i = negative ? start + 1 : start;
         if (i == end) {
-            throw new NumberFormatException(s.substring(start, end));
+            return 0;
         }
         int limit = negative ? Integer.MIN_VALUE : -Integer.MAX_VALUE;
         int multmin = limit / 10;
@@ -203,23 +204,32 @@ public final class TileRange {
         for (; i < end; i++) {
             char c = s.charAt(i);
             if (c < '0' || c > '9') {
-                throw new NumberFormatException(s.substring(start, end));
+                return 0;
             }
             int digit = c - '0';
             nonZero |= digit != 0;
             if (result < multmin) {
-                throw new NumberFormatException(s.substring(start, end));
+                return 0;
             }
             result *= 10;
             if (result < limit + digit) {
-                throw new NumberFormatException(s.substring(start, end));
+                return 0;
             }
             result -= digit;
         }
         if (negative && !nonZero) {
+            return 0;
+        }
+        int value = negative ? result : -result;
+        return (1L << 32) | (value & 0xffffffffL);
+    }
+
+    private static int parseTileIndex(String s, int start, int end) {
+        long packed = parseTileIndexPacked(s, start, end);
+        if ((packed >>> 32) == 0) {
             throw new NumberFormatException(s.substring(start, end));
         }
-        return negative ? result : -result;
+        return (int) packed;
     }
 
     /** First {@code '-'} after the token's first character, or -1. */
@@ -261,12 +271,9 @@ public final class TileRange {
             String token = tokens.get(i);
             Objects.requireNonNull(token, "token");
             int start = trimStart(token, 0, token.length());
-            try {
-                w[i] = Math.max(0, parseWeight(token, start,
-                        trimEnd(token, start, token.length())));
-            } catch (NumberFormatException e) {
-                w[i] = 1;
-            }
+            long packed = parseWeightPacked(token, start,
+                    trimEnd(token, start, token.length()));
+            w[i] = (packed >>> 32) == 0 ? 1 : Math.max(0, (int) packed);
             sum += w[i];
         }
         if (defined > 0 && defined < w.length) {
@@ -310,10 +317,15 @@ public final class TileRange {
      * ruling for ruling: a leading {@code +} or {@code -} and Unicode
      * decimal digits land exactly as {@code parseInt} accepted them
      * (unlike tile indices, weights never refused those spellings),
-     * overflow and anything else refuse. The trimmed copy
-     * {@code parseInt} used to re-walk is gone.
+     * overflow and anything else refuse. ASCII digits -- the
+     * ordinary spelling -- are read directly instead of through
+     * {@link Character#digit} per digit; a non-ASCII character still
+     * goes through {@code Character.digit}, so its ruling is
+     * unchanged. Refusal is reported in the packed return, as in
+     * {@link #parseTileIndexPacked}, so an unparseable weight pays
+     * no exception.
      */
-    private static int parseWeight(String s, int start, int end) {
+    private static long parseWeightPacked(String s, int start, int end) {
         boolean negative = false;
         int i = start;
         if (i < end) {
@@ -326,26 +338,25 @@ public final class TileRange {
             }
         }
         if (i == end) {
-            throw new NumberFormatException(s.substring(start, end));
+            return 0;
         }
-        int limit = negative ? Integer.MIN_VALUE : -Integer.MAX_VALUE;
-        int multmin = limit / 10;
-        int result = 0;
+        long magnitude = 0;
         for (; i < end; i++) {
-            int digit = Character.digit(s.charAt(i), 10);
+            char c = s.charAt(i);
+            int digit = c >= '0' && c <= '9' ? c - '0' : Character.digit(c, 10);
             if (digit < 0) {
-                throw new NumberFormatException(s.substring(start, end));
+                return 0;
             }
-            if (result < multmin) {
-                throw new NumberFormatException(s.substring(start, end));
+            magnitude = magnitude * 10 + digit;
+            if (magnitude > 2147483648L) {
+                return 0;
             }
-            result *= 10;
-            if (result < limit + digit) {
-                throw new NumberFormatException(s.substring(start, end));
-            }
-            result -= digit;
         }
-        return negative ? result : -result;
+        if (!negative && magnitude > Integer.MAX_VALUE) {
+            return 0;
+        }
+        int value = negative ? (int) -magnitude : (int) magnitude;
+        return (1L << 32) | (value & 0xffffffffL);
     }
 
     private static boolean isAsciiWhitespace(char c) {
