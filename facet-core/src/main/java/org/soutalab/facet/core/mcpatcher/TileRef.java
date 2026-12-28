@@ -1,6 +1,7 @@
 package org.soutalab.facet.core.mcpatcher;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 
@@ -115,12 +116,13 @@ public record TileRef(Kind kind, String path) {
         // their other callers.
         int count = tokens.size();
         // Per-token parse: kind 0 empty, 1 skip, 2 default, 3 range,
-        // 4 named; bounds for the named form, ends for the range form.
+        // 4 named. One packed pair per token holds the named form's
+        // trim bounds or the range form's ends - a token is only ever
+        // one of the two, so the pair is never read as both. The old
+        // form kept five parallel arrays (kinds plus bounds and ends
+        // side by side) and copied the finished list once more.
         byte[] kinds = new byte[count];
-        int[] los = new int[count];
-        int[] his = new int[count];
-        int[] starts = new int[count];
-        int[] ends = new int[count];
+        int[] packed = new int[count * 2];
         long total = 0;
         for (int i = 0; i < count; i++) {
             String raw = tokens.get(i);
@@ -131,8 +133,6 @@ public record TileRef(Kind kind, String path) {
             // backslashes, and both spellings are one path.
             int lo = trimLo(raw, 0, raw.length());
             int hi = trimHi(raw, lo, raw.length());
-            los[i] = lo;
-            his[i] = hi;
             if (lo == hi) {
                 continue;
             }
@@ -142,34 +142,51 @@ public record TileRef(Kind kind, String path) {
             // tile named <SKIP>.png. ASCII-only: equalsIgnoreCase also
             // folds Unicode case, so a long-s or dotless-i spelling of
             // skip became a SKIP slot instead of the named tile it is.
-            if (asciiEqualsIgnoreCase("<skip>", raw, lo, hi)
-                    || asciiEqualsIgnoreCase("skip", raw, lo, hi)
-                    || asciiEqualsIgnoreCase("<null>", raw, lo, hi)
-                    || asciiEqualsIgnoreCase("null", raw, lo, hi)) {
-                kinds[i] = 1;
+            // Length dispatch first: the six special spellings have
+            // four distinct lengths, so most tokens rule every one
+            // out with the length alone instead of up to six folded
+            // compares. The compare itself is unchanged, ASCII-only
+            // as ruled above.
+            int special = 0;
+            int length = hi - lo;
+            if (length == 6) {
+                if (asciiEqualsIgnoreCase("<skip>", raw, lo, hi)
+                        || asciiEqualsIgnoreCase("<null>", raw, lo, hi)) {
+                    special = 1;
+                }
+            } else if (length == 4) {
+                if (asciiEqualsIgnoreCase("skip", raw, lo, hi)
+                        || asciiEqualsIgnoreCase("null", raw, lo, hi)) {
+                    special = 1;
+                }
+            } else if (length == 9) {
+                if (asciiEqualsIgnoreCase("<default>", raw, lo, hi)) {
+                    special = 2;
+                }
+            } else if (length == 7) {
+                if (asciiEqualsIgnoreCase("default", raw, lo, hi)) {
+                    special = 2;
+                }
+            }
+            if (special != 0) {
+                kinds[i] = (byte) special;
                 total += 1;
                 continue;
             }
-            if (asciiEqualsIgnoreCase("<default>", raw, lo, hi)
-                    || asciiEqualsIgnoreCase("default", raw, lo, hi)) {
-                kinds[i] = 2;
+            if (numericRange(raw, lo, hi, packed, 2 * i)) {
+                long span = Math.abs((long) packed[2 * i + 1] - (long) packed[2 * i]);
+                if (span > 65_536L) {
+                    kinds[i] = 1;
+                } else {
+                    kinds[i] = 3;
+                    total += span;
+                }
                 total += 1;
-                continue;
-            }
-            int[] range = numericRange(raw, lo, hi);
-            if (range != null && Math.abs((long) range[1] - (long) range[0]) > 65_536L) {
-                kinds[i] = 1;
-                total += 1;
-                continue;
-            }
-            if (range != null) {
-                kinds[i] = 3;
-                starts[i] = range[0];
-                ends[i] = range[1];
-                total += Math.abs((long) range[1] - (long) range[0]) + 1;
                 continue;
             }
             kinds[i] = 4;
+            packed[2 * i] = lo;
+            packed[2 * i + 1] = hi;
             total += 1;
         }
         if (total > MAX_EXPANDED_SLOTS) {
@@ -183,16 +200,19 @@ public record TileRef(Kind kind, String path) {
                 case 1 -> out.add(SKIP_REF);
                 case 2 -> out.add(DEFAULT_REF);
                 case 3 -> {
-                    int step = ends[i] >= starts[i] ? 1 : -1;
-                    for (int n = starts[i]; ; n += step) {
+                    int start = packed[2 * i];
+                    int end = packed[2 * i + 1];
+                    int step = end >= start ? 1 : -1;
+                    for (int n = start; ; n += step) {
                         out.add(sprite(propertiesDir + "/" + n + ".png"));
-                        if (n == ends[i]) {
+                        if (n == end) {
                             break;
                         }
                     }
                 }
                 case 4 -> {
-                    String resolved = resolveName(tokens.get(i), los[i], his[i],
+                    String resolved = resolveName(tokens.get(i),
+                            packed[2 * i], packed[2 * i + 1],
                             propertiesDir, assetsRoot);
                     // A resolved path with a .. segment escapes the
                     // directory the tile was declared against (or names
@@ -206,7 +226,10 @@ public record TileRef(Kind kind, String path) {
                 }
             }
         }
-        return List.copyOf(out);
+        // The list is built here at its exact size and never escapes
+        // before this return, so the unmodifiable view is the frozen
+        // table copyOf made, without the second array copy.
+        return Collections.unmodifiableList(out);
     }
 
     /**
@@ -221,6 +244,7 @@ public record TileRef(Kind kind, String path) {
         // budgetRefusal both pass through here).
         Objects.requireNonNull(tokens, "tokens");
         long total = 0;
+        int[] scratch = new int[2];
         for (String raw : tokens) {
             Objects.requireNonNull(raw, "tokens element");
             // Trim bounds, not a trimmed copy: the count runs on every
@@ -231,9 +255,9 @@ public record TileRef(Kind kind, String path) {
             if (lo == hi) {
                 continue;
             }
-            int[] range = numericRange(raw, lo, hi);
-            if (range != null && Math.abs((long) range[1] - (long) range[0]) <= 65_536L) {
-                total += Math.abs((long) range[1] - (long) range[0]) + 1;
+            if (numericRange(raw, lo, hi, scratch, 0)
+                    && Math.abs((long) scratch[1] - (long) scratch[0]) <= 65_536L) {
+                total += Math.abs((long) scratch[1] - (long) scratch[0]) + 1;
             } else {
                 total += 1;
             }
@@ -386,7 +410,8 @@ public record TileRef(Kind kind, String path) {
 
     /**
      * {@code a} or {@code a-b} with both sides numeric, within
-     * {@code [lo, hi)}; null otherwise. Scanned in place: the old form
+     * {@code [lo, hi)}, ends written to {@code out[at, at + 2)};
+     * false otherwise. Scanned in place: the old form
      * copied each range end with {@code substring}, copied it again in
      * {@code asciiTrim}, walked the copy checking digits, and walked
      * it a second time in {@code Integer.parseInt} - per token on
@@ -398,7 +423,8 @@ public record TileRef(Kind kind, String path) {
      * {@code -2147483648} lands. TileRange keeps its String forms;
      * this seat touches TileRef only, so the two merge in any order.
      */
-    private static int[] numericRange(String t, int lo, int hi) {
+    private static boolean numericRange(String t, int lo, int hi,
+            int[] out, int at) {
         int dash = -1;
         for (int i = lo + 1; i < hi; i++) {
             if (t.charAt(i) == '-') {
@@ -406,35 +432,56 @@ public record TileRef(Kind kind, String path) {
                 break;
             }
         }
-        try {
-            if (dash > lo) {
-                return new int[]{
-                        parseTileIndex(t, trimLo(t, lo, dash), trimHi(t, lo, dash)),
-                        parseTileIndex(t, trimLo(t, dash + 1, hi), trimHi(t, dash + 1, hi))};
+        // Refusal is a packed return, not a thrown-and-caught
+        // NumberFormatException and a fresh int[2] per token: most
+        // named tiles are not numeric, so the old form paid an
+        // exception (with its stack capture) for nearly every named
+        // token on every count and expand. The ends land in the
+        // caller's pair only when both sides parse.
+        if (dash > lo) {
+            long first = parseTileIndex(t, trimLo(t, lo, dash), trimHi(t, lo, dash));
+            if (first == REFUSED) {
+                return false;
             }
-            int single = parseTileIndex(t, lo, hi);
-            return new int[]{single, single};
-        } catch (NumberFormatException e) {
-            return null;
+            long second = parseTileIndex(t, trimLo(t, dash + 1, hi), trimHi(t, dash + 1, hi));
+            if (second == REFUSED) {
+                return false;
+            }
+            out[at] = (int) first;
+            out[at + 1] = (int) second;
+            return true;
         }
+        long single = parseTileIndex(t, lo, hi);
+        if (single == REFUSED) {
+            return false;
+        }
+        out[at] = (int) single;
+        out[at + 1] = (int) single;
+        return true;
     }
 
-    /** Bounds form of {@link TileRange#parseTileIndex}; see above. */
-    private static int parseTileIndex(String t, int lo, int hi) {
+    /** Packed refusal: outside every int value {@link #parseTileIndex} returns. */
+    private static final long REFUSED = 1L << 32;
+
+    /**
+     * Bounds form of {@link TileRange#parseTileIndex}; the index as a
+     * long, or {@link #REFUSED} where the throwing form refused.
+     */
+    private static long parseTileIndex(String t, int lo, int hi) {
         int i = lo;
         boolean negative = i < hi && t.charAt(i) == '-';
         if (negative) {
             i++;
         }
         if (i >= hi) {
-            throw new NumberFormatException();
+            return REFUSED;
         }
         long magnitude = 0;
         boolean nonZero = false;
         for (; i < hi; i++) {
             char c = t.charAt(i);
             if (c < '0' || c > '9') {
-                throw new NumberFormatException();
+                return REFUSED;
             }
             nonZero |= c != '0';
             // Capped every step, so the multiply cannot overflow the
@@ -442,16 +489,16 @@ public record TileRef(Kind kind, String path) {
             // still land, exactly as parseInt ruled.
             magnitude = magnitude * 10 + (c - '0');
             if (magnitude > 2_147_483_648L) {
-                throw new NumberFormatException();
+                return REFUSED;
             }
         }
         if (negative && !nonZero) {
-            throw new NumberFormatException();
+            return REFUSED;
         }
         if (!negative && magnitude > Integer.MAX_VALUE) {
-            throw new NumberFormatException();
+            return REFUSED;
         }
-        return negative ? (int) -magnitude : (int) magnitude;
+        return negative ? -magnitude : magnitude;
     }
 
     /** First index in {@code [lo, hi)} not ASCII whitespace. */
