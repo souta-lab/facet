@@ -185,13 +185,11 @@ public class ShaderProperties {
 		}
 
         final Properties preprocessed = new OrderBackedProperties();
-        final Properties original = new OrderBackedProperties();
 		// Properties.load throws IllegalArgumentException for a malformed \\uXXXX escape (a Windows
 		// path such as textures\\users\\lut.png reads as one). That used to escape the constructor
-		// and abort the whole pack load, and the shared try also skipped the original load. Each
-		// load is guarded on its own and keeps whatever entries were read before the bad line.
+		// and abort the whole pack load. The load is guarded and keeps whatever
+		// entries were read before the bad line.
 		loadProperties(preprocessed, preprocessedContents);
-		loadProperties(original, contents);
 
 		preprocessed.forEach((keyObject, valueObject) -> {
             final String key = (String) keyObject;
@@ -979,8 +977,13 @@ public class ShaderProperties {
 			.adopt(contents, shaderPackOptions, environmentDefines, bufferBlendOverrides)
 			.forEach(directive -> bufferBlendOverrides.computeIfAbsent(directive.program(), list -> new ArrayList<>()).add(directive.information()));
 
-		// We need to use a non-preprocessed property file here since we don't want any weird preprocessor changes to be applied to the screen/value layout.
-		original.forEach((keyObject, valueObject) -> {
+		// Layout directives parse from the preprocessed text like every other
+		// directive (#4064): a pack that gates its screen/profile/slider layout
+		// with #if/#else gets the active branch the author wrote, not
+		// duplicate-key last-wins over both branches on the raw file. Macro
+		// expansion inside layout values is therefore accepted as written
+		// intent, the same as every other directive family.
+		preprocessed.forEach((keyObject, valueObject) -> {
             final String key = (String) keyObject;
             final String value = (String) valueObject;
 
