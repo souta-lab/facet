@@ -58,23 +58,11 @@ public class GlslTransformUtils {
 
     private static final Pattern TEXTURE_PATTERN = Pattern.compile("\\btexture\\s*\\(|(\\btexture\\b)");
 
-    private record ReservedWordRename(String needle, String replacement) {}
-
     /**
      * GLSL 4.00 added {@code sample} to the keyword list; {@code sampler} follows from the same
      * version on. Below it both are ordinary identifiers, so the names can be written back.
      */
     private static final int RESERVED_FROM_VERSION = 400;
-
-    private static final Map<Integer, List<ReservedWordRename>> VERSIONED_RESERVED_WORDS = Map.of(
-        0, List.of(
-            new ReservedWordRename("sample", RENAMED_PREFIX + "sample"),
-            new ReservedWordRename("new", RENAMED_PREFIX + "new")
-        ),
-        400, List.of(
-            new ReservedWordRename("sampler", RENAMED_PREFIX + "sampler")
-        )
-    );
 
     /**
      * Initialises the ANTLR grammar classes during early startup, so their static tables are built
@@ -251,58 +239,88 @@ public class GlslTransformUtils {
     }
 
     public static String renameReservedWords(String source, int targetVersion) {
-        for (var entry : VERSIONED_RESERVED_WORDS.entrySet()) {
-            // Rename identifiers that become reserved words at or above this GLSL version
-            if (targetVersion >= entry.getKey()) {
-                for (var rename : entry.getValue()) {
-                    // Each rename only matches its needle between ASCII word
-                    // boundaries (the sampler pattern's trailing digit
-                    // lookahead added nothing: a digit is a word character,
-                    // so the boundary already refused it), so one in-place
-                    // scan per word replaces the guard scan plus the regex
-                    // scan that followed it when the word was present. A
-                    // word a shader does not use returns the source
-                    // untouched, where a single all-absent early-out could
-                    // not skip the other words' scans.
-                    source = replaceWholeWord(source, rename.needle(), rename.replacement());
-                }
-            }
-        }
-        return source;
-    }
-
-    // Replace every whole-word occurrence of word, where a boundary is
-    // exactly Java's ASCII \b: a non-ASCII letter beside the word is a
-    // boundary, a letter, digit or underscore is not. Occurrences are
-    // consumed left to right without rescanning the replacement, as
-    // Matcher.replaceAll did, and a source with no whole-word occurrence
-    // is returned untouched.
-    private static String replaceWholeWord(String source, String word, String replacement) {
-        StringBuilder out = null;
-        int copied = 0;
-        int from = 0;
-        while (true) {
-            final int match = source.indexOf(word, from);
-            if (match < 0) {
-                break;
-            }
-            final int end = match + word.length();
-            if ((match == 0 || !isAsciiWordChar(source.charAt(match - 1)))
-                    && (end == source.length() || !isAsciiWordChar(source.charAt(end)))) {
-                if (out == null) {
-                    out = new StringBuilder(source.length());
-                }
-                out.append(source, copied, match).append(replacement);
-                copied = end;
-                from = end;
-            } else {
-                from = match + 1;
-            }
-        }
-        if (out == null) {
+        // One merged pass instead of a whole-source scan per word (sample,
+        // new, and sampler from GLSL 4.00), each copying the shader again
+        // when its word renamed. sample and sampler share one indexOf
+        // stream -- a sampler occurrence is a sample occurrence followed
+        // by r -- and new keeps its own; the two streams' next whole-word
+        // matches are emitted in source order into one builder. The ruling
+        // is exactly the per-word scans': a word renames only between
+        // ASCII word boundaries (a non-ASCII letter beside it is a
+        // boundary, a letter, digit or underscore is not, which also
+        // covers the sampler pattern's trailing digit lookahead), a
+        // refused occurrence advances by one, and a source with no
+        // whole-word occurrence is returned untouched. Judging boundaries
+        // on the original source matches judging them on each
+        // intermediate: whole-word tokens are separated by a non-word
+        // character that no rename touches, and no replacement carries a
+        // needle as a whole word (each sits behind the renamed prefix's
+        // underscore), so replacements are never rescanned either way.
+        final boolean renameSampler = targetVersion >= RESERVED_FROM_VERSION;
+        long sampleMatch = nextSampleMatch(source, 0, renameSampler);
+        int sampleAt = sampleMatch < 0 ? -1 : (int) (sampleMatch >> 3);
+        int sampleLength = (int) (sampleMatch & 7);
+        int newAt = nextNewMatch(source, 0);
+        if (sampleAt < 0 && newAt < 0) {
             return source;
         }
+        StringBuilder out = new StringBuilder(source.length() + 32);
+        int copied = 0;
+        while (sampleAt >= 0 || newAt >= 0) {
+            if (newAt < 0 || (sampleAt >= 0 && sampleAt < newAt)) {
+                out.append(source, copied, sampleAt).append(RENAMED_PREFIX)
+                        .append(source, sampleAt, sampleAt + sampleLength);
+                copied = sampleAt + sampleLength;
+                sampleMatch = nextSampleMatch(source, copied, renameSampler);
+                sampleAt = sampleMatch < 0 ? -1 : (int) (sampleMatch >> 3);
+                sampleLength = (int) (sampleMatch & 7);
+            } else {
+                out.append(source, copied, newAt).append(RENAMED_PREFIX).append("new");
+                copied = newAt + "new".length();
+                newAt = nextNewMatch(source, copied);
+            }
+        }
         return out.append(source, copied, source.length()).toString();
+    }
+
+    // Next whole-word sample (or, when renameSampler, sampler) occurrence
+    // at or after from, packed as (start << 3) | length, or -1. The
+    // sampler form is tried first at each occurrence: sample followed by
+    // r is not a whole word either way unless the r ends the word.
+    private static long nextSampleMatch(String source, int from, boolean renameSampler) {
+        while (true) {
+            final int at = source.indexOf("sample", from);
+            if (at < 0) {
+                return -1;
+            }
+            final int end = at + "sample".length();
+            if (at == 0 || !isAsciiWordChar(source.charAt(at - 1))) {
+                if (renameSampler && end < source.length() && source.charAt(end) == 'r'
+                        && (end + 1 == source.length()
+                                || !isAsciiWordChar(source.charAt(end + 1)))) {
+                    return ((long) at << 3) | 7;
+                }
+                if (end == source.length() || !isAsciiWordChar(source.charAt(end))) {
+                    return ((long) at << 3) | 6;
+                }
+            }
+            from = at + 1;
+        }
+    }
+
+    private static int nextNewMatch(String source, int from) {
+        while (true) {
+            final int at = source.indexOf("new", from);
+            if (at < 0) {
+                return -1;
+            }
+            final int end = at + "new".length();
+            if ((at == 0 || !isAsciiWordChar(source.charAt(at - 1)))
+                    && (end == source.length() || !isAsciiWordChar(source.charAt(end)))) {
+                return at;
+            }
+            from = at + 1;
+        }
     }
 
     private static boolean isAsciiWordChar(char c) {
