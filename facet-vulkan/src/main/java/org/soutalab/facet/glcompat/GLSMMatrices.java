@@ -105,7 +105,47 @@ public final class GLSMMatrices {
         mod(glCtx.matrixMode).setMode(mode);
     }
 
+
+    /**
+     * Whether the sixteen entries a load/multiply buffer carries are all
+     * finite on the float values the stack actually receives (the
+     * glRotated convention), reading only the sixteen entries at the
+     * buffer position without moving it. A NaN/infinite entry, a finite
+     * double that casts to float infinity, or a buffer holding fewer
+     * than sixteen entries would write NaN/Infinity into the tracked
+     * stack top (or read past the buffer) and bake it into a compiling
+     * display list's recorded matrix or collapsed relative transform,
+     * poisoning every later draw until pop/loadIdentity — the
+     * glRotatef/glTranslatef hole in the two buffer entries. GL defines
+     * no error for these inputs, so the refusal is silent, as with
+     * glRotatef, and it runs before the exit capture, the recording and
+     * the stack, so a refused call moves no state in either cache mode
+     * and is not recorded: recording a refused multiply would poison
+     * the collapsed relative transform and lose the valid transforms
+     * collapsed with it on replay, and a refused load would reset that
+     * transform. Huge finite entries stay valid.
+     */
+    public static boolean finiteMatrix(FloatBuffer m) {
+        if (m.remaining() < 16) return false;
+        final int position = m.position();
+        for (int i = 0; i < 16; i++) {
+            if (!Float.isFinite(m.get(position + i))) return false;
+        }
+        return true;
+    }
+
+    /** Double form of {@link #finiteMatrix(FloatBuffer)}, judged on the float cast. */
+    public static boolean finiteMatrix(DoubleBuffer m) {
+        if (m.remaining() < 16) return false;
+        final int position = m.position();
+        for (int i = 0; i < 16; i++) {
+            if (!Float.isFinite((float) m.get(position + i))) return false;
+        }
+        return true;
+    }
+
     public static void glLoadMatrix(FloatBuffer m) {
+        if (!finiteMatrix(m)) return;
         final GLContextState glCtx = ctx();
         beforeMatrixChange(glCtx, true);
         final RecordMode mode = DisplayListManager.getRecordMode();
@@ -125,6 +165,7 @@ public final class GLSMMatrices {
     }
 
     public static void glLoadMatrix(DoubleBuffer m) {
+        if (!finiteMatrix(m)) return;
         final GLContextState glCtx = ctx();
         beforeMatrixChange(glCtx, true);
         final RecordMode mode = DisplayListManager.getRecordMode();
@@ -273,6 +314,7 @@ public final class GLSMMatrices {
     }
 
     public static void glMultMatrix(FloatBuffer floatBuffer) {
+        if (!finiteMatrix(floatBuffer)) return;
         final GLContextState glCtx = ctx();
         beforeMatrixChange(glCtx, false);
         multMatrix.set(floatBuffer);
@@ -288,6 +330,7 @@ public final class GLSMMatrices {
     }
 
     public static void glMultMatrix(DoubleBuffer matrix) {
+        if (!finiteMatrix(matrix)) return;
         final GLContextState glCtx = ctx();
         beforeMatrixChange(glCtx, false);
         conversionMatrix4d.set(matrix);
