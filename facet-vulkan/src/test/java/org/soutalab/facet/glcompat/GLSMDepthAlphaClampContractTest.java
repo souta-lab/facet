@@ -6,6 +6,7 @@ import java.lang.reflect.Field;
 
 import org.junit.jupiter.api.Test;
 import org.lwjgl.opengl.GL11;
+import org.soutalab.facet.glcompat.backend.DirectGlExecutor;
 import org.soutalab.facet.glcompat.capture.DirectGlCaptureEntry;
 import org.soutalab.facet.vulkan.lane2.Lane2ImmediateState;
 import org.soutalab.facet.vulkan.lane2.Lane2StateMirror;
@@ -68,6 +69,10 @@ final class GLSMDepthAlphaClampContractTest {
             GLSMDepthStencilAlpha.glClearDepth(1.0);
             GLSMDepthStencilAlpha.glAlphaFunc(GL11.GL_ALWAYS, 0.0f);
             GLSMDepthStencilAlpha.glDepthRange(0.0, 1.0);
+            // The NaN clear-depth/alpha refusals above record
+            // GL_INVALID_VALUE on the shared executor; drain it so the
+            // pending error cannot fail a later clean-state assertion.
+            DirectGlExecutor.EXECUTOR.getError();
         }
     }
 
