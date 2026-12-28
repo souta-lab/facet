@@ -33,6 +33,24 @@ public final class RandomEntityResolver {
             int origZ,
             String origBiome,
             boolean baby,
+            Integer profession,
+            String name) {
+        int seed = RandomEntitySeed.fromEntityId(entityId);
+        return resolveWithSeed(seed, baseTexture, variants, rules, origX, origY, origZ, origBiome, baby,
+                profession, name);
+    }
+
+    /** No-name shorthand; {@code name.N} entries never match through it. */
+    public static String resolve(
+            long entityId,
+            String baseTexture,
+            List<String> variants,
+            MobRuleList rules,
+            int origX,
+            int origY,
+            int origZ,
+            String origBiome,
+            boolean baby,
             Integer profession) {
         int seed = RandomEntitySeed.fromEntityId(entityId);
         return resolveWithSeed(seed, baseTexture, variants, rules, origX, origY, origZ, origBiome, baby,
@@ -91,7 +109,9 @@ public final class RandomEntityResolver {
      * re-resolve (and drop any cached answer) when it flips. {@code profession} is the
      * entity's live villager profession id, or {@code null} when it has
      * none; callers must re-resolve (and drop any cached answer) if it
-     * changes.</p>
+     * changes. {@code name} is the entity's live custom name, or
+     * {@code null} when it has none; callers must re-resolve if it
+     * changes (a rename).</p>
      */
     public static String resolveWithSeed(
             int seed,
@@ -103,7 +123,41 @@ public final class RandomEntityResolver {
             int origZ,
             String origBiome,
             boolean baby,
+            Integer profession,
+            String name) {
+        return resolveWithSeed(seed, baseTexture, variants, rules, origX, origY, origZ, origBiome, baby,
+                profession, name, true);
+    }
+
+    /** No-name shorthand; {@code name.N} entries never match through it. */
+    public static String resolveWithSeed(
+            int seed,
+            String baseTexture,
+            List<String> variants,
+            MobRuleList rules,
+            int origX,
+            int origY,
+            int origZ,
+            String origBiome,
+            boolean baby,
             Integer profession) {
+        return resolveWithSeed(seed, baseTexture, variants, rules, origX, origY, origZ, origBiome, baby,
+                profession, null, false);
+    }
+
+    private static String resolveWithSeed(
+            int seed,
+            String baseTexture,
+            List<String> variants,
+            MobRuleList rules,
+            int origX,
+            int origY,
+            int origZ,
+            String origBiome,
+            boolean baby,
+            Integer profession,
+            String name,
+            boolean nameKnown) {
         if (variants == null || variants.isEmpty()) {
             return baseTexture;
         }
@@ -112,7 +166,9 @@ public final class RandomEntityResolver {
             return variants.get(index);
         }
         for (MobRuleList.Entry entry : rules.entries()) {
-            if (!entry.matches(origBiome, origY, baby, profession)) {
+            if (!(nameKnown
+                    ? entry.matches(origBiome, origY, baby, profession, name)
+                    : entry.matches(origBiome, origY, baby, profession))) {
                 continue;
             }
             int skinNumber = pickSkin(seed, entry, variants.size());

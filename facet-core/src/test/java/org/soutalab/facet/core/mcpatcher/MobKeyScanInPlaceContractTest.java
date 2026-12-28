@@ -117,8 +117,10 @@ class MobKeyScanInPlaceContractTest {
         assertTrue(rules.diagnostics().stream().anyMatch(d ->
                         d.contains("unsupported condition key 'nbt.1.tag'")),
                 () -> "diagnostics: " + rules.diagnostics());
-        assertTrue(rules.diagnostics().stream().anyMatch(d ->
-                        d.contains("unsupported condition key 'name.1'")),
+        // name.1 is a supported condition since #5862 slice 1a: it
+        // parses onto the entry and carries no diagnostic.
+        assertEquals("Bob", rules.entries().get(0).name());
+        assertTrue(rules.diagnostics().stream().noneMatch(d -> d.contains("'name.1'")),
                 () -> "diagnostics: " + rules.diagnostics());
     }
 }

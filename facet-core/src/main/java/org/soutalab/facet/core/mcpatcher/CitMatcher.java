@@ -562,6 +562,74 @@ public final class CitMatcher {
     }
 
     /**
+     * Why a Random Entities {@code name.N} value cannot be matched, or
+     * null when it can (#5862 slice 1a). The era grammar is the CIT
+     * name form: exact text, {@code pattern:}/{@code ipattern:}
+     * wildcards, {@code regex:}/{@code iregex:} (full match), each
+     * optionally negated by a leading {@code !}. The numeric
+     * {@code range:}, presence {@code exists:} and SNBT {@code raw:}
+     * forms are not name forms, so a value carrying one of those
+     * prefixes is plain exact text here, not a refusal. An empty
+     * value (or a bare {@code !}) names nothing and refuses, and a
+     * regex must compile.
+     */
+    static String nameValueRefusal(String expected) {
+        if (expected == null || expected.isEmpty() || expected.equals("!")) {
+            return "has no name to match";
+        }
+        int start = expected.startsWith("!") ? 1 : 0;
+        if (hasPrefix(expected, start, "regex:")) {
+            try {
+                compileCachedFrom(expected, start + "regex:".length(), 0);
+            } catch (PatternSyntaxException e) {
+                return "has an invalid regex (" + e.getDescription() + ")";
+            }
+        }
+        if (hasPrefix(expected, start, "iregex:")) {
+            try {
+                compileCachedFrom(expected, start + "iregex:".length(), 0);
+            } catch (PatternSyntaxException e) {
+                return "has an invalid regex (" + e.getDescription() + ")";
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Whether a {@code name.N} value matches an entity's custom name
+     * (#5862 slice 1a). {@code actual} is null for an unnamed entity:
+     * a positive condition never matches it (so {@code name.1=Zombie}
+     * does not match every zombie), while a negated condition does,
+     * mirroring CIT negated-absent semantics. Formatting codes compare
+     * raw and exact matching is case-sensitive; only the i-forms fold
+     * case. Callers refuse {@link #nameValueRefusal} values at parse
+     * time, so an uncompilable regex never reaches here.
+     */
+    static boolean nameMatches(String expected, String actual) {
+        boolean negate = expected.startsWith("!");
+        int start = negate ? 1 : 0;
+        if (actual == null) {
+            return negate;
+        }
+        boolean any;
+        if (hasPrefix(expected, start, "regex:")) {
+            any = compileCachedFrom(expected, start + "regex:".length(), 0)
+                    .matcher(actual).matches();
+        } else if (hasPrefix(expected, start, "iregex:")) {
+            any = compileCachedFrom(expected, start + "iregex:".length(),
+                    Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE).matcher(actual).matches();
+        } else if (hasPrefix(expected, start, "pattern:")) {
+            any = globMatches(expected, start + "pattern:".length(), actual, false);
+        } else if (hasPrefix(expected, start, "ipattern:")) {
+            any = globMatches(expected, start + "ipattern:".length(), actual, true);
+        } else {
+            any = actual.length() == expected.length() - start
+                    && expected.regionMatches(start, actual, 0, actual.length());
+        }
+        return negate != any;
+    }
+
+    /**
      * As above, additionally handing a plain {@code raw:} body's one
      * canonical SNBT parse back in {@code parsedRaw[0]} (when the
      * holder is non-null and the body is valid) so the matcher need

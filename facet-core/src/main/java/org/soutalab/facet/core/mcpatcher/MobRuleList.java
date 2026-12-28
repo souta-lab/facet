@@ -32,7 +32,11 @@ import java.util.TreeSet;
  * 1.12.2 villager professions, numeric ids 0-5 or the names farmer,
  * librarian, priest, blacksmith, butcher, nitwit; evaluated against
  * the entity's live profession, and only entities that have one can
- * match). A skin range spanning more than 65536 collapses
+ * match), and optional {@code name.N} (the entity's custom name in
+ * the CIT name form: exact, {@code !}-negated, {@code pattern:}/
+ * {@code ipattern:} wildcards, {@code regex:}/{@code iregex:};
+ * evaluated against the live custom name, so a rename re-evaluates,
+ * and an unnamed entity matches only a negated condition). A skin range spanning more than 65536 collapses
  * to one {@link TileRange#SKIP} slot, mirroring {@link TileRange}, instead
  * of expanding unboundedly during pack scan; repeated legal ranges are
  * counted before expanding and refused whole past
@@ -40,7 +44,7 @@ import java.util.TreeSet;
  *
  * <p>Parsing fails closed: an entry carrying a condition Facet cannot
  * evaluate (any {@code *.N} key outside the allowlist above, e.g.
- * {@code name.N}), a present-but-unparseable
+ * {@code colors.N}), a present-but-unparseable
  * condition, conditions with no {@code skins.N}/{@code textures.N}
  * at all, or a supported key with a garbled entry index
  * ({@code skins.1a}, {@code biomes.-1}, bare {@code skins=}: the leading
@@ -87,6 +91,7 @@ public final class MobRuleList {
             List<HeightRange> heights,
             Boolean baby,
             Set<Integer> professions,
+            String name,
             boolean neverMatches) {
 
         public Entry {
@@ -141,9 +146,21 @@ public final class MobRuleList {
                     || (profession != null && professions.contains(profession));
         }
 
-        public boolean matches(String biomeId, int y, boolean entityIsBaby, Integer profession) {
+        /** {@code name} is {@code null} when the entry has no {@code name.N} condition. */
+        public boolean matchesName(String entityName) {
+            return name == null || CitMatcher.nameMatches(name, entityName);
+        }
+
+        public boolean matches(String biomeId, int y, boolean entityIsBaby, Integer profession,
+                String entityName) {
             return !neverMatches && matchesBiome(biomeId) && matchesHeight(y)
-                    && matchesBaby(entityIsBaby) && matchesProfession(profession);
+                    && matchesBaby(entityIsBaby) && matchesProfession(profession)
+                    && matchesName(entityName);
+        }
+
+        /** No-name shorthand; {@code name.N} entries never match through it. */
+        public boolean matches(String biomeId, int y, boolean entityIsBaby, Integer profession) {
+            return name == null && matches(biomeId, y, entityIsBaby, profession, null);
         }
 
         /** No-profession shorthand; {@code professions.N} entries never match through it. */
@@ -264,7 +281,7 @@ public final class MobRuleList {
      */
     private static final Set<String> SUPPORTED_PREFIXES = Set.of(
             "skins", "textures", "weights", "biomes", "heights", "minHeight", "maxHeight", "baby",
-            "professions");
+            "professions", "name");
 
     /**
      * The canonical spelling of a supported prefix written in any ASCII
@@ -385,7 +402,7 @@ public final class MobRuleList {
                 prefixEnd = key.length();
             }
             // Any *.N key creates its entry, not only skins.N/textures.N:
-            // a condition-only entry (biomes.N, name.N, ...) dropped here
+            // a condition-only entry (biomes.N, colors.N, ...) dropped here
             // would broaden a sole entry to uniform selection.
             indices.add(n);
             String canonical = canonicalPrefix(key, 0, prefixEnd);
@@ -613,8 +630,23 @@ public final class MobRuleList {
                 }
             }
 
+            String name = null;
+            if (props.contains(actualKey.apply("name"))) {
+                String nameText = props.get(actualKey.apply("name"));
+                String refusal = CitMatcher.nameValueRefusal(nameText);
+                if (refusal != null) {
+                    // An empty or uncompilable name condition must not
+                    // silently widen to every mob or narrow to none
+                    // without a reason: refuse the entry and say why.
+                    neverMatches = true;
+                    reasons.add("'" + actualKey.apply("name") + "' " + refusal);
+                } else {
+                    name = nameText;
+                }
+            }
+
             parsed.add(new Entry(n, allSkins, allSkins ? List.of() : skins, weights,
-                    biomes, excludedBiomes, heights, baby, professions, neverMatches));
+                    biomes, excludedBiomes, heights, baby, professions, name, neverMatches));
             for (String reason : reasons) {
                 diagnostics.add("entry " + suffix + " never matches: " + reason);
             }
@@ -624,7 +656,7 @@ public final class MobRuleList {
             // every garbled supported key with no number to name an entry, after the numbered
             // ones; it matches nothing but keeps the pack from reading as uniform.
             parsed.add(new Entry(Integer.MAX_VALUE, false, List.of(), List.of(), Set.of(), Set.of(),
-                    List.of(), null, Set.of(), true));
+                    List.of(), null, Set.of(), null, true));
             for (String index : overflowIndices) {
                 diagnostics.add("entry ." + index + " never matches: the index is larger than "
                         + Integer.MAX_VALUE);

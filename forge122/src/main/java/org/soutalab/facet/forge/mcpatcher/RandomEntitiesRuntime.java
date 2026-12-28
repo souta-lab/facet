@@ -82,6 +82,9 @@ public final class RandomEntitiesRuntime {
         // Live profession at last resolution: professions.N must
         // re-evaluate if it changes.
         Integer profession;
+        // Live custom name at last resolution: name.N must
+        // re-evaluate on a rename.
+        String name;
 
         ExtraInfo(EntityLivingBase entity, int seed, int origX, int origY, int origZ, String origBiome) {
             this.entityRef = new WeakReference<>(entity);
@@ -92,6 +95,7 @@ public final class RandomEntitiesRuntime {
             this.origBiome = origBiome;
             this.baby = isBaby(entity);
             this.profession = professionOf(entity);
+            this.name = nameOf(entity);
         }
     }
 
@@ -184,12 +188,16 @@ public final class RandomEntitiesRuntime {
                 Integer profession = professionOf(entity);
                 boolean professionChanged = profession == null ? existing.profession != null
                         : !profession.equals(existing.profession);
-                if (existing.baby != isBaby(entity) || professionChanged) {
-                    // Grew up / was made a baby, or profession changed:
-                    // baby.N / professions.N answers are stale for every
-                    // texture of this entity.
+                String name = nameOf(entity);
+                boolean nameChanged = name == null ? existing.name != null
+                        : !name.equals(existing.name);
+                if (existing.baby != isBaby(entity) || professionChanged || nameChanged) {
+                    // Grew up / was made a baby, profession changed, or
+                    // renamed: baby.N / professions.N / name.N answers
+                    // are stale for every texture of this entity.
                     existing.baby = isBaby(entity);
                     existing.profession = profession;
+                    existing.name = name;
                     TEXTURE_CACHE.evictEntity(entityId);
                 } else {
                     ResourceLocation cached = TEXTURE_CACHE.get(baseTexture, entityId);
@@ -215,7 +223,8 @@ public final class RandomEntitiesRuntime {
                     info.origZ,
                     info.origBiome,
                     isBaby(entity),
-                    professionOf(entity));
+                    professionOf(entity),
+                    nameOf(entity));
             ResourceLocation resolved = chosenPath.equals(baseAssetPath)
                     ? baseTexture
                     : toResourceLocation(chosenPath, baseTexture);
@@ -246,6 +255,11 @@ public final class RandomEntitiesRuntime {
             return zombieVillager.getProfession();
         }
         return null;
+    }
+
+    /** Live custom (name-tag) name, or {@code null} when the entity has none. */
+    private static String nameOf(EntityLivingBase entity) {
+        return entity.hasCustomName() ? entity.getCustomNameTag() : null;
     }
 
     private static ExtraInfo getOrCreateExtraInfo(EntityLivingBase entity, int entityId) {

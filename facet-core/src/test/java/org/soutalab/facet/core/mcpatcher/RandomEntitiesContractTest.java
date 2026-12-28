@@ -524,7 +524,7 @@ class RandomEntitiesContractTest {
         // supported key such as Baby.1 is not here: since #3261 it
         // parses as the canonical baby.1 condition.)
         List<String> conditions = List.of(
-                "name.1=Bob", "colors.1=red",
+                "colors.1=red",
                 "health.1=50", "moonPhase.1=0", "sizes.1=2", "frobnicate.1=x",
                 // Documented nbt.N.TAG ends in the tag name, not the
                 // entry index; it must fail closed like the rest.
@@ -753,8 +753,8 @@ class RandomEntitiesContractTest {
         // Every seat that retains an entry as never-matching names the
         // reason, so the runtime WARN log can tell the pack author why.
         MobRuleList unsupported = MobRuleList.parse(McPatcherProperties.parse(
-                "skins.1=2\nname.1=Bob\nskins.2=3\n"));
-        assertEquals(List.of("entry .1 never matches: unsupported condition key 'name.1'"),
+                "skins.1=2\ncolors.1=red\nskins.2=3\n"));
+        assertEquals(List.of("entry .1 never matches: unsupported condition key 'colors.1'"),
                 unsupported.diagnostics());
 
         MobRuleList nbt = MobRuleList.parse(McPatcherProperties.parse(
@@ -783,12 +783,12 @@ class RandomEntitiesContractTest {
         PackResourceSource source = PackResourceSource.ofMap(Map.ofEntries(
                 Map.entry("assets/minecraft/optifine/random/entity/zombie/zombie2.png", new byte[]{1}),
                 Map.entry("assets/minecraft/optifine/random/entity/zombie/zombie.properties",
-                        "skins.1=2\nname.1=Bob\n".getBytes(StandardCharsets.UTF_8))));
+                        "skins.1=2\ncolors.1=red\n".getBytes(StandardCharsets.UTF_8))));
         MobPackScanner.Result scanned = MobPackScanner.scan(source);
         assertEquals(1, scanned.warnings().size());
         assertEquals("assets/minecraft/optifine/random/entity/zombie/zombie.properties",
                 scanned.warnings().get(0).path());
-        assertTrue(scanned.warnings().get(0).warning().contains("'name.1'"));
+        assertTrue(scanned.warnings().get(0).warning().contains("'colors.1'"));
     }
 
     @Test
