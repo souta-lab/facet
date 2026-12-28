@@ -516,19 +516,33 @@ public class DispatchingDirectiveHolder implements DirectiveHolder {
 	// each as the canonical value instead of refusing log-and-drop
 	// like other garbled directives. Optional minus and ASCII digits
 	// only; decimal is kept (010 stays 10, unlike the GLSL const-int
-	// octal seat), and overflow still refuses in parseInt.
+	// octal seat). The magnitude accumulates in the digit scan
+	// itself (#1822) instead of letting Integer.parseInt walk the
+	// same digits a second time on every program source at pack
+	// load: accumulation stops once the magnitude passes the
+	// negative bound but the scan finishes, so a garbled tail still
+	// refuses as invalid and only an all-digit overflow keeps
+	// parseInt's own refusal message; -2147483648 lands and one
+	// past either bound refuses, exactly as parseInt ruled.
 	private static int parsePlainInt(String value) {
 		int start = value.startsWith("-") ? 1 : 0;
 		if (value.length() == start) {
 			throw new NumberFormatException("invalid integer value: " + value);
 		}
+		long magnitude = 0;
 		for (int i = start; i < value.length(); i++) {
-			char character = value.charAt(i);
-			if (character < '0' || character > '9') {
+			int digit = value.charAt(i) - '0';
+			if (digit < 0 || digit > 9) {
 				throw new NumberFormatException("invalid integer value: " + value);
 			}
+			if (magnitude <= 2147483648L) {
+				magnitude = magnitude * 10 + digit;
+			}
 		}
-		return Integer.parseInt(value);
+		if (magnitude > (start == 1 ? 2147483648L : 2147483647L)) {
+			throw new NumberFormatException("For input string: \"" + value + "\"");
+		}
+		return (int) (start == 1 ? -magnitude : magnitude);
 	}
 
 	private static Float parseComponent(String part) {
