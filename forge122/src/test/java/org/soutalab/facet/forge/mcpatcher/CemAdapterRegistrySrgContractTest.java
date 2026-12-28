@@ -98,6 +98,33 @@ class CemAdapterRegistrySrgContractTest {
         assertEquals(3, parts.size());
     }
 
+    /** ModelSquid as production presents it: SRG field names only. */
+    private static final class SrgSquidModel extends ModelBase {
+        @SuppressWarnings("unused")
+        private final ModelRenderer field_78202_a = new ModelRenderer(this);
+        @SuppressWarnings("unused")
+        private final ModelRenderer[] field_78201_b = {
+                new ModelRenderer(this), new ModelRenderer(this),
+                new ModelRenderer(this), new ModelRenderer(this),
+                new ModelRenderer(this), new ModelRenderer(this),
+                new ModelRenderer(this), new ModelRenderer(this)};
+    }
+
+    @Test
+    void squidPartsResolveUnderProductionNames() {
+        // Issue #5926: the shipped jar presents ModelSquid's fields under
+        // their SRG names (MCPBot stable 39-1.12 fields.csv), so the squid
+        // table must resolve through the SRG fallback, boundary tentacles
+        // included.
+        SrgSquidModel model = new SrgSquidModel();
+        Map<String, ModelRenderer> parts = CemAdapterRegistry.resolveParts(
+                model, CemAdapterRegistry.adapterForModel("squid"));
+        assertEquals(9, parts.size());
+        assertSame(model.field_78202_a, parts.get("body"));
+        assertSame(model.field_78201_b[0], parts.get("tentacle1"));
+        assertSame(model.field_78201_b[7], parts.get("tentacle8"));
+    }
+
     @Test
     void unknownFieldStillResolvesToNothing() {
         Map<String, ModelRenderer> parts = CemAdapterRegistry.resolveParts(
