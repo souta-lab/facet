@@ -129,6 +129,11 @@ public final class GLSMLighting {
         EXECUTOR.recordError(GL11.GL_INVALID_VALUE);
     }
 
+    /** The GL_INVALID_VALUE spelling for an out-of-range scalar value. */
+    private static void recordRangeRefusal() {
+        EXECUTOR.recordError(GL11.GL_INVALID_VALUE);
+    }
+
     /**
      * Whether a glGetLight query is refused, recording its error: an
      * invalid light or undefined pname is GL_INVALID_ENUM, a null output
@@ -179,6 +184,32 @@ public final class GLSMLighting {
      */
     public static boolean validColorControl(float value) {
         return validColorControl(Math.round(value));
+    }
+
+    /**
+     * Whether a 1-component glLight pname carries {@code value} in the
+     * range GL defines for it: GL_SPOT_EXPONENT in [0, 128], GL_SPOT_CUTOFF
+     * in [0, 90] or exactly 180, the attenuation factors finite and
+     * non-negative. The LightState setters already refuse an out-of-range
+     * value silently, so state stood -- but the seat recorded no
+     * GL_INVALID_VALUE and still bumped the lighting generation for a
+     * call that changed nothing, the colour-control shape fixed above.
+     * Vector/undefined pnames are not scalar ranges and answer true here;
+     * their own guards refuse them.
+     */
+    public static boolean validLightScalar(int pname, float value) {
+        return switch (pname) {
+            case GL11.GL_SPOT_EXPONENT -> value >= 0.0f && value <= 128.0f;
+            case GL11.GL_SPOT_CUTOFF -> (value >= 0.0f && value <= 90.0f) || value == 180.0f;
+            case GL11.GL_CONSTANT_ATTENUATION, GL11.GL_LINEAR_ATTENUATION,
+                    GL11.GL_QUADRATIC_ATTENUATION -> value >= 0.0f && Float.isFinite(value);
+            default -> true;
+        };
+    }
+
+    /** Whether {@code value} is a GL_SHININESS GL defines: [0, 128], NaN excluded. */
+    public static boolean validShininess(float value) {
+        return value >= 0.0f && value <= 128.0f;
     }
 
     // Component puts, not Vector.get(position, buffer): JOML's buffer
@@ -324,6 +355,10 @@ public final class GLSMLighting {
             recordShortBufferRefusal();
             return;
         }
+        if (pname == GL11.GL_SHININESS && !validShininess(params.get(params.position()))) {
+            recordRangeRefusal();
+            return;
+        }
         ctx().exitCapture.material(face, pname);
         if (face == GL11.GL_FRONT) {
             mod(ctx().frontMaterial);
@@ -370,6 +405,10 @@ public final class GLSMLighting {
             recordShortBufferRefusal();
             return;
         }
+        if (pname == GL11.GL_SHININESS && !validShininess(params.get(params.position()))) {
+            recordRangeRefusal();
+            return;
+        }
         ctx().exitCapture.material(face, pname);
         if (face == GL11.GL_FRONT) {
             mod(ctx().frontMaterial);
@@ -409,6 +448,10 @@ public final class GLSMLighting {
             recordRefusal();
             return;
         }
+        if (!validShininess(val)) {
+            recordRangeRefusal();
+            return;
+        }
 
         if (face == GL11.GL_FRONT) {
             mod(ctx().frontMaterial).setShininess(val);
@@ -442,6 +485,10 @@ public final class GLSMLighting {
         }
         if (params.remaining() < lightParamComponents(pname)) {
             recordShortBufferRefusal();
+            return;
+        }
+        if (!validLightScalar(pname, params.get(params.position()))) {
+            recordRangeRefusal();
             return;
         }
         final LightStateStack lightState = ctx().lightDataStates[light - GL11.GL_LIGHT0];
@@ -482,6 +529,10 @@ public final class GLSMLighting {
             recordShortBufferRefusal();
             return;
         }
+        if (!validLightScalar(pname, params.get(params.position()))) {
+            recordRangeRefusal();
+            return;
+        }
         final LightStateStack lightState = ctx().lightDataStates[light - GL11.GL_LIGHT0];
         mod(lightState);
         switch (pname) {
@@ -517,6 +568,10 @@ public final class GLSMLighting {
             recordRefusal();
             return;
         }
+        if (!validLightScalar(pname, param)) {
+            recordRangeRefusal();
+            return;
+        }
         final LightStateStack lightState = ctx().lightDataStates[light - GL11.GL_LIGHT0];
         mod(lightState);
         switch (pname) {
@@ -542,6 +597,10 @@ public final class GLSMLighting {
         }
         if (!validLight(light) || lightParamComponents(pname) != 1) {
             recordRefusal();
+            return;
+        }
+        if (!validLightScalar(pname, param)) {
+            recordRangeRefusal();
             return;
         }
         final LightStateStack lightState = ctx().lightDataStates[light - GL11.GL_LIGHT0];
