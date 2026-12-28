@@ -126,7 +126,11 @@ public interface PackSpirvCompiler {
     static @Nullable String stripDeadFragOutputs(
             String loweredFragment, java.util.Set<Integer> deadOutputLocations) {
         if (loweredFragment == null || loweredFragment.isEmpty()
-                || deadOutputLocations == null || deadOutputLocations.isEmpty()) {
+                || deadOutputLocations == null || deadOutputLocations.isEmpty()
+                || !loweredFragment.contains("layout")) {
+            // Every declaration the pattern can match starts with the
+            // literal layout, so a source without it strips nothing and
+            // returns null without the whole-source regex scan.
             return null;
         }
         java.util.regex.Matcher m = FRAG_LAYOUT_OUT_LOC_PATTERN.matcher(loweredFragment);
@@ -193,7 +197,11 @@ public interface PackSpirvCompiler {
      */
     static @Nullable String stripVertOutputsForDepthPrepass(
             String loweredVertex, java.util.Set<Integer> requiredOutputLocations) {
-        if (loweredVertex == null || loweredVertex.isEmpty()) {
+        if (loweredVertex == null || loweredVertex.isEmpty()
+                || !loweredVertex.contains("layout")) {
+            // Both patterns below require the literal layout, so a source
+            // without it strips nothing and returns null without either
+            // whole-source regex scan.
             return null;
         }
         if (VERT_OUT_BLOCK_PATTERN.matcher(loweredVertex).find()) {
