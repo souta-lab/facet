@@ -106,11 +106,26 @@ class RandomEntitiesLeadingZeroIndexContractTest {
     @Test
     void unsupportedConditionOnLeadingZeroEntryStillRefuses() {
         MobRuleList rules = MobRuleList.parse(McPatcherProperties.parse(
-                "skins.01=2\nname.01=Bob\n"));
+                "skins.01=2\ncolors.01=white\n"));
         assertEquals(1, rules.entries().size());
         assertTrue(rules.entries().get(0).neverMatches());
         assertTrue(rules.diagnostics().stream().anyMatch(d ->
-                        d.contains("unsupported condition key 'name.01'")),
+                        d.contains("unsupported condition key 'colors.01'")),
                 () -> "diagnostics: " + rules.diagnostics());
+    }
+
+    @Test
+    void nameConditionOnLeadingZeroEntryApplies() {
+        // name.N is supported since #5862 slice 1a, leading-zero
+        // spelling included, like every other condition prefix.
+        MobRuleList rules = MobRuleList.parse(McPatcherProperties.parse(
+                "skins.01=2\nname.01=Bob\n"));
+        assertEquals(1, rules.entries().size());
+        MobRuleList.Entry entry = rules.entries().get(0);
+        assertFalse(entry.neverMatches(), () -> "diagnostics: " + rules.diagnostics());
+        assertTrue(entry.matches("plains", 64, false, null, "Bob"));
+        assertFalse(entry.matches("plains", 64, false, null, "Alice"));
+        assertFalse(entry.matches("plains", 64, false, null, null));
+        assertTrue(rules.diagnostics().isEmpty(), () -> "diagnostics: " + rules.diagnostics());
     }
 }
