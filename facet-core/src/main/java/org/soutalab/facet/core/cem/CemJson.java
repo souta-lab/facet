@@ -290,16 +290,31 @@ public sealed interface CemJson
                 throw new CemParseException("Incomplete number at offset " + start);
             }
             char first = src.charAt(pos);
+            // Accumulate the integer magnitude in the grammar scan
+            // (#1822): every number in a .jem/.jpm file was scanned
+            // once to validate its spelling, copied out with
+            // substring, then scanned again by Double.parseDouble.
+            // A plain integer of at most 18 digits fits a long
+            // exactly, and (double) of that long rounds exactly as
+            // parseDouble rounds the same digits, so it returns
+            // directly; a fraction, an exponent or a longer integer
+            // keeps the substring + parseDouble path whole. The
+            // accumulation wraps harmlessly past 18 digits because
+            // that value is never read.
+            long magnitude = 0;
             if (first == '0') {
                 pos++;
             } else if (first >= '1' && first <= '9') {
+                magnitude = first - '0';
                 pos++;
                 while (pos < len && isDigit(src.charAt(pos))) {
+                    magnitude = magnitude * 10 + (src.charAt(pos) - '0');
                     pos++;
                 }
             } else {
                 throw new CemParseException("Invalid number at offset " + start);
             }
+            int integerEnd = pos;
             if (pos < len && src.charAt(pos) == '.') {
                 pos++;
                 if (pos >= len || !isDigit(src.charAt(pos))) {
@@ -320,6 +335,11 @@ public sealed interface CemJson
                 while (pos < len && isDigit(src.charAt(pos))) {
                     pos++;
                 }
+            }
+            if (integerEnd == pos
+                    && integerEnd - start - (src.charAt(start) == '-' ? 1 : 0) <= 18) {
+                double d = (double) magnitude;
+                return new Num(src.charAt(start) == '-' ? -d : d);
             }
             String token = src.substring(start, pos);
             try {
