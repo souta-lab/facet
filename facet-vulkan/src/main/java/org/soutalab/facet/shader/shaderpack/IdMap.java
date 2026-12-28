@@ -66,6 +66,18 @@ public class IdMap {
 
     private final boolean hasLegacySection;
 
+    // Whether each id properties file was present at load, retained for the
+    // unmapped-id sentinel split (#2775): Iris-form packs distinguish
+    // "file present, id unmapped" (65535) from "no file" (0), era packs
+    // read -1 either way. Presence used to be discarded with the
+    // loadProperties Optional, so the two cases were indistinguishable
+    // after construction. A present but unreadable or malformed file
+    // still counts as present; only absence in every case spelling is
+    // "not present".
+    private final boolean hasBlockPropertiesFile;
+    private final boolean hasItemPropertiesFile;
+    private final boolean hasEntityPropertiesFile;
+
     private static final Pattern LEGACY_DIRECTIVE_PATTERN = Pattern.compile(
             "(?m)^\\s*#\\s*(?:if|elif|ifdef|ifndef)\\b[^\\n]*\\bMC_VERSION\\b[^\\n]*\\b1(?:0[89]|1[0-2])\\d{2}\\b");
 
@@ -83,6 +95,9 @@ public class IdMap {
         this.blockTagMap = Int2ObjectMaps.emptyMap();
         this.blockRenderTypeMap = Collections.emptyMap();
         this.hasLegacySection = false;
+        this.hasBlockPropertiesFile = false;
+        this.hasItemPropertiesFile = false;
+        this.hasEntityPropertiesFile = false;
     }
 
     IdMap(Path shaderPath, ShaderPackOptions shaderPackOptions, Iterable<StringPair> environmentDefines) {
@@ -112,18 +127,24 @@ public class IdMap {
         }
 
         blockTagMap = new Int2ObjectLinkedOpenHashMap<>();
-        loadProperties(shaderPath, "block.properties", shaderPackOptions, resolvedDefines).ifPresent(blockProperties -> {
+        PropertiesFile blockFile = loadPropertiesFile(shaderPath, "block.properties", shaderPackOptions, resolvedDefines);
+        hasBlockPropertiesFile = blockFile.present();
+        blockFile.properties().ifPresent(blockProperties -> {
             blockPropertiesMap = parseBlockMap(blockProperties, "block.", "block.properties", blockTagMap);
             blockRenderTypeMap = parseRenderTypeMap(blockProperties, "layer.", "block.properties");
         });
 
-        ParsedIdMap parsedItems = loadProperties(shaderPath, "item.properties", shaderPackOptions, resolvedDefines)
+        PropertiesFile itemFile = loadPropertiesFile(shaderPath, "item.properties", shaderPackOptions, resolvedDefines);
+        hasItemPropertiesFile = itemFile.present();
+        ParsedIdMap parsedItems = itemFile.properties()
                 .map(properties -> parseIdMap(properties, "item.", "item.properties"))
                 .orElse(new ParsedIdMap(Object2IntMaps.emptyMap(), new Int2ObjectOpenHashMap<>()));
         itemIdMap = augmentItemIdMap(parsedItems.simpleMap());
         itemNbtEntries = freezeEntries(parsedItems.nbtEntries());
 
-        ParsedIdMap parsedEntities = loadProperties(shaderPath, "entity.properties", shaderPackOptions, resolvedDefines)
+        PropertiesFile entityFile = loadPropertiesFile(shaderPath, "entity.properties", shaderPackOptions, resolvedDefines);
+        hasEntityPropertiesFile = entityFile.present();
+        ParsedIdMap parsedEntities = entityFile.properties()
                 .map(properties -> parseIdMap(properties, "entity.", "entity.properties"))
                 .orElse(new ParsedIdMap(Object2IntMaps.emptyMap(), new Int2ObjectOpenHashMap<>()));
         entityIdMap = augmentEntityIdMap(parsedEntities.simpleMap(), parsedEntities.nbtEntries());
@@ -141,6 +162,81 @@ public class IdMap {
         if (blockRenderTypeMap == null) {
             blockRenderTypeMap = Collections.emptyMap();
         }
+
+        String diagnostic = unmappedSentinelDiagnostic(
+                hasBlockPropertiesFile, hasItemPropertiesFile, hasEntityPropertiesFile);
+        if (diagnostic != null) {
+            ShaderLogger.LOGGER.warn(diagnostic);
+        }
+    }
+
+    /**
+     * The staged-state diagnostic for the unmapped-id sentinel (#2775), or
+     * {@code null} when the pack ships none of the id files. The pack-form
+     * signal that would switch unmapped ids to the Iris sentinels
+     * (65535 file-present / 0 no file) is not pinned against real packs
+     * yet, so every present file is ambiguous form: the era sentinel -1
+     * stands, and that is stated once per pack load instead of silently
+     * dropping the Iris reading. Package-private for the contract test.
+     */
+    static String unmappedSentinelDiagnostic(boolean blockPresent, boolean itemPresent, boolean entityPresent) {
+        if (!blockPresent && !itemPresent && !entityPresent) {
+            return null;
+        }
+        StringBuilder present = new StringBuilder();
+        if (blockPresent) {
+            present.append("block.properties");
+        }
+        if (itemPresent) {
+            if (present.length() > 0) {
+                present.append(", ");
+            }
+            present.append("item.properties");
+        }
+        if (entityPresent) {
+            if (present.length() > 0) {
+                present.append(", ");
+            }
+            present.append("entity.properties");
+        }
+        return "Unmapped-id sentinel: " + present + " present, but the pack form is not pinned, "
+                + "so unmapped block/item/entity ids keep reading -1 "
+                + "(Iris 65535/0 not emitted yet, #2775)";
+    }
+
+    /** Whether the pack shipped a {@code block.properties} (any case spelling), readable or not. */
+    public boolean hasBlockPropertiesFile() {
+        return hasBlockPropertiesFile;
+    }
+
+    /** Whether the pack shipped an {@code item.properties} (any case spelling), readable or not. */
+    public boolean hasItemPropertiesFile() {
+        return hasItemPropertiesFile;
+    }
+
+    /** Whether the pack shipped an {@code entity.properties} (any case spelling), readable or not. */
+    public boolean hasEntityPropertiesFile() {
+        return hasEntityPropertiesFile;
+    }
+
+    /**
+     * The id an unmapped block reads as. Still the era sentinel -1 for
+     * every pack: switching Iris-form packs to 65535/0 is gated on
+     * pinning the pack-form signal against named real packs (#2775), and
+     * no render seat changes value until then.
+     */
+    public int unmappedBlockId() {
+        return -1;
+    }
+
+    /** The id an unmapped item reads as; see {@link #unmappedBlockId()}. */
+    public int unmappedItemId() {
+        return -1;
+    }
+
+    /** The id an unmapped entity reads as; see {@link #unmappedBlockId()}. */
+    public int unmappedEntityId() {
+        return -1;
     }
 
     static boolean hasLegacySection(String rawBlockProperties) {
@@ -292,15 +388,28 @@ public class IdMap {
         }
     }
 
+    /** One id properties file: whether it was present, and its parsed entries when readable. */
+    private record PropertiesFile(boolean present, Optional<Properties> properties) {}
+
     static Optional<Properties> loadProperties(
             Path shaderPath,
             String name,
             ShaderPackOptions shaderPackOptions,
             Iterable<StringPair> environmentDefines
     ) {
-        String fileContents = readProperties(shaderPath, name);
+        return loadPropertiesFile(shaderPath, name, shaderPackOptions, environmentDefines).properties();
+    }
+
+    private static PropertiesFile loadPropertiesFile(
+            Path shaderPath,
+            String name,
+            ShaderPackOptions shaderPackOptions,
+            Iterable<StringPair> environmentDefines
+    ) {
+        PropertiesContents read = readPropertiesFile(shaderPath, name);
+        String fileContents = read.contents();
         if (fileContents == null) {
-            return Optional.empty();
+            return new PropertiesFile(read.present(), Optional.empty());
         }
 
         // A line continuation that runs straight into a conditional block leaves the selected branch on a
@@ -318,7 +427,7 @@ public class IdMap {
             properties.load(propertiesReader);
         } catch (IOException e) {
             ShaderLogger.LOGGER.error("Error loading " + name + " at " + shaderPath, e);
-            return Optional.empty();
+            return new PropertiesFile(true, Optional.empty());
         } catch (IllegalArgumentException e) {
             // A malformed escape (Properties.load throws IllegalArgumentException for one) must
             // not abort the pack load: keep the entries read before the bad line.
@@ -326,7 +435,7 @@ public class IdMap {
                     + ", using the entries before it", e);
         }
 
-        return Optional.of(properties);
+        return new PropertiesFile(true, Optional.of(properties));
     }
 
     /**
@@ -349,7 +458,14 @@ public class IdMap {
                 upperStem + ".PROPERTIES");
     }
 
+    /** Raw id-file contents, with presence kept apart from readability. */
+    private record PropertiesContents(boolean present, String contents) {}
+
     private static String readProperties(Path shaderPath, String name) {
+        return readPropertiesFile(shaderPath, name).contents();
+    }
+
+    private static PropertiesContents readPropertiesFile(Path shaderPath, String name) {
         try {
             // Windows-authored packs ship BLOCK.properties or
             // block.PROPERTIES; inside a zip or on a case-sensitive file
@@ -374,8 +490,8 @@ public class IdMap {
                     // ShaderPack.readProperties does for the sibling files.
                     int skip = bytes.length >= 3 && (bytes[0] & 0xFF) == 0xEF
                             && (bytes[1] & 0xFF) == 0xBB && (bytes[2] & 0xFF) == 0xBF ? 3 : 0;
-                    return new String(bytes, skip, bytes.length - skip,
-                            StandardCharsets.ISO_8859_1);
+                    return new PropertiesContents(true, new String(bytes, skip, bytes.length - skip,
+                            StandardCharsets.ISO_8859_1));
                 } catch (NoSuchFileException e) {
                     missing = e;
                     if (fallbacks == null) {
@@ -390,10 +506,12 @@ public class IdMap {
             throw missing;
         } catch (NoSuchFileException e) {
             ShaderLogger.LOGGER.debug("An " + name + " file was not found in the current shaderpack");
-            return null;
+            return new PropertiesContents(false, null);
         } catch (IOException e) {
+            // Present but unreadable: presence is still retained (#2775),
+            // the entries fall back exactly as before.
             ShaderLogger.LOGGER.error("An IOException occurred reading " + name + " from the current shaderpack", e);
-            return null;
+            return new PropertiesContents(true, null);
         }
     }
 
@@ -1011,7 +1129,13 @@ public class IdMap {
         }
 
         IdMap idMap = (IdMap) o;
-        return Objects.equals(itemIdMap, idMap.itemIdMap)
+        // File presence is part of identity (#2775): two maps differing
+        // only in presence resolve unmapped ids differently once the
+        // Iris sentinel switch lands, so they are not interchangeable.
+        return hasBlockPropertiesFile == idMap.hasBlockPropertiesFile
+                && hasItemPropertiesFile == idMap.hasItemPropertiesFile
+                && hasEntityPropertiesFile == idMap.hasEntityPropertiesFile
+                && Objects.equals(itemIdMap, idMap.itemIdMap)
                 && Objects.equals(entityIdMap, idMap.entityIdMap)
                 && Objects.equals(blockPropertiesMap, idMap.blockPropertiesMap)
                 && Objects.equals(blockTagMap, idMap.blockTagMap)
@@ -1020,6 +1144,7 @@ public class IdMap {
 
     @Override
     public int hashCode() {
-        return Objects.hash(itemIdMap, entityIdMap, blockPropertiesMap, blockTagMap, blockRenderTypeMap);
+        return Objects.hash(hasBlockPropertiesFile, hasItemPropertiesFile, hasEntityPropertiesFile,
+                itemIdMap, entityIdMap, blockPropertiesMap, blockTagMap, blockRenderTypeMap);
     }
 }
