@@ -52,6 +52,7 @@ import java.util.List;
 import static org.soutalab.facet.glcompat.gtnh.bytebuf.MemoryUtilities.memAddress;
 import static org.soutalab.facet.glcompat.gtnh.bytebuf.MemoryUtilities.memGetInt;
 import static org.soutalab.facet.glcompat.GLStateManager.displayListIdAllocator;
+import static org.soutalab.facet.glcompat.backend.DirectGlExecutor.EXECUTOR;
 
 /**
  * VBO-based display list emulation with command recording, transform collapsing, and format-based batching.
@@ -256,7 +257,10 @@ public final class DisplayListManager {
     }
 
     public static int getRecordingListId() {
-        return glListId;
+        // GL_LIST_INDEX is 0 when no list is being compiled (the capture
+        // and hint query routes already answer 0); the internal -1 idle
+        // sentinel must not leak through the GLSM query.
+        return glListMode == 0 ? 0 : glListId;
     }
 
     public static int getListMode() {
@@ -1145,6 +1149,25 @@ public final class DisplayListManager {
      *   GL_COMPILE_AND_EXECUTE: Commands are recorded AND executed (GLSM cache updated)
      */
     public static void glNewList(int list, int mode) {
+        // Validate before any compilation state moves: an undefined mode
+        // is GL_INVALID_ENUM and a name of zero is GL_INVALID_VALUE, and
+        // neither opens a list. This manager is the seat every route
+        // converges on (GLSMDraws, the capture SEM_NEW_LIST dispatch, the
+        // hint and FacetModelCapture), so a refused call records its
+        // error here, leaves any enclosing compilation untouched, and
+        // the commands that follow execute (or record into the enclosing
+        // list) instead of being swallowed by a phantom compile that
+        // stored under name 0 or treated an undefined mode as GL_COMPILE.
+        // A negative name keeps its existing behaviour: as an unsigned
+        // GL name it is not zero, and the internal cache keys it as-is.
+        if (mode != GL11.GL_COMPILE && mode != GL11.GL_COMPILE_AND_EXECUTE) {
+            EXECUTOR.recordError(GL11.GL_INVALID_ENUM);
+            return;
+        }
+        if (list == 0) {
+            EXECUTOR.recordError(GL11.GL_INVALID_VALUE);
+            return;
+        }
         final boolean isNested = glListMode > 0;
 
         if (isNested) {
@@ -1218,7 +1241,13 @@ public final class DisplayListManager {
      */
     public static void glEndList() {
         if (glListMode == 0) {
-            throw new RuntimeException("glEndList called outside of a display list!");
+            // No list is open (including after a refused glNewList):
+            // GL_INVALID_OPERATION, and no state moves. Throwing out of
+            // a GL call crashed the caller for a sequence GL only errors
+            // on, and the hint/model-capture close routes already clear
+            // their own slot in a finally around this seat.
+            EXECUTOR.recordError(GL11.GL_INVALID_OPERATION);
+            return;
         }
         // The mode of the list being closed, read before the body restores the parent
         // context: only GL_COMPILE owes the caller its pre-compile colour back.
