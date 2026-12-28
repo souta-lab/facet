@@ -37,8 +37,8 @@ final class ClampNaNRefusalErrorContractTest {
     private final float[] savedBlend = query(GL14.GL_BLEND_COLOR);
     private final float[] savedClear = query(GL11.GL_COLOR_CLEAR_VALUE);
     private final double savedClearDepth = GLSMQueries.glGetDouble(GL11.GL_DEPTH_CLEAR_VALUE);
-    private final int savedAlphaFunc = GLSMQueries.glGetInteger(GL11.GL_ALPHA_TEST_FUNC);
-    private final float savedAlphaRef = GLSMQueries.glGetFloat(GL11.GL_ALPHA_TEST_REF);
+    private final int savedAlphaFunc = GLStateManager.ctx().alphaState.getFunction();
+    private final float savedAlphaRef = GLStateManager.ctx().alphaState.getReference();
     private final float[] savedLedger = ledger();
     private final float[] savedLatch = latch();
     private final int savedFragmentGeneration = GLStateManager.ctx().fragmentGeneration;
@@ -110,9 +110,13 @@ final class ClampNaNRefusalErrorContractTest {
                 query(GL11.GL_COLOR_CLEAR_VALUE), "clear colour stands " + where);
         assertEquals(0.25, GLSMQueries.glGetDouble(GL11.GL_DEPTH_CLEAR_VALUE),
                 "clear depth stands " + where);
-        assertEquals(GL11.GL_GREATER, GLSMQueries.glGetInteger(GL11.GL_ALPHA_TEST_FUNC),
+        // Assert the alpha pair at its owning seat: in BYPASS_CACHE mode
+        // the GLSM query routes to the executor, which never receives the
+        // alpha function (its tracker has no GL_ALPHA_TEST_FUNC answer),
+        // so querying through it answers 0 however well the seed landed.
+        assertEquals(GL11.GL_GREATER, GLStateManager.ctx().alphaState.getFunction(),
                 "alpha function stands " + where);
-        assertEquals(0.25f, GLSMQueries.glGetFloat(GL11.GL_ALPHA_TEST_REF),
+        assertEquals(0.25f, GLStateManager.ctx().alphaState.getReference(),
                 "alpha reference stands " + where);
     }
 
