@@ -935,10 +935,15 @@ public final class CommandBuffer {
     private static final int MAX_DRAW_BUFFERS = 8;
     private static final int DRAW_BUFFERS_SIZE = 4 + 4 + 4 * MAX_DRAW_BUFFERS;
 
+    // The recorded count is the caller's true count, not clamped to
+    // the eight slots: an over-long (or negative) list is refused on
+    // count alone at replay, so the count must survive recording and
+    // processing for the refusal to replay faithfully. Only the
+    // slots written are bounded.
     public void writeDrawBuffers(int count, int buffer) {
         ensureCapacity(DRAW_BUFFERS_SIZE);
         writeInt(GLCommand.DRAW_BUFFERS);
-        writeInt(Math.max(0, Math.min(count, MAX_DRAW_BUFFERS)));
+        writeInt(count);
         writeInt(buffer);
         for (int i = 1; i < MAX_DRAW_BUFFERS; i++) {
             writeInt(0);
@@ -948,9 +953,8 @@ public final class CommandBuffer {
     public void writeDrawBuffers(int count, IntBuffer bufs) {
         ensureCapacity(DRAW_BUFFERS_SIZE);
         writeInt(GLCommand.DRAW_BUFFERS);
-        final int clamped = Math.max(0, Math.min(count, MAX_DRAW_BUFFERS));
-        final int written = Math.min(clamped, bufs.remaining());
-        writeInt(clamped);
+        final int written = Math.min(Math.max(0, Math.min(count, MAX_DRAW_BUFFERS)), bufs.remaining());
+        writeInt(count);
         final int pos = bufs.position();
         for (int i = 0; i < written; i++) {
             writeInt(bufs.get(pos + i));

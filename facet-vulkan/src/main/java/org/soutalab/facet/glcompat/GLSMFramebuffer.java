@@ -170,23 +170,32 @@ public final class GLSMFramebuffer {
         EXECUTOR.readBuffer(mode);
     }
 
+    /** GL_MAX_DRAW_BUFFERS as every query route advertises it. */
+    private static final int MAX_DRAW_BUFFERS = 8;
+
     /**
      * The error a glDrawBuffers list is refused with, or GL_NO_ERROR.
-     * Every element must name a buffer the draw seat accepts (see
-     * validBufferMode: GL_NONE, a default-framebuffer buffer, an
-     * auxiliary buffer, or a colour attachment in the 32-slot table;
-     * GL_BACK stays accepted, as existing callers and tests use it in
-     * the plural form). An element naming no buffer is
-     * GL_INVALID_ENUM; the same non-GL_NONE buffer listed twice is
+     * A count outside [0, GL_MAX_DRAW_BUFFERS] is GL_INVALID_VALUE,
+     * checked before any element is read: the display-list record
+     * holds only the first eight slots, so replay can only refuse
+     * faithfully if the count alone decides, and a raw list longer
+     * than the advertised maximum must not be read past it. Every
+     * element within the count must name a buffer the draw seat
+     * accepts (see validBufferMode: GL_NONE, a default-framebuffer
+     * buffer, an auxiliary buffer, or a colour attachment in the
+     * 32-slot table; GL_BACK stays accepted, as existing callers and
+     * tests use it in the plural form). An element naming no buffer
+     * is GL_INVALID_ENUM; the same non-GL_NONE buffer listed twice is
      * GL_INVALID_OPERATION (GL_NONE may repeat, disabling outputs).
      * The whole list is checked before anything is installed, so a
-     * refusal moves no cache, executor state, or generation. The
-     * count bound is not checked here: the display-list format clamps
-     * a recorded list to eight entries, so a count refusal could not
-     * replay faithfully yet.
+     * refusal moves no cache, executor state, or generation.
      */
-    private static int drawBuffersRefusal(IntBuffer bufs) {
-        for (int i = bufs.position(); i < bufs.limit(); i++) {
+    private static int drawBuffersRefusal(int count, IntBuffer bufs) {
+        if (count < 0 || count > MAX_DRAW_BUFFERS) {
+            return GL11.GL_INVALID_VALUE;
+        }
+        final int end = bufs.position() + Math.min(count, bufs.remaining());
+        for (int i = bufs.position(); i < end; i++) {
             int buffer = bufs.get(i);
             if (!validBufferMode(buffer, false)) {
                 return GL11.GL_INVALID_ENUM;
@@ -203,6 +212,9 @@ public final class GLSMFramebuffer {
     }
 
     private static int drawBuffersRefusal(int[] bufs) {
+        if (bufs.length > MAX_DRAW_BUFFERS) {
+            return GL11.GL_INVALID_VALUE;
+        }
         for (int i = 0; i < bufs.length; i++) {
             if (!validBufferMode(bufs[i], false)) {
                 return GL11.GL_INVALID_ENUM;
@@ -240,24 +252,41 @@ public final class GLSMFramebuffer {
     }
 
     public static void glDrawBuffers(IntBuffer bufs) {
+        glDrawBuffers(bufs.remaining(), bufs);
+    }
+
+    /**
+     * The counted form the raw and display-list replay routes enter
+     * through: {@code count} is the caller's list length, which may
+     * exceed the entries {@code bufs} carries when the list is
+     * refused on count alone (the record holds eight slots, a raw
+     * over-long list is not read). Recording keeps the true count,
+     * so GL_COMPILE records silently, replay refuses with
+     * GL_INVALID_VALUE, and GL_COMPILE_AND_EXECUTE refuses at once
+     * and again on replay, exactly as the element refusals do.
+     */
+    public static void glDrawBuffers(int count, IntBuffer bufs) {
         rejectExitCapture();
         final RecordMode mode = DisplayListManager.getRecordMode();
         if (mode != RecordMode.NONE) {
-            DisplayListManager.recordDrawBuffers(bufs.remaining(), bufs);
+            DisplayListManager.recordDrawBuffers(count, bufs);
             if (mode == RecordMode.COMPILE) {
                 return;
             }
         }
-        int refusal = drawBuffersRefusal(bufs);
+        int refusal = drawBuffersRefusal(count, bufs);
         if (refusal != GL11.GL_NO_ERROR) {
             EXECUTOR.recordError(refusal);
             return;
         }
         beforeUncapturedStateChange();
-        if (bufs.hasRemaining() && ctx().drawFramebuffer == 0 && isCachingEnabled()) {
+        final int entries = Math.min(count, bufs.remaining());
+        if (entries > 0 && ctx().drawFramebuffer == 0 && isCachingEnabled()) {
             mod(ctx().drawBuffer).setValue(bufs.get(bufs.position()));
         }
-        EXECUTOR.drawBuffers(bufs);
+        IntBuffer view = bufs.duplicate();
+        view.limit(view.position() + entries);
+        EXECUTOR.drawBuffers(view);
     }
 
     public static void glDrawBuffers(int[] bufs) {
@@ -283,7 +312,7 @@ public final class GLSMFramebuffer {
 
     public static void glNamedFramebufferDrawBuffers(int framebuffer, IntBuffer bufs) {
         rejectExitCapture();
-        int refusal = drawBuffersRefusal(bufs);
+        int refusal = drawBuffersRefusal(bufs.remaining(), bufs);
         if (refusal != GL11.GL_NO_ERROR) {
             EXECUTOR.recordError(refusal);
             return;

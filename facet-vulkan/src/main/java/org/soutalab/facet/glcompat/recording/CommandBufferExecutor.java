@@ -847,15 +847,19 @@ public final class CommandBufferExecutor {
                     ptr += 4;
                 }
                 case GLCommand.DRAW_BUFFERS -> {
-                    final int count = Math.max(0, Math.min(memGetInt(ptr), MAX_DRAW_BUFFERS));
+                    // The true count goes to the seat, which refuses an
+                    // over-long or negative list on count alone; only
+                    // the eight recorded slots are read here.
+                    final int count = memGetInt(ptr);
                     ptr += 4;
                     DRAW_BUFFERS_BUFFER.clear();
-                    for (int i = 0; i < count; i++) {
+                    final int slots = Math.max(0, Math.min(count, MAX_DRAW_BUFFERS));
+                    for (int i = 0; i < slots; i++) {
                         DRAW_BUFFERS_BUFFER.put(memGetInt(ptr + i * 4));
                     }
                     DRAW_BUFFERS_BUFFER.flip();
                     ptr += 4 * MAX_DRAW_BUFFERS;
-                    GLSMFramebuffer.glDrawBuffers(DRAW_BUFFERS_BUFFER);
+                    GLSMFramebuffer.glDrawBuffers(count, DRAW_BUFFERS_BUFFER);
                 }
                 case GLCommand.DRAW_ARRAYS -> {
                     GLSMDraws.glDrawArrays(memGetInt(ptr), memGetInt(ptr + 4), memGetInt(ptr + 8));

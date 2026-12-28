@@ -331,11 +331,21 @@ final class DirectGlCaptureNoopRouter {
             case "glNamedFramebufferDrawBuffer":
                 GLSMFramebuffer.glNamedFramebufferDrawBuffer((int) c[0], (int) c[1]);
                 return 0L;
-            case "glDrawBuffers":
-                if (c[1] != 0L) {
-                    GLSMFramebuffer.glDrawBuffers(MemoryUtil.memIntBuffer(c[1], (int) c[0]));
+            case "glDrawBuffers": {
+                final int count = (int) c[0];
+                if (count < 0 || count > 8) {
+                    // Refused on count alone (GL_INVALID_VALUE at the
+                    // seat): the raw list is not read, and a negative
+                    // count must not reach memIntBuffer. Recording
+                    // keeps the true count, so a compiled list
+                    // refuses on replay instead of applying a
+                    // clamped eight-entry prefix.
+                    GLSMFramebuffer.glDrawBuffers(count, java.nio.IntBuffer.allocate(0));
+                } else if (c[1] != 0L) {
+                    GLSMFramebuffer.glDrawBuffers(MemoryUtil.memIntBuffer(c[1], count));
                 }
                 return 0L;
+            }
             case "glReadBuffer":
                 GLSMFramebuffer.glReadBuffer((int) c[0]);
                 return 0L;

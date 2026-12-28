@@ -25,6 +25,9 @@ import org.soutalab.facet.glcompat.dsa.DSAUnsupported;
  * GL_BACK and the boundary colour attachments stay accepted. Display
  * lists record first: GL_COMPILE records silently and errors on
  * replay, GL_COMPILE_AND_EXECUTE errors at once and again on replay.
+ * A list longer than the advertised GL_MAX_DRAW_BUFFERS (8) is
+ * GL_INVALID_VALUE on count alone, before any element is read, on
+ * every form and route; exactly eight stays accepted.
  */
 final class DrawBuffersRefusalContractTest {
 
@@ -33,6 +36,7 @@ final class DrawBuffersRefusalContractTest {
     private static final int GL_BACK = 0x0405;
     private static final int GL_INVALID_ENUM = 0x0500;
     private static final int GL_INVALID_OPERATION = 0x0502;
+    private static final int GL_INVALID_VALUE = 0x0501;
     private static final int GL_NO_ERROR = 0;
     private static final int GL_DRAW_BUFFER = 0x0C01;
     private static final int GL_COMPILE = 0x1300;
@@ -241,6 +245,110 @@ final class DrawBuffersRefusalContractTest {
             assertEquals(GL_BACK, GLSMQueries.glGetInteger(GL_DRAW_BUFFER));
             assertEquals(generation, GLStateManager.ctx().batchStateGeneration,
                     "a refused list moves no generation at compile or replay");
+        } finally {
+            DisplayListManager.glDeleteLists(compileListId, 1);
+            DisplayListManager.glDeleteLists(compileAndExecuteListId, 1);
+            DisplayListManager.abortIfLeaked();
+        }
+    }
+
+    @Test
+    void overLongListIsRefusedOnCountAloneOnEveryRoute() throws Exception {
+        int compileListId = 780273;
+        int compileAndExecuteListId = 780274;
+        try (Saved saved = new Saved()) {
+            int[] nineNone = new int[9];
+            int[] eightAttachments = new int[8];
+            for (int i = 0; i < eightAttachments.length; i++) {
+                eightAttachments[i] = GL_COLOR_ATTACHMENT0 + i;
+            }
+            for (boolean bypass : new boolean[] {false, true}) {
+                GLStateManager.BYPASS_CACHE = bypass;
+                GLSMFramebuffer.glDrawBuffer(GL_BACK);
+                DirectGlExecutor.EXECUTOR.getError();
+                int generation = GLStateManager.ctx().batchStateGeneration;
+
+                GLSMFramebuffer.glDrawBuffers(IntBuffer.wrap(nineNone));
+                assertEquals(GL_INVALID_VALUE, DirectGlExecutor.EXECUTOR.getError(),
+                        "nine entries record GL_INVALID_VALUE even when every entry is GL_NONE");
+                GLSMFramebuffer.glDrawBuffers(nineNone);
+                assertEquals(GL_INVALID_VALUE, DirectGlExecutor.EXECUTOR.getError(),
+                        "int[] over-long list records GL_INVALID_VALUE");
+                int[] nineWithBad = nineNone.clone();
+                nineWithBad[8] = BAD;
+                GLSMFramebuffer.glDrawBuffers(IntBuffer.wrap(nineWithBad));
+                assertEquals(GL_INVALID_VALUE, DirectGlExecutor.EXECUTOR.getError(),
+                        "the count refusal decides before elements are read");
+                GLSMFramebuffer.glDrawBuffers(-1, IntBuffer.allocate(0));
+                assertEquals(GL_INVALID_VALUE, DirectGlExecutor.EXECUTOR.getError(),
+                        "a negative count records GL_INVALID_VALUE");
+                new DSAARB().drawBuffers(0, IntBuffer.wrap(nineNone));
+                assertEquals(GL_INVALID_VALUE, DirectGlExecutor.EXECUTOR.getError(),
+                        "the DSA named route records GL_INVALID_VALUE");
+                new DSAUnsupported().drawBuffers(0, IntBuffer.wrap(nineNone));
+                assertEquals(GL_INVALID_VALUE, DirectGlExecutor.EXECUTOR.getError(),
+                        "the bind-based DSA fallback records GL_INVALID_VALUE");
+                assertEquals(0, GLSMFramebuffer.getDrawFramebuffer(),
+                        "a refused over-long DSA list does not bind its framebuffer");
+                assertEquals(GL_BACK, GLSMQueries.glGetInteger(GL_DRAW_BUFFER),
+                        "a refused over-long list leaves the selection standing");
+                assertEquals(generation, GLStateManager.ctx().batchStateGeneration,
+                        "a refused over-long list moves no generation");
+
+                GLSMFramebuffer.glDrawBuffers(IntBuffer.wrap(eightAttachments));
+                assertEquals(GL_NO_ERROR, DirectGlExecutor.EXECUTOR.getError(),
+                        "exactly GL_MAX_DRAW_BUFFERS entries stay accepted");
+                assertEquals(GL_COLOR_ATTACHMENT0, GLSMQueries.glGetInteger(GL_DRAW_BUFFER));
+                GLSMFramebuffer.glDrawBuffer(GL_BACK);
+                DirectGlExecutor.EXECUTOR.getError();
+            }
+
+            int generation = GLStateManager.ctx().batchStateGeneration;
+            IntBuffer nine = MemoryUtil.memAllocInt(9);
+            try {
+                for (int i = 0; i < 9; i++) {
+                    nine.put(i, GL_NONE);
+                }
+                try (CaptureHarness capture = new CaptureHarness()) {
+                    capture.call("glDrawBuffers", 9L, MemoryUtil.memAddress(nine));
+                    assertEquals(GL_INVALID_VALUE, DirectGlExecutor.EXECUTOR.getError(),
+                            "captured over-long glDrawBuffers records GL_INVALID_VALUE");
+                    capture.call("glDrawBuffers", -1L, MemoryUtil.memAddress(nine));
+                    assertEquals(GL_INVALID_VALUE, DirectGlExecutor.EXECUTOR.getError(),
+                            "captured negative-count glDrawBuffers records GL_INVALID_VALUE");
+                }
+            } finally {
+                MemoryUtil.memFree(nine);
+            }
+            assertEquals(GL_BACK, GLSMQueries.glGetInteger(GL_DRAW_BUFFER),
+                    "captured count refusal leaves the selection standing");
+            assertEquals(generation, GLStateManager.ctx().batchStateGeneration,
+                    "captured count refusal moves no generation");
+
+            DisplayListManager.glNewList(compileListId, GL_COMPILE);
+            GLSMFramebuffer.glDrawBuffers(IntBuffer.wrap(nineNone));
+            DisplayListManager.glEndList();
+            assertEquals(GL_NO_ERROR, DirectGlExecutor.EXECUTOR.getError(),
+                    "compiling an over-long list records no error");
+            assertEquals(GL_BACK, GLSMQueries.glGetInteger(GL_DRAW_BUFFER),
+                    "compiling an over-long list leaves the selection standing");
+            DisplayListManager.glCallList(compileListId);
+            assertEquals(GL_INVALID_VALUE, DirectGlExecutor.EXECUTOR.getError(),
+                    "replaying an over-long list records GL_INVALID_VALUE, not a clamped prefix");
+            assertEquals(GL_BACK, GLSMQueries.glGetInteger(GL_DRAW_BUFFER));
+
+            DisplayListManager.glNewList(compileAndExecuteListId, GL_COMPILE_AND_EXECUTE);
+            GLSMFramebuffer.glDrawBuffers(nineNone);
+            DisplayListManager.glEndList();
+            assertEquals(GL_INVALID_VALUE, DirectGlExecutor.EXECUTOR.getError(),
+                    "compile-and-execute records GL_INVALID_VALUE at once");
+            assertEquals(GL_BACK, GLSMQueries.glGetInteger(GL_DRAW_BUFFER));
+            DisplayListManager.glCallList(compileAndExecuteListId);
+            assertEquals(GL_INVALID_VALUE, DirectGlExecutor.EXECUTOR.getError(),
+                    "replaying the compile-and-execute list records GL_INVALID_VALUE again");
+            assertEquals(GL_BACK, GLSMQueries.glGetInteger(GL_DRAW_BUFFER));
+            assertEquals(generation, GLStateManager.ctx().batchStateGeneration,
+                    "a refused over-long list moves no generation at compile or replay");
         } finally {
             DisplayListManager.glDeleteLists(compileListId, 1);
             DisplayListManager.glDeleteLists(compileAndExecuteListId, 1);
