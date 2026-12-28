@@ -666,6 +666,22 @@ public final class GLSMQueries {
     }
 
     public static String glGetStringi(int name, int index) {
+        // GL_EXTENSIONS is the one name this query defines; any other name
+        // is GL_INVALID_ENUM, and an index outside the advertised
+        // extension count is GL_INVALID_VALUE. Both used to answer ""
+        // with GL_NO_ERROR. Refuse before the exit capture is rejected,
+        // so a refused query moves no state and leaves the capture
+        // valid; the "" answer stays, as the intern route expects a
+        // real string for every dispatch.
+        if (name != GL11.GL_EXTENSIONS) {
+            EXECUTOR.recordError(GL11.GL_INVALID_ENUM);
+            return "";
+        }
+        if (index < 0 || index >= org.soutalab.facet.glcompat.capture.DirectGlCaptureEntry
+                .advertisedExtensions().size()) {
+            EXECUTOR.recordError(GL11.GL_INVALID_VALUE);
+            return "";
+        }
         rejectExitCapture();
         if (!EXECUTOR.hasContext()) return "no valid GL/render context";
         return EXECUTOR.getStringi(name, index);
