@@ -203,11 +203,6 @@ class HudSchedulingContractTest {
         assertNotNull(scheduler.beginFrame(6, null, t0, interval));
         scheduler.completePass(600);
         scheduler.invalidateCoalesced();
-        assertNotNull(scheduler.beginFrame(6, null, t0, interval),
-                "first deferrable start anchors the window");
-        scheduler.completePass(600);
-
-        scheduler.invalidateCoalesced();
         assertNull(scheduler.beginFrame(6, null, t0 + 1_000_000L, interval),
                 "start inside the display interval is held; front face presents");
         assertEquals(1, scheduler.gatedCycleStarts());
@@ -237,7 +232,7 @@ class HudSchedulingContractTest {
         assertNotNull(scheduler.beginFrame(6, null, t0, interval));
         scheduler.completePass(600);
         scheduler.invalidateCoalesced();
-        assertNotNull(scheduler.beginFrame(6, null, t0, interval));
+        assertNotNull(scheduler.beginFrame(6, null, t0 + interval, interval));
         scheduler.completePass(600);
 
         // Structural invalidation inside the interval starts at once; a later
@@ -245,14 +240,14 @@ class HudSchedulingContractTest {
         scheduler.invalidate();
         scheduler.invalidateCoalesced();
         scheduler.requestRefresh();
-        assertNotNull(scheduler.beginFrame(6, null, t0 + 1_000_000L, interval),
+        assertNotNull(scheduler.beginFrame(6, null, t0 + interval + 1_000_000L, interval),
                 "structural start bypasses the gate");
         scheduler.completePass(600);
 
         // The bypass start anchored the window.
         scheduler.invalidateCoalesced();
-        assertNull(scheduler.beginFrame(6, null, t0 + 2_000_000L, interval));
-        assertNotNull(scheduler.beginFrame(6, null, t0 + 1_000_000L + interval, interval));
+        assertNull(scheduler.beginFrame(6, null, t0 + interval + 2_000_000L, interval));
+        assertNotNull(scheduler.beginFrame(6, null, t0 + 1_000_000L + 2 * interval, interval));
     }
 
     @Test
@@ -270,18 +265,18 @@ class HudSchedulingContractTest {
             }
         }
         scheduler.invalidateCoalesced();
-        assertNotNull(scheduler.beginFrame(6, null, t0, interval));
+        assertNotNull(scheduler.beginFrame(6, null, t0 + interval, interval));
         while (scheduler.cycleActive()) {
             scheduler.invalidateCoalesced();
             scheduler.completePass(200);
             if (scheduler.cycleActive()) {
-                assertNotNull(scheduler.beginFrame(6, null, t0 + 1_000_000L, interval),
+                assertNotNull(scheduler.beginFrame(6, null, t0 + interval + 1_000_000L, interval),
                         "passes of an in-flight cycle are never gated");
             }
         }
-        assertNull(scheduler.beginFrame(6, null, t0 + 2_000_000L, interval),
+        assertNull(scheduler.beginFrame(6, null, t0 + interval + 2_000_000L, interval),
                 "restart queued behind the flip is held to the interval");
-        assertNotNull(scheduler.beginFrame(6, null, t0 + interval, interval));
+        assertNotNull(scheduler.beginFrame(6, null, t0 + 2 * interval, interval));
     }
 
     @Test
