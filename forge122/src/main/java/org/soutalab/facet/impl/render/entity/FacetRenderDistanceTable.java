@@ -67,7 +67,7 @@ public final class FacetRenderDistanceTable {
     public void configure(boolean entitiesEnabled, double defaultMaxDistanceBlocks,
             double defaultMaxYDifferenceBlocks, Map<String, Rule> perType) {
         this.entitiesEnabled = entitiesEnabled;
-        this.defaultRule = new Rule(sanitizeDistance(defaultMaxDistanceBlocks), sanitize(defaultMaxYDifferenceBlocks));
+        this.defaultRule = new Rule(sanitize(defaultMaxDistanceBlocks), sanitize(defaultMaxYDifferenceBlocks));
         this.rules.clear();
         this.anyPerTypeRuleCulls = false;
         if (perType != null) {
@@ -75,7 +75,7 @@ public final class FacetRenderDistanceTable {
                 if (entry.getKey() == null || entry.getKey().isEmpty() || entry.getValue() == null) {
                     continue;
                 }
-                Rule rule = new Rule(sanitizeDistance(entry.getValue().maxDistanceBlocks()),
+                Rule rule = new Rule(sanitize(entry.getValue().maxDistanceBlocks()),
                         sanitize(entry.getValue().maxYDifferenceBlocks()));
                 this.rules.put(entry.getKey(), rule);
                 if (rule.hasDistanceLimit() || rule.hasYLimit()) {
@@ -83,21 +83,6 @@ public final class FacetRenderDistanceTable {
                 }
             }
         }
-    }
-
-    /**
-     * The distance axis compares squared ({@link #allows}), so a finite limit whose
-     * square overflows to +Infinity (above roughly 1.34e154 blocks, e.g. a hand-edited
-     * {@code 1e200} in the settings file) is the infinite limit in disguise: no
-     * distance, however large, exceeds an infinite square, yet hasDistanceLimit
-     * answered true and isCullingAnything kept the range mixin doing its per-entity
-     * work for a table that could not cull. Fold it to unset like +Infinity itself.
-     * The vertical axis compares unsquared, so a finite Y limit stays exact and is
-     * kept as configured.
-     */
-    private static double sanitizeDistance(double blocks) {
-        double sanitized = sanitize(blocks);
-        return sanitized * sanitized == Double.POSITIVE_INFINITY ? -1.0 : sanitized;
     }
 
     private static double sanitize(double blocks) {

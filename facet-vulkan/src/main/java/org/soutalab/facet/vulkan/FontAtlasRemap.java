@@ -55,25 +55,6 @@ public final class FontAtlasRemap {
             throw new IllegalArgumentException(
                     "FontAtlasRemap vOffset must be finite and in [0, 1): " + vOffset);
         }
-        // Each field inside its own range is not the rectangle inside the
-        // atlas: an origin at 0.75 with a scale of 0.5 starts inside and
-        // still hangs a quarter of the atlas past its edge, rewriting the
-        // page's far glyphs to UVs above 1. The producer packs each page
-        // wholly inside the atlas, so origin plus size never passes the
-        // edge in pixels; it divides origin and size separately, though,
-        // and each quotient rounds on its own, so an edge page's two
-        // quotients can sum a couple of ulps past 1. Allow that rounding
-        // and refuse a real overhang.
-        if (uOffset + uScale > 1.0F + 2.0F * Math.ulp(1.0F)) {
-            throw new IllegalArgumentException(
-                    "FontAtlasRemap uOffset + uScale must not pass the atlas edge: "
-                            + uOffset + " + " + uScale);
-        }
-        if (vOffset + vScale > 1.0F + 2.0F * Math.ulp(1.0F)) {
-            throw new IllegalArgumentException(
-                    "FontAtlasRemap vOffset + vScale must not pass the atlas edge: "
-                            + vOffset + " + " + vScale);
-        }
         this.atlasTexture = atlasTexture;
         this.uScale = uScale;
         this.uOffset = uOffset;

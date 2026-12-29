@@ -578,13 +578,6 @@ public final class CommandBuffer {
         writeDouble(depth);
     }
 
-    public void writeDepthRange(double near, double far) {
-        ensureCapacity(20);
-        writeInt(GLCommand.DEPTH_RANGE);
-        writeDouble(near);
-        writeDouble(far);
-    }
-
     public void writeBlendColor(float r, float g, float b, float a) {
         ensureCapacity(20);
         writeInt(GLCommand.BLEND_COLOR);

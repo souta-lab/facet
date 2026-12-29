@@ -22,14 +22,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 class FlatteningMapMetaLoopsContractTest {
 
     private static Set<Integer> stateMetas(String key) {
-        // Keys keep the old "modern|property=value" spelling in this
-        // test; the table itself is nested modern/property/value.
-        int bar = key.indexOf('|');
-        int equals = key.indexOf('=', bar);
-        List<BlockEntry> row = FlatteningMap.BY_STATE
-                .get(key.substring(0, bar))
-                .get(key.substring(bar + 1, equals))
-                .get(key.substring(equals + 1));
+        List<BlockEntry> row = FlatteningMap.BY_STATE.get(key);
         assertEquals(1, row.size(), key);
         return row.get(0).getMetas();
     }
@@ -74,12 +67,6 @@ class FlatteningMapMetaLoopsContractTest {
     @Test
     void tableSizesUnchanged() {
         assertEquals(399, FlatteningMap.BY_MODERN_NAME.size());
-        int rows = 0;
-        for (var byProperty : FlatteningMap.BY_STATE.values()) {
-            for (var byValue : byProperty.values()) {
-                rows += byValue.size();
-            }
-        }
-        assertEquals(1139, rows);
+        assertEquals(1139, FlatteningMap.BY_STATE.size());
     }
 }

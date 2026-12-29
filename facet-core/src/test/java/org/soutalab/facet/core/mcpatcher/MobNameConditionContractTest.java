@@ -145,7 +145,7 @@ class MobNameConditionContractTest {
     @Test
     void neighbouringKeysStillFailClosed() {
         for (String condition : List.of(
-                "health.1=50",
+                "colors.1=red", "collarColors.1=red", "health.1=50",
                 "moonPhase.1=0", "dayTime.1=1000", "weather.1=rain",
                 "nbt.1.display.Name=Bob")) {
             MobRuleList rules = parse("skins.1=2\nname.1=Bob\n" + condition + "\nskins.2=3\n");

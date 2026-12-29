@@ -83,67 +83,6 @@ public class CompatibilityTransformer {
         return patched.append(source, copied, source.length()).toString();
     }
 
-    // Both cloud patterns below open with "float\s+<name>", so a match can
-    // only start at a "float" that sits before an occurrence of the name
-    // with nothing but whitespace between. Jump between name occurrences
-    // with indexOf, walk back over that whitespace, and let the original
-    // pattern decide with lookingAt() at the candidate start instead of
-    // find() scanning the whole fragment from the top (and rescanning the
-    // rest after a near miss). lookingAt() is load-bearing: find() on the
-    // region would scan past a refused candidate to the end of the
-    // fragment for every name occurrence. The patterns hold no boundary
-    // anchors or lookaround, so the region cannot change a ruling, and a
-    // candidate starting before `from` is refused exactly as find() from
-    // there would refuse an overlapping match.
-    private static Matcher findFloatAnchoredMatch(Pattern pattern, String source,
-            String name, int from) {
-        int searchFrom = from;
-        while (true) {
-            int nameAt = source.indexOf(name, searchFrom);
-            if (nameAt < 0) {
-                return null;
-            }
-            int start = nameAt;
-            while (start > 0 && isPatternWhitespace(source.charAt(start - 1))) {
-                start--;
-            }
-            if (start < nameAt && start - 5 >= from
-                    && source.regionMatches(start - 5, "float", 0, 5)) {
-                Matcher matcher = pattern.matcher(source);
-                matcher.region(start - 5, source.length());
-                if (matcher.lookingAt()) {
-                    return matcher;
-                }
-            }
-            searchFrom = nameAt + 1;
-        }
-    }
-
-    // The whitespace Java's \s matches, spelled out so the walk back over
-    // "float\s+<name>" accepts exactly the gaps the pattern accepts.
-    private static boolean isPatternWhitespace(char c) {
-        return c == ' ' || c == '\t' || c == '\n' || c == '\u000b' || c == '\f' || c == '\r';
-    }
-
-    // replaceFromFoundMatch for the anchored cloud patterns: later matches
-    // are found by the same name jump from the previous match's end
-    // instead of the matcher rescanning the rest of the fragment, so a
-    // match early in a large fragment no longer pays a full regex scan of
-    // everything after it. Every match gets the same replacement, exactly
-    // as the matcher loop applied it.
-    private static String replaceAnchoredMatches(Matcher first, Pattern pattern,
-            String source, String name, String replacement) {
-        StringBuilder patched = new StringBuilder(source.length() + replacement.length());
-        int copied = 0;
-        Matcher matcher = first;
-        while (matcher != null) {
-            patched.append(source, copied, matcher.start()).append(replacement);
-            copied = matcher.end();
-            matcher = findFloatAnchoredMatch(pattern, source, name, copied);
-        }
-        return patched.append(source, copied, source.length()).toString();
-    }
-
     static String patchCaveSkyholeClouds(String fragment) {
         // Every neutralization pattern requires the literal "skyhole", so its
         // absence proves none of the three scans can match; skip them (and the
@@ -196,9 +135,8 @@ public class CompatibilityTransformer {
         if (!fragment.contains("lViewPosM")) {
             return fragment;
         }
-        Matcher referenceMatcher = findFloatAnchoredMatch(
-            VLC_REFERENCE_DISTANCE, fragment, "lViewPosM", 0);
-        if (referenceMatcher == null) {
+        Matcher referenceMatcher = VLC_REFERENCE_DISTANCE.matcher(fragment);
+        if (!referenceMatcher.find()) {
             return fragment;
         }
 
@@ -239,8 +177,7 @@ public class CompatibilityTransformer {
                     : length(%s) < maxdist ? length(%s) - 1.0 : 100000000.0;
                 """.formatted(position, position, position);
         }
-        return replaceAnchoredMatches(referenceMatcher, VLC_REFERENCE_DISTANCE,
-            fragment, "lViewPosM", replacement);
+        return replaceFromFoundMatch(referenceMatcher, fragment, replacement);
     }
 
     private static void appendAuxiliaryDepthSample(StringBuilder depthSamples, String fragment,
@@ -260,14 +197,13 @@ public class CompatibilityTransformer {
         if (!fragment.contains("cloud_movement")) {
             return fragment;
         }
-        Matcher cloudMatcher = findFloatAnchoredMatch(
-            CLOUD_MOVEMENT_TIME, fragment, "cloud_movement", 0);
-        if (cloudMatcher == null) {
+        Matcher cloudMatcher = CLOUD_MOVEMENT_TIME.matcher(fragment);
+        if (!cloudMatcher.find()) {
             return fragment;
         }
 
-        String patched = replaceAnchoredMatches(cloudMatcher, CLOUD_MOVEMENT_TIME,
-            fragment, "cloud_movement", CLOUD_MOVEMENT_TIME_REPLACEMENT);
+        String patched = replaceFromFoundMatch(cloudMatcher, fragment,
+            CLOUD_MOVEMENT_TIME_REPLACEMENT);
         if (patched.contains("uniform float iris_worldTimeSmooth;")) {
             return patched;
         }

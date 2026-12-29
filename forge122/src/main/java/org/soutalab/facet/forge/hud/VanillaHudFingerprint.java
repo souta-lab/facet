@@ -20,13 +20,6 @@ package org.soutalab.facet.forge.hud;
  * drives alongside this fingerprint; the zero-delay guarantee of this layer covers every field
  * that is publicly readable, which is the whole player-state surface (health, food, armour, air,
  * XP, hotbar, potions, scoreboard, mount, game mode).
- * <p>
- * The crosshair look target is a field here too (#6237): look-at tooltips (Hwyla/WAILA/The One
- * Probe class) draw in the cached {@code Post(ALL)} seat and follow {@code objectMouseOver}, so
- * sweeping the mouse across blocks must invalidate at interaction cadence, not at the bounded
- * refresh. Only target identity is compared (block position + hit side, or entity id); a state
- * change on the same target (a door opening, an entity losing health) still rides the bounded
- * refresh, as do time-driven previews (AppleSkin's blink) that no target change drives.
  */
 public final class VanillaHudFingerprint {
 
@@ -34,10 +27,6 @@ public final class VanillaHudFingerprint {
     public static final int SLOT_COUNT = 10;
     /** Potion signature slots: the active-effect set is folded into this many (id, amplifier) pairs. */
     public static final int POTION_SLOTS = 16;
-    /** Look-target kinds (#6237): no target / a block / an entity under the crosshair. */
-    public static final int LOOK_NONE = 0;
-    public static final int LOOK_BLOCK = 1;
-    public static final int LOOK_ENTITY = 2;
 
     /** The current frame's vanilla discrete state, filled by the forge control point. */
     public static final class Fields {
@@ -71,46 +60,6 @@ public final class VanillaHudFingerprint {
         public int ridingEntityId;
         /** Spectator / creative / adventure bits and the F1 hideGUI bit. */
         public int modeBits;
-        /** Crosshair look-target kind: one of {@link #LOOK_NONE}, {@link #LOOK_BLOCK}, {@link #LOOK_ENTITY}. */
-        public int lookTargetType;
-        /** Looked-at block position; meaningful only while {@code lookTargetType} is {@link #LOOK_BLOCK}. */
-        public int lookBlockX;
-        public int lookBlockY;
-        public int lookBlockZ;
-        /** Hit side index of the looked-at block, or -1 when the hit carries no side. */
-        public int lookBlockSide = -1;
-        /** Entity ID of the looked-at entity; meaningful only while {@code lookTargetType} is {@link #LOOK_ENTITY}. */
-        public int lookEntityId;
-
-        /** Records no look target, clearing every target field so no stale identity survives. */
-        public void clearLookTarget() {
-            this.lookTargetType = LOOK_NONE;
-            this.lookBlockX = 0;
-            this.lookBlockY = 0;
-            this.lookBlockZ = 0;
-            this.lookBlockSide = -1;
-            this.lookEntityId = 0;
-        }
-
-        /** Records a block look target, clearing any entity identity from the previous frame. */
-        public void setLookBlock(int x, int y, int z, int side) {
-            this.lookTargetType = LOOK_BLOCK;
-            this.lookBlockX = x;
-            this.lookBlockY = y;
-            this.lookBlockZ = z;
-            this.lookBlockSide = side;
-            this.lookEntityId = 0;
-        }
-
-        /** Records an entity look target, clearing any block identity from the previous frame. */
-        public void setLookEntity(int entityId) {
-            this.lookTargetType = LOOK_ENTITY;
-            this.lookBlockX = 0;
-            this.lookBlockY = 0;
-            this.lookBlockZ = 0;
-            this.lookBlockSide = -1;
-            this.lookEntityId = entityId;
-        }
 
         public void copyFrom(Fields other) {
             this.health = other.health;
@@ -135,12 +84,6 @@ public final class VanillaHudFingerprint {
             this.mountHealthTimes100 = other.mountHealthTimes100;
             this.ridingEntityId = other.ridingEntityId;
             this.modeBits = other.modeBits;
-            this.lookTargetType = other.lookTargetType;
-            this.lookBlockX = other.lookBlockX;
-            this.lookBlockY = other.lookBlockY;
-            this.lookBlockZ = other.lookBlockZ;
-            this.lookBlockSide = other.lookBlockSide;
-            this.lookEntityId = other.lookEntityId;
         }
     }
 
@@ -180,13 +123,7 @@ public final class VanillaHudFingerprint {
                 || a.scoreboardSignature != b.scoreboardSignature
                 || a.mountHealthTimes100 != b.mountHealthTimes100
                 || a.ridingEntityId != b.ridingEntityId
-                || a.modeBits != b.modeBits
-                || a.lookTargetType != b.lookTargetType
-                || a.lookBlockX != b.lookBlockX
-                || a.lookBlockY != b.lookBlockY
-                || a.lookBlockZ != b.lookBlockZ
-                || a.lookBlockSide != b.lookBlockSide
-                || a.lookEntityId != b.lookEntityId) {
+                || a.modeBits != b.modeBits) {
             return false;
         }
         for (int i = 0; i < SLOT_COUNT; i++) {

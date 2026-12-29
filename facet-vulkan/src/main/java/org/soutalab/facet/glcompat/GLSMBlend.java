@@ -45,22 +45,6 @@ public final class GLSMBlend {
 
     private GLSMBlend() {}
 
-    /** GL_MAX_DRAW_BUFFERS as every query route advertises it (GLSMFramebuffer). */
-    private static final int MAX_DRAW_BUFFERS = 8;
-
-    /**
-     * Whether an indexed blend/colour-mask call names a draw buffer that does
-     * not exist: GL refuses a buffer index below 0 or at/above
-     * GL_MAX_DRAW_BUFFERS with GL_INVALID_VALUE. The indexed setters used to
-     * hand such an index to the executor, whose per-buffer record silently
-     * kept it (or dropped a negative one), and still marked the cached
-     * unindexed state unknown -- a refused call moving state with
-     * GL_NO_ERROR, and an unbounded record for buffers no query advertises.
-     */
-    private static boolean invalidDrawBuffer(int buf) {
-        return buf < 0 || buf >= MAX_DRAW_BUFFERS;
-    }
-
     /** Records one display-list command; returns true when recording is COMPILE-only. */
     private static boolean compileOnly(Runnable record) {
         final RecordMode mode = DisplayListManager.getRecordMode();
@@ -252,10 +236,6 @@ public final class GLSMBlend {
         if (compileOnly(() -> DisplayListManager.recordColorMaski(index, red, green, blue, alpha))) {
             return;
         }
-        if (invalidDrawBuffer(index)) {
-            EXECUTOR.recordError(GL11.GL_INVALID_VALUE);
-            return;
-        }
         if (index == 0) {
             glColorMask(red, green, blue, alpha, true);
         } else {
@@ -407,10 +387,6 @@ public final class GLSMBlend {
             EXECUTOR.recordError(GL11.GL_INVALID_ENUM);
             return;
         }
-        if (invalidDrawBuffer(buf)) {
-            EXECUTOR.recordError(GL11.GL_INVALID_VALUE);
-            return;
-        }
         // Buffer 0 takes the unindexed path for the cache/deferred seats but must not
         // broadcast over the other buffers' recorded factors (as glColorMaski(0, ...) does):
         // the cache and glGet answer for buffer 0, and the unknown marking stays so the
@@ -437,10 +413,6 @@ public final class GLSMBlend {
         }
         if (!isBlendEquation(modeRGB) || !isBlendEquation(modeAlpha)) {
             EXECUTOR.recordError(GL11.GL_INVALID_ENUM);
-            return;
-        }
-        if (invalidDrawBuffer(buf)) {
-            EXECUTOR.recordError(GL11.GL_INVALID_VALUE);
             return;
         }
         // The batch does not record the equation per draw (see applyBlendEquation); draining

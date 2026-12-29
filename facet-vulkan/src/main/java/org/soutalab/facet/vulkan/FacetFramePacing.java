@@ -682,29 +682,6 @@ public final class FacetFramePacing {
     }
 
     /**
-     * {@return the measured refresh interval of the display the window is on, or 0 while SDL
-     * has not measured one} (#3410 slice 2). Measured only: the 60 Hz fallback the pacing
-     * paths stand on is never reported here, and neither is any pacing target - the player
-     * cap, idle cap, divisor, and FIFO stand-down are presentation semantics, and a consumer
-     * capping work at what the display can show must not inherit them. Reuses the
-     * {@link #REFRESH_RECHECK_NANOS} re-query cadence, so asking every frame costs no SDL
-     * query; a failed re-query keeps the last measured interval, as the pacing paths do.
-     */
-    public static long measuredRefreshIntervalNanos() {
-        return facet$measuredRefreshInterval(refreshIntervalNanos(), measuredRefresh);
-    }
-
-    /**
-     * {@return {@code intervalNanos} when it is a measured answer, else 0}: the fallback
-     * interval is a pacing stand-in, not a measurement, and reporting it would let a consumer
-     * cap against a display nobody has seen. Pure, so the boundary is the one the contract
-     * tests pin.
-     */
-    static long facet$measuredRefreshInterval(long intervalNanos, boolean measured) {
-        return measured && intervalNanos > 0L ? intervalNanos : 0L;
-    }
-
-    /**
      * {@return whether the latched refresh interval is due for a re-query} (BH16-1): the first
      * query is always due; after that, one query per {@link #REFRESH_RECHECK_NANOS}. Pure, so
      * the boundary is the one the contract tests pin.

@@ -676,9 +676,6 @@ class HudCacheRuntimeContractTest {
         assertEquals(Boolean.FALSE, HudCacheRuntime.hotbarTransitionPending());
         String line = HudCacheRuntime.hudCacheLine();
         assertTrue(line.contains("liveElementDraws=2"), line);
-        // No element window was open, so both live draws attribute to NONE (#3410).
-        assertEquals(2L, HudCacheRuntime.liveDrawsForElement(HudCacheRuntime.NO_ELEMENT));
-        assertTrue(line.contains("liveDrawsByElement=NONE:2@"), line);
         assertTrue(line.contains("cachedElementCaptures=1"), line);
         assertTrue(line.contains("cachedElementSkips=3"), line);
         assertTrue(line.contains("gatedElementSkips=1"), line);
@@ -689,7 +686,6 @@ class HudCacheRuntimeContractTest {
 
         HudCacheRuntime.resetForTest();
         assertEquals(0L, HudCacheRuntime.liveElementDraws());
-        assertEquals(0L, HudCacheRuntime.liveDrawsForElement(HudCacheRuntime.NO_ELEMENT));
         assertEquals(0L, HudCacheRuntime.cachedElementCaptures());
         assertEquals(0L, HudCacheRuntime.cachedElementSkips());
         assertEquals(0L, HudCacheRuntime.gatedElementSkips());
@@ -700,23 +696,6 @@ class HudCacheRuntimeContractTest {
         assertFalse(HudCacheRuntime.hotbarLiveAnimated());
         assertNull(HudCacheRuntime.hotbarTransitionPending());
         assertTrue(HudCacheRuntime.hudCacheLine().contains("hotbarTransitionPending=none"));
-    }
-
-    @Test
-    void liveDrawCensusAttributesToTheOpenElementWindow() {
-        // #3410 slice 1: the forge controller publishes the element window before the
-        // live/capture decision, so a live draw notes under that element, not NONE.
-        HudCacheRuntime.noteCurrentElement(3, "HOTBAR");
-        HudCacheRuntime.noteLiveElementDraw();
-        HudCacheRuntime.noteLiveElementDraw();
-        HudCacheRuntime.clearCurrentElement();
-        HudCacheRuntime.noteLiveElementDraw();
-        assertEquals(3L, HudCacheRuntime.liveElementDraws());
-        assertEquals(2L, HudCacheRuntime.liveDrawsForElement(3));
-        assertEquals(1L, HudCacheRuntime.liveDrawsForElement(HudCacheRuntime.NO_ELEMENT));
-        String line = HudCacheRuntime.hudCacheLine();
-        assertTrue(line.contains("liveDrawsByElement=HOTBAR:2@"), line);
-        assertTrue(line.contains(",NONE:1@"), line);
     }
 
     @Test

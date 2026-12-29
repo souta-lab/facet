@@ -174,11 +174,6 @@ public final class FacetTextLayoutCache {
             return null;
         }
         List<String> cached = wraps.get(wrapProbe.set(text, wrapWidth));
-        // The probe's work ends at the get: storeWrap files its own key, so clear the
-        // probe's reference instead of retaining the last-asked text (the
-        // RandomEntityCache probe rule). Retained, it outlives eviction and
-        // invalidate() until the next wrap ask.
-        wrapProbe.set(null, 0);
         if (cached != null) {
             wrapHits++;
             // The caller receives its own list: vanilla returns a fresh ArrayList and a mod that mutates the
@@ -212,7 +207,6 @@ public final class FacetTextLayoutCache {
     public void invalidate(String reason) {
         widths.clear();
         wraps.clear();
-        wrapProbe.set(null, 0);
         generation++;
         lastInvalidation = reason == null ? "unknown" : reason;
     }

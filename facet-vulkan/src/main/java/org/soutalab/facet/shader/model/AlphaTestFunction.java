@@ -41,13 +41,17 @@ public enum AlphaTestFunction {
 		// ordering enums are uppercased by their callers, so a pack
 		// spelling the function greater / Greater / gl_always means
 		// that function, not an unknown-function drop. Function names
-		// are ASCII, so the recognition is ASCII-only too:
+		// are ASCII, so the upper-casing is ASCII-only too:
 		// String.toUpperCase also folds Unicode case, so a long-s
 		// spelling of LESS or GL_ALWAYS landed as the canonical function
 		// instead of refusing as unknown like any mistyped name.
-		// Exact canonical spellings resolve directly, without first
-		// scanning both ends for padding to strip.
-		switch (name) {
+		String trimmed = asciiStrip(name);
+		// Exact canonical spellings resolve directly: the upper-case
+		// names otherwise paid the asciiUpper scan, and the lower-case
+		// names allocated a builder and an upper-case copy on the way
+		// to the same lookup. Mixed-case spellings fall through to
+		// the general path below unchanged.
+		switch (trimmed) {
 			case "NEVER", "never" -> {
 				return Optional.of(NEVER);
 			}
@@ -75,55 +79,27 @@ public enum AlphaTestFunction {
 			default -> {
 			}
 		}
-		// Padded and mixed-case spellings compare the ASCII-trimmed
-		// bounds in place instead of paying a trimmed substring copy,
-		// an ASCII-upper builder copy, and a second switch per
-		// spelling at pack load. No function name contains k, the one
-		// ASCII letter a non-ASCII character (the Kelvin sign)
-		// lower-cases to, so an ASCII in-place compare rules every
-		// spelling exactly as the upper-cased switch did: long-s,
-		// dotted-I and fullwidth lookalikes still miss, and a mistyped
-		// spelling refuses as unknown without throwing.
+		// Mixed-case spellings resolve by exact switch on the
+		// ASCII-uppered token, not valueOf in a try/catch: every
+		// mistyped spelling otherwise threw and caught an
+		// IllegalArgumentException before refusing as unknown.
 		// shaders.properties states that GL_ALWAYS is the name to
 		// use, but I haven't verified that this actually matches
 		// the implementation... All of the other names do not have
 		// the GL_ prefix. We'll support it here just to be safe,
 		// even though just a plain ALWAYS seems more likely to be
 		// what it parses.
-		int start = 0;
-		int end = name.length();
-		while (start < end && isAsciiWhitespace(name.charAt(start))) {
-			start++;
-		}
-		while (end > start && isAsciiWhitespace(name.charAt(end - 1))) {
-			end--;
-		}
-		if (asciiEqualsIgnoreCase(name, start, end, "never")) {
-			return Optional.of(NEVER);
-		}
-		if (asciiEqualsIgnoreCase(name, start, end, "less")) {
-			return Optional.of(LESS);
-		}
-		if (asciiEqualsIgnoreCase(name, start, end, "equal")) {
-			return Optional.of(EQUAL);
-		}
-		if (asciiEqualsIgnoreCase(name, start, end, "lequal")) {
-			return Optional.of(LEQUAL);
-		}
-		if (asciiEqualsIgnoreCase(name, start, end, "greater")) {
-			return Optional.of(GREATER);
-		}
-		if (asciiEqualsIgnoreCase(name, start, end, "notequal")) {
-			return Optional.of(NOTEQUAL);
-		}
-		if (asciiEqualsIgnoreCase(name, start, end, "gequal")) {
-			return Optional.of(GEQUAL);
-		}
-		if (asciiEqualsIgnoreCase(name, start, end, "always")
-				|| asciiEqualsIgnoreCase(name, start, end, "gl_always")) {
-			return Optional.of(ALWAYS);
-		}
-		return Optional.empty();
+		return switch (asciiUpper(trimmed)) {
+			case "NEVER" -> Optional.of(NEVER);
+			case "LESS" -> Optional.of(LESS);
+			case "EQUAL" -> Optional.of(EQUAL);
+			case "LEQUAL" -> Optional.of(LEQUAL);
+			case "GREATER" -> Optional.of(GREATER);
+			case "NOTEQUAL" -> Optional.of(NOTEQUAL);
+			case "GEQUAL" -> Optional.of(GEQUAL);
+			case "ALWAYS", "GL_ALWAYS" -> Optional.of(ALWAYS);
+			default -> Optional.empty();
+		};
 	}
 
 	/**
@@ -145,21 +121,22 @@ public enum AlphaTestFunction {
 		return text.substring(start, end);
 	}
 
-	static boolean asciiEqualsIgnoreCase(
-			String value, int start, int end, String lowerCaseAscii) {
-		if (end - start != lowerCaseAscii.length()) {
-			return false;
-		}
-		for (int i = 0; i < lowerCaseAscii.length(); i++) {
-			char c = value.charAt(start + i);
-			if (c >= 'A' && c <= 'Z') {
-				c += 'a' - 'A';
+	/** Upper-cases ASCII letters only; every other character is literal. */
+	private static String asciiUpper(String text) {
+		StringBuilder builder = null;
+		for (int i = 0; i < text.length(); i++) {
+			char c = text.charAt(i);
+			if (c >= 'a' && c <= 'z') {
+				if (builder == null) {
+					builder = new StringBuilder(text.length());
+					builder.append(text, 0, i);
+				}
+				builder.append((char) (c - ('a' - 'A')));
+			} else if (builder != null) {
+				builder.append(c);
 			}
-			if (c != lowerCaseAscii.charAt(i)) {
-				return false;
-			}
 		}
-		return true;
+		return builder == null ? text : builder.toString();
 	}
 
 	private static boolean isAsciiWhitespace(char c) {

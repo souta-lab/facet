@@ -19,7 +19,7 @@ class VulkanTextureRegistrySimpleClassNameContractTest {
 
     private static String simple(String className) {
         StringBuilder out = new StringBuilder("by=");
-        SimpleClassName.append(out, className);
+        VulkanTextureRegistry.appendSimpleClassName(out, className);
         return out.toString();
     }
 
@@ -52,7 +52,7 @@ class VulkanTextureRegistrySimpleClassNameContractTest {
     @Test
     void appendsInPlaceAfterExistingText() {
         StringBuilder out = new StringBuilder();
-        SimpleClassName.append(out, "net.minecraft.client.Minecraft");
+        VulkanTextureRegistry.appendSimpleClassName(out, "net.minecraft.client.Minecraft");
         out.append(".run:42 <- ");
         assertEquals("Minecraft.run:42 <- ", out.toString());
     }

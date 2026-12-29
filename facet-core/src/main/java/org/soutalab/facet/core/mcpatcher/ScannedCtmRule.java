@@ -405,122 +405,21 @@ public final class ScannedCtmRule {
     }
 
     private static ParsedBlockEntry parseMatchBlockEntry(String entry) {
-        // One fused scan for the name end and the property restrictions:
-        // the name scan and the property scan used to walk the same
-        // colons separately, build a LinkedHashMap of LinkedHashSets
-        // (plus a Set.copyOf per property and a merge lambda for a
-        // repeated property), then convert the map into the flat arrays
-        // the match checks walk. The properties are built directly as
-        // ParsedProperty[] here instead; a repeated property keeps only
-        // the values every spelling allows, found by linear search over
-        // the few values a property carries, in first-spelling order.
-        // Segment and value bounds are scanned in place; only the
-        // retained property names and values are materialised.
-        int first = entry.indexOf(':');
-        if (first < 0) {
-            return new ParsedBlockEntry(entry, entry.length(), true, false, NO_PROPERTIES);
+        int nameEnd = blockEntryNameEnd(entry);
+        var properties = blockEntryProperties(entry);
+        if (properties == null) {
+            return new ParsedBlockEntry(entry, nameEnd, false, true, NO_PROPERTIES);
         }
-        int second = entry.indexOf(':', first + 1);
-        int segEnd = second < 0 ? entry.length() : second;
-        int eq = entry.indexOf('=', first + 1);
-        // A namespaced name (second segment present, non-empty, no '=')
-        // starts its properties after the second colon; with no second
-        // colon there are none. Otherwise properties start after the
-        // first colon. A trailing colon still yields a final empty
-        // segment below, which is unreadable rather than vanishing.
-        int nameEnd;
-        int start;
-        if (segEnd > first + 1 && (eq < 0 || eq >= segEnd)) {
-            nameEnd = segEnd;
-            if (second < 0) {
-                return new ParsedBlockEntry(entry, nameEnd, true, false, NO_PROPERTIES);
-            }
-            start = second + 1;
-        } else {
-            nameEnd = first;
-            start = first + 1;
+        if (properties.isEmpty()) {
+            return new ParsedBlockEntry(entry, nameEnd, true, false, NO_PROPERTIES);
         }
-        ParsedProperty[] properties = new ParsedProperty[2];
-        int count = 0;
-        while (true) {
-            int colon = entry.indexOf(':', start);
-            int end = colon < 0 ? entry.length() : colon;
-            int eqAt = entry.indexOf('=', start);
-            if (eqAt <= start || eqAt >= end) {
-                return new ParsedBlockEntry(entry, nameEnd, false, true, NO_PROPERTIES);
-            }
-            String[] values = new String[2];
-            int valueCount = 0;
-            // A trailing empty value ("color=white,") is kept as a final
-            // empty segment, and an empty value anywhere in the list is
-            // unreadable like "color=" alone, instead of being skipped so
-            // the rest lands as genuine.
-            int valueStart = eqAt + 1;
-            while (true) {
-                int comma = entry.indexOf(',', valueStart);
-                int valueEnd = comma < 0 || comma >= end ? end : comma;
-                if (valueEnd == valueStart) {
-                    return new ParsedBlockEntry(entry, nameEnd, false, true, NO_PROPERTIES);
-                }
-                String value = entry.substring(valueStart, valueEnd);
-                boolean duplicate = false;
-                for (int i = 0; i < valueCount; i++) {
-                    if (values[i].equals(value)) {
-                        duplicate = true;
-                        break;
-                    }
-                }
-                if (!duplicate) {
-                    if (valueCount == values.length) {
-                        values = java.util.Arrays.copyOf(values, valueCount * 2);
-                    }
-                    values[valueCount++] = value;
-                }
-                if (valueEnd == end) {
-                    break;
-                }
-                valueStart = comma + 1;
-            }
-            if (valueCount < values.length) {
-                values = java.util.Arrays.copyOf(values, valueCount);
-            }
-            String name = entry.substring(start, eqAt);
-            int at = -1;
-            for (int i = 0; i < count; i++) {
-                if (properties[i].name.equals(name)) {
-                    at = i;
-                    break;
-                }
-            }
-            if (at < 0) {
-                if (count == properties.length) {
-                    properties = java.util.Arrays.copyOf(properties, count * 2);
-                }
-                properties[count++] = new ParsedProperty(name, values);
-            } else {
-                String[] kept = new String[properties[at].values.length];
-                int keptCount = 0;
-                for (String allowed : properties[at].values) {
-                    for (String value : values) {
-                        if (allowed.equals(value)) {
-                            kept[keptCount++] = allowed;
-                            break;
-                        }
-                    }
-                }
-                properties[at] = new ParsedProperty(name,
-                        keptCount == kept.length ? kept
-                                : java.util.Arrays.copyOf(kept, keptCount));
-            }
-            if (colon < 0) {
-                break;
-            }
-            start = colon + 1;
+        ParsedProperty[] parsed = new ParsedProperty[properties.size()];
+        int index = 0;
+        for (var property : properties.entrySet()) {
+            parsed[index++] = new ParsedProperty(property.getKey(),
+                    property.getValue().toArray(new String[0]));
         }
-        if (count < properties.length) {
-            properties = java.util.Arrays.copyOf(properties, count);
-        }
-        return new ParsedBlockEntry(entry, nameEnd, false, false, properties);
+        return new ParsedBlockEntry(entry, nameEnd, false, false, parsed);
     }
 
     private static final class ParsedBlockEntry {
@@ -581,13 +480,67 @@ public final class ScannedCtmRule {
      * written more than once keeps only the values every spelling allows.
      */
     static java.util.Map<String, java.util.Set<String>> blockEntryProperties(String entry) {
-        ParsedBlockEntry parsed = parseMatchBlockEntry(entry);
-        if (parsed.malformed) {
-            return null;
+        // Segment and value bounds are scanned in place instead of
+        // split(":", -1) allocating the segment array plus a string per
+        // segment, then a substring copy and split(",", -1) per property,
+        // on every match check. Only the retained property names and
+        // values are materialised, exactly as before.
+        int first = entry.indexOf(':');
+        if (first < 0) {
+            return new java.util.LinkedHashMap<>();
+        }
+        int second = entry.indexOf(':', first + 1);
+        int segEnd = second < 0 ? entry.length() : second;
+        int eq = entry.indexOf('=', first + 1);
+        // A namespaced name (second segment present, non-empty, no '=')
+        // starts its properties after the second colon; with no second
+        // colon there are none. Otherwise properties start after the
+        // first colon. A trailing colon still yields a final empty
+        // segment below, which is unreadable rather than vanishing.
+        int start;
+        if (segEnd > first + 1 && (eq < 0 || eq >= segEnd)) {
+            if (second < 0) {
+                return new java.util.LinkedHashMap<>();
+            }
+            start = second + 1;
+        } else {
+            start = first + 1;
         }
         var properties = new java.util.LinkedHashMap<String, java.util.Set<String>>();
-        for (ParsedProperty property : parsed.properties) {
-            properties.put(property.name, java.util.Set.of(property.values));
+        while (true) {
+            int colon = entry.indexOf(':', start);
+            int end = colon < 0 ? entry.length() : colon;
+            int eqAt = entry.indexOf('=', start);
+            if (eqAt <= start || eqAt >= end) {
+                return null;
+            }
+            var values = new java.util.LinkedHashSet<String>();
+            // A trailing empty value ("color=white,") is kept as a final
+            // empty segment, and an empty value anywhere in the list is
+            // unreadable like "color=" alone, instead of being skipped so
+            // the rest lands as genuine.
+            int valueStart = eqAt + 1;
+            while (true) {
+                int comma = entry.indexOf(',', valueStart);
+                int valueEnd = comma < 0 || comma >= end ? end : comma;
+                if (valueEnd == valueStart) {
+                    return null;
+                }
+                values.add(entry.substring(valueStart, valueEnd));
+                if (valueEnd == end) {
+                    break;
+                }
+                valueStart = comma + 1;
+            }
+            properties.merge(entry.substring(start, eqAt), java.util.Set.copyOf(values), (a, c) -> {
+                var both = new java.util.LinkedHashSet<>(a);
+                both.retainAll(c);
+                return java.util.Set.copyOf(both);
+            });
+            if (colon < 0) {
+                break;
+            }
+            start = colon + 1;
         }
         return properties;
     }

@@ -20,11 +20,7 @@ import static org.soutalab.facet.glcompat.gtnh.bytebuf.MemoryUtilities.memPutLon
  *
  * <p>Ids only change at entity boundaries, so the batch is stored as runs: a start vertex plus the packed
  * ids that apply from there on. Runs are merged when a new id equals the previous one, which keeps the
- * expanded per-vertex array cheap to write at draw time. Run starts stay strictly increasing within the
- * live runs: a change reported after the vertex count rewound drops the runs past the rewind point, and
- * a change whose {@code previous} is not the ids this ledger last recorded describes a batch the ledger
- * never saw (a missed reset), so the ledger restarts from that change instead of appending to the stale
- * batch's runs.</p>
+ * expanded per-vertex array cheap to write at draw time.</p>
  */
 public final class TessellatorEntityIds {
 
@@ -43,26 +39,10 @@ public final class TessellatorEntityIds {
      */
     public static void onIdsChanged(ITessellatorData data, long previous, long next) {
         if (!data.isDrawing() || data.getVertexCount() == 0) return;
-        final int start = data.getVertexCount();
-        if (start < 0) {
-            // A negative vertex count would record a run starting before the batch,
-            // and write() would then store ids ahead of the destination buffer.
-            throw new IllegalArgumentException("vertex count must not be negative, got " + start);
-        }
-        if (previous == next) return;
         final Object key = data;
+        final int start = data.getVertexCount();
         if (owner != key) {
             owner = key;
-            runCount = 0;
-        }
-        // The vertex count rewound (a trimmed or restarted batch): runs starting past
-        // this point describe vertices that no longer exist, so drop them before the
-        // new run is appended or the starts stop increasing.
-        while (runCount > 0 && runStarts[runCount - 1] > start) runCount--;
-        if (runCount > 0 && runIds[runCount - 1] != previous) {
-            // The ids in effect are not the ones last recorded, so these runs belong
-            // to an earlier batch whose reset never arrived; restart the ledger from
-            // this change rather than attributing its first vertices to that batch.
             runCount = 0;
         }
         if (runCount == 0) addRun(0, previous);
@@ -88,47 +68,22 @@ public final class TessellatorEntityIds {
 
     /** @return how many id runs cover the first {@code vertexCount} vertices of the given tessellator or buffer */
     public static int runsFor(Object tessellator, int vertexCount) {
-        if (tessellator != owner || vertexCount <= 0) return 0;
+        if (tessellator != owner) return 0;
         int runs = runCount;
         while (runs > 0 && runStarts[runs - 1] >= vertexCount) runs--;
         return runs;
     }
 
-    /** The first run's ids, or 0 while no run is recorded (never a previous batch's stale slot). */
     static long firstRunIds() {
-        return runCount == 0 ? 0L : runIds[0];
+        return runIds[0];
     }
 
-    /**
-     * Writes the packed ids of the first {@code vertexCount} vertices into {@code dst}, using
-     * {@code stride} bytes per vertex. Only the first {@code runs} live runs are read, and no
-     * vertex at or past {@code vertexCount} is written, however many runs are passed.
-     */
+    /** Writes the packed ids of every vertex into {@code dst}, using {@code stride} bytes per vertex. */
     public static void write(long dst, int stride, int vertexCount, int runs) {
-        if (runs < 0 || runs > runCount) {
-            // Past the live runs the arrays hold a previous batch's stale starts and
-            // ids, which would be written over this batch's vertices.
-            throw new IllegalArgumentException(
-                    "runs must be within the " + runCount + " recorded runs, got " + runs);
-        }
-        if (vertexCount < 0) {
-            throw new IllegalArgumentException("vertex count must not be negative, got " + vertexCount);
-        }
-        if (runs == 0 || vertexCount == 0) return;
-        if (dst == 0L) {
-            throw new IllegalArgumentException("destination address must not be null");
-        }
-        if (stride < Long.BYTES) {
-            // The ids are one long per vertex; a shorter stride stores each vertex's
-            // ids over its neighbour's, and a non-positive one walks before dst.
-            throw new IllegalArgumentException("stride must hold one long, got " + stride);
-        }
         for (int run = 0; run < runs; run++) {
-            final int runStart = runStarts[run];
-            if (runStart >= vertexCount) continue;
-            final int end = Math.min(run + 1 < runs ? runStarts[run + 1] : vertexCount, vertexCount);
+            final int end = run + 1 < runs ? runStarts[run + 1] : vertexCount;
             final long ids = runIds[run];
-            for (int vertex = runStart; vertex < end; vertex++) {
+            for (int vertex = runStarts[run]; vertex < end; vertex++) {
                 memPutLong(dst + (long) vertex * stride, ids);
             }
         }

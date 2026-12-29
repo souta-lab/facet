@@ -36,11 +36,7 @@ import java.util.TreeSet;
  * the CIT name form: exact, {@code !}-negated, {@code pattern:}/
  * {@code ipattern:} wildcards, {@code regex:}/{@code iregex:};
  * evaluated against the live custom name, so a rename re-evaluates,
- * and an unnamed entity matches only a negated condition), and
- * optional {@code colors.N} (legacy spelling {@code collarColors.N}:
- * a list of 1.12.2 dye colours by name, evaluated against the live
- * sheep fleece / wolf collar colour, so a re-dye
- * re-evaluates; entities with no such colour never match). A skin range spanning more than 65536 collapses
+ * and an unnamed entity matches only a negated condition). A skin range spanning more than 65536 collapses
  * to one {@link TileRange#SKIP} slot, mirroring {@link TileRange}, instead
  * of expanding unboundedly during pack scan; repeated legal ranges are
  * counted before expanding and refused whole past
@@ -48,7 +44,7 @@ import java.util.TreeSet;
  *
  * <p>Parsing fails closed: an entry carrying a condition Facet cannot
  * evaluate (any {@code *.N} key outside the allowlist above, e.g.
- * {@code health.N}), a present-but-unparseable
+ * {@code colors.N}), a present-but-unparseable
  * condition, conditions with no {@code skins.N}/{@code textures.N}
  * at all, or a supported key with a garbled entry index
  * ({@code skins.1a}, {@code biomes.-1}, bare {@code skins=}: the leading
@@ -96,7 +92,6 @@ public final class MobRuleList {
             Boolean baby,
             Set<Integer> professions,
             String name,
-            Set<Integer> colors,
             boolean neverMatches) {
 
         public Entry {
@@ -106,7 +101,6 @@ public final class MobRuleList {
             excludedBiomes = Collections.unmodifiableSet(new LinkedHashSet<>(excludedBiomes));
             heights = List.copyOf(heights);
             professions = Collections.unmodifiableSet(new LinkedHashSet<>(professions));
-            colors = Collections.unmodifiableSet(new LinkedHashSet<>(colors));
         }
 
         public boolean matchesBiome(String biomeId) {
@@ -157,23 +151,11 @@ public final class MobRuleList {
             return name == null || CitMatcher.nameMatches(name, entityName);
         }
 
-        /** {@code color} is {@code null} for entities with no fleece/collar colour. */
-        public boolean matchesColor(Integer color) {
-            return colors.isEmpty() || (color != null && colors.contains(color));
-        }
-
-        public boolean matches(String biomeId, int y, boolean entityIsBaby, Integer profession,
-                String entityName, Integer color) {
-            return !neverMatches && matchesBiome(biomeId) && matchesHeight(y)
-                    && matchesBaby(entityIsBaby) && matchesProfession(profession)
-                    && matchesName(entityName) && matchesColor(color);
-        }
-
-        /** No-colour shorthand; {@code colors.N} entries never match through it. */
         public boolean matches(String biomeId, int y, boolean entityIsBaby, Integer profession,
                 String entityName) {
-            return colors.isEmpty()
-                    && matches(biomeId, y, entityIsBaby, profession, entityName, null);
+            return !neverMatches && matchesBiome(biomeId) && matchesHeight(y)
+                    && matchesBaby(entityIsBaby) && matchesProfession(profession)
+                    && matchesName(entityName);
         }
 
         /** No-name shorthand; {@code name.N} entries never match through it. */
@@ -299,7 +281,7 @@ public final class MobRuleList {
      */
     private static final Set<String> SUPPORTED_PREFIXES = Set.of(
             "skins", "textures", "weights", "biomes", "heights", "minHeight", "maxHeight", "baby",
-            "professions", "name", "colors");
+            "professions", "name");
 
     /**
      * The canonical spelling of a supported prefix written in any ASCII
@@ -316,12 +298,6 @@ public final class MobRuleList {
      * {@code baby}) move to the same match for parity.
      */
     private static String canonicalPrefix(String key, int start, int end) {
-        // Legacy alias: collarColors.N is the same seat as colors.N, so
-        // both spellings on one entry hit the duplicate-spelling
-        // refusal below instead of unioning or one silently winning.
-        if (asciiEqualsIgnoreCase(key, start, end, "collarColors")) {
-            return "colors";
-        }
         for (String supported : SUPPORTED_PREFIXES) {
             if (asciiEqualsIgnoreCase(key, start, end, supported)) {
                 return supported;
@@ -452,18 +428,7 @@ public final class MobRuleList {
                             && key.regionMatches(0, canonical, 0, prefixEnd);
                     boolean previousIsCanonical = canonical.length() == previousDot
                             && previous.regionMatches(0, canonical, 0, previousDot);
-                    // A different prefix spelling for the same seat
-                    // (colors.1 beside collarColors.1) is ambiguous in
-                    // either order, not a case variant the canonical
-                    // spelling wins over. Both prefixes matched
-                    // canonicalPrefix ASCII-only, so they are ASCII.
-                    boolean samePrefix = previousDot == prefixEnd
-                            && previous.regionMatches(true, 0, key, 0, prefixEnd);
-                    if (!samePrefix) {
-                        duplicateSpellings.computeIfAbsent(n, k -> new ArrayList<>())
-                                .add("duplicate '" + previous + "'/'" + key
-                                        + "' spellings for one entry");
-                    } else if (sameIndexText && keyIsCanonical && !previousIsCanonical) {
+                    if (sameIndexText && keyIsCanonical && !previousIsCanonical) {
                         keysForEntry.put(canonical, key);
                     } else if (!(sameIndexText && previousIsCanonical && !keyIsCanonical)) {
                         duplicateSpellings.computeIfAbsent(n, k -> new ArrayList<>())
@@ -665,27 +630,6 @@ public final class MobRuleList {
                 }
             }
 
-            Set<Integer> colors = new LinkedHashSet<>();
-            if (props.contains(actualKey.apply("colors"))) {
-                List<String> tokens = props.tokens(actualKey.apply("colors"));
-                if (tokens.isEmpty()) {
-                    neverMatches = true;
-                    reasons.add("'" + actualKey.apply("colors") + "' has no color");
-                }
-                for (String token : tokens) {
-                    Integer color = parseColor(token);
-                    if (color == null) {
-                        // A bad token beside good ones must not narrow
-                        // the entry to the valid remainder.
-                        neverMatches = true;
-                        reasons.add("'" + actualKey.apply("colors")
-                                + "' has an unparseable color");
-                        break;
-                    }
-                    colors.add(color);
-                }
-            }
-
             String name = null;
             if (props.contains(actualKey.apply("name"))) {
                 String nameText = props.get(actualKey.apply("name"));
@@ -702,8 +646,7 @@ public final class MobRuleList {
             }
 
             parsed.add(new Entry(n, allSkins, allSkins ? List.of() : skins, weights,
-                    biomes, excludedBiomes, heights, baby, professions, name, colors,
-                    neverMatches));
+                    biomes, excludedBiomes, heights, baby, professions, name, neverMatches));
             for (String reason : reasons) {
                 diagnostics.add("entry " + suffix + " never matches: " + reason);
             }
@@ -713,7 +656,7 @@ public final class MobRuleList {
             // every garbled supported key with no number to name an entry, after the numbered
             // ones; it matches nothing but keeps the pack from reading as uniform.
             parsed.add(new Entry(Integer.MAX_VALUE, false, List.of(), List.of(), Set.of(), Set.of(),
-                    List.of(), null, Set.of(), null, Set.of(), true));
+                    List.of(), null, Set.of(), null, true));
             for (String index : overflowIndices) {
                 diagnostics.add("entry ." + index + " never matches: the index is larger than "
                         + Integer.MAX_VALUE);
@@ -1075,78 +1018,6 @@ public final class MobRuleList {
         }
         if (asciiEqualsIgnoreCase(token, start, end, "nitwit")) {
             return 5;
-        }
-        return null;
-    }
-
-    /**
-     * One {@code colors.N} token: a 1.12.2 dye colour by name, as its
-     * {@code EnumDyeColor} metadata id (white 0 ... black 15), or
-     * {@code null} so the caller refuses the entry. Both spellings of
-     * the two renamed colours are accepted: current OptiFineDoc
-     * {@code light_blue}/{@code light_gray} and 1.12.2
-     * {@code lightBlue}/{@code silver}. Numeric ids and {@code !}
-     * negation have no era evidence and refuse, as does any non-ASCII
-     * fold (matching is ASCII-only, in place, like professions).
-     */
-    private static Integer parseColor(String token) {
-        int start = 0;
-        int end = token.length();
-        while (start < end && isAsciiWhitespace(token.charAt(start))) {
-            start++;
-        }
-        while (end > start && isAsciiWhitespace(token.charAt(end - 1))) {
-            end--;
-        }
-        if (asciiEqualsIgnoreCase(token, start, end, "white")) {
-            return 0;
-        }
-        if (asciiEqualsIgnoreCase(token, start, end, "orange")) {
-            return 1;
-        }
-        if (asciiEqualsIgnoreCase(token, start, end, "magenta")) {
-            return 2;
-        }
-        if (asciiEqualsIgnoreCase(token, start, end, "light_blue")
-                || asciiEqualsIgnoreCase(token, start, end, "lightBlue")) {
-            return 3;
-        }
-        if (asciiEqualsIgnoreCase(token, start, end, "yellow")) {
-            return 4;
-        }
-        if (asciiEqualsIgnoreCase(token, start, end, "lime")) {
-            return 5;
-        }
-        if (asciiEqualsIgnoreCase(token, start, end, "pink")) {
-            return 6;
-        }
-        if (asciiEqualsIgnoreCase(token, start, end, "gray")) {
-            return 7;
-        }
-        if (asciiEqualsIgnoreCase(token, start, end, "light_gray")
-                || asciiEqualsIgnoreCase(token, start, end, "silver")) {
-            return 8;
-        }
-        if (asciiEqualsIgnoreCase(token, start, end, "cyan")) {
-            return 9;
-        }
-        if (asciiEqualsIgnoreCase(token, start, end, "purple")) {
-            return 10;
-        }
-        if (asciiEqualsIgnoreCase(token, start, end, "blue")) {
-            return 11;
-        }
-        if (asciiEqualsIgnoreCase(token, start, end, "brown")) {
-            return 12;
-        }
-        if (asciiEqualsIgnoreCase(token, start, end, "green")) {
-            return 13;
-        }
-        if (asciiEqualsIgnoreCase(token, start, end, "red")) {
-            return 14;
-        }
-        if (asciiEqualsIgnoreCase(token, start, end, "black")) {
-            return 15;
         }
         return null;
     }

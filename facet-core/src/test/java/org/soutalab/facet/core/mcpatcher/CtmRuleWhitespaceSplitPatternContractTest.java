@@ -2,14 +2,9 @@ package org.soutalab.facet.core.mcpatcher;
 
 import org.junit.jupiter.api.Test;
 
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * {@code CtmRule.tokens} splits every token-list key
@@ -19,9 +14,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * {@code tiles=}/{@code metadata=} reads) on ASCII whitespace runs,
  * but each call still ran the compiled pattern's split - a Matcher
  * and its segment list - every time a CTM rule is parsed.
- * {@code splitWhitespace} now delegates to the shared
- * {@code WhitespaceSplit} primitive, which scans the runs in one
- * pass over a single trim; the split
+ * {@code splitWhitespace} now scans the runs in place in two passes
+ * (count, then fill an exact array) over a single trim; the split
  * rulings are unchanged, including the ASCII-only whitespace set (a
  * non-breaking or em space stays inside a token) and the limit-0
  * trailing-empty drop. Empty text yields one empty token and
@@ -65,34 +59,5 @@ class CtmRuleWhitespaceSplitPatternContractTest {
         // A non-breaking space is content, not a separator, end to end.
         assertEquals(List.of("a\u00A0b"), CtmRule.tokens(
                 McPatcherProperties.parse("tiles=a\u00A0b\n"), "tiles"));
-    }
-
-    @Test
-    void splitDelegatesToTheSharedWhitespaceSplit() throws IOException {
-        // Second-round seat 169: the local two-pass scan is gone and
-        // the helper delegates to the shared WhitespaceSplit
-        // primitive. Structural pin, labelled as such: the
-        // delegation is not observable from the tokens returned.
-        String source = Files.readString(findRepoFile(
-                "facet-core/src/main/java/org/soutalab/facet/core/mcpatcher/CtmRule.java"))
-                .replace("\r\n", "\n");
-        assertTrue(source.contains(
-                "WhitespaceSplit.splitAsciiWhitespace(asciiTrimmed)"),
-                "the whitespace split must delegate to WhitespaceSplit");
-        assertTrue(!source.contains("boolean endsWithRun"),
-                "the local two-pass scan must not return");
-    }
-
-    private static Path findRepoFile(String repoRelative) {
-        Path direct = Paths.get(repoRelative);
-        if (Files.exists(direct)) {
-            return direct;
-        }
-        Path fromModule = Paths.get("..").resolve(repoRelative);
-        if (Files.exists(fromModule)) {
-            return fromModule;
-        }
-        throw new IllegalStateException("cannot locate " + repoRelative + " from "
-                + Paths.get("").toAbsolutePath());
     }
 }

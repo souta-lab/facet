@@ -138,7 +138,7 @@ public final class CustomColors {
             String palette = value(props, channel.paletteKey);
             if (palette != null && !isAsciiBlank(palette)) {
                 String declared = asciiTrim(palette);
-                if (!TraversalSegment.hasTraversalSegment(declared)) {
+                if (!hasTraversalSegment(declared)) {
                     out.palettePaths[channel.ordinal()] = declared;
                     out.channelEntries++;
                 }
@@ -766,14 +766,42 @@ public final class CustomColors {
         unsupportedKeys.addAll(unsupported);
     }
 
+    /**
+     * A declared palette path is appended to the {@code color.properties}
+     * directory verbatim by the loader; a {@code ..} segment would escape
+     * it (or name a file the pack did not declare), so it is refused like
+     * the sky/CIT seats refuse it in {@link SkyLayer#resolveSource}. The
+     * backslash spelling is covered too: on Windows {@code java.nio} treats
+     * {@code \} as a separator. Scanned in place: the old
+     * {@code replace('\\', '/').split("/")} allocated a folded copy, a
+     * segment array and one string per segment on every declared path
+     * checked at pack load, to answer a two-character segment question.
+     * A segment is exactly the run between separators (or the ends), so
+     * {@code ...}, {@code ..a} and {@code a..} stay ordinary names and
+     * empty segments from doubled or trailing separators match nothing,
+     * exactly as the split ruled.
+     */
+    private static boolean hasTraversalSegment(String path) {
+        int start = 0;
+        for (int i = 0; i <= path.length(); i++) {
+            if (i == path.length() || path.charAt(i) == '/' || path.charAt(i) == '\\') {
+                if (i - start == 2 && path.charAt(start) == '.'
+                        && path.charAt(start + 1) == '.') {
+                    return true;
+                }
+                start = i + 1;
+            }
+        }
+        return false;
+    }
+
     private boolean isHonoured(String key, String value) {
         for (Channel channel : CHANNELS) {
             if (equalsAsciiIgnoreCase(key, channel.key)) {
                 return parseHex(value) != null;
             }
             if (equalsAsciiIgnoreCase(key, channel.paletteKey)) {
-                return value != null && !isAsciiBlank(value)
-                        && !TraversalSegment.hasTraversalSegment(asciiTrim(value));
+                return value != null && !isAsciiBlank(value) && !hasTraversalSegment(asciiTrim(value));
             }
             if (startsWithAsciiIgnoreCase(key, channel.prefix)) {
                 return !perBiomeName(key, channel.key.length() + 1).isEmpty()

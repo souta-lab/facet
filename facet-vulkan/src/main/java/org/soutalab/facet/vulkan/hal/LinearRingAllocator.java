@@ -42,8 +42,6 @@ public final class LinearRingAllocator {
     /** The lowest offset this allocator ever hands out; zero until a head reservation raises it. */
     private long floor;
     private long cursor;
-    /** Start of the newest slice handed out; {@link #trimTail} may not rewind below it. */
-    private long newestSliceStart;
     private long highWater;
     /** Consumers still holding slices of this slot; while positive, a reset is deferred, never applied. */
     private int holds;
@@ -108,7 +106,6 @@ public final class LinearRingAllocator {
             }
             this.floor = bytes;
             this.cursor = bytes;
-            this.newestSliceStart = bytes;
         }
     }
 
@@ -147,7 +144,6 @@ public final class LinearRingAllocator {
             return -1L;
         }
         this.cursor = offset + size;
-        this.newestSliceStart = offset;
         long handedOut = this.cursor - this.floor;
         if (handedOut > this.highWater) {
             this.highWater = handedOut;
@@ -158,11 +154,8 @@ public final class LinearRingAllocator {
     /**
      * Gives back the unwritten tail of the newest slice: the cursor moves from {@code end} down to
      * {@code newEnd}. Only the newest slice can be shortened, so a call naming any other end changes
-     * nothing, and {@code newEnd} may not rewind below the newest slice's own start: the bytes below
-     * it belong to earlier slices (or alignment padding in front of this one), and handing them out
-     * again would let the next allocation overwrite a slice that is still live. The caller must
-     * never have written, bound or published a byte at or past {@code newEnd}, because the next
-     * allocation hands those bytes out again.
+     * nothing. The caller must never have written, bound or published a byte at or past
+     * {@code newEnd}, because the next allocation hands those bytes out again.
      *
      * @param end    the end offset (exclusive) of the slice being shortened
      * @param newEnd the end offset (exclusive) the slice keeps
@@ -174,10 +167,6 @@ public final class LinearRingAllocator {
         }
         if (this.cursor != end) {
             return false;
-        }
-        if (newEnd < this.newestSliceStart) {
-            throw new IllegalArgumentException("ring trim must stay inside the newest slice, was "
-                    + end + " to " + newEnd + " with the newest slice starting at " + this.newestSliceStart);
         }
         this.cursor = newEnd;
         return true;
@@ -233,6 +222,5 @@ public final class LinearRingAllocator {
     private void applyReset() {
         this.resetDeferred = false;
         this.cursor = this.floor;
-        this.newestSliceStart = this.floor;
     }
 }

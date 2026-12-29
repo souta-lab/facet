@@ -18,7 +18,6 @@ import net.minecraft.entity.monster.EntityBlaze;
 import net.minecraft.entity.monster.EntityCaveSpider;
 import net.minecraft.entity.monster.EntityCreeper;
 import net.minecraft.entity.monster.EntityEnderman;
-import net.minecraft.entity.monster.EntityEndermite;
 import net.minecraft.entity.monster.EntityGhast;
 import net.minecraft.entity.monster.EntityHusk;
 import net.minecraft.entity.monster.EntityMagmaCube;
@@ -272,19 +271,6 @@ public final class CemAdapterRegistry {
             squid.put("tentacle" + i, "squidTentacles[" + (i - 1) + "]");
         }
         register("squid", EntitySquid.class, squid);
-
-        // Endermite batch (issue #5926): OptiFine cem_model.txt part ids
-        // are body1..body4. Vanilla field (MCP 1.12.2 name, MCP stable
-        // 39-1.12 mappings): ModelEnderMite bodyParts[], body1 at index 0.
-        // Endermite has no registered parent kind to fall back to, so an
-        // endermite.jem program was inert-named until now; the remaining
-        // unregistered kinds (silverfish included, despite similar part
-        // ids) and bed stay inert-named for later batches.
-        Map<String, String> endermite = new LinkedHashMap<>();
-        for (int i = 1; i <= 4; i++) {
-            endermite.put("body" + i, "bodyParts[" + (i - 1) + "]");
-        }
-        register("endermite", EntityEndermite.class, endermite);
     }
 
 
@@ -361,8 +347,7 @@ public final class CemAdapterRegistry {
             Map.entry("core", List.of("field_78108_b")),
             Map.entry("segments", List.of("field_78109_a")),
             Map.entry("squidBody", List.of("field_78202_a")),
-            Map.entry("squidTentacles", List.of("field_78201_b")),
-            Map.entry("bodyParts", List.of("field_178713_d")));
+            Map.entry("squidTentacles", List.of("field_78201_b")));
 
     private CemAdapterRegistry() {}
 

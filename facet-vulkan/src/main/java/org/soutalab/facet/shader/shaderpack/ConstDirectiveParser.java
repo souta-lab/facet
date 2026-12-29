@@ -177,11 +177,14 @@ public class ConstDirectiveParser {
 		// * A semicolon
 		// * (any content)
 
-		// No contains() bail-out scans for "const"/"="/" ;" here:
-		// the head check below and the equals/semicolon searches
-		// further down refuse exactly the same lines, so the three
-		// extra indexOf walks over the rest of the line were pure
-		// rescans on every directive statement.
+		// Bail-out early without doing any processing if required components are not found
+		// A const directive must contain at the very least a const keyword, then an equals
+		// sign, then a semicolon.
+		if (!contains(line, from, to, "const") || !contains(line, from, to, "=")
+				|| !contains(line, from, to, ";")) {
+			return Optional.empty();
+		}
+
 		int start = asciiTrimStart(line, from, to);
 		int end = asciiTrimEnd(line, start, to);
 
@@ -258,6 +261,11 @@ public class ConstDirectiveParser {
 		// is working with the directives.
 		return Optional.of(new ConstDirective(type,
 				line.substring(keyStart, keyEnd), line.substring(valueStart, valueEnd)));
+	}
+
+	private static boolean contains(String text, int from, int to, String needle) {
+		int index = text.indexOf(needle, from);
+		return index >= 0 && index + needle.length() <= to;
 	}
 
 	private static boolean startsWith(String text, int from, int to, String prefix) {

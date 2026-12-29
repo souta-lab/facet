@@ -871,28 +871,7 @@ public final class GLSMDraws {
      * the transformer hint doors (E4-b2 ruling: display lists have this one seat).
      */
     public static void glCallLists(int count, int type, long address) {
-        // A negative count is GL_INVALID_VALUE and a name type outside
-        // GL_BYTE..GL_4_BYTES (the ten contiguous types the decoder below
-        // handles) is GL_INVALID_ENUM: both used to return silently, so
-        // glGetError reported GL_NO_ERROR for a refused call. The guard
-        // runs before any list is called or recorded and before the exit
-        // capture is touched (a valid per-name glCallList rejects it), so
-        // a refusal moves no list, list base, generation or capture.
-        // There is no display-list command for glCallLists itself (a
-        // valid call records one CALL_LIST per decoded name), so a
-        // refusal has nothing recordable and errors at once in every
-        // record mode, as the glGenLists/glDeleteLists refusals in this
-        // file do; replay records nothing. Count is checked before
-        // type, and the type is validated before the zero-count no-op.
-        if (count < 0) {
-            EXECUTOR.recordError(GL11.GL_INVALID_VALUE);
-            return;
-        }
-        if (type < 0x1400 || type > 0x1409) {
-            EXECUTOR.recordError(GL11.GL_INVALID_ENUM);
-            return;
-        }
-        if (count == 0 || address == 0L) {
+        if (count <= 0 || address == 0L) {
             return;
         }
         // The count is caller data; a bogus one loops for as long as it says. Replaying the

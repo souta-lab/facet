@@ -19,7 +19,7 @@ class TextureCopySimpleClassNameContractTest {
 
     private static String simple(String className) {
         StringBuilder out = new StringBuilder("by=");
-        SimpleClassName.append(out, className);
+        TextureCopyService.appendSimpleClassName(out, className);
         return out.toString();
     }
 
@@ -52,7 +52,7 @@ class TextureCopySimpleClassNameContractTest {
     @Test
     void appendsInPlaceAfterExistingText() {
         StringBuilder out = new StringBuilder();
-        SimpleClassName.append(out, "net.minecraft.client.Minecraft");
+        TextureCopyService.appendSimpleClassName(out, "net.minecraft.client.Minecraft");
         out.append(".run:42 <- ");
         assertEquals("Minecraft.run:42 <- ", out.toString());
     }

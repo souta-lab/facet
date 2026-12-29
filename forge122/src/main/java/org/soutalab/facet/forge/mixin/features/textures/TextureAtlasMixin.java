@@ -132,14 +132,6 @@ public class TextureAtlasMixin implements TextureMapExtension {
      */
     @Inject(method = "updateAnimations", at = @At("HEAD"))
     private void facet$beginAnimationUploads(CallbackInfo ci) {
-        // One activity-window pass per block-atlas animation pass (#3366 slice 1), gate on or
-        // off, so a draw-side mark's deadline expires in real time even while the visible-only
-        // gate is off. Only the block atlas advances the counter - this mixin serves every
-        // TextureMap a mod builds, and counting each atlas would shrink the window.
-        net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getMinecraft();
-        if (mc != null && (Object) this == mc.getTextureMapBlocks()) {
-            org.soutalab.facet.impl.render.terrain.sprite.SpriteActivityWindow.advancePass();
-        }
         // The whole animated-sprite pass, opened before the batch so the batch's own submission is inside it. This is
         // the tick's texture work - `renderEngine.tick()` -> `TextureMap.tick()` -> here - and the paired KPI's client
         // tick is 131 us slower than the reference's with only 33 us of it named.

@@ -507,106 +507,48 @@ public final class MobPackScanner {
      */
     private static int spellingRank(String path) {
         int rank = (path.endsWith(".png") || path.endsWith(".properties")) ? 1 : 0;
-        // One fused scan instead of two: this used to run the
-        // isMobAssetPath gate (its own scalar walk over the first
-        // five segment boundaries plus the ASCII case-insensitive
-        // segment matches), then walk the same boundaries again
-        // scalar-by-scalar to score the exact-lowercase segments,
-        // re-matching words the gate had just matched. The boundary
-        // search and the segment rulings now interleave: each '/'
-        // is found with indexOf, the segment before it is ruled on
-        // once (exact lowercase first, ASCII case-insensitive only
-        // when exact fails, dispatched by segment length so a
-        // wrong-length root or kind refuses without a word match),
-        // and a refusal returns the extension rank at once instead
-        // of after the full gate. The rulings are the gate's: assets
-        // is six characters, the namespace segment is non-empty,
-        // root is optifine (8) or mcpatcher (9), kind is mob (3)
-        // under either root or random (6) under optifine only with
-        // an entity segment and a further segment after it, and a
-        // mob sheet needs a further segment after the kind. Each
-        // exact-lowercase folder adds 2, as before; callers only
-        // rank paths the gate already accepted, so the refusal
-        // shapes are the defensive half of the same ruling.
-        int s0 = path.indexOf('/');
-        if (s0 != 6) {
+        if (!isMobAssetPath(path)) {
             return rank;
         }
-        boolean assetsExact = segmentEquals(path, 0, s0, "assets");
-        if (!assetsExact && !segmentEqualsAsciiIgnoreCase(path, 0, s0, "assets")) {
-            return rank;
+        // The gate above has already proved the root and kind segments
+        // (and the entity segment under random) are ASCII case-variants
+        // of the known folder words, so "segment equals its lowercase"
+        // is exactly "segment is the lowercase word". Scan the first
+        // five segment boundaries in place instead of split("/")
+        // building a segment array and a string per segment, plus up
+        // to three lowercase copies, on every both-spellings comparison
+        // at scan time.
+        int s0 = -1, s1 = -1, s2 = -1, s3 = -1, s4 = -1;
+        for (int i = 0; i < path.length() && s4 < 0; i++) {
+            if (path.charAt(i) != '/') {
+                continue;
+            }
+            if (s0 < 0) {
+                s0 = i;
+            } else if (s1 < 0) {
+                s1 = i;
+            } else if (s2 < 0) {
+                s2 = i;
+            } else if (s3 < 0) {
+                s3 = i;
+            } else {
+                s4 = i;
+            }
         }
-        int s1 = path.indexOf('/', s0 + 1);
-        if (s1 <= s0 + 1) {
-            return rank;
+        if (segmentEquals(path, 0, s0, "assets")) {
+            rank += 2;
         }
-        int s2 = path.indexOf('/', s1 + 1);
-        if (s2 < 0) {
-            return rank;
+        if (segmentEquals(path, s1 + 1, s2, "optifine")
+                || segmentEquals(path, s1 + 1, s2, "mcpatcher")) {
+            rank += 2;
         }
-        boolean optifineExact = false;
-        boolean mcpatcherExact = false;
-        boolean optifine = false;
-        if (s2 - s1 - 1 == 8) {
-            optifineExact = segmentEquals(path, s1 + 1, s2, "optifine");
-            optifine = optifineExact
-                    || segmentEqualsAsciiIgnoreCase(path, s1 + 1, s2, "optifine");
-            if (!optifine) {
-                return rank;
-            }
-        } else if (s2 - s1 - 1 == 9) {
-            mcpatcherExact = segmentEquals(path, s1 + 1, s2, "mcpatcher");
-            if (!mcpatcherExact
-                    && !segmentEqualsAsciiIgnoreCase(path, s1 + 1, s2, "mcpatcher")) {
-                return rank;
-            }
-        } else {
-            return rank;
+        if (segmentEquals(path, s2 + 1, s3, "mob")
+                || segmentEquals(path, s2 + 1, s3, "random")) {
+            rank += 2;
         }
-        int s3 = path.indexOf('/', s2 + 1);
-        if (s3 < 0 || !hasNonSlashAfter(path, s3)) {
-            return rank;
-        }
-        if (s3 - s2 - 1 == 3) {
-            boolean mobExact = segmentEquals(path, s2 + 1, s3, "mob");
-            if (!mobExact && !segmentEqualsAsciiIgnoreCase(path, s2 + 1, s3, "mob")) {
-                return rank;
-            }
-            if (assetsExact) {
-                rank += 2;
-            }
-            if (optifineExact || mcpatcherExact) {
-                rank += 2;
-            }
-            if (mobExact) {
-                rank += 2;
-            }
-            return rank;
-        }
-        if (s3 - s2 - 1 == 6 && optifine) {
-            boolean randomExact = segmentEquals(path, s2 + 1, s3, "random");
-            if (!randomExact
-                    && !segmentEqualsAsciiIgnoreCase(path, s2 + 1, s3, "random")) {
-                return rank;
-            }
-            int s4 = path.indexOf('/', s3 + 1);
-            if (s4 < 0 || s4 - s3 - 1 != 6 || !hasNonSlashAfter(path, s4)
-                    || !segmentEqualsAsciiIgnoreCase(path, s3 + 1, s4, "entity")) {
-                return rank;
-            }
-            if (assetsExact) {
-                rank += 2;
-            }
-            if (optifineExact) {
-                rank += 2;
-            }
-            if (randomExact) {
-                rank += 2;
-            }
-            if (segmentEquals(path, s3 + 1, s4, "entity")) {
-                rank += 2;
-            }
-            return rank;
+        if (segmentEqualsAsciiIgnoreCase(path, s2 + 1, s3, "random")
+                && s4 >= 0 && segmentEquals(path, s3 + 1, s4, "entity")) {
+            rank += 2;
         }
         return rank;
     }

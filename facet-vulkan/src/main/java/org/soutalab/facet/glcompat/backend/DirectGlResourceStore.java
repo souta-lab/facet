@@ -1364,7 +1364,7 @@ final class DirectGlResourceStore {
             if (isFloatSamplerParam(pname)) {
                 // The int spelling is a write of the same float state: both seats move,
                 // so the last write wins across spellings (the mirror record's rule).
-                putFloatParam(rec, pname, param);
+                rec.floatParams.put(pname, param);
             }
             if (pname == GL_TEXTURE_MAX_LEVEL) {
                 forwardMaxLevel(rec);
@@ -1381,7 +1381,7 @@ final class DirectGlResourceStore {
     public void texParameterf(int target, int pname, float param) {
         DirectGlRecords.Texture rec = boundTexture(target);
         if (rec != null) {
-            putFloatParam(rec, pname, param);
+            rec.floatParams.put(pname, param);
             if (isFloatSamplerParam(pname)) {
                 rec.intParams.put(pname, Math.round(param));
             }
@@ -1435,7 +1435,7 @@ final class DirectGlResourceStore {
         if (rec != null) {
             rec.intParams.put(pname, param);
             if (isFloatSamplerParam(pname)) {
-                putFloatParam(rec, pname, param);
+                rec.floatParams.put(pname, param);
             }
             if (pname == GL_TEXTURE_MAX_LEVEL) {
                 forwardMaxLevel(rec);
@@ -1452,7 +1452,7 @@ final class DirectGlResourceStore {
     public void textureParameterf(int texture, int target, int pname, float param) {
         DirectGlRecords.Texture rec = this.textures.get(texture);
         if (rec != null) {
-            putFloatParam(rec, pname, param);
+            rec.floatParams.put(pname, param);
             if (isFloatSamplerParam(pname)) {
                 rec.intParams.put(pname, Math.round(param));
             }
@@ -1615,14 +1615,10 @@ final class DirectGlResourceStore {
                 rec.intParams.getOrDefault(GL_TEXTURE_WRAP_R, GL_REPEAT),
                 border != null ? border[0] : 0.0f, border != null ? border[1] : 0.0f,
                 border != null ? border[2] : 0.0f, border != null ? border[3] : 0.0f,
-                (rec.floatParamMask & DirectGlRecords.Texture.MIN_LOD_BIT) != 0
-                        ? rec.minLod : -1000.0f,
-                (rec.floatParamMask & DirectGlRecords.Texture.MAX_LOD_BIT) != 0
-                        ? rec.maxLod : 1000.0f,
-                (rec.floatParamMask & DirectGlRecords.Texture.LOD_BIAS_BIT) != 0
-                        ? rec.lodBias : 0.0f,
-                (rec.floatParamMask & DirectGlRecords.Texture.MAX_ANISOTROPY_BIT) != 0
-                        ? rec.maxAnisotropy : 1.0f);
+                floatParamOr(rec, GL_TEXTURE_MIN_LOD, -1000.0f),
+                floatParamOr(rec, GL_TEXTURE_MAX_LOD, 1000.0f),
+                floatParamOr(rec, GL_TEXTURE_LOD_BIAS, 0.0f),
+                floatParamOr(rec, GL_TEXTURE_MAX_ANISOTROPY_EXT, 1.0f));
     }
 
     /**
@@ -1638,52 +1634,11 @@ final class DirectGlResourceStore {
      * normal, 0.690x absent-heavy).
      */
     private static float floatParamOr(DirectGlRecords.Texture rec, int pname, float fallback) {
-        if (pname == GL_TEXTURE_MIN_LOD) {
-            return (rec.floatParamMask & DirectGlRecords.Texture.MIN_LOD_BIT) != 0
-                    ? rec.minLod : fallback;
-        }
-        if (pname == GL_TEXTURE_MAX_LOD) {
-            return (rec.floatParamMask & DirectGlRecords.Texture.MAX_LOD_BIT) != 0
-                    ? rec.maxLod : fallback;
-        }
-        if (pname == GL_TEXTURE_LOD_BIAS) {
-            return (rec.floatParamMask & DirectGlRecords.Texture.LOD_BIAS_BIT) != 0
-                    ? rec.lodBias : fallback;
-        }
-        if (pname == GL_TEXTURE_MAX_ANISOTROPY_EXT) {
-            return (rec.floatParamMask & DirectGlRecords.Texture.MAX_ANISOTROPY_BIT) != 0
-                    ? rec.maxAnisotropy : fallback;
-        }
         float recorded = rec.floatParams.get(pname);
         if (recorded == recorded || rec.floatParams.containsKey(pname)) {
             return recorded;
         }
         return fallback;
-    }
-
-    /**
-     * Records a float-spelling texture parameter: the four float sampler
-     * pnames land in the record's fields with their presence bit (the seat
-     * {@code samplerParamsOf} reads), every other pname in the float ledger.
-     * Both spellings of a float pname route here, so the last write wins
-     * across spellings exactly as the shared ledger answered.
-     */
-    private static void putFloatParam(DirectGlRecords.Texture rec, int pname, float param) {
-        if (pname == GL_TEXTURE_MIN_LOD) {
-            rec.minLod = param;
-            rec.floatParamMask |= DirectGlRecords.Texture.MIN_LOD_BIT;
-        } else if (pname == GL_TEXTURE_MAX_LOD) {
-            rec.maxLod = param;
-            rec.floatParamMask |= DirectGlRecords.Texture.MAX_LOD_BIT;
-        } else if (pname == GL_TEXTURE_LOD_BIAS) {
-            rec.lodBias = param;
-            rec.floatParamMask |= DirectGlRecords.Texture.LOD_BIAS_BIT;
-        } else if (pname == GL_TEXTURE_MAX_ANISOTROPY_EXT) {
-            rec.maxAnisotropy = param;
-            rec.floatParamMask |= DirectGlRecords.Texture.MAX_ANISOTROPY_BIT;
-        } else {
-            rec.floatParams.put(pname, param);
-        }
     }
 
     /** Pushes a sampled image's sampler parameters to the sink, when they change or land. */

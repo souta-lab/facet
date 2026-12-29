@@ -36,8 +36,6 @@ public final class StagingChunk {
     private final MemorySegment segment;
     State state = State.FREE;
     long retireStamp;
-    /** Whether a producer's write lease ({@code beginWrite} without its {@code endWrite}) is open on this chunk. */
-    boolean writing;
 
     StagingChunk(StagingChunkPool pool, int index, long offset, long capacity, MemorySegment segment) {
         this.pool = pool;

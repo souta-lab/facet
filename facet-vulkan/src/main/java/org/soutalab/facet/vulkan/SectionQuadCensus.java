@@ -430,13 +430,6 @@ public final class SectionQuadCensus {
         if (x >= (1 << 21)) {
             x -= (1 << 22);
         }
-        // Y packs into 20 bits, so its sign bit is bit 19: without this a
-        // watched section below y=0 decoded as a section near y=1048575 in
-        // the summary and the watched list, while the gate (which compares
-        // packed keys) watched the negative section correctly.
-        if (y >= (1 << 19)) {
-            y -= (1 << 20);
-        }
         if (z >= (1 << 21)) {
             z -= (1 << 22);
         }

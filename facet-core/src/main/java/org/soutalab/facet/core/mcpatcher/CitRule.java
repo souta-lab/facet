@@ -712,96 +712,11 @@ public record CitRule(
      */
     private static boolean hasInvalidRangeToken(List<String> tokens) {
         for (String token : tokens) {
-            if (!validRangeToken(token)) {
+            if (strictRange(token) == null) {
                 return true;
             }
         }
         return false;
-    }
-
-    /**
-     * Whether {@code token} is a well-formed {@code a}/{@code a-b}/
-     * {@code a-} value, with exactly {@link #strictRange}'s rulings,
-     * without building the {@code int[2]} the validity-only callers
-     * (damage=/stackSize= token lists, enchantmentIDs=/
-     * enchantmentLevels= refusal checks) threw away, and without the
-     * {@link NumberFormatException} a garbled token paid to be
-     * refused. The end grammar below mirrors
-     * {@code parseStrictEnd}; the contract test pins both to the same
-     * oracle so the rulings cannot drift apart.
-     */
-    private static boolean validRangeToken(String s) {
-        int lo = 0;
-        int hi = s.length();
-        while (lo < hi && isAsciiWhitespace(s.charAt(lo))) {
-            lo++;
-        }
-        while (hi > lo && isAsciiWhitespace(s.charAt(hi - 1))) {
-            hi--;
-        }
-        if (hi > lo && s.charAt(hi - 1) == '-') {
-            return validRangeEnd(s, lo, hi - 1);
-        }
-        int dash = -1;
-        for (int i = lo + 1; i < hi; i++) {
-            if (s.charAt(i) == '-') {
-                dash = i;
-                break;
-            }
-        }
-        if (dash > lo) {
-            return validRangeEnd(s, lo, dash) && validRangeEnd(s, dash + 1, hi);
-        }
-        return validRangeEnd(s, lo, hi);
-    }
-
-    /**
-     * One {@code a}/{@code a-b}/{@code a-} end, validity only: plain
-     * digits, a leading {@code -} only before a non-zero value, and
-     * the magnitude capped at {@code 2147483648} so overflow refuses
-     * instead of wrapping (the positive end then refuses one past
-     * {@link Integer#MAX_VALUE}).
-     */
-    private static boolean validRangeEnd(String s, int from, int to) {
-        int lo = from;
-        int hi = to;
-        while (lo < hi && isAsciiWhitespace(s.charAt(lo))) {
-            lo++;
-        }
-        while (hi > lo && isAsciiWhitespace(s.charAt(hi - 1))) {
-            hi--;
-        }
-        boolean negative = lo < hi && s.charAt(lo) == '-';
-        int i = negative ? lo + 1 : lo;
-        if (i == hi) {
-            return false;
-        }
-        long value = 0;
-        boolean nonZero = false;
-        for (; i < hi; i++) {
-            char c = s.charAt(i);
-            if (c < '0' || c > '9') {
-                return false;
-            }
-            nonZero |= c != '0';
-            value = value * 10 + (c - '0');
-            if (value > 2147483648L) {
-                return false;
-            }
-        }
-        if (negative && !nonZero) {
-            return false;
-        }
-        return negative || value <= Integer.MAX_VALUE;
-    }
-
-    /** Whether the ASCII-trimmed token ends in {@code -}, without copying the trim. */
-    private static boolean trimmedEndsWithDash(String s) {
-        int hi = s.length();
-        while (hi > 0 && isAsciiWhitespace(s.charAt(hi - 1))) {
-            hi--;
-        }
-        return hi > 0 && s.charAt(hi - 1) == '-';
     }
 
     /**
@@ -944,7 +859,7 @@ public record CitRule(
                 // enchantmentIDs=flame minecraft:fire_aspect.
                 continue;
             }
-            if (!validRangeToken(token) || trimmedEndsWithDash(token)) {
+            if (strictRange(token) == null || asciiTrim(token).endsWith("-")) {
                 return "enchantmentIDs token " + token + " is not a number, range or"
                         + " vanilla enchantment name";
             }
@@ -953,7 +868,7 @@ public record CitRule(
             }
         }
         for (String token : tokens(props, "enchantmentLevels")) {
-            if (!validRangeToken(token)) {
+            if (strictRange(token) == null) {
                 return "enchantmentLevels token " + token + " is not a number or range";
             }
             if (outside(token, 1, Integer.MAX_VALUE)) {

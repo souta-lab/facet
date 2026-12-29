@@ -349,14 +349,6 @@ public final class Lane2ImmediateState {
      * numerically what the GL call would have produced.
      */
     public void translate(double x, double y, double z) {
-        // Non-finite component, judged on the float cast the stacks keep
-        // (a finite double past the float range casts to infinity): no-op,
-        // as rotate refuses a non-finite angle or axis - writing it
-        // through would poison the stack top for every later draw.
-        if (!Float.isFinite((float) x) || !Float.isFinite((float) y)
-                || !Float.isFinite((float) z)) {
-            return;
-        }
         if (this.table != null) {
             this.table.translate((float) x, (float) y, (float) z);
             return;
@@ -380,12 +372,6 @@ public final class Lane2ImmediateState {
     }
 
     public void scale(double x, double y, double z) {
-        // Non-finite scale factor, judged on the float cast: no-op, as in
-        // translate above.
-        if (!Float.isFinite((float) x) || !Float.isFinite((float) y)
-                || !Float.isFinite((float) z)) {
-            return;
-        }
         if (this.table != null) {
             this.table.scale((float) x, (float) y, (float) z);
             return;

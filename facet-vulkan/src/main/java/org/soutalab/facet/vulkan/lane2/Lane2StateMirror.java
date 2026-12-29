@@ -447,12 +447,6 @@ public final class Lane2StateMirror {
                 this.register.translateCurrentMatrix(x, y, z);
                 break;
             case GL_PROJECTION: {
-                // Non-finite component: no-op, as the register's modelview
-                // route refuses it - writing it through would poison the
-                // projection top for every later draw.
-                if (!Float.isFinite(x) || !Float.isFinite(y) || !Float.isFinite(z)) {
-                    break;
-                }
                 float[] m = this.projectionStack[this.projectionDepth - 1];
                 for (int row = 0; row < 4; row++) {
                     m[12 + row] = (m[row] * x) + (m[4 + row] * y) + (m[8 + row] * z) + m[12 + row];
@@ -470,11 +464,6 @@ public final class Lane2StateMirror {
                 this.register.scaleCurrentMatrix(x, y, z);
                 break;
             case GL_PROJECTION: {
-                // Non-finite scale factor: no-op, as the register's
-                // modelview route refuses it.
-                if (!Float.isFinite(x) || !Float.isFinite(y) || !Float.isFinite(z)) {
-                    break;
-                }
                 float[] m = this.projectionStack[this.projectionDepth - 1];
                 for (int row = 0; row < 4; row++) {
                     m[row] *= x;

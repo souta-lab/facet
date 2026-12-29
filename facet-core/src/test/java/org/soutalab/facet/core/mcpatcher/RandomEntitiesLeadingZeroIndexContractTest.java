@@ -106,11 +106,11 @@ class RandomEntitiesLeadingZeroIndexContractTest {
     @Test
     void unsupportedConditionOnLeadingZeroEntryStillRefuses() {
         MobRuleList rules = MobRuleList.parse(McPatcherProperties.parse(
-                "skins.01=2\nhealth.01=50\n"));
+                "skins.01=2\ncolors.01=white\n"));
         assertEquals(1, rules.entries().size());
         assertTrue(rules.entries().get(0).neverMatches());
         assertTrue(rules.diagnostics().stream().anyMatch(d ->
-                        d.contains("unsupported condition key 'health.01'")),
+                        d.contains("unsupported condition key 'colors.01'")),
                 () -> "diagnostics: " + rules.diagnostics());
     }
 

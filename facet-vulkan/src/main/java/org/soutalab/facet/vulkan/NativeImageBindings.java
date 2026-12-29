@@ -59,18 +59,8 @@ public final class NativeImageBindings {
         for (int value : this.texture) bound |= value == texture;
         if (!bound) return;
         if (this.boundaries != null) this.boundaries.flushBeforeChange();
-        // Clear directly, as NativeTextureBindings.delete does: routing each unit through
-        // bind would flush the boundary again per unit, and from the second unit on that
-        // flush would run against a half-cleared table instead of the old tuple the one
-        // flush above already prepared accepted groups against.
         for (int unit = 0; unit < this.texture.length; unit++) {
-            if (this.texture[unit] != texture) continue;
-            this.texture[unit] = 0;
-            this.level[unit] = 0;
-            this.layered[unit] = false;
-            this.layer[unit] = 0;
-            this.access[unit] = 0;
-            this.format[unit] = 0;
+            if (this.texture[unit] == texture) bind(unit, 0, 0, false, 0, 0, 0);
         }
     }
 

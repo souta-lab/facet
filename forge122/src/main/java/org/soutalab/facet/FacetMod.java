@@ -11,7 +11,6 @@ import net.minecraftforge.fml.common.event.FMLInitializationEvent;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.soutalab.facet.core.FacetCompetitors;
-import org.soutalab.facet.core.PulsarModeCheck;
 import org.soutalab.facet.forge.FacetCommand;
 import org.soutalab.facet.forge.ui.FacetConfig;
 import org.soutalab.facet.forge.ui.FacetF3Overlay;
@@ -92,7 +91,6 @@ public class FacetMod {
         } catch (RuntimeException | LinkageError ignored) {
             // A smoke marker must never break startup.
         }
-        reportPulsarMode();
         if (Loader.isModLoaded("alfheim")) {
             // Unsupported with Facet (2026-10-26): Alfheim's client light pass re-marks the same sections for rebuild
             // every tick (Enigmatica 2 Expert: ~80,000 marks a second over ~440 sections, with LittleTiles' light
@@ -100,40 +98,6 @@ public class FacetMod {
             // Cleanroom lighting engine.
             LOGGER.warn("Alfheim is installed. Facet does not support Alfheim; replace it with Pulsar Lighting Engine"
                     + " (https://modrinth.com/mod/pulsar-lighting-engine). Distant terrain may stay unbuilt or dark.");
-        }
-    }
-
-    // Pulsar detection (#5700 slice 1): Pulsar is the supported lighting engine, but its
-    // default RGB mode is silently scalar-only in Facet until #6341. Report the mode once
-    // at init — info for SCALAR, a warning for RGB or an unreadable/absent config — and
-    // never edit pulsar.cfg or refuse startup over it.
-    private static void reportPulsarMode() {
-        try {
-            if (!Loader.isModLoaded("pulsar")) {
-                return;
-            }
-            net.minecraftforge.fml.common.ModContainer pulsar =
-                    Loader.instance().getIndexedModList().get("pulsar");
-            String configText = null;
-            java.io.File home = Launch.minecraftHome;
-            java.nio.file.Path config = home == null
-                    ? java.nio.file.Paths.get("config", "pulsar.cfg")
-                    : home.toPath().resolve("config").resolve("pulsar.cfg");
-            if (java.nio.file.Files.isRegularFile(config)
-                    && java.nio.file.Files.size(config) <= 1024 * 1024) {
-                configText = new String(java.nio.file.Files.readAllBytes(config),
-                        java.nio.charset.StandardCharsets.UTF_8);
-            }
-            PulsarModeCheck.Verdict verdict = PulsarModeCheck.verdict(configText);
-            String line = PulsarModeCheck.startupLine(true,
-                    pulsar == null ? "" : pulsar.getVersion(), verdict);
-            if (verdict == PulsarModeCheck.Verdict.SCALAR) {
-                LOGGER.info(line);
-            } else {
-                LOGGER.warn(line);
-            }
-        } catch (RuntimeException | LinkageError | java.io.IOException ignored) {
-            // A mode report must never break startup.
         }
     }
 

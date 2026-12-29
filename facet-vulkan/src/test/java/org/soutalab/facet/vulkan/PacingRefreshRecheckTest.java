@@ -92,27 +92,6 @@ class PacingRefreshRecheckTest {
                 "the query-once latch field is gone");
     }
 
-    @Test
-    void theMeasuredIntervalIsNeverTheFallback() {
-        assertEquals(0L, FacetFramePacing.facet$measuredRefreshInterval(16_666_666L, false),
-                "unmeasured: the 60 Hz fallback is a pacing stand-in, not a measurement");
-        assertEquals(4_166_666L, FacetFramePacing.facet$measuredRefreshInterval(4_166_666L, true),
-                "measured: the interval SDL answered is reported as-is");
-        assertEquals(0L, FacetFramePacing.facet$measuredRefreshInterval(0L, true),
-                "a measured flag over a non-positive interval reports unknown, not a cap");
-        assertEquals(0L, FacetFramePacing.facet$measuredRefreshInterval(-1L, true),
-                "a negative interval reports unknown");
-    }
-
-    @Test
-    void theMeasuredAccessorReusesTheRecheckCadence() throws IOException {
-        String source = read(PACING);
-        assertTrue(source.contains(
-                        "facet$measuredRefreshInterval(refreshIntervalNanos(), measuredRefresh)"),
-                "the measured accessor reads through the recheck-gated query, so asking every"
-                        + " frame costs no SDL query");
-    }
-
     /** Test working directories differ between the module gate and a repo-root run; both shapes are tried. */
     private static Path findRepoFile(String repoRelative) {
         Path direct = Paths.get(repoRelative);

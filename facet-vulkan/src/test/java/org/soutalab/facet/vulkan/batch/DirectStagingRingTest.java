@@ -81,43 +81,6 @@ class DirectStagingRingTest {
     }
 
     @Test
-    void writeRunningPastTheSlotIsRefusedAndMovesNothing() {
-        // The production adapter refuses this write; the headless ring used
-        // to copy the tail into the next slot's region of the one backing
-        // buffer, overwriting that frame's bytes.
-        DirectStagingRing ring = new DirectStagingRing(2, 64);
-        ByteBuffer source = ByteBuffer.wrap(new byte[]{40, 41, 42, 43});
-        assertThrows(IllegalArgumentException.class, () -> ring.write(62, source));
-        assertThrows(IllegalArgumentException.class, () -> ring.write(-1, source));
-        assertThrows(IllegalArgumentException.class, () -> ring.write(64, source));
-        assertThrows(IllegalArgumentException.class, () -> ring.write(1L << 32, source));
-        assertEquals(0, source.position());
-        ByteBuffer back = ring.buffer().duplicate();
-        for (int i = 0; i < 128; i++) {
-            assertEquals(0, back.get(i));
-        }
-        // The last slot has no next region to spill into; the refusal is
-        // the same IllegalArgumentException, not a buffer overflow.
-        ring.advanceFrame();
-        assertThrows(IllegalArgumentException.class, () -> ring.write(62, source));
-        assertEquals(0, back.get(126));
-        assertEquals(0, back.get(127));
-    }
-
-    @Test
-    void writeExactlyToTheSlotEndAndEmptyWriteAtTheEndStayLegal() {
-        DirectStagingRing ring = new DirectStagingRing(2, 64);
-        ring.write(60, ByteBuffer.wrap(new byte[]{50, 51, 52, 53}));
-        ring.write(64, ByteBuffer.allocate(0));
-        ByteBuffer back = ring.buffer().duplicate();
-        assertEquals(50, back.get(60));
-        assertEquals(53, back.get(63));
-        assertEquals(0, back.get(64));
-        ring.advanceFrame();
-        ring.write(64, ByteBuffer.allocate(0));
-    }
-
-    @Test
     void selectSlotSelectsTheNamedSlotsRegion() {
         DirectStagingRing ring = new DirectStagingRing(3, 64);
         ring.selectSlot(2);

@@ -301,22 +301,20 @@ class FacetLogLimiterTest {
     }
 
     @Test
-    void suppressedBoundedLinesFindTheirCounterInOneTableProbe() throws IOException {
-        // #1822 seat 52, then second-round seat 54: a bounded tag's lines keep
-        // arriving for the whole session after the limit cuts them
-        // (FACET_ACQ_SUBMIT once per async submission, FACET_ACCEPTED once per
-        // accepted draw). Seat 52 took the counter lookup off
-        // ConcurrentHashMap.computeIfAbsent (a monitor enter/exit per
-        // suppressed line) onto a lock-free get(); seat 54 removes the map
-        // entirely, because the bounded set is a compile-time list and one
-        // fixed-table probe now answers bounded-or-not and finds the counter,
-        // where the old shape paid a set probe and then a map probe per line.
-        // Behaviour first: FACET_ACCEPTED is a bounded
+    void suppressedBoundedLinesFindTheirCounterWithoutComputeIfAbsent() throws IOException {
+        // #1822 seat 52: a bounded tag's lines keep arriving for the whole
+        // session after the limit cuts them (FACET_ACQ_SUBMIT once per async
+        // submission, FACET_ACCEPTED once per accepted draw), and admit()
+        // found the tag's counter through ConcurrentHashMap.computeIfAbsent,
+        // which synchronizes on the bin head even when the key is already
+        // present - a monitor enter/exit per suppressed line. The counter is
+        // now read with the lock-free get() and computeIfAbsent runs only on
+        // a tag's first sight. Behaviour first: FACET_ACCEPTED is a bounded
         // tag no other test admits, so a thousand lines past the limit admit
         // exactly limit() and the summary's overrun stays exact. The source
-        // pin is labelled structural: the one-probe shape is not observable
-        // from admit()'s answers, so counterFor with no map left in the file
-        // is the contract a refactor must not quietly undo.
+        // pin is labelled structural: lock-freedom is not observable from
+        // admit()'s answers, so the get-before-computeIfAbsent order is the
+        // contract a refactor must not quietly undo.
         String tag = "FACET_ACCEPTED";
         assertTrue(FacetLogLimiter.isBounded(tag), tag + " is a bounded tag");
         int total = FacetLogLimiter.LIMIT + 1000;
@@ -336,15 +334,14 @@ class FacetLogLimiterTest {
         String source = Files.readString(findRepoFile(
                 "facet-vulkan/src/main/java/org/soutalab/facet/vulkan/FacetLogLimiter.java"))
                 .replace("\r\n", "\n");
-        int method = source.indexOf("public static boolean admitTag(String tag)");
-        assertTrue(method > 0, "admitTag must exist");
+        int method = source.indexOf("static boolean admit(String line)");
+        assertTrue(method > 0, "admit must exist");
         String body = source.substring(method);
-        assertTrue(body.contains("counterFor(tag)"),
-                "admitTag must find the counter in the one table probe");
-        assertFalse(source.contains("COUNTS."),
-                "no counter map may return: the bounded set is fixed at compile time");
-        assertFalse(source.contains("computeIfAbsent"),
-                "no computeIfAbsent may return on the suppressed-line path");
+        int get = body.indexOf("COUNTS.get(tag)");
+        int compute = body.indexOf("COUNTS.computeIfAbsent(tag");
+        assertTrue(get >= 0, "admit must read the counter with get()");
+        assertTrue(compute > get,
+                "computeIfAbsent must sit behind the get() fast path, for first sight only");
     }
 
     @Test
@@ -395,50 +392,6 @@ class FacetLogLimiterTest {
         }
         assertFalse(queue.contains("emitErr("),
                 "the census lines print behind admitTag, not through emitErr");
-    }
-
-    @Test
-    void tagAndLineRoutesShareOneCounterAndOverrideResetReAdmits() {
-        // Second-round seat 54: the fixed counter table must keep one counter
-        // per bounded tag across both admission routes - admitTag with the
-        // literal tag (AsyncComputeQueue's census) and admit on the built line
-        // (whose tag is a fresh substring, never the interned literal) - and
-        // the setLimitOverride reset route must restart that same counter, as
-        // clearing the old map did. FACET_GAME_CLEAR is a bounded tag no other
-        // test admits, so its overrun is exact.
-        String tag = "FACET_GAME_CLEAR";
-        assertTrue(FacetLogLimiter.isBounded(tag), tag + " is a bounded tag");
-        int admitted = 0;
-        for (int i = 0; i < FacetLogLimiter.LIMIT + 3; i++) {
-            if (FacetLogLimiter.admitTag(tag)) {
-                admitted++;
-            }
-        }
-        for (int i = 0; i < 4; i++) {
-            if (FacetLogLimiter.admit("[Facet] " + tag + " clear=" + i)) {
-                admitted++;
-            }
-        }
-        assertEquals(FacetLogLimiter.limit(), admitted,
-                tag + " passes its limit across both routes and no more");
-        int over = FacetLogLimiter.LIMIT + 7 - FacetLogLimiter.limit();
-        if (over > 0) {
-            assertTrue(FacetLogLimiter.suppressionSummary().contains(tag + "=" + over),
-                    tag + " overrun counts both routes on one counter: "
-                            + FacetLogLimiter.suppressionSummary());
-        }
-        if (System.getProperty("facet.debug.logLinesPerTag") == null) {
-            try {
-                FacetLogLimiter.setLimitOverride(FacetLogLimiter.LIMIT);
-                assertTrue(FacetLogLimiter.admitTag(tag),
-                        "changing the limit override restarts the counter, so the tag re-admits");
-                assertFalse(FacetLogLimiter.suppressionSummary().contains(tag + "="),
-                        "the reset clears the tag's overrun: "
-                                + FacetLogLimiter.suppressionSummary());
-            } finally {
-                FacetLogLimiter.setLimitOverride(null);
-            }
-        }
     }
 
     private static Path findRepoFile(String repoRelative) {

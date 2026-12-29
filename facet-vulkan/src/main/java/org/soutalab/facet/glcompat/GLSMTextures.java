@@ -658,12 +658,7 @@ public final class GLSMTextures {
         rejectExitCapture();
         final int first = params.remaining() >= 1 ? params.get(params.position()) : 0;
         if (handleRemovedTexParam(target, pname, first)) return;
-        if (params.remaining() >= 1 && !validTexParameterEnum(pname, first)) {
-            // The refusal records its error: returning silently made
-            // glGetError report GL_NO_ERROR for an undefined enum value.
-            EXECUTOR.recordError(GL11.GL_INVALID_ENUM);
-            return;
-        }
+        if (params.remaining() >= 1 && !validTexParameterEnum(pname, first)) return;
         if (params.remaining() >= 1) applyClampedFirstValue(target, pname, params, first);
         EXECUTOR.texParameteriv(target, pname, params);
     }
@@ -679,10 +674,7 @@ public final class GLSMTextures {
         rejectExitCapture();
         final float first = params.remaining() >= 1 ? params.get(params.position()) : 0f;
         if (handleRemovedTexParam(target, pname, (int) first)) return;
-        if (params.remaining() >= 1 && !validTexParameterEnum(pname, Math.round(first))) {
-            EXECUTOR.recordError(GL11.GL_INVALID_ENUM);
-            return;
-        }
+        if (params.remaining() >= 1 && !validTexParameterEnum(pname, Math.round(first))) return;
         if (params.remaining() >= 1) applyClampedFirstValue(target, pname, params, first);
         EXECUTOR.texParameterfv(target, pname, params);
     }
@@ -700,12 +692,7 @@ public final class GLSMTextures {
         final var clampedParam = remapTexClamp(pname, param);
         final RecordMode mode = recordUnlessNone(() -> DisplayListManager.recordTexParameteri(target, pname, clampedParam));
         if (mode == RecordMode.COMPILE) return;
-        if (!validTexParameterEnum(pname, clampedParam)) {
-            // Recorded before validation above, so a COMPILE-only refusal
-            // errors on replay and COMPILE_AND_EXECUTE errors at once.
-            EXECUTOR.recordError(GL11.GL_INVALID_ENUM);
-            return;
-        }
+        if (!validTexParameterEnum(pname, clampedParam)) return;
         if (getActiveTextureUnit() != 0) beforeUncapturedStateChange();
         if (target != GL11.GL_TEXTURE_2D) {
             EXECUTOR.texParameteri(target, pname, clampedParam);
@@ -722,10 +709,7 @@ public final class GLSMTextures {
         final var clampedParam = remapTexClamp(pname, param);
         final RecordMode mode = recordUnlessNone(() -> DisplayListManager.recordTexParameterf(target, pname, clampedParam));
         if (mode == RecordMode.COMPILE) return;
-        if (!validTexParameterEnum(pname, Math.round(clampedParam))) {
-            EXECUTOR.recordError(GL11.GL_INVALID_ENUM);
-            return;
-        }
+        if (!validTexParameterEnum(pname, Math.round(clampedParam))) return;
         if (getActiveTextureUnit() != 0) beforeUncapturedStateChange();
         if (target != GL11.GL_TEXTURE_2D) {
             EXECUTOR.texParameterf(target, pname, clampedParam);
@@ -1089,13 +1073,7 @@ public final class GLSMTextures {
         rejectExitCapture();
             // An undefined enum is refused for every target, not only the cached 2D one:
             // the DSA routes rely on this return to keep the executor record clean.
-            // The refusal records GL_INVALID_ENUM here, the one seat every DSA
-            // scalar route converges on; the unchanged-cache false below is not
-            // a refusal and records nothing.
-            if (!validTexParameterEnum(pname, param)) {
-                EXECUTOR.recordError(GL11.GL_INVALID_ENUM);
-                return false;
-            }
+            if (!validTexParameterEnum(pname, param)) return false;
             // Only 2D textures carry a cached parameter set; every other target passes through.
             if (target == GL11.GL_TEXTURE_2D) return updateTexParameteriCache(TextureInfoCache.INSTANCE.getInfo(texture), pname, param);
             return true;
@@ -1137,10 +1115,7 @@ public final class GLSMTextures {
         rejectExitCapture();
             // Enum pnames round like glTexParameterf; an undefined value is refused
             // for every target so the DSA float route cannot record it either.
-            if (!validTexParameterEnum(pname, Math.round(param))) {
-                EXECUTOR.recordError(GL11.GL_INVALID_ENUM);
-                return false;
-            }
+            if (!validTexParameterEnum(pname, Math.round(param))) return false;
             if (target == GL11.GL_TEXTURE_2D) return updateTexParameterfCache(TextureInfoCache.INSTANCE.getInfo(texture), pname, param);
             return true;
         }

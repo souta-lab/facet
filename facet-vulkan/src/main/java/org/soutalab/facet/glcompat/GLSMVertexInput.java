@@ -478,64 +478,20 @@ public final class GLSMVertexInput {
                 vaobj, bindingindex, divisor);
     }
 
-    /**
-     * Whether {@code pname} is one the DSA vertex-array getters define,
-     * recording {@code GL_INVALID_ENUM} when it is not. The getters used
-     * to answer 0 with {@code GL_NO_ERROR} for an undefined pname (and,
-     * on the indexed spellings, for an index outside the tracked
-     * locations), overwriting the caller's buffer, so a refused query
-     * was indistinguishable from a real zero answer. Defined-but-
-     * untracked pnames stay accepted with their historical 0 answer;
-     * only undefined pnames refuse. Validation order matches the
-     * sibling seats: an out-of-range index records
-     * {@code GL_INVALID_VALUE} first (as the enable spellings do), then
-     * vaobj 0 records {@code GL_INVALID_OPERATION}, then the pname is
-     * checked. Getters are immediate queries, so a refusal errors at
-     * once in every display-list record mode, writes nothing, and
-     * moves no binding, attribute, element buffer or generation.
-     */
-    private static boolean refuseUndefinedVertexArrayPname(String verb, int pname, boolean defined) {
-        if (defined) return false;
-        warnOnce("dsa-vao-query-pname",
-                verb + " pname 0x{} is not a vertex-array query pname; ignoring",
-                Integer.toHexString(pname));
-        EXECUTOR.recordError(GL11.GL_INVALID_ENUM);
-        return true;
-    }
-
-    /** GL_ELEMENT_ARRAY_BUFFER_BINDING reads the named VAO's EBO; it is the only defined pname. */
+    /** GL_ELEMENT_ARRAY_BUFFER_BINDING reads the named VAO's EBO; other pnames answer 0. */
     public static void glGetVertexArrayiv(int vaobj, int pname, long params) {
-        if (refuseZeroVaobj(vaobj)) return;
         // GL_ELEMENT_ARRAY_BUFFER_BINDING
-        if (refuseUndefinedVertexArrayPname("glGetVertexArrayiv", pname, pname == 0x8895)) return;
-        readVertexArrayInt(vaobj, params, () -> ctx().vaos.boundEBO);
+        readVertexArrayInt(vaobj, params, () -> pname == 0x8895 ? ctx().vaos.boundEBO : 0);
     }
 
-    /**
-     * GL_VERTEX_ATTRIB_ARRAY_ENABLED reads the named VAO's attrib state;
-     * the other defined attrib/binding pnames answer their historical 0.
-     */
+    /** GL_VERTEX_ATTRIB_ARRAY_ENABLED reads the named VAO's attrib state; other pnames answer 0. */
     public static void glGetVertexArrayIndexediv(int vaobj, int index, int pname, long params) {
-        if (refuseAttribArrayIndex(index, "glGetVertexArrayIndexediv")) return;
-        if (refuseZeroVaobj(vaobj)) return;
-        if (refuseUndefinedVertexArrayPname("glGetVertexArrayIndexediv", pname, switch (pname) {
-            // GL_VERTEX_ATTRIB_ARRAY_ENABLED/SIZE/STRIDE/TYPE/NORMALIZED/
-            // INTEGER/DIVISOR/LONG, GL_VERTEX_ATTRIB_RELATIVE_OFFSET,
-            // GL_VERTEX_ATTRIB_BINDING, GL_VERTEX_BINDING_BUFFER/DIVISOR/STRIDE
-            case 0x8622, 0x8623, 0x8624, 0x8625, 0x886A, 0x88FD, 0x88FE, 0x874E,
-                 0x82D5, 0x82D4, 0x8F4F, 0x82D6, 0x82D7 -> true;
-            default -> false;
-        })) return;
         // GL_VERTEX_ATTRIB_ARRAY_ENABLED
         readVertexArrayInt(vaobj, params, () -> pname == 0x8622 && ctx().vaos.isAttribEnabled(index) ? 1 : 0);
     }
 
-    /** GL_VERTEX_BINDING_OFFSET is the only defined pname; it answers its historical 0. */
     public static void glGetVertexArrayIndexed64iv(int vaobj, int index, int pname, long params) {
-        if (refuseAttribArrayIndex(index, "glGetVertexArrayIndexed64iv")) return;
         if (refuseZeroVaobj(vaobj)) return;
-        // GL_VERTEX_BINDING_OFFSET
-        if (refuseUndefinedVertexArrayPname("glGetVertexArrayIndexed64iv", pname, pname == 0x82D8)) return;
         rejectExitCapture();
         if (params != 0L) org.lwjgl.system.MemoryUtil.memPutLong(params, 0L);
     }

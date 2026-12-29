@@ -786,8 +786,6 @@ public final class HudCacheRuntime {
     private static long postAllCaptured;
     private static long postAllLiveDraws;
     private static long liveElementDraws;
-    /** Per-element split of {@link #liveElementDraws} with redraw rates (#3410 slice 1). */
-    private static final HudLiveDrawCensus LIVE_DRAW_CENSUS = new HudLiveDrawCensus();
     private static long cachedElementCaptures;
     private static long cachedElementSkips;
     private static long gatedElementSkips;
@@ -826,14 +824,6 @@ public final class HudCacheRuntime {
      *  dynamically live HOTBAR, or cached element with no skip/capture gate open). */
     public static synchronized void noteLiveElementDraw() {
         liveElementDraws++;
-        // Attributed to the element window open now: the forge controller publishes it
-        // before decideElement, so every live route notes inside its element's window.
-        LIVE_DRAW_CENSUS.noteDraw(currentElement, System.nanoTime());
-    }
-
-    /** {@return live draws noted for {@code slot} in the per-element census (#3410)}. */
-    public static synchronized long liveDrawsForElement(int slot) {
-        return LIVE_DRAW_CENSUS.drawsForSlot(slot);
     }
 
     public static synchronized long liveElementDraws() {
@@ -1460,7 +1450,6 @@ public final class HudCacheRuntime {
                 + " postAllCaptured=" + postAllCaptured
                 + " postAllLiveDraws=" + postAllLiveDraws
                 + " liveElementDraws=" + liveElementDraws
-                + " liveDrawsByElement=" + LIVE_DRAW_CENSUS.line(ELEMENT_NAMES, System.nanoTime())
                 + " cachedElementCaptures=" + cachedElementCaptures
                 + " cachedElementSkips=" + cachedElementSkips
                 + " gatedElementSkips=" + gatedElementSkips
@@ -1535,7 +1524,6 @@ public final class HudCacheRuntime {
         postAllCaptured = 0L;
         postAllLiveDraws = 0L;
         liveElementDraws = 0L;
-        LIVE_DRAW_CENSUS.reset();
         cachedElementCaptures = 0L;
         cachedElementSkips = 0L;
         gatedElementSkips = 0L;

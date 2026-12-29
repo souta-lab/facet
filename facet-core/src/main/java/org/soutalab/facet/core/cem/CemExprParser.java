@@ -216,9 +216,21 @@ public final class CemExprParser {
         // variable that rejects the whole model. The model-variable
         // resolver below still receives the original spelling, so part
         // ids keep their exact case.
-        CemExpr builtin = builtinIdentifier(name);
-        if (builtin != null) {
-            return builtin;
+        String builtin = asciiLower(name);
+        switch (builtin) {
+            case "pi" -> { return countNode(new CemExpr.FloatConst((float) Math.PI)); }
+            case "true" -> { return countNode(new CemExpr.BoolConst(true)); }
+            case "false" -> { return countNode(new CemExpr.BoolConst(false)); }
+            case "time" -> { return countNode(CemExpr.Time.INSTANCE); }
+            default -> {}
+        }
+        CemRenderContext.FloatParam fp = CemRenderContext.FloatParam.parse(builtin);
+        if (fp != null) {
+            return countNode(new CemExpr.RenderFloat(fp));
+        }
+        CemRenderContext.BoolParam bp = CemRenderContext.BoolParam.parse(builtin);
+        if (bp != null) {
+            return countNode(new CemExpr.RenderBool(bp));
         }
         if (variableResolver != null) {
             CemExpr.ModelVar mv = variableResolver.resolve(name);
@@ -232,12 +244,8 @@ public final class CemExprParser {
     private CemExpr buildFunction(String name, List<CemExpr> args) {
         // Function names in any case, as in resolveIdentifier above;
         // error messages keep the spelling the pack wrote.
-        BuiltinFunction fn = builtinFunction(name);
-        if (fn == null) {
-            throw new CemParseException("Unknown G5 function '" + name + "'");
-        }
-        return switch (fn) {
-            case RANDOM -> {
+        return switch (asciiLower(name)) {
+            case "random" -> {
                 requireArity(name, args, 0, 1);
                 if (args.isEmpty()) {
                     yield countNode(CemExpr.Random.INSTANCE);
@@ -245,332 +253,80 @@ public final class CemExprParser {
                 requireFloat(args.get(0), name);
                 yield countNode(new CemExpr.SeededRandom(args.get(0)));
             }
-            case SIN -> mathCall(CemExpr.MathFn.SIN, name, args, 1, 1);
-            case COS -> mathCall(CemExpr.MathFn.COS, name, args, 1, 1);
-            case ASIN -> mathCall(CemExpr.MathFn.ASIN, name, args, 1, 1);
-            case ACOS -> mathCall(CemExpr.MathFn.ACOS, name, args, 1, 1);
-            case TAN -> mathCall(CemExpr.MathFn.TAN, name, args, 1, 1);
-            case ATAN -> mathCall(CemExpr.MathFn.ATAN, name, args, 1, 1);
-            case ATAN2 -> mathCall(CemExpr.MathFn.ATAN2, name, args, 2, 2);
-            case TORAD -> mathCall(CemExpr.MathFn.TORAD, name, args, 1, 1);
-            case TODEG -> mathCall(CemExpr.MathFn.TODEG, name, args, 1, 1);
-            case MIN -> mathCall(CemExpr.MathFn.MIN, name, args, 2, Integer.MAX_VALUE);
-            case MAX -> mathCall(CemExpr.MathFn.MAX, name, args, 2, Integer.MAX_VALUE);
-            case CLAMP -> mathCall(CemExpr.MathFn.CLAMP, name, args, 3, 3);
-            case ABS -> mathCall(CemExpr.MathFn.ABS, name, args, 1, 1);
-            case FLOOR -> mathCall(CemExpr.MathFn.FLOOR, name, args, 1, 1);
-            case CEIL -> mathCall(CemExpr.MathFn.CEIL, name, args, 1, 1);
-            case EXP -> mathCall(CemExpr.MathFn.EXP, name, args, 1, 1);
-            case FRAC -> mathCall(CemExpr.MathFn.FRAC, name, args, 1, 1);
-            case LOG -> mathCall(CemExpr.MathFn.LOG, name, args, 1, 1);
-            case POW -> mathCall(CemExpr.MathFn.POW, name, args, 2, 2);
-            case ROUND -> mathCall(CemExpr.MathFn.ROUND, name, args, 1, 1);
-            case SIGNUM -> mathCall(CemExpr.MathFn.SIGNUM, name, args, 1, 1);
-            case SQRT -> mathCall(CemExpr.MathFn.SQRT, name, args, 1, 1);
-            case FMOD -> mathCall(CemExpr.MathFn.FMOD, name, args, 2, 2);
-            case LERP -> mathCall(CemExpr.MathFn.LERP, name, args, 3, 3);
-            case IF -> buildIf(args);
-            case BETWEEN -> {
+            case "sin" -> mathCall(CemExpr.MathFn.SIN, name, args, 1, 1);
+            case "cos" -> mathCall(CemExpr.MathFn.COS, name, args, 1, 1);
+            case "asin" -> mathCall(CemExpr.MathFn.ASIN, name, args, 1, 1);
+            case "acos" -> mathCall(CemExpr.MathFn.ACOS, name, args, 1, 1);
+            case "tan" -> mathCall(CemExpr.MathFn.TAN, name, args, 1, 1);
+            case "atan" -> mathCall(CemExpr.MathFn.ATAN, name, args, 1, 1);
+            case "atan2" -> mathCall(CemExpr.MathFn.ATAN2, name, args, 2, 2);
+            case "torad" -> mathCall(CemExpr.MathFn.TORAD, name, args, 1, 1);
+            case "todeg" -> mathCall(CemExpr.MathFn.TODEG, name, args, 1, 1);
+            case "min" -> mathCall(CemExpr.MathFn.MIN, name, args, 2, Integer.MAX_VALUE);
+            case "max" -> mathCall(CemExpr.MathFn.MAX, name, args, 2, Integer.MAX_VALUE);
+            case "clamp" -> mathCall(CemExpr.MathFn.CLAMP, name, args, 3, 3);
+            case "abs" -> mathCall(CemExpr.MathFn.ABS, name, args, 1, 1);
+            case "floor" -> mathCall(CemExpr.MathFn.FLOOR, name, args, 1, 1);
+            case "ceil" -> mathCall(CemExpr.MathFn.CEIL, name, args, 1, 1);
+            case "exp" -> mathCall(CemExpr.MathFn.EXP, name, args, 1, 1);
+            case "frac" -> mathCall(CemExpr.MathFn.FRAC, name, args, 1, 1);
+            case "log" -> mathCall(CemExpr.MathFn.LOG, name, args, 1, 1);
+            case "pow" -> mathCall(CemExpr.MathFn.POW, name, args, 2, 2);
+            case "round" -> mathCall(CemExpr.MathFn.ROUND, name, args, 1, 1);
+            case "signum" -> mathCall(CemExpr.MathFn.SIGNUM, name, args, 1, 1);
+            case "sqrt" -> mathCall(CemExpr.MathFn.SQRT, name, args, 1, 1);
+            case "fmod" -> mathCall(CemExpr.MathFn.FMOD, name, args, 2, 2);
+            case "lerp" -> mathCall(CemExpr.MathFn.LERP, name, args, 3, 3);
+            case "if" -> buildIf(args);
+            case "between" -> {
                 requireArity(name, args, 3, 3);
                 for (CemExpr a : args) {
                     requireFloat(a, name);
                 }
                 yield countNode(new CemExpr.BetweenExpr(args.get(0), args.get(1), args.get(2)));
             }
-            case EQUALS -> {
+            case "equals" -> {
                 requireArity(name, args, 3, 3);
                 for (CemExpr a : args) {
                     requireFloat(a, name);
                 }
                 yield countNode(new CemExpr.EqualsExpr(args.get(0), args.get(1), args.get(2)));
             }
-            case IN -> {
+            case "in" -> {
                 requireArity(name, args, 2, Integer.MAX_VALUE);
                 for (CemExpr a : args) {
                     requireFloat(a, name);
                 }
                 yield countNode(new CemExpr.InExpr(args.get(0), args.subList(1, args.size())));
             }
-            case SMOOTH -> buildSmooth(args);
-        };
-    }
-
-    /** A builtin function name, recognised in any case (see builtinFunction). */
-    private enum BuiltinFunction {
-        RANDOM, SIN, COS, ASIN, ACOS, TAN, ATAN, ATAN2, TORAD, TODEG,
-        MIN, MAX, CLAMP, ABS, FLOOR, CEIL, EXP, FRAC, LOG, POW, ROUND,
-        SIGNUM, SQRT, FMOD, LERP, IF, BETWEEN, EQUALS, IN, SMOOTH
-    }
-
-    /**
-     * The builtin identifier `name` means, in any case, or
-     * `null` when it is not a builtin (the model-variable
-     * resolver then sees the original spelling). Dispatch is on
-     * length, then the folded first letter, so a model variable
-     * settles in a bucket or two instead of paying an ASCII
-     * lower-case copy/scan plus up to three string-switch hash
-     * probes (the constants, then the float params, then the bool
-     * params). The tokenizer only ever produces ASCII identifiers,
-     * and the folded compare folds ASCII only, so a non-ASCII
-     * lookalike (a Kelvin sign for `k`, say) is refused
-     * exactly as the old ASCII scan refused it.
-     */
-    private CemExpr builtinIdentifier(String name) {
-        return switch (name.length()) {
-            case 2 -> {
-                yield matches(name, "pi") ? countNode(new CemExpr.FloatConst((float) Math.PI)) : null;
-            }
-            case 3 -> {
-                yield matches(name, "age") ?
-                        countNode(new CemExpr.RenderFloat(CemRenderContext.FloatParam.AGE)) : null;
-            }
-            case 4 -> {
-                yield switch (foldAscii(name.charAt(0))) {
-                    case 't' -> matches(name, "true") ? countNode(new CemExpr.BoolConst(true))
-                                : matches(name, "time") ? countNode(CemExpr.Time.INSTANCE)
-                                : null;
-                    default -> null;
-                };
-            }
-            case 5 -> {
-                yield switch (foldAscii(name.charAt(0))) {
-                    case 'f' -> matches(name, "false") ? countNode(new CemExpr.BoolConst(false))
-                                : null;
-                    case 'p' -> matches(name, "pos_x") ?
-                            countNode(new CemExpr.RenderFloat(CemRenderContext.FloatParam.POS_X))
-                                : matches(name, "pos_y") ?
-                                        countNode(new CemExpr.RenderFloat(CemRenderContext.FloatParam.POS_Y))
-                                : matches(name, "pos_z") ?
-                                        countNode(new CemExpr.RenderFloat(CemRenderContext.FloatParam.POS_Z))
-                                : null;
-                    case 's' -> matches(name, "scale") ?
-                            countNode(new CemExpr.RenderFloat(CemRenderContext.FloatParam.SCALE))
-                                : null;
-                    default -> null;
-                };
-            }
-            case 6 -> {
-                yield switch (foldAscii(name.charAt(0))) {
-                    case 'h' -> matches(name, "health") ?
-                            countNode(new CemExpr.RenderFloat(CemRenderContext.FloatParam.HEALTH))
-                                : null;
-                    case 'i' -> matches(name, "is_wet") ?
-                            countNode(new CemExpr.RenderBool(CemRenderContext.BoolParam.IS_WET))
-                                : null;
-                    default -> null;
-                };
-            }
-            case 7 -> {
-                yield matches(name, "is_hurt") ?
-                        countNode(new CemExpr.RenderBool(CemRenderContext.BoolParam.IS_HURT)) : null;
-            }
-            case 8 -> {
-                yield switch (foldAscii(name.charAt(0))) {
-                    case 'h' -> matches(name, "head_yaw") ?
-                            countNode(new CemExpr.RenderFloat(CemRenderContext.FloatParam.HEAD_YAW))
-                                : null;
-                    case 'i' -> matches(name, "is_alive") ?
-                            countNode(new CemExpr.RenderBool(CemRenderContext.BoolParam.IS_ALIVE))
-                                : matches(name, "is_child") ?
-                                        countNode(new CemExpr.RenderBool(CemRenderContext.BoolParam.IS_CHILD))
-                                : null;
-                    default -> null;
-                };
-            }
-            case 9 -> {
-                yield switch (foldAscii(name.charAt(0))) {
-                    case 'h' -> matches(name, "hurt_time") ?
-                            countNode(new CemExpr.RenderFloat(CemRenderContext.FloatParam.HURT_TIME))
-                                : null;
-                    case 'i' -> matches(name, "idle_time") ?
-                            countNode(new CemExpr.RenderFloat(CemRenderContext.FloatParam.IDLE_TIME))
-                                : matches(name, "is_ridden") ?
-                                        countNode(new CemExpr.RenderBool(CemRenderContext.BoolParam.IS_RIDDEN))
-                                : matches(name, "is_riding") ?
-                                        countNode(new CemExpr.RenderBool(CemRenderContext.BoolParam.IS_RIDING))
-                                : null;
-                    default -> null;
-                };
-            }
-            case 10 -> {
-                yield switch (foldAscii(name.charAt(0))) {
-                    case 'h' -> matches(name, "head_pitch") ?
-                            countNode(new CemExpr.RenderFloat(CemRenderContext.FloatParam.HEAD_PITCH))
-                                : null;
-                    case 'i' -> matches(name, "is_burning") ?
-                            countNode(new CemExpr.RenderBool(CemRenderContext.BoolParam.IS_BURNING))
-                                : matches(name, "is_glowing") ?
-                                        countNode(new CemExpr.RenderBool(CemRenderContext.BoolParam.IS_GLOWING))
-                                : matches(name, "is_in_lava") ?
-                                        countNode(new CemExpr.RenderBool(CemRenderContext.BoolParam.IS_IN_LAVA))
-                                : null;
-                    case 'l' -> matches(name, "limb_swing") ?
-                            countNode(new CemExpr.RenderFloat(CemRenderContext.FloatParam.LIMB_SWING))
-                                : matches(name, "limb_speed") ?
-                                        countNode(new CemExpr.RenderFloat(CemRenderContext.FloatParam.LIMB_SPEED))
-                                : null;
-                    case 'm' -> matches(name, "max_health") ?
-                            countNode(new CemExpr.RenderFloat(CemRenderContext.FloatParam.MAX_HEALTH))
-                                : null;
-                    default -> null;
-                };
-            }
-            case 11 -> {
-                yield switch (foldAscii(name.charAt(0))) {
-                    case 'i' -> matches(name, "is_in_water") ?
-                            countNode(new CemExpr.RenderBool(CemRenderContext.BoolParam.IS_IN_WATER))
-                                : matches(name, "is_sneaking") ?
-                                        countNode(new CemExpr.RenderBool(CemRenderContext.BoolParam.IS_SNEAKING))
-                                : null;
-                    default -> null;
-                };
-            }
-            case 12 -> {
-                yield switch (foldAscii(name.charAt(0))) {
-                    case 'i' -> matches(name, "is_invisible") ?
-                            countNode(new CemExpr.RenderBool(CemRenderContext.BoolParam.IS_INVISIBLE))
-                                : matches(name, "is_on_ground") ?
-                                        countNode(new CemExpr.RenderBool(CemRenderContext.BoolParam.IS_ON_GROUND))
-                                : matches(name, "is_sprinting") ?
-                                        countNode(new CemExpr.RenderBool(CemRenderContext.BoolParam.IS_SPRINTING))
-                                : null;
-                    case 'm' -> matches(name, "move_forward") ?
-                            countNode(new CemExpr.RenderFloat(CemRenderContext.FloatParam.MOVE_FORWARD))
-                                : null;
-                    case 'r' -> matches(name, "revenge_time") ?
-                            countNode(new CemExpr.RenderFloat(CemRenderContext.FloatParam.REVENGE_TIME))
-                                : null;
-                    default -> null;
-                };
-            }
-            case 13 -> {
-                yield switch (foldAscii(name.charAt(0))) {
-                    case 'm' -> matches(name, "move_strafing") ?
-                            countNode(new CemExpr.RenderFloat(CemRenderContext.FloatParam.MOVE_STRAFING))
-                                : null;
-                    case 'p' -> matches(name, "partial_ticks") ?
-                            countNode(new CemExpr.RenderFloat(CemRenderContext.FloatParam.PARTIAL_TICKS))
-                                : null;
-                    default -> null;
-                };
-            }
-            case 14 -> {
-                yield matches(name, "swing_progress") ?
-                        countNode(new CemExpr.RenderFloat(CemRenderContext.FloatParam.SWING_PROGRESS)) : null;
-            }
-            default -> null;
-        };
-    }
-
-    /** The builtin function `name` means, in any case, or `null`. */
-    private static BuiltinFunction builtinFunction(String name) {
-        return switch (name.length()) {
-            case 2 -> {
-                yield switch (foldAscii(name.charAt(0))) {
-                    case 'i' -> matches(name, "if") ? BuiltinFunction.IF
-                                : matches(name, "in") ? BuiltinFunction.IN
-                                : null;
-                    default -> null;
-                };
-            }
-            case 3 -> {
-                yield switch (foldAscii(name.charAt(0))) {
-                    case 'a' -> matches(name, "abs") ? BuiltinFunction.ABS
-                                : null;
-                    case 'c' -> matches(name, "cos") ? BuiltinFunction.COS
-                                : null;
-                    case 'e' -> matches(name, "exp") ? BuiltinFunction.EXP
-                                : null;
-                    case 'l' -> matches(name, "log") ? BuiltinFunction.LOG
-                                : null;
-                    case 'm' -> matches(name, "min") ? BuiltinFunction.MIN
-                                : matches(name, "max") ? BuiltinFunction.MAX
-                                : null;
-                    case 'p' -> matches(name, "pow") ? BuiltinFunction.POW
-                                : null;
-                    case 's' -> matches(name, "sin") ? BuiltinFunction.SIN
-                                : null;
-                    case 't' -> matches(name, "tan") ? BuiltinFunction.TAN
-                                : null;
-                    default -> null;
-                };
-            }
-            case 4 -> {
-                yield switch (foldAscii(name.charAt(0))) {
-                    case 'a' -> matches(name, "asin") ? BuiltinFunction.ASIN
-                                : matches(name, "acos") ? BuiltinFunction.ACOS
-                                : matches(name, "atan") ? BuiltinFunction.ATAN
-                                : null;
-                    case 'c' -> matches(name, "ceil") ? BuiltinFunction.CEIL
-                                : null;
-                    case 'f' -> matches(name, "frac") ? BuiltinFunction.FRAC
-                                : matches(name, "fmod") ? BuiltinFunction.FMOD
-                                : null;
-                    case 'l' -> matches(name, "lerp") ? BuiltinFunction.LERP
-                                : null;
-                    case 's' -> matches(name, "sqrt") ? BuiltinFunction.SQRT
-                                : null;
-                    default -> null;
-                };
-            }
-            case 5 -> {
-                yield switch (foldAscii(name.charAt(0))) {
-                    case 'a' -> matches(name, "atan2") ? BuiltinFunction.ATAN2
-                                : null;
-                    case 'c' -> matches(name, "clamp") ? BuiltinFunction.CLAMP
-                                : null;
-                    case 'f' -> matches(name, "floor") ? BuiltinFunction.FLOOR
-                                : null;
-                    case 'r' -> matches(name, "round") ? BuiltinFunction.ROUND
-                                : null;
-                    case 't' -> matches(name, "torad") ? BuiltinFunction.TORAD
-                                : matches(name, "todeg") ? BuiltinFunction.TODEG
-                                : null;
-                    default -> null;
-                };
-            }
-            case 6 -> {
-                yield switch (foldAscii(name.charAt(0))) {
-                    case 'e' -> matches(name, "equals") ? BuiltinFunction.EQUALS
-                                : null;
-                    case 'r' -> matches(name, "random") ? BuiltinFunction.RANDOM
-                                : null;
-                    case 's' -> matches(name, "signum") ? BuiltinFunction.SIGNUM
-                                : matches(name, "smooth") ? BuiltinFunction.SMOOTH
-                                : null;
-                    default -> null;
-                };
-            }
-            case 7 -> {
-                yield matches(name, "between") ? BuiltinFunction.BETWEEN : null;
-            }
-            default -> null;
+            case "smooth" -> buildSmooth(args);
+            default -> throw new CemParseException("Unknown G5 function '" + name + "'");
         };
     }
 
     /**
-     * Whether `name` is the lower-case builtin `lower`,
-     * in any case. Callers dispatch on length first, so the two
-     * have the same length; the exact compare settles the common
-     * lower-case pack spelling with the intrinsic, and the folded
-     * compare only runs for a spelling that differs somewhere.
+     * Lower-cases an identifier for builtin recognition. The tokenizer
+     * only ever produces ASCII identifiers (letters, digits, {@code _},
+     * {@code :}, {@code .}), so this is exactly
+     * the locale lower-case for every name that can reach
+     * here, without the locale machinery — and an already-lowercase name
+     * (the common pack spelling) is returned as-is instead of copied.
      */
-    private static boolean matches(String name, String lower) {
-        return name.equals(lower) || foldedEquals(name, lower);
-    }
-
-    /** ASCII-folded equality; `name` and `lower` have the same length. */
-    private static boolean foldedEquals(String name, String lower) {
-        for (int i = 0; i < lower.length(); i++) {
-            if (foldAscii(name.charAt(i)) != lower.charAt(i)) {
-                return false;
+    private static String asciiLower(String name) {
+        for (int i = 0; i < name.length(); i++) {
+            char c = name.charAt(i);
+            if (c >= 'A' && c <= 'Z') {
+                char[] chars = name.toCharArray();
+                for (int j = i; j < chars.length; j++) {
+                    char d = chars[j];
+                    if (d >= 'A' && d <= 'Z') {
+                        chars[j] = (char) (d + ('a' - 'A'));
+                    }
+                }
+                return new String(chars);
             }
         }
-        return true;
-    }
-
-    private static char foldAscii(char c) {
-        return c >= 'A' && c <= 'Z' ? (char) (c + ('a' - 'A')) : c;
+        return name;
     }
 
     private CemExpr mathCall(CemExpr.MathFn fn, String name, List<CemExpr> args, int min, int max) {

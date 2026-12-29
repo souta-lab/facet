@@ -175,195 +175,40 @@ public final class FacetTerrainFetch {
         // removes each match instead of a full-source regex replaceAll scan:
         // the patterns were a literal anchor, regex whitespace, the literal
         // name and fixed punctuation, so the splice checks exactly those
-        // parts in order. The use flags then come from the candidate-jump
-        // scan below on the stripped body.
+        // parts in order. The use flags then come from one in-place whole-word token scan
+        // of the stripped body instead of a contains guard plus a regex find per
+        // attribute (up to six more full scans and four finds). A token is a
+        // maximal run of the regex word characters [A-Za-z0-9_], so a token
+        // equal to a name is exactly the old \bname\b ruling: longer names
+        // like facet_Color2 stay unmatched and a non-ASCII letter delimits.
         String stripped = transformedVertexBody;
         if (stripped.contains("facet_terrain_init")) {
             stripped = stripTerrainInitFunction(stripped);
         }
-        // Reused by the scan: when the literal is absent here, no iris
-        // use can exist in the stripped body either, so the scan skips
-        // its iris search entirely instead of proving absence twice.
-        boolean irisPresent = stripped.contains("iris_LightTexCoord");
-        if (irisPresent) {
+        if (stripped.contains("iris_LightTexCoord")) {
             stripped = stripLightDeclaration(stripped);
         }
-        return scanFetchUsage(stripped, irisPresent, shadowPass);
-    }
-
-    // Package-private pure seat so the contract test judges the scan
-    // directly. A name counts only as a maximal run of the regex word
-    // characters [A-Za-z0-9_], exactly the old \bname\b ruling: longer
-    // names like facet_Color2 stay unmatched and a non-ASCII letter
-    // delimits. Instead of walking every character token by token, the
-    // scan jumps between facet_ candidates with the intrinsic indexOf
-    // and dispatches on the suffix character, checking both word
-    // boundaries per candidate. iris_LightTexCoord is searched lazily:
-    // only when light is the sole missing flag (it may complete the set
-    // without scanning the rest of the body for facet_LightCoord) or
-    // when the facet_ pass is exhausted, so a body that sets every flag
-    // early never pays an iris scan of the remaining text. The old
-    // large-body absent-name guard is subsumed: a name-free body costs
-    // one absent facet_ search plus one absent iris_ search, the same
-    // two intrinsic scans the guard paid. If facet_ candidates turn
-    // dense (32 candidates inside 384 characters, where per-candidate
-    // indexOf calls lose to walking the text) and a probe ahead shows
-    // the density continues, the scan falls back to the whole-word
-    // token walk from the current candidate, keeping the flags already
-    // found and first checking the prefix for an iris use the lazy
-    // search has not looked for yet. A dense cluster with sparse text
-    // ahead keeps jumping; density is re-checked every 32 candidates.
-    static FetchUsage scanFetchUsage(String stripped, boolean irisPresent, boolean shadowPass) {
+        // A large body referencing none of the fetched names (no facet_
+        // name and no iris_LightTexCoord) cannot set any flag: the token
+        // scan below would walk every character to learn that, while two
+        // intrinsic contains scans prove it. The batch benchmark
+        // (seats 426-475) measured the unguarded scan at 0.41x of the old
+        // contains guards on a ~20KB name-free body; this guard measured
+        // ~3.5x faster than the unguarded scan there and even on normal
+        // ~6KB bodies, which skip the guard entirely. A large body that
+        // does use the names pays the contains scans on top of the token
+        // scan (~7% on the benchmark's ~20KB some-names body).
+        if (stripped.length() > 8192
+                && !stripped.contains("facet_")
+                && !stripped.contains("iris_LightTexCoord")) {
+            return new FetchUsage(false, false, false, false, false);
+        }
         boolean color = false;
         boolean texCoord = false;
         boolean lightCoord = false;
         boolean normal = false;
         int length = stripped.length();
-        int candidates = 0;
-        int checkpoint = 0;
-        int from = 0;
-        while (!(color && texCoord && lightCoord && normal)) {
-            int at = stripped.indexOf("facet_", from);
-            if (at < 0) {
-                break;
-            }
-            candidates++;
-            if (candidates % 32 == 0) {
-                boolean dense = at - checkpoint < 384;
-                checkpoint = at;
-                if (dense && denseAhead(stripped, at)) {
-                    if (!lightCoord && irisPresent) {
-                        lightCoord = containsWholeWordIrisLightBefore(stripped, at);
-                    }
-                    return tokenScanFetchUsage(stripped, at, color, texCoord, lightCoord, normal, shadowPass);
-                }
-            }
-            if ((at == 0 || !isWordChar(stripped.charAt(at - 1))) && at + 6 < length) {
-                switch (stripped.charAt(at + 6)) {
-                    case 'C' -> {
-                        if (!color && stripped.regionMatches(at + 6, "Color", 0, 5)
-                                && (at + 11 >= length || !isWordChar(stripped.charAt(at + 11)))) {
-                            color = true;
-                        }
-                    }
-                    case 'T' -> {
-                        if (!texCoord && stripped.regionMatches(at + 6, "TexCoord", 0, 8)
-                                && (at + 14 >= length || !isWordChar(stripped.charAt(at + 14)))) {
-                            texCoord = true;
-                        }
-                    }
-                    case 'L' -> {
-                        if (!lightCoord && stripped.regionMatches(at + 6, "LightCoord", 0, 10)
-                                && (at + 16 >= length || !isWordChar(stripped.charAt(at + 16)))) {
-                            lightCoord = true;
-                        }
-                    }
-                    case 'N' -> {
-                        if (!normal && stripped.regionMatches(at + 6, "Normal", 0, 6)
-                                && (at + 12 >= length || !isWordChar(stripped.charAt(at + 12)))) {
-                            normal = true;
-                        }
-                    }
-                    case 'f' -> {
-                        if (!normal && stripped.regionMatches(at + 6, "fetchTangent", 0, 12)
-                                && (at + 18 >= length || !isWordChar(stripped.charAt(at + 18)))) {
-                            normal = true;
-                        }
-                    }
-                    default -> {
-                    }
-                }
-            }
-            from = at + 6;
-            if (!lightCoord && color && texCoord && normal) {
-                // Only light is missing: an iris use anywhere completes
-                // the set; without one, facet_LightCoord after the
-                // current candidate is the only remaining route
-                // (earlier candidates were already judged above).
-                lightCoord = (irisPresent && containsWholeWordIrisLight(stripped))
-                        || containsWholeWordFrom(stripped, "facet_LightCoord", from);
-                break;
-            }
-        }
-        if (!lightCoord && !(color && texCoord && normal) && irisPresent) {
-            lightCoord = containsWholeWordIrisLight(stripped);
-        }
-        boolean ao = !shadowPass && (color || lightCoord);
-        return new FetchUsage(color, texCoord, lightCoord, normal, ao);
-    }
-
-    /**
-     * Whether facet_ candidates stay dense ahead of {@code at}: the
-     * next candidate at least 1024 characters on is still within 2048,
-     * or the body ends before that probe distance (walking the rest is
-     * short either way). Sparse text ahead keeps the candidate jump.
-     */
-    private static boolean denseAhead(String stripped, int at) {
-        int probe = stripped.indexOf("facet_", Math.min(stripped.length(), at + 1024));
-        if (probe < 0) {
-            return at + 1024 >= stripped.length();
-        }
-        return probe <= at + 2048;
-    }
-
-    /** Whole-word {@code iris_LightTexCoord} anywhere in the body. */
-    private static boolean containsWholeWordIrisLight(String stripped) {
-        return containsWholeWordIrisLightBefore(stripped, stripped.length());
-    }
-
-    /** Whole-word {@code iris_LightTexCoord} starting before {@code limit}. */
-    private static boolean containsWholeWordIrisLightBefore(String stripped, int limit) {
-        int length = stripped.length();
-        int from = 0;
-        while (true) {
-            int at = stripped.indexOf("iris_", from);
-            if (at < 0 || at >= limit) {
-                return false;
-            }
-            if ((at == 0 || !isWordChar(stripped.charAt(at - 1)))
-                    && stripped.regionMatches(at + 5, "LightTexCoord", 0, 13)
-                    && (at + 18 >= length || !isWordChar(stripped.charAt(at + 18)))) {
-                return true;
-            }
-            from = at + 5;
-        }
-    }
-
-    /** Whole-word {@code name} at or after {@code from}. */
-    private static boolean containsWholeWordFrom(String stripped, String name, int from) {
-        int length = stripped.length();
-        while (true) {
-            int at = stripped.indexOf(name, from);
-            if (at < 0) {
-                return false;
-            }
-            int end = at + name.length();
-            if ((at == 0 || !isWordChar(stripped.charAt(at - 1)))
-                    && (end >= length || !isWordChar(stripped.charAt(end)))) {
-                return true;
-            }
-            from = at + 1;
-        }
-    }
-
-    /**
-     * The whole-word token walk, kept as the dense-candidate fallback:
-     * a token is a maximal run of word characters, so a token equal to
-     * a name is exactly the whole-word ruling. Flags already found by
-     * the candidate jump are kept. Resuming at a candidate inside a
-     * longer token skips the rest of that token: it cannot be a name,
-     * because a name token would have been a candidate at its start
-     * and already judged (the iris prefix check covers iris names).
-     */
-    private static FetchUsage tokenScanFetchUsage(String stripped, int from, boolean color, boolean texCoord,
-                                                  boolean lightCoord, boolean normal, boolean shadowPass) {
-        int length = stripped.length();
-        int i = from;
-        if (i > 0 && i < length && isWordChar(stripped.charAt(i - 1))) {
-            while (i < length && isWordChar(stripped.charAt(i))) {
-                i++;
-            }
-        }
+        int i = 0;
         while (i < length && !(color && texCoord && lightCoord && normal)) {
             if (!isWordChar(stripped.charAt(i))) {
                 i++;

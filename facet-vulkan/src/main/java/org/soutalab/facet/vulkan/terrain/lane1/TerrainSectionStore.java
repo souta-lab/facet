@@ -2969,21 +2969,6 @@ public final class TerrainSectionStore {
         return auxRegion.usedBytes();
     }
 
-    /** Axis-slab bytes parked in deferred releases not yet collected (#3484). */
-    public long axisPendingFreeBytes() {
-        return axisRegion.pendingFreeBytes();
-    }
-
-    /** General-slab bytes parked in deferred releases not yet collected (#3484). */
-    public long generalPendingFreeBytes() {
-        return generalRegion.pendingFreeBytes();
-    }
-
-    /** Auxiliary-slab bytes parked in deferred releases not yet collected (#3484). */
-    public long auxPendingFreeBytes() {
-        return auxRegion.pendingFreeBytes();
-    }
-
     /** Uploads the axis slab turned away (D11-a refusal split). */
     public synchronized long refusedAxis() {
         return refusedAxis;

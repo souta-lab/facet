@@ -45,14 +45,10 @@ public enum FeatureFlags {
 
     private final boolean engineSupported;
     private final Predicate<PackCompilerCapabilities> hardwareRequirement;
-    private final String humanReadableName;
 
     FeatureFlags(boolean engineSupported, Predicate<PackCompilerCapabilities> hardwareRequirement) {
         this.engineSupported = engineSupported;
         this.hardwareRequirement = hardwareRequirement;
-        // Flag names are fixed ASCII constants, so the title-case form
-        // is built once per constant here instead of on every read.
-        this.humanReadableName = titleCase(name());
     }
 
     public static String getInvalidStatus(List<FeatureFlags> invalidFeatureFlags) {
@@ -99,10 +95,10 @@ public enum FeatureFlags {
     }
 
     public String getHumanReadableName() {
-        return humanReadableName;
-    }
-
-    private static String titleCase(String name) {
+        // Flag names are fixed ASCII constants: build the title-case form
+        // in one pass over name() instead of cutting a replaced copy and
+        // a lower-cased copy of it first.
+        String name = name();
         StringBuilder out = new StringBuilder(name.length());
         boolean cap = true;
         for (int i = 0; i < name.length(); i++) {

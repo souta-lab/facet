@@ -384,20 +384,16 @@ public final class FragmentRegisterPressurePass {
         return result;
     }
 
-    /**
-     * Whether any line other than the declaration mutates {@code name}:
-     * assignment (including compound and swizzle/index targets), prefix or
-     * postfix {@code ++}/{@code --}, or passing it to an out/inout function.
-     * Scanned in place from {@code indexOf} candidate starts, ruling exactly
-     * as the per-name mutation pattern this replaced did: no dot before the
-     * name on the assignment/postfix side (the prefix side had no dot
-     * refusal), a word boundary before the name and after it on the prefix
-     * side only, an optional swizzle or bracket span, ASCII whitespace, then
-     * the operator with {@code ==} refused. Package-private for the contract
-     * test.
-     */
-    static boolean isMutatedAnywhere(
+    private static boolean isMutatedAnywhere(
             String[] codeLines, String name, int declLine, Set<String> outInoutFuncs) {
+        // The mutation pattern is compiled lazily on the first line that
+        // contains the name: a global mentioned on no other line (the
+        // contains check below already skips every such line, and neither
+        // the pattern nor the out/inout check can fire without the name)
+        // used to pay a full Pattern.compile of this text per recorded
+        // top-level global in the sweep. When a line does contain the
+        // name, the pattern text and the ruling are exactly as before.
+        Pattern mutPat = null;
         for (int i = 0; i < codeLines.length; i++) {
             if (i == declLine) {
                 continue;
@@ -406,7 +402,14 @@ public final class FragmentRegisterPressurePass {
             if (!line.contains(name)) {
                 continue;
             }
-            if (isMutationLine(line, name)) {
+            if (mutPat == null) {
+                String quoted = Pattern.quote(name);
+                // Assignment (including compound and swizzle/index target) or ++/--
+                mutPat = Pattern.compile(
+                        "(?<!\\.)\\b" + quoted + "(?:\\.[xyzwrgba]+|\\[[^\\]]*\\])?\\s*(?:[+\\-*/%&|^]?=(?!=)|<<=|>>=|\\+\\+|--)"
+                                + "|(?:\\+\\+|--)\\s*\\b" + quoted + "\\b");
+            }
+            if (mutPat.matcher(line).find()) {
                 return true;
             }
             // Conservatively reject if passed to any function that has an out/inout parameter.
@@ -419,102 +422,6 @@ public final class FragmentRegisterPressurePass {
         return false;
     }
 
-    private static boolean isMutationLine(String line, String name) {
-        int from = 0;
-        while (true) {
-            int at = line.indexOf(name, from);
-            if (at < 0) {
-                return false;
-            }
-            int end = at + name.length();
-            // Prefix ++/--: whitespace, then the name at a word boundary on
-            // both sides. The boundary before the name is given by the
-            // operator or whitespace ahead of it, as in the pattern.
-            if (hasWordBoundaryAfter(line, end)
-                    && hasPrefixIncrementBefore(line, at)) {
-                return true;
-            }
-            if ((at == 0 || line.charAt(at - 1) != '.')
-                    && isWordBoundaryBefore(line, at)
-                    && hasMutationOperatorAfter(line, end)) {
-                return true;
-            }
-            from = at + 1;
-        }
-    }
-
-    private static boolean hasPrefixIncrementBefore(String line, int at) {
-        int k = at;
-        while (k > 0 && isAsciiWhitespace(line.charAt(k - 1))) {
-            k--;
-        }
-        return k >= 2
-                && ((line.charAt(k - 2) == '+' && line.charAt(k - 1) == '+')
-                        || (line.charAt(k - 2) == '-' && line.charAt(k - 1) == '-'));
-    }
-
-    private static boolean hasMutationOperatorAfter(String line, int end) {
-        int i = end;
-        if (i < line.length() && line.charAt(i) == '.') {
-            int j = i + 1;
-            while (j < line.length() && isSwizzleChar(line.charAt(j))) {
-                j++;
-            }
-            if (j == i + 1) {
-                return false;
-            }
-            i = j;
-        } else if (i < line.length() && line.charAt(i) == '[') {
-            int j = line.indexOf(']', i);
-            if (j < 0) {
-                return false;
-            }
-            i = j + 1;
-        }
-        while (i < line.length() && isAsciiWhitespace(line.charAt(i))) {
-            i++;
-        }
-        if (i >= line.length()) {
-            return false;
-        }
-        char c = line.charAt(i);
-        char next = i + 1 < line.length() ? line.charAt(i + 1) : '\0';
-        if ((c == '+' && next == '+') || (c == '-' && next == '-')) {
-            return true;
-        }
-        if ((c == '<' || c == '>') && next == c
-                && i + 2 < line.length() && line.charAt(i + 2) == '=') {
-            return true;
-        }
-        if (c == '=') {
-            return next != '=';
-        }
-        return "+-*/%&|^".indexOf(c) >= 0 && next == '='
-                && (i + 2 >= line.length() || line.charAt(i + 2) != '=');
-    }
-
-    private static boolean isSwizzleChar(char c) {
-        return c == 'x' || c == 'y' || c == 'z' || c == 'w'
-                || c == 'r' || c == 'g' || c == 'b' || c == 'a';
-    }
-
-    // The word boundary after a name ending at end, mirroring the regex
-    // engine's: an ASCII word character after it means no boundary, and so
-    // does a non-spacing mark glued to a letter/digit ending (the mark
-    // joins that base); a name ending in an underscore before a mark still
-    // ends at a boundary, as scanIdentifier rules.
-    private static boolean hasWordBoundaryAfter(String line, int end) {
-        if (end >= line.length()) {
-            return true;
-        }
-        if (isIdentifierPart(line.charAt(end))) {
-            return false;
-        }
-        return line.charAt(end - 1) == '_'
-                || Character.getType(line.codePointAt(end))
-                        != Character.NON_SPACING_MARK;
-    }
-
     private static boolean isUsedBeforeLine(String[] codeLines, String name, int declLine) {
         for (int i = 0; i < declLine; i++) {
             if (isIdentifierPresentOutsideDot(codeLines[i], name)) {
@@ -524,83 +431,34 @@ public final class FragmentRegisterPressurePass {
         return false;
     }
 
-    /**
-     * Whether any line other than the declaration shadows {@code name} with
-     * a local/parameter declaration or uses it as a function name. Scanned
-     * in place from {@code indexOf} candidate starts, ruling exactly as the
-     * two per-name patterns this replaced did: a supported type or
-     * {@code struct <word>} separated from the name by ASCII whitespace,
-     * with word boundaries around the type/struct keyword and after the
-     * name; or the name (not after a dot) followed by optional whitespace
-     * and {@code (}. Package-private for the contract test.
-     */
-    static boolean isShadowedOrFunctionName(String[] codeLines, String name, int declLine) {
+    private static boolean isShadowedOrFunctionName(String[] codeLines, String name, int declLine) {
+        // Both patterns compile lazily on the first line containing the
+        // name, as in isMutatedAnywhere: a candidate mentioned nowhere
+        // else paid two Pattern.compiles for scans the contains check
+        // already proved cannot match. Pattern texts and rulings are
+        // unchanged when a line does contain the name.
+        Pattern shadowDecl = null;
+        Pattern funcCallOrDef = null;
         for (int i = 0; i < codeLines.length; i++) {
             if (i == declLine) {
                 continue;
             }
             String line = codeLines[i];
-            if (line.contains(name) && isShadowOrFunctionLine(line, name)) {
+            if (!line.contains(name)) {
+                continue;
+            }
+            if (shadowDecl == null) {
+                String quoted = Pattern.quote(name);
+                shadowDecl = Pattern.compile(
+                        "\\b(?:float|int|uint|bool|vec[234]|ivec[234]|uvec[234]|bvec[234]|mat[234](?:x[234])?|struct\\s+\\w+)\\s+"
+                                + quoted + "\\b");
+                funcCallOrDef = Pattern.compile("(?<!\\.)\\b" + quoted + "\\s*\\(");
+            }
+            if (shadowDecl.matcher(line).find() || funcCallOrDef.matcher(line).find()) {
                 return true;
             }
         }
         return false;
-    }
-
-    private static boolean isShadowOrFunctionLine(String line, String name) {
-        int from = 0;
-        while (true) {
-            int at = line.indexOf(name, from);
-            if (at < 0) {
-                return false;
-            }
-            int end = at + name.length();
-            if ((at == 0 || line.charAt(at - 1) != '.')
-                    && isWordBoundaryBefore(line, at)) {
-                int i = end;
-                while (i < line.length() && isAsciiWhitespace(line.charAt(i))) {
-                    i++;
-                }
-                if (i < line.length() && line.charAt(i) == '(') {
-                    return true;
-                }
-            }
-            if (hasWordBoundaryAfter(line, end) && hasShadowDeclarationBefore(line, at)) {
-                return true;
-            }
-            from = at + 1;
-        }
-    }
-
-    private static boolean hasShadowDeclarationBefore(String line, int at) {
-        int k = at;
-        while (k > 0 && isAsciiWhitespace(line.charAt(k - 1))) {
-            k--;
-        }
-        if (k == at) {
-            return false;
-        }
-        for (String type : SUPPORTED_TYPES) {
-            int start = k - type.length();
-            if (start >= 0 && line.regionMatches(start, type, 0, type.length())
-                    && isWordBoundaryBefore(line, start)) {
-                return true;
-            }
-        }
-        int wordEnd = k;
-        while (k > 0 && isIdentifierPart(line.charAt(k - 1))) {
-            k--;
-        }
-        if (k == wordEnd) {
-            return false;
-        }
-        int q = k;
-        while (q > 0 && isAsciiWhitespace(line.charAt(q - 1))) {
-            q--;
-        }
-        return q < k && q >= 6
-                && line.regionMatches(q - 6, "struct", 0, 6)
-                && isWordBoundaryBefore(line, q - 6);
     }
 
     private static int computeExpansionWeight(String expr, Map<String, Integer> sunkWeights) {

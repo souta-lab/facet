@@ -35,49 +35,29 @@ final class PreprocessedSourceCache {
         }
 
         Key str(String value) {
-            return field((byte) 'S',
-                    value == null ? null : value.getBytes(StandardCharsets.UTF_8));
+            byte[] bytes = (value == null ? "" : value).getBytes(StandardCharsets.UTF_8);
+            digest.update(bytes);
+            digest.update((byte) 0);
+            finished = null;
+            return this;
         }
 
         Key bytes(byte[] value) {
-            return field((byte) 'B', value);
-        }
-
-        Key intVal(int value) {
-            digest.update((byte) 'I');
-            updateInt(value);
-            finished = null;
-            return this;
-        }
-
-        /**
-         * Appends one field as a tag, a length ({@code -1} for null) and the
-         * field bytes. The old framing appended the bytes and a single zero
-         * separator, which is not an encoding of the field sequence: a zero
-         * byte inside a field (a NUL in pack-controlled source or a define,
-         * a zero in a content hash) could be re-read as the separator, so
-         * moving a field boundary across it produced the same digest stream
-         * for different kind/source/defines, and null and empty fields were
-         * the same field. The cache then served one input's preprocessed
-         * source for another. Tag and length make every boundary and the
-         * null/empty distinction part of the stream; the cache is in-memory
-         * only, so no stored key outlives the change.
-         */
-        private Key field(byte tag, byte[] value) {
-            digest.update(tag);
-            updateInt(value == null ? -1 : value.length);
             if (value != null) {
                 digest.update(value);
             }
+            digest.update((byte) 0);
             finished = null;
             return this;
         }
 
-        private void updateInt(int value) {
+        Key intVal(int value) {
             digest.update((byte) (value >>> 24));
             digest.update((byte) (value >>> 16));
             digest.update((byte) (value >>> 8));
             digest.update((byte) value);
+            finished = null;
+            return this;
         }
 
         String finish() {

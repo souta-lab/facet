@@ -2,7 +2,6 @@ package org.soutalab.facet.glcompat;
 
 import org.soutalab.facet.glcompat.gtnh.client.renderer.vertex.VertexFormatElement.Usage;
 import org.soutalab.facet.core.DebugProps;
-import org.soutalab.facet.core.util.LineSplit;
 import org.soutalab.facet.glcompat.backend.DirectGlExecutor;
 import org.soutalab.facet.glcompat.shader.ShaderDiskCache;
 import org.apache.logging.log4j.LogManager;
@@ -553,14 +552,41 @@ public class CompatShaderTransformer {
     // Package-private pure seat so the contract test judges the split ruling
     // (every Unicode line break, CRLF as one break, trailing empty line kept)
     // without a shader. Every transformed shader is line-split two or three
-    // times, so this delegates to the shared LineSplit primitive: ordinary
-    // LF-only source splits on its indexOf('\n') walk instead of two scalar
-    // charAt passes over the whole source, and any exotic break (CR, VT, FF,
-    // NEL, LS, PS) takes the same universal scan this method used to carry.
-    // The keep-trailing ruling is this caller's: a source ending in a break
-    // yields a final empty line, exactly as the old scan ruled.
+    // times, so the breaks are scanned in place (count, then fill an exact
+    // array) instead of running the compiled \R pattern's Matcher and
+    // segment list per call. The ruling is the pattern's exactly: \R is
+    // CRLF as one break or any of LF, VT, FF, CR, NEL, LS, PS.
     static String[] splitLines(String source) {
-        return LineSplit.splitUniversalKeepTrailing(source);
+        int breaks = 0;
+        for (int i = 0; i < source.length(); i++) {
+            final char c = source.charAt(i);
+            if (isLineBreak(c)) {
+                breaks++;
+                if (c == '\r' && i + 1 < source.length() && source.charAt(i + 1) == '\n') {
+                    i++;
+                }
+            }
+        }
+        final String[] lines = new String[breaks + 1];
+        int line = 0;
+        int start = 0;
+        for (int i = 0; i < source.length(); i++) {
+            final char c = source.charAt(i);
+            if (isLineBreak(c)) {
+                lines[line++] = source.substring(start, i);
+                if (c == '\r' && i + 1 < source.length() && source.charAt(i + 1) == '\n') {
+                    i++;
+                }
+                start = i + 1;
+            }
+        }
+        lines[line] = source.substring(start);
+        return lines;
+    }
+
+    private static boolean isLineBreak(char c) {
+        return c == '\n' || c == '\r' || c == '\u000b' || c == '\u000c'
+            || c == '\u0085' || c == '\u2028' || c == '\u2029';
     }
 
     /**

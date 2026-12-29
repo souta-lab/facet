@@ -3,7 +3,8 @@
  */
 package org.soutalab.facet.vulkan.pack;
 
-import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.ints.Int2BooleanOpenHashMap;
+import it.unimi.dsi.fastutil.ints.Int2LongOpenHashMap;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.vulkan.VkCommandBuffer;
@@ -64,21 +65,18 @@ final class PackMipSpd implements AutoCloseable {
     private int descriptorPoolCapacity;
     private int descriptorPoolUsed;
     private final List<Long> retiredPools = new ArrayList<>();
-    // One primitive-keyed table: recordPass needs the pipeline handle and the
-    // linear-filter answer on every SPD pass of every dirty mipmapped target,
-    // and the two tables this replaces probed three times for them (pipeline
-    // get, then linear containsKey + get). One holder per format answers both
-    // from a single probe; the holder is allocated once per format, never per
-    // pass. The pipeline sentinel is -1, never a handle, so a recorded
-    // VK_NULL_HANDLE still answers exactly as before, and the linear answer
-    // keeps its three states (unprobed / probed false / probed true) in one
-    // int, so a probed false is never read as unprobed.
-    private final Int2ObjectOpenHashMap<FormatState> formats = new Int2ObjectOpenHashMap<>();
+    // Primitive tables: recordPass reads both on every SPD pass of every dirty
+    // mipmapped target, and the boxed maps boxed the VkFormat key (and unboxed
+    // the Long/Boolean answer) on each of those reads. The pipeline table's
+    // absent sentinel is -1, never a handle, so even a recorded VK_NULL_HANDLE
+    // would answer exactly as the boxed table answered it.
+    private final Int2LongOpenHashMap pipelinesByFormat = newPipelineTable();
+    private final Int2BooleanOpenHashMap linearFilterByFormat = new Int2BooleanOpenHashMap();
 
-    /** Per-format recordPass state; see the table comment above. */
-    static final class FormatState {
-        long pipeline = -1L;
-        int linear = -1;
+    private static Int2LongOpenHashMap newPipelineTable() {
+        Int2LongOpenHashMap table = new Int2LongOpenHashMap();
+        table.defaultReturnValue(-1L);
+        return table;
     }
 
     PackMipSpd(VulkanContext context) {
@@ -285,19 +283,10 @@ final class PackMipSpd implements AutoCloseable {
     /** Records one SPD compute pass, optionally skipping redundant pipeline rebinds in a chain. */
     void recordPass(VkCommandBuffer cmd, int vkFormat, long descriptorSet,
                     int srcWidth, int srcHeight, int mipCount, boolean bindPipeline) {
-        FormatState state = this.formats.get(vkFormat);
-        if (state == null) {
-            state = new FormatState();
-            this.formats.put(vkFormat, state);
-        }
-        long pipeline = state.pipeline;
-        if (pipeline == -1L) {
-            pipeline = createPipeline(vkFormat, state);
-        }
+        long pipeline = pipelineForFormat(vkFormat);
         int w1 = Math.max(1, srcWidth >> 1);
         int h1 = Math.max(1, srcHeight >> 1);
-        boolean linear = state.linear >= 0 ? state.linear == 1 : probeLinearFilter(vkFormat, state);
-        int packedMipCount = mipCount | (linear ? FLAG_USE_BILINEAR : 0);
+        int packedMipCount = mipCount | (supportsLinearFilter(vkFormat) ? FLAG_USE_BILINEAR : 0);
         try (MemoryStack stack = MemoryStack.stackPush()) {
             if (bindPipeline) {
                 vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
@@ -310,14 +299,19 @@ final class PackMipSpd implements AutoCloseable {
         }
     }
 
-    private boolean probeLinearFilter(int vkFormat, FormatState state) {
+    private boolean supportsLinearFilter(int vkFormat) {
+        // containsKey separates "not yet probed" from a probed false, exactly
+        // as the boxed table's null did.
+        if (linearFilterByFormat.containsKey(vkFormat)) {
+            return linearFilterByFormat.get(vkFormat);
+        }
         boolean supported;
         try (MemoryStack stack = MemoryStack.stackPush()) {
             VkFormatProperties props = VkFormatProperties.calloc(stack);
             vkGetPhysicalDeviceFormatProperties(context.physicalDevice(), vkFormat, props);
             supported = (props.optimalTilingFeatures() & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) != 0;
         }
-        state.linear = supported ? 1 : 0;
+        linearFilterByFormat.put(vkFormat, supported);
         return supported;
     }
 
@@ -432,7 +426,11 @@ final class PackMipSpd implements AutoCloseable {
         }
     }
 
-    private long createPipeline(int vkFormat, FormatState state) {
+    private long pipelineForFormat(int vkFormat) {
+        long cached = pipelinesByFormat.get(vkFormat);
+        if (cached != -1L) {
+            return cached;
+        }
         ensureSharedObjects();
         String qualifier = glslFormatQualifier(vkFormat);
         if (qualifier == null) {
@@ -468,7 +466,7 @@ final class PackMipSpd implements AutoCloseable {
                 throw new IllegalStateException("vkCreateComputePipelines(PackMipSpd) failed: " + res);
             }
             long pipeline = handle.get(0);
-            state.pipeline = pipeline;
+            pipelinesByFormat.put(vkFormat, pipeline);
             return pipeline;
         } finally {
             if (module != VK_NULL_HANDLE) {
@@ -481,12 +479,12 @@ final class PackMipSpd implements AutoCloseable {
     @Override
     public void close() {
         VkDevice device = context.device();
-        for (FormatState state : formats.values()) {
-            if (state.pipeline != VK_NULL_HANDLE && state.pipeline != -1L) {
-                vkDestroyPipeline(device, state.pipeline, null);
+        for (long pipeline : pipelinesByFormat.values()) {
+            if (pipeline != VK_NULL_HANDLE) {
+                vkDestroyPipeline(device, pipeline, null);
             }
         }
-        formats.clear();
+        pipelinesByFormat.clear();
         for (long oldPool : retiredPools) {
             if (oldPool != VK_NULL_HANDLE) {
                 vkDestroyDescriptorPool(device, oldPool, null);

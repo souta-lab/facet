@@ -170,7 +170,6 @@ public final class GuiItemBakeCache {
      * or shader-pack switch).
      */
     public void invalidateAll() {
-        this.probe.set(null, 0, 0, 0, 0);
         this.resourceGeneration++;
         if (!this.entries.isEmpty() || this.activeGuiScale != 0) {
             this.entries.clear();
@@ -210,12 +209,6 @@ public final class GuiItemBakeCache {
 
         SlotKey key = this.probe.set(model, tintColor, guiScale, this.resourceGeneration, lightGeneration);
         Cell existing = this.entries.get(key);
-        // The probe's work ends at the get: an insertion stores its own key, so clear the
-        // probe's reference instead of retaining the last-asked model (the
-        // RandomEntityCache probe rule). Retained, the model outlives eviction and
-        // invalidateAll() - a resource reload drops every cell but the probe would keep
-        // the old pack's model alive until the next GUI item lookup.
-        this.probe.set(null, 0, 0, 0, 0);
         if (existing != null) {
             existing.lastUsedFrame = frameId;
             if (existing.baked && existing.animationPhase == animationPhase) {

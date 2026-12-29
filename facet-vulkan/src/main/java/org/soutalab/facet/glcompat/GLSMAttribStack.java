@@ -96,39 +96,17 @@ public final class GLSMAttribStack {
         ShaderManager.getInstance().setCurrentVertexFlags(ctx().clientAttribSavedVertexFlags[slot]);
     }
 
-    /**
-     * The defined glPushAttrib mask bits: the twenty GL_ALL_ATTRIB_BITS
-     * groups (0x000FFFFF) plus GL_MULTISAMPLE_BIT. A mask carrying any
-     * other bit is GL_INVALID_VALUE. The all-bits spelling this codebase
-     * already treats as GL_ALL_ATTRIB_BITS (-1, see LegacyAttribSnapshot
-     * and the capture mask census) stays accepted, as does mask 0.
-     * Shared with the capture stack so both routes refuse identically;
-     * records the error and returns true when the mask is refused.
-     */
-    public static boolean refusePushAttribMask(int mask) {
-        if (mask == -1 || (mask & ~0x200FFFFF) == 0) return false;
-        EXECUTOR.recordError(GL11.GL_INVALID_VALUE);
-        return true;
-    }
-
     public static void glPushAttrib(int mask) {
         // Record first, then validate (the #6947 convention): compiling
         // records the push with no error, replay re-enters here and
         // errors against a full stack, and compile-and-execute both
         // records and errors at once. Guarding before recording dropped
         // a refused push from the list while a following pop was
-        // recorded, so replay popped an extra level. The guards still
-        // sit before the debug group and any state mutation, so a
+        // recorded, so replay popped an extra level. The guard still
+        // sits before the debug group and any state mutation, so a
         // refused push is GL_STACK_OVERFLOW with the stack unchanged
-        // instead of pushStateLive throwing out of the GL call. An
-        // undefined mask bit is GL_INVALID_VALUE, checked before the
-        // overflow guard (argument validation first): unguarded, the
-        // push landed with the undefined bits in the saved mask and
-        // glGetError reported GL_NO_ERROR.
+        // instead of pushStateLive throwing out of the GL call.
         if (compileOnly(() -> DisplayListManager.recordPushAttrib(mask))) {
-            return;
-        }
-        if (refusePushAttribMask(mask)) {
             return;
         }
         if (ctx().attribDepth >= MAX_ATTRIB_STACK_DEPTH) {

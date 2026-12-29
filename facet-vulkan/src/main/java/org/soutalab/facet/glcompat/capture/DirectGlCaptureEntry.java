@@ -712,11 +712,7 @@ public final class DirectGlCaptureEntry implements FunctionProvider {
                 GlsmIndexedRasterState.current().sampleMaski((int) c[0], (int) c[1]);
                 return 0L;
             case SEM_MIN_SAMPLE_SHADING:
-                // The GLSM front owns validation/error recording, display-list
-                // recording and both records; writing only the indexed
-                // record here left GL_MIN_SAMPLE_SHADING_VALUE answering
-                // the stale GLSM value and a NaN refusal silent.
-                GLSMRasterizer.glMinSampleShading(f(c[0]));
+                GlsmIndexedRasterState.current().minSampleShading(f(c[0]));
                 return 0L;
             case SEM_GET_INTEGERV:
                 DirectGlCaptureQueryRouter.getInts(this, (int) c[0], c[1]);

@@ -37,6 +37,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Properties;
+import java.util.regex.Pattern;
 
 /**
  * Parses OptiFine-style item/entity/block ID maps with modern shader-pack fallback.
@@ -76,6 +77,9 @@ public class IdMap {
     private final boolean hasBlockPropertiesFile;
     private final boolean hasItemPropertiesFile;
     private final boolean hasEntityPropertiesFile;
+
+    private static final Pattern LEGACY_DIRECTIVE_PATTERN = Pattern.compile(
+            "(?m)^\\s*#\\s*(?:if|elif|ifdef|ifndef)\\b[^\\n]*\\bMC_VERSION\\b[^\\n]*\\b1(?:0[89]|1[0-2])\\d{2}\\b");
 
     record ParsedIdMap(Object2IntMap<NamespacedId> simpleMap, Int2ObjectMap<List<BlockEntry>> nbtEntries) {}
 
@@ -236,213 +240,13 @@ public class IdMap {
     }
 
     static boolean hasLegacySection(String rawBlockProperties) {
-        // A legacy section is a directive line gating on a 108xx-112xx
-        // MC_VERSION: (?m)^\s*#\s*(?:if|elif|ifdef|ifndef)\b[^\n]*\bMC_VERSION\b
-        // [^\n]*\b1(?:0[89]|1[0-2])\d{2}\b. The [^\n]* runs confine the
-        // directive, the literal and the version to one \n-segment (\r and
-        // unicode line breaks may sit inside it), while ^\s*# and #\s* may
-        // cross lines. Parse in place at each MC_VERSION occurrence instead
-        // of running the multiline regex over the whole file: a modern pack
-        // that mentions MC_VERSION only for 11300+ gates, or in passing,
-        // no longer pays a regex scan of every line. Per segment, cache the
-        // first valid directive end and the last legacy-version token start;
-        // an occurrence matches iff the directive ends at or before it and a
-        // version token starts after it.
-        if (rawBlockProperties == null) {
-            return false;
-        }
-        String raw = rawBlockProperties;
-        int from = 0;
-        int cachedSegment = -1;
-        int cachedDirectiveEnd = -1;
-        int cachedLastVersion = -1;
-        int cachedNoBreakTo = -1;
-        while (true) {
-            int at = raw.indexOf("MC_VERSION", from);
-            if (at < 0) {
-                return false;
-            }
-            from = at + 1;
-            if (at > 0 && isLegacyWordChar(raw.charAt(at - 1))) {
-                continue;
-            }
-            int after = at + "MC_VERSION".length();
-            if (after < raw.length() && isLegacyWordChar(raw.charAt(after))) {
-                continue;
-            }
-            int segmentStart = raw.lastIndexOf('\n', at - 1) + 1;
-            if (segmentStart != cachedSegment) {
-                cachedSegment = segmentStart;
-                cachedDirectiveEnd = -2;
-                cachedLastVersion = -2;
-                cachedNoBreakTo = segmentStart;
-                int i = segmentStart;
-                while (i < at && isLegacyInlineWhitespace(raw.charAt(i))) {
-                    i++;
-                }
-                if (i < at && (raw.charAt(i) == '#' || raw.charAt(i) == 'i' || raw.charAt(i) == 'e')) {
-                    int segmentEnd = legacySegmentEnd(raw, at);
-                    cachedDirectiveEnd = legacyDirectiveEnd(raw, segmentStart, segmentEnd);
-                    if (cachedDirectiveEnd >= 0) {
-                        cachedLastVersion = lastLegacyVersionStart(raw, segmentStart, segmentEnd);
-                    }
-                }
-            }
-            if (cachedDirectiveEnd == -2 && at > cachedNoBreakTo) {
-                // A directive could still sit after a \r or unicode line
-                // break inside this segment, before this occurrence; scan
-                // only the part not already cleared for an earlier one.
-                boolean breakFound = false;
-                for (int k = cachedNoBreakTo; k < at; k++) {
-                    if (isLegacyLineBreak(raw.charAt(k))) {
-                        breakFound = true;
-                        break;
-                    }
-                }
-                if (breakFound) {
-                    int segmentEnd = legacySegmentEnd(raw, at);
-                    cachedDirectiveEnd = legacyDirectiveEnd(raw, segmentStart, segmentEnd);
-                    if (cachedDirectiveEnd >= 0) {
-                        cachedLastVersion = lastLegacyVersionStart(raw, segmentStart, segmentEnd);
-                    }
-                } else {
-                    cachedNoBreakTo = at;
-                }
-            }
-            if (cachedDirectiveEnd >= 0 && cachedDirectiveEnd <= at && cachedLastVersion >= after) {
-                return true;
-            }
-        }
-    }
-
-    private static int legacySegmentEnd(String raw, int at) {
-        int segmentEnd = raw.indexOf('\n', at);
-        return segmentEnd < 0 ? raw.length() : segmentEnd;
-    }
-
-    /** End of the first valid {@code ^\s*#\s*directive} in the segment, or -1. */
-    private static int legacyDirectiveEnd(String raw, int segmentStart, int segmentEnd) {
-        int lineStart = segmentStart;
-        while (lineStart < segmentEnd) {
-            int i = lineStart;
-            while (i < segmentEnd && isLegacyInlineWhitespace(raw.charAt(i))) {
-                i++;
-            }
-            if (i < segmentEnd && raw.charAt(i) == '#') {
-                int directive = i + 1;
-                while (directive < segmentEnd && isAsciiWhitespace(raw.charAt(directive))
-                        && raw.charAt(directive) != '\n') {
-                    directive++;
-                }
-                int end = legacyDirectiveWordEnd(raw, directive, segmentEnd);
-                if (end >= 0) {
-                    return end;
-                }
-            } else if (i < segmentEnd) {
-                int end = legacyDirectiveWordEnd(raw, i, segmentEnd);
-                if (end >= 0 && hasLegacyHashBefore(raw, i)) {
-                    return end;
-                }
-            }
-            int next = -1;
-            for (int k = lineStart; k < segmentEnd; k++) {
-                if (isLegacyLineBreak(raw.charAt(k))) {
-                    next = k + 1;
-                    break;
-                }
-            }
-            if (next < 0) {
-                return -1;
-            }
-            lineStart = next;
-        }
-        return -1;
-    }
-
-    /**
-     * Whether a {@code #} sits before the directive at {@code i} with only
-     * whitespace between, and only whitespace from some line start to that
-     * {@code #} (the regex {@code ^\s*#\s*} prefix, which may cross lines).
-     */
-    private static boolean hasLegacyHashBefore(String raw, int i) {
-        int w = i;
-        while (w > 0 && isAsciiWhitespace(raw.charAt(w - 1))) {
-            w--;
-        }
-        if (w == 0 || raw.charAt(w - 1) != '#') {
-            return false;
-        }
-        int hash = w - 1;
-        int runStart = hash;
-        boolean breakInRun = false;
-        while (runStart > 0 && isAsciiWhitespace(raw.charAt(runStart - 1))) {
-            char c = raw.charAt(runStart - 1);
-            if (c == '\n' || c == '\r') {
-                breakInRun = true;
-            }
-            runStart--;
-        }
-        if (runStart == 0 || breakInRun) {
-            return true;
-        }
-        char before = raw.charAt(runStart - 1);
-        return before == '\n' || before == '\r' || isLegacyLineBreak(before);
-    }
-
-    private static int legacyDirectiveWordEnd(String raw, int i, int segmentEnd) {
-        // Longest first, so ifdef is not read as if followed by def.
-        if (raw.startsWith("ifdef", i)) {
-            return legacyWordBoundary(raw, i + 5, segmentEnd);
-        }
-        if (raw.startsWith("ifndef", i)) {
-            return legacyWordBoundary(raw, i + 6, segmentEnd);
-        }
-        if (raw.startsWith("elif", i)) {
-            return legacyWordBoundary(raw, i + 4, segmentEnd);
-        }
-        if (raw.startsWith("if", i)) {
-            return legacyWordBoundary(raw, i + 2, segmentEnd);
-        }
-        return -1;
-    }
-
-    private static int legacyWordBoundary(String raw, int end, int segmentEnd) {
-        return end <= segmentEnd && (end >= raw.length() || !isLegacyWordChar(raw.charAt(end))) ? end : -1;
-    }
-
-    /** Start of the last {@code \b1(?:0[89]|1[0-2])\d{2}\b} token in the segment, or -1. */
-    private static int lastLegacyVersionStart(String raw, int segmentStart, int segmentEnd) {
-        int last = -1;
-        for (int j = segmentStart; j + 4 < segmentEnd; j++) {
-            if (raw.charAt(j) != '1' || (j > 0 && isLegacyWordChar(raw.charAt(j - 1)))) {
-                continue;
-            }
-            char c1 = raw.charAt(j + 1);
-            char c2 = raw.charAt(j + 2);
-            char c3 = raw.charAt(j + 3);
-            char c4 = raw.charAt(j + 4);
-            boolean head = (c1 == '0' && (c2 == '8' || c2 == '9'))
-                    || (c1 == '1' && c2 >= '0' && c2 <= '2');
-            if (head && c3 >= '0' && c3 <= '9' && c4 >= '0' && c4 <= '9'
-                    && (j + 5 >= raw.length() || !isLegacyWordChar(raw.charAt(j + 5)))) {
-                last = j;
-            }
-        }
-        return last;
-    }
-
-    /** The ASCII word set the regex {@code \b} and {@code \d} already used. */
-    private static boolean isLegacyWordChar(char c) {
-        return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_';
-    }
-
-    private static boolean isLegacyInlineWhitespace(char c) {
-        return c == ' ' || c == '\t' || c == '\u000B' || c == '\f';
-    }
-
-    /** Line breaks other than {@code \n} that {@code (?m)^} also anchors after. */
-    private static boolean isLegacyLineBreak(char c) {
-        return c == '\r' || c == '\u0085' || c == '\u2028' || c == '\u2029';
+        // The pattern cannot match without the literal MC_VERSION, so a
+        // block.properties that never mentions it (the common modern pack)
+        // skips the multiline regex scan of the whole file; when the literal
+        // is present the pattern still rules exactly as before.
+        return rawBlockProperties != null
+                && rawBlockProperties.contains("MC_VERSION")
+                && LEGACY_DIRECTIVE_PATTERN.matcher(rawBlockProperties).find();
     }
 
     public boolean hasLegacySection() {

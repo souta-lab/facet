@@ -62,19 +62,6 @@ public final class DirectStagingRing implements StagingRing {
 
     @Override
     public void write(long offset, ByteBuffer source) {
-        // The same slot bound the production adapter enforces: offsets are
-        // slot-relative, so a write running past the slot would land in the
-        // next slot's region of the one backing buffer and overwrite that
-        // frame's bytes instead of being refused. Refuse before any byte
-        // moves; an empty write at the slot end stays legal.
-        int remaining = source.remaining();
-        if (offset < 0L || remaining > this.slotCapacity - offset) {
-            throw new IllegalArgumentException("write of " + remaining + " bytes at slot offset "
-                    + offset + " exceeds the slot capacity " + this.slotCapacity);
-        }
-        if (remaining == 0) {
-            return;
-        }
         ByteBuffer view = this.buffer.duplicate();
         view.position((int) (this.currentSlot * this.slotCapacity + offset));
         view.put(source.duplicate());

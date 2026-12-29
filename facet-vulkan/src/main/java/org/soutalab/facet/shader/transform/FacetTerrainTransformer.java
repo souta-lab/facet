@@ -40,7 +40,9 @@ public final class FacetTerrainTransformer {
         // these names, and a longer identifier containing the name (for
         // example mc_EntityCount or _mc_Entity) never counts.
         boolean mcEntity = hasWord(vertexSource, "mc_Entity");
-        boolean normal = hasNormalWord(vertexSource);
+        boolean normal = hasWord(vertexSource, "gl_Normal")
+                || hasWord(vertexSource, "vaNormal")
+                || hasWord(vertexSource, "iris_Normal");
         boolean tangent = hasWord(vertexSource, "at_tangent");
         boolean midTexCoord = hasWord(vertexSource, "mc_midTexCoord")
                 || hasWord(vertexSource, "gl_MultiTexCoord3");
@@ -49,63 +51,6 @@ public final class FacetTerrainTransformer {
             return TerrainVertexRequirements.NONE;
         }
         return new TerrainVertexRequirements(mcEntity, normal, tangent, midTexCoord, midBlock);
-    }
-
-    /**
-     * The three normal spellings share the {@code Normal} suffix, so one
-     * {@code indexOf("Normal")} walk with a prefix verify replaces three
-     * whole-source scans when the name is absent or only a later spelling
-     * is present. A candidate whose prefix matches none of the spellings
-     * (a bare {@code Normal}, {@code getNormal}) is the walk's slow shape:
-     * after four of those the per-name scans take over, which bounds a
-     * candidate-dense source to roughly the old cost. A matching prefix
-     * with a failed boundary ({@code gl_NormalX}) keeps walking, since
-     * {@code indexOf} still jumps between those candidates. Every ruling
-     * is {@link #hasWord}'s unchanged.
-     */
-    private static boolean hasNormalWord(String source) {
-        int from = 0;
-        int foreign = 0;
-        while (true) {
-            int at = source.indexOf("Normal", from);
-            if (at < 0) {
-                return false;
-            }
-            boolean prefix = false;
-            if (at > 0) {
-                char before = source.charAt(at - 1);
-                if (before == '_') {
-                    if (at >= 3 && source.regionMatches(at - 3, "gl_", 0, 3)) {
-                        prefix = true;
-                        if (wordAt(source, at - 3, at + 6)) {
-                            return true;
-                        }
-                    } else if (at >= 5 && source.regionMatches(at - 5, "iris_", 0, 5)) {
-                        prefix = true;
-                        if (wordAt(source, at - 5, at + 6)) {
-                            return true;
-                        }
-                    }
-                } else if (before == 'a' && at >= 2 && source.charAt(at - 2) == 'v') {
-                    prefix = true;
-                    if (wordAt(source, at - 2, at + 6)) {
-                        return true;
-                    }
-                }
-            }
-            if (!prefix && ++foreign >= 4) {
-                return hasWord(source, "gl_Normal")
-                        || hasWord(source, "vaNormal")
-                        || hasWord(source, "iris_Normal");
-            }
-            from = at + 1;
-        }
-    }
-
-    private static boolean wordAt(String source, int start, int end) {
-        boolean beforeOk = start == 0 || !isWordChar(source.charAt(start - 1));
-        boolean afterOk = end == source.length() || !isWordChar(source.charAt(end));
-        return beforeOk && afterOk;
     }
 
     private static boolean hasWord(String source, String name) {

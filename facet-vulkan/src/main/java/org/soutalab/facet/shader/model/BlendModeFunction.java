@@ -47,15 +47,20 @@ public enum BlendModeFunction {
      * or refuses exactly as the whole-string form ruled.
      */
     public static Optional<BlendModeFunction> fromString(String name, int start, int end) {
-        // The exact pack spellings and the canonical enum names are
-        // disjoint, so one dispatch resolves both without the throw
-        // (and its stack trace) every camelCase and lower-case
-        // spelling used to pay before reaching the switch. A mixed-case
-        // or mistyped pack spelling is refused (or normalised below)
-        // without throwing and catching an IllegalArgumentException.
-        final BlendModeFunction exact = exactOrCanonical(name, start, end);
+        // The exact pack spellings are disjoint from the enum names, so
+        // checking them first resolves the same factors without the
+        // throw (and its stack trace) every camelCase and lower-case
+        // spelling used to pay before reaching the switch.
+        final BlendModeFunction exact = exactPackSpelling(name, start, end);
         if (exact != null) {
             return Optional.of(exact);
+        }
+        // Exact switch instead of valueOf in a try/catch: a mixed-case
+        // or mistyped pack spelling is refused (or normalised below)
+        // without throwing and catching an IllegalArgumentException.
+        final BlendModeFunction canonical = canonicalName(name, start, end);
+        if (canonical != null) {
+            return Optional.of(canonical);
         }
         // Not an enum name. Some packs spell blend factors in the camelCase form used by the
         // GLSL / OptiFine documentation (srcAlpha, oneMinusSrcAlpha, ...); accept those too by
@@ -89,9 +94,9 @@ public enum BlendModeFunction {
         return Optional.empty();
     }
 
-    /** Whether {@code name[start, start + expected.length())} is {@code expected}. */
-    private static boolean matches(String name, int start, String expected) {
-        return name.regionMatches(start, expected, 0, expected.length());
+    private static boolean boundsEqual(String name, int start, int end, String expected) {
+        return end - start == expected.length()
+                && name.regionMatches(start, expected, 0, expected.length());
     }
 
     /** The canonical enum names, resolved by exact switch: see {@link #fromString}. */
@@ -112,92 +117,51 @@ public enum BlendModeFunction {
         };
     }
 
+    /** The canonical enum names at {@code name[start, end)}: see {@link #fromString}. */
+    private static BlendModeFunction canonicalName(String name, int start, int end) {
+        if (boundsEqual(name, start, end, "ZERO")) return ZERO;
+        if (boundsEqual(name, start, end, "ONE")) return ONE;
+        if (boundsEqual(name, start, end, "SRC_COLOR")) return SRC_COLOR;
+        if (boundsEqual(name, start, end, "ONE_MINUS_SRC_COLOR")) return ONE_MINUS_SRC_COLOR;
+        if (boundsEqual(name, start, end, "DST_COLOR")) return DST_COLOR;
+        if (boundsEqual(name, start, end, "ONE_MINUS_DST_COLOR")) return ONE_MINUS_DST_COLOR;
+        if (boundsEqual(name, start, end, "SRC_ALPHA")) return SRC_ALPHA;
+        if (boundsEqual(name, start, end, "ONE_MINUS_SRC_ALPHA")) return ONE_MINUS_SRC_ALPHA;
+        if (boundsEqual(name, start, end, "DST_ALPHA")) return DST_ALPHA;
+        if (boundsEqual(name, start, end, "ONE_MINUS_DST_ALPHA")) return ONE_MINUS_DST_ALPHA;
+        if (boundsEqual(name, start, end, "SRC_ALPHA_SATURATE")) return SRC_ALPHA_SATURATE;
+        return null;
+    }
+
     /**
-     * The exact pack spellings (camelCase and lower-case underscore)
-     * and the canonical enum names at {@code name[start, end)},
-     * resolved by one dispatch: the two bounds chains this replaces
-     * tried up to 23 length checks and several shared-prefix
-     * {@code regionMatches} per factor (four factors per blend
-     * directive, at pack load), so a late-chain spelling like
-     * {@code oneMinusDstAlpha} paid for every earlier entry. Length
-     * picks the bucket, the first character (and the one
-     * distinguishing character inside a family) picks the spelling,
-     * and each spelling pays one {@code regionMatches}. The spelling
-     * sets are disjoint and every entry resolves exactly as the
-     * chains ruled; any other spelling still takes the general
-     * normalising path in {@link #fromString} unchanged.
+     * The exact camelCase and lower-case underscore spellings packs write,
+     * resolved directly: each one used to build both normalised strings
+     * (two builders, two fresh strings and a spelling array) and run a
+     * second lookup before landing on the same factor. Any other
+     * spelling still takes the general normalising path below unchanged.
      */
-    private static BlendModeFunction exactOrCanonical(String name, int start, int end) {
-        return switch (end - start) {
-            case 3 -> switch (name.charAt(start)) {
-                case 'o' -> matches(name, start, "one") ? ONE : null;
-                case 'O' -> matches(name, start, "ONE") ? ONE : null;
-                default -> null;
-            };
-            case 4 -> switch (name.charAt(start)) {
-                case 'z' -> matches(name, start, "zero") ? ZERO : null;
-                case 'Z' -> matches(name, start, "ZERO") ? ZERO : null;
-                default -> null;
-            };
-            case 8 -> switch (name.charAt(start)) {
-                case 's' -> name.charAt(start + 3) == 'C'
-                        ? (matches(name, start, "srcColor") ? SRC_COLOR : null)
-                        : (matches(name, start, "srcAlpha") ? SRC_ALPHA : null);
-                case 'd' -> name.charAt(start + 3) == 'C'
-                        ? (matches(name, start, "dstColor") ? DST_COLOR : null)
-                        : (matches(name, start, "dstAlpha") ? DST_ALPHA : null);
-                default -> null;
-            };
-            case 9 -> switch (name.charAt(start)) {
-                case 's' -> name.charAt(start + 4) == 'c'
-                        ? (matches(name, start, "src_color") ? SRC_COLOR : null)
-                        : (matches(name, start, "src_alpha") ? SRC_ALPHA : null);
-                case 'd' -> name.charAt(start + 4) == 'c'
-                        ? (matches(name, start, "dst_color") ? DST_COLOR : null)
-                        : (matches(name, start, "dst_alpha") ? DST_ALPHA : null);
-                case 'S' -> name.charAt(start + 4) == 'C'
-                        ? (matches(name, start, "SRC_COLOR") ? SRC_COLOR : null)
-                        : (matches(name, start, "SRC_ALPHA") ? SRC_ALPHA : null);
-                case 'D' -> name.charAt(start + 4) == 'C'
-                        ? (matches(name, start, "DST_COLOR") ? DST_COLOR : null)
-                        : (matches(name, start, "DST_ALPHA") ? DST_ALPHA : null);
-                default -> null;
-            };
-            case 16 -> switch (name.charAt(start)) {
-                case 'o' -> name.charAt(start + 8) == 'S'
-                        ? (name.charAt(start + 11) == 'C'
-                                ? (matches(name, start, "oneMinusSrcColor") ? ONE_MINUS_SRC_COLOR : null)
-                                : (matches(name, start, "oneMinusSrcAlpha") ? ONE_MINUS_SRC_ALPHA : null))
-                        : (name.charAt(start + 11) == 'C'
-                                ? (matches(name, start, "oneMinusDstColor") ? ONE_MINUS_DST_COLOR : null)
-                                : (matches(name, start, "oneMinusDstAlpha") ? ONE_MINUS_DST_ALPHA : null));
-                case 's' -> matches(name, start, "srcAlphaSaturate") ? SRC_ALPHA_SATURATE : null;
-                default -> null;
-            };
-            case 18 -> switch (name.charAt(start)) {
-                case 's' -> matches(name, start, "src_alpha_saturate") ? SRC_ALPHA_SATURATE : null;
-                case 'S' -> matches(name, start, "SRC_ALPHA_SATURATE") ? SRC_ALPHA_SATURATE : null;
-                default -> null;
-            };
-            case 19 -> switch (name.charAt(start)) {
-                case 'o' -> name.charAt(start + 10) == 's'
-                        ? (name.charAt(start + 14) == 'c'
-                                ? (matches(name, start, "one_minus_src_color") ? ONE_MINUS_SRC_COLOR : null)
-                                : (matches(name, start, "one_minus_src_alpha") ? ONE_MINUS_SRC_ALPHA : null))
-                        : (name.charAt(start + 14) == 'c'
-                                ? (matches(name, start, "one_minus_dst_color") ? ONE_MINUS_DST_COLOR : null)
-                                : (matches(name, start, "one_minus_dst_alpha") ? ONE_MINUS_DST_ALPHA : null));
-                case 'O' -> name.charAt(start + 10) == 'S'
-                        ? (name.charAt(start + 14) == 'C'
-                                ? (matches(name, start, "ONE_MINUS_SRC_COLOR") ? ONE_MINUS_SRC_COLOR : null)
-                                : (matches(name, start, "ONE_MINUS_SRC_ALPHA") ? ONE_MINUS_SRC_ALPHA : null))
-                        : (name.charAt(start + 14) == 'C'
-                                ? (matches(name, start, "ONE_MINUS_DST_COLOR") ? ONE_MINUS_DST_COLOR : null)
-                                : (matches(name, start, "ONE_MINUS_DST_ALPHA") ? ONE_MINUS_DST_ALPHA : null));
-                default -> null;
-            };
-            default -> null;
-        };
+    private static BlendModeFunction exactPackSpelling(String name, int start, int end) {
+        if (boundsEqual(name, start, end, "zero")) return ZERO;
+        if (boundsEqual(name, start, end, "one")) return ONE;
+        if (boundsEqual(name, start, end, "srcColor")
+                || boundsEqual(name, start, end, "src_color")) return SRC_COLOR;
+        if (boundsEqual(name, start, end, "oneMinusSrcColor")
+                || boundsEqual(name, start, end, "one_minus_src_color")) return ONE_MINUS_SRC_COLOR;
+        if (boundsEqual(name, start, end, "dstColor")
+                || boundsEqual(name, start, end, "dst_color")) return DST_COLOR;
+        if (boundsEqual(name, start, end, "oneMinusDstColor")
+                || boundsEqual(name, start, end, "one_minus_dst_color")) return ONE_MINUS_DST_COLOR;
+        if (boundsEqual(name, start, end, "srcAlpha")
+                || boundsEqual(name, start, end, "src_alpha")) return SRC_ALPHA;
+        if (boundsEqual(name, start, end, "oneMinusSrcAlpha")
+                || boundsEqual(name, start, end, "one_minus_src_alpha")) return ONE_MINUS_SRC_ALPHA;
+        if (boundsEqual(name, start, end, "dstAlpha")
+                || boundsEqual(name, start, end, "dst_alpha")) return DST_ALPHA;
+        if (boundsEqual(name, start, end, "oneMinusDstAlpha")
+                || boundsEqual(name, start, end, "one_minus_dst_alpha")) return ONE_MINUS_DST_ALPHA;
+        if (boundsEqual(name, start, end, "srcAlphaSaturate")
+                || boundsEqual(name, start, end, "src_alpha_saturate")) return SRC_ALPHA_SATURATE;
+        return null;
     }
 
     /**

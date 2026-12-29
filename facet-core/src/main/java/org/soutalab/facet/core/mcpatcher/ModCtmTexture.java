@@ -88,6 +88,16 @@ public record ModCtmTexture(Type type, String sprite, int width, int height, Lis
      */
     public enum Type { PLAIN, CTM, PATTERN, RANDOM, ALTERNATE, HORIZONTAL, SIMPLE, PILLAR, PROXY, EDGES, EDGES_FULL, ELDRITCH }
 
+    /** The {@code extra} keys the CTM mod reads for every texture type, which Facet carries too. */
+    private static final Set<String> ANY_TYPE_KEYS = Set.of("light");
+
+    /** The {@code extra} keys of a {@code ctm} texture: its light and its join options. */
+    private static final Set<String> JOINED_KEYS = Set.of("light", "ignore_states", "connect_inside", "connect_to",
+            "use_actual_state");
+
+    /** The {@code extra} keys of a {@code pattern} or {@code random} texture: its light and grid size. */
+    private static final Set<String> GRID_KEYS = Set.of("light", "size", "width", "height");
+
     /**
      * Reusable per-thread random for the tile pickers. Every call seeds it with
      * the mod's exact seed and then draws its sequence, matching a freshly
@@ -214,99 +224,40 @@ public record ModCtmTexture(Type type, String sprite, int width, int height, Lis
         // lower-cased switch ruled them. No trim either way: a padded
         // type stayed unrecognised before and still does.
         if (type == null || asciiEqualsIgnoreCase("normal", type)) {
-            return anyTypeKeysOnly(extraKeys) && textures == 0 ? Type.PLAIN : null;
+            return ANY_TYPE_KEYS.containsAll(extraKeys) && textures == 0 ? Type.PLAIN : null;
         }
         if (asciiEqualsIgnoreCase("ctm", type)) {
-            return joinedKeysOnly(extraKeys) && textures == 1 ? Type.CTM : null;
+            return JOINED_KEYS.containsAll(extraKeys) && textures == 1 ? Type.CTM : null;
         }
         if (asciiEqualsIgnoreCase("edges", type)) {
-            return joinedKeysOnly(extraKeys) && textures == 2 ? Type.EDGES : null;
+            return JOINED_KEYS.containsAll(extraKeys) && textures == 2 ? Type.EDGES : null;
         }
         if (asciiEqualsIgnoreCase("edges_full", type)) {
-            return joinedKeysOnly(extraKeys) && textures == 1 ? Type.EDGES_FULL : null;
+            return JOINED_KEYS.containsAll(extraKeys) && textures == 1 ? Type.EDGES_FULL : null;
         }
         if (asciiEqualsIgnoreCase("ctmh", type)
                 || asciiEqualsIgnoreCase("ctm_horizontal", type)) {
-            return joinedKeysOnly(extraKeys) && textures == 0 ? Type.HORIZONTAL : null;
+            return JOINED_KEYS.containsAll(extraKeys) && textures == 0 ? Type.HORIZONTAL : null;
         }
         if (asciiEqualsIgnoreCase("sctm", type)) {
-            return joinedKeysOnly(extraKeys) && textures == 0 ? Type.SIMPLE : null;
+            return JOINED_KEYS.containsAll(extraKeys) && textures == 0 ? Type.SIMPLE : null;
         }
         if (asciiEqualsIgnoreCase("ctmv", type) || asciiEqualsIgnoreCase("pillar", type)) {
-            return anyTypeKeysOnly(extraKeys) && textures == 1 ? Type.PILLAR : null;
+            return ANY_TYPE_KEYS.containsAll(extraKeys) && textures == 1 ? Type.PILLAR : null;
         }
         if (asciiEqualsIgnoreCase("pattern", type) || asciiEqualsIgnoreCase("v", type)) {
-            return textures == 0 && gridKeysOnly(extraKeys) ? Type.PATTERN : null;
+            return textures == 0 && GRID_KEYS.containsAll(extraKeys) ? Type.PATTERN : null;
         }
         if (asciiEqualsIgnoreCase("random", type) || asciiEqualsIgnoreCase("r", type)) {
-            return textures == 0 && gridKeysOnly(extraKeys) ? Type.RANDOM : null;
+            return textures == 0 && GRID_KEYS.containsAll(extraKeys) ? Type.RANDOM : null;
         }
         if (asciiEqualsIgnoreCase("ar", type)) {
-            return textures == 0 && anyTypeKeysOnly(extraKeys) ? Type.ALTERNATE : null;
+            return textures == 0 && ANY_TYPE_KEYS.containsAll(extraKeys) ? Type.ALTERNATE : null;
         }
         if (asciiEqualsIgnoreCase("eldritch", type)) {
-            return textures == 0 && anyTypeKeysOnly(extraKeys) ? Type.ELDRITCH : null;
+            return textures == 0 && ANY_TYPE_KEYS.containsAll(extraKeys) ? Type.ELDRITCH : null;
         }
         return null;
-    }
-
-    // The extra-key gates below walk the section's own keys instead of
-    // asking a fixed set containsAll: most sections carry no extra keys
-    // at all, and the empty case then settles without an iterator or a
-    // membership probe per key, while a section with keys pays one
-    // switch per key it actually carries. The accepted spellings are
-    // exactly the sets these replaced; a null key still throws, as the
-    // immutable sets' containsAll did.
-
-    /** Whether every {@code extra} key is one the CTM mod reads for every texture type. */
-    private static boolean anyTypeKeysOnly(Set<String> extraKeys) {
-        if (extraKeys.isEmpty()) {
-            return true;
-        }
-        for (String key : extraKeys) {
-            switch (key) {
-                case "light" -> {
-                }
-                default -> {
-                    return false;
-                }
-            }
-        }
-        return true;
-    }
-
-    /** Whether every {@code extra} key is a {@code ctm} texture's light or join option. */
-    private static boolean joinedKeysOnly(Set<String> extraKeys) {
-        if (extraKeys.isEmpty()) {
-            return true;
-        }
-        for (String key : extraKeys) {
-            switch (key) {
-                case "light", "ignore_states", "connect_inside", "connect_to", "use_actual_state" -> {
-                }
-                default -> {
-                    return false;
-                }
-            }
-        }
-        return true;
-    }
-
-    /** Whether every {@code extra} key is a {@code pattern}/{@code random} light or grid-size key. */
-    private static boolean gridKeysOnly(Set<String> extraKeys) {
-        if (extraKeys.isEmpty()) {
-            return true;
-        }
-        for (String key : extraKeys) {
-            switch (key) {
-                case "light", "size", "width", "height" -> {
-                }
-                default -> {
-                    return false;
-                }
-            }
-        }
-        return true;
     }
 
     /** Whether {@code value} spells the lower-case ASCII {@code keyword}, in any ASCII case. */

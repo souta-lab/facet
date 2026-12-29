@@ -1,6 +1,5 @@
 package org.soutalab.facet.vulkan.terrain.lane1;
 
-import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
@@ -763,36 +762,12 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
     // aliasing defect as #6586). Accessed on the frontend's monitor, like the
     // surrounding pipeline/cache state (shaderModule callers are synchronized).
     private final Map<ShaderModuleKey, Long> shaderModules = new HashMap<>();
-    // Packed-key (#1822 perf seat 103, second round): pipelineFor probes this
-    // table per terrain pass per frame. A colour/depth format pair that fits
-    // 20 bits each, with a pass kind under 2^17, packs with the three flags
-    // into one long key, so the hit path is one primitive probe with no key
-    // object, hashCode or equals. VkFormat values are small and the pass
-    // kinds are a handful, but a value outside that domain keeps the exact
-    // field-for-field object-key table below as a fallback. -1 is the packed
-    // table's absent answer, so a cached 0 (VK_NULL_HANDLE) is a single-probe
-    // hit; a cached -1 handle, which no successful create returns, still
-    // stays distinguishable through containsKey on that answer.
-    private final Long2LongOpenHashMap pipelines = packedPipelineTable();
-    private final Object2LongOpenHashMap<PipelineKey> pipelineFallback =
-            new Object2LongOpenHashMap<>();
-
-    static Long2LongOpenHashMap packedPipelineTable() {
-        Long2LongOpenHashMap table = new Long2LongOpenHashMap();
-        table.defaultReturnValue(-1L);
-        return table;
-    }
-
-    /** Packed pipeline key, or -1 when a field does not fit its bit width. */
-    static long pipelinePackedKey(int colorFormat, int depthFormat, int kindOrdinal,
-                                  boolean general, boolean reversedDepth, boolean noDynLight) {
-        if ((((colorFormat | depthFormat) >>> 20) | (kindOrdinal >>> 17)) != 0) {
-            return -1L;
-        }
-        return ((long) colorFormat << 40) | ((long) depthFormat << 20)
-                | ((long) kindOrdinal << 3) | (general ? 4L : 0L)
-                | (reversedDepth ? 2L : 0L) | (noDynLight ? 1L : 0L);
-    }
+    // Primitive-valued (#1822 perf seat 103): pipelineFor probes this table
+    // per terrain pass per frame through the reusable pipelineLookup key, so
+    // a boxed HashMap<PipelineKey, Long> unboxed the retained handle on
+    // every hit. Absent answers 0; a cached 0 stays distinguishable through
+    // the containsKey probe pipelineFor runs only on a 0 answer.
+    private final Object2LongOpenHashMap<PipelineKey> pipelines = new Object2LongOpenHashMap<>();
 
     /** The one reusable shell stream handed to the draw stage by {@link #recordPass}. */
     private final ShellStream shellStream = new ShellStream();
@@ -6477,21 +6452,12 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
         }
         boolean noDynLight = program == axisNoLightPrograms[kindOrdinal]
                 || program == generalNoLightPrograms[kindOrdinal];
-        long packed = pipelinePackedKey(colorFormat, depthFormat, kindOrdinal, general,
-                reversedDepth, noDynLight);
-        if (packed >= 0L) {
-            long cached = pipelines.get(packed);
-            if (cached != -1L || pipelines.containsKey(packed)) {
-                return cached;
-            }
-        } else {
-            pipelineLookup.set(colorFormat, depthFormat, kindOrdinal, general, reversedDepth, noDynLight);
-            long cached = pipelineFallback.getLong(pipelineLookup);
-            if (cached != 0L || pipelineFallback.containsKey(pipelineLookup)) {
-                return cached;
-            }
+        pipelineLookup.set(colorFormat, depthFormat, kindOrdinal, general, reversedDepth, noDynLight);
+        long cached = pipelines.getLong(pipelineLookup);
+        if (cached != 0L || pipelines.containsKey(pipelineLookup)) {
+            return cached;
         }
-        PipelineKey key = packed >= 0L ? null : pipelineLookup.copy();
+        PipelineKey key = pipelineLookup.copy();
         try (MemoryStack stack = MemoryStack.stackPush()) {
             VkPipelineShaderStageCreateInfo.Buffer stages = VkPipelineShaderStageCreateInfo.calloc(2, stack);
             stages.get(0)
@@ -6612,11 +6578,7 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
             check(PipelineCreateCensus.createGraphicsUncached(context.device(),
                     createInfo, out, "lane1-terrain"), "create lane1 terrain pipeline");
             long pipeline = out.get(0);
-            if (packed >= 0L) {
-                pipelines.put(packed, pipeline);
-            } else {
-                pipelineFallback.put(key, pipeline);
-            }
+            pipelines.put(key, pipeline);
             return pipeline;
         }
     }
@@ -7237,10 +7199,6 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
             VK10.vkDestroyPipeline(context.device(), pipeline, null);
         }
         pipelines.clear();
-        for (long pipeline : pipelineFallback.values()) {
-            VK10.vkDestroyPipeline(context.device(), pipeline, null);
-        }
-        pipelineFallback.clear();
         for (long module : shaderModules.values()) {
             VK10.vkDestroyShaderModule(context.device(), module, null);
         }

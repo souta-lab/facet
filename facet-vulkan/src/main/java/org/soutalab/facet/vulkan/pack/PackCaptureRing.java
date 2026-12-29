@@ -70,11 +70,6 @@ public final class PackCaptureRing {
      * span, the ring form of the legacy capture's empty {@code byte[]}.
      *
      * @return the entry's sequential index (the session's {@code capture id - 1})
-     * @throws IllegalArgumentException when either matrix is null or shorter than the
-     *         16 elements copied here; the refusal happens before the byte store, the
-     *         metadata arrays or the entry count move, so a refused append leaves no
-     *         orphan bytes and the next entry still lands at the refused one's index
-     *         and offset
      */
     public int appendEntry(long sourceAddress, int byteLength, int formatId, int drawMode,
                            float[] modelView, float[] projection,
@@ -82,7 +77,6 @@ public final class PackCaptureRing {
                            int blockEntityId,
                            PackVertexRepack.DrawConstants constants, boolean player,
                            int renderedItemId) {
-        requireCaptureMatrices(modelView, projection);
         int index = this.entryCount;
         ensureEntryCapacity(index + 1);
         int offset = this.byteSize;
@@ -112,24 +106,6 @@ public final class PackCaptureRing {
                 : null;
         this.entryCount = index + 1;
         return index;
-    }
-
-    /**
-     * The one matrix-shape guard both append routes share: the session checks it
-     * before the ledger burns an id, and {@link #appendEntry} checks it again
-     * before any ring state moves, so a short or null matrix is refused with
-     * nothing recorded on either route. A longer array stays valid - only its
-     * first 16 elements are the matrix.
-     */
-    static void requireCaptureMatrices(float[] modelView, float[] projection) {
-        if (modelView == null || modelView.length < 16) {
-            throw new IllegalArgumentException("modelView must hold 16 elements, got "
-                    + (modelView == null ? "null" : modelView.length));
-        }
-        if (projection == null || projection.length < 16) {
-            throw new IllegalArgumentException("projection must hold 16 elements, got "
-                    + (projection == null ? "null" : projection.length));
-        }
     }
 
     /** How many entries the ring currently holds. */

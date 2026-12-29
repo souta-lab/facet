@@ -1790,16 +1790,6 @@ public interface PackSpirvCompiler {
         /** Descriptor declarations (samplers, images, buffers) with their layout spans. */
         private static List<DeclSpan> scanDescriptorSpans(String glsl) {
             List<DeclSpan> spans = new ArrayList<>();
-            // Every pattern below spells its keyword literally
-            // (uniform for the sampler/block scans, buffer for the
-            // buffer scan), so a source without that word cannot match
-            // and the whole-source regex scan is skipped: a compute
-            // source with no descriptors, or with only one kind, no
-            // longer pays for the other kind's scan. A word that only
-            // appears inside a longer identifier (uniformValue) still
-            // runs the scan and matches nothing, exactly as before.
-            boolean hasUniform = glsl.contains("uniform");
-            boolean hasBuffer = glsl.contains("buffer");
             // A uniform descriptor's span likewise starts at its first
             // memory qualifier when it spells one before the layout /
             // uniform keywords (GLSL 4.50 leaves the qualifier order
@@ -1807,12 +1797,10 @@ public interface PackSpirvCompiler {
             // inserted layout between the qualifier and the keyword -
             // `writeonly layout(...) uniform` - the same invalid form
             // C4-02 fixed for buffers below.
-            if (hasUniform) {
-                java.util.regex.Matcher uniformMatcher =
-                        DESCRIPTOR_UNIFORM_PATTERN.matcher(glsl);
-                while (uniformMatcher.find()) {
-                    spans.add(declSpanOf(uniformMatcher));
-                }
+            java.util.regex.Matcher uniformMatcher =
+                    DESCRIPTOR_UNIFORM_PATTERN.matcher(glsl);
+            while (uniformMatcher.find()) {
+                spans.add(declSpanOf(uniformMatcher));
             }
             // A buffer block's span starts at its layout when it spells
             // one, else at its first memory qualifier, else at the buffer
@@ -1823,22 +1811,18 @@ public interface PackSpirvCompiler {
             // the keyword - `writeonly layout(...) buffer` - which is not
             // GLSL, so a qualified SSBO's program failed to compile and
             // was skipped whole (C4-02's qualified-buffer form).
-            if (hasBuffer) {
-                java.util.regex.Matcher bufferMatcher =
-                        DESCRIPTOR_BUFFER_PATTERN.matcher(glsl);
-                while (bufferMatcher.find()) {
-                    spans.add(declSpanOf(bufferMatcher));
-                }
+            java.util.regex.Matcher bufferMatcher =
+                    DESCRIPTOR_BUFFER_PATTERN.matcher(glsl);
+            while (bufferMatcher.find()) {
+                spans.add(declSpanOf(bufferMatcher));
             }
             // Pack-declared uniform blocks are descriptors too: unbound,
             // they are a hard error for GLSL for Vulkan like any other
             // descriptor declaration.
-            if (hasUniform) {
-                java.util.regex.Matcher uniformBlockMatcher =
-                        DESCRIPTOR_UNIFORM_BLOCK_PATTERN.matcher(glsl);
-                while (uniformBlockMatcher.find()) {
-                    spans.add(declSpanOf(uniformBlockMatcher));
-                }
+            java.util.regex.Matcher uniformBlockMatcher =
+                    DESCRIPTOR_UNIFORM_BLOCK_PATTERN.matcher(glsl);
+            while (uniformBlockMatcher.find()) {
+                spans.add(declSpanOf(uniformBlockMatcher));
             }
             spans.sort(java.util.Comparator.comparingInt(DeclSpan::start));
             return spans;
@@ -2027,13 +2011,6 @@ public interface PackSpirvCompiler {
             // entries named by instance when present, else by block name;
             // buffer blocks likewise may be unnamed.
             List<DeclaredName> declared = new ArrayList<>();
-            // Every branch of the pattern spells uniform or buffer
-            // literally, so a source with neither word declares no
-            // descriptors and the whole-source scan is skipped (the
-            // same guard scanDescriptorSpans applies per kind).
-            if (!glsl.contains("uniform") && !glsl.contains("buffer")) {
-                return declared;
-            }
             java.util.regex.Matcher matcher =
                     COMPUTE_DECLARATION_PATTERN.matcher(glsl);
             while (matcher.find()) {

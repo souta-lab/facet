@@ -276,15 +276,6 @@ public final class Lane2CaptureSession {
         if (!this.exclusiveCapture || this.captureRing == null) {
             return -1L;
         }
-        // Refuse a short or null matrix before the ledger burns an id: the ring
-        // copies 16 elements of each, and discovering the shape there left the
-        // ledger holding an id with no ring entry and no payload slot, so every
-        // later id sat one past its entry. After the seal check (via sealed()),
-        // so a late capture still returns -1 and counts as captureAfterSeal
-        // exactly as before, whatever shape its matrices are.
-        if (!sealed()) {
-            PackCaptureRing.requireCaptureMatrices(modelView, projection);
-        }
         var layout = org.soutalab.facet.core.shader.GlVertexLayout.layout(formatId);
         int stride = layout != null ? layout.strideBytes() : 0;
         int vertexCount = stride > 0 ? byteLength / stride : 0;

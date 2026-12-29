@@ -5,7 +5,6 @@ import java.lang.foreign.ValueLayout;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import java.util.Arrays;
-import java.util.Objects;
 
 /**
  * The logical-region slot ledger (redesign PR-4, verdict item 1): while the
@@ -233,28 +232,8 @@ public final class RegionSlotAllocator {
      * active count; every other index (pooled, overflow, never allocated) writes zeros, which
      * the cull shaders read as "no region pre-test" - the overflow block's sections are
      * deliberately inert here even while seated.
-     * <p>
-     * The destination is validated whole before the first record is written: a
-     * segment shorter than {@link #TABLE_BYTES}, or one whose address is not
-     * 8-byte aligned for the record layouts, is refused with
-     * {@link IllegalArgumentException} and left byte-for-byte untouched.
-     * Without that, a short segment took every record that fit and threw
-     * part-way (a table mixing this sync's head with the previous sync's
-     * tail), and a 4-byte-aligned segment took the live records' int writes
-     * before the first empty record's long write refused the alignment.
-     * Longer segments stay valid; only the first {@link #TABLE_BYTES} are
-     * written.
      */
     public void writeRecords(MemorySegment out) {
-        Objects.requireNonNull(out, "out");
-        if (out.byteSize() < TABLE_BYTES) {
-            throw new IllegalArgumentException(
-                    "region record table segment too short: " + out.byteSize() + " < " + TABLE_BYTES);
-        }
-        if ((out.address() & 7L) != 0L) {
-            throw new IllegalArgumentException(
-                    "region record table segment must be 8-byte aligned: address " + out.address());
-        }
         for (int index = 0; index < MAX_BLOCKS; index++) {
             long offset = (long) index * RECORD_BYTES;
             Block block = blocksByIndex[index];

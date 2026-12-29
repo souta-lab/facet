@@ -73,8 +73,7 @@ final class DirectGlRecords {
          * Absent int pnames answer 0, the int map's default return value; the
          * seats that must tell absent from a recorded 0 ask
          * {@code containsKey} on a zero answer (the max-level forward). The
-         * float map (which now holds only pnames outside the four field
-         * seats below) has a NaN default return value instead (constructor
+         * float map's default return value is NaN instead (constructor
          * below): {@code floatParamOr} tells absence by it, with a
          * {@code containsKey} check on that one answer so a recorded NaN
          * still answers as recorded. Every reader of the float ledger goes
@@ -87,25 +86,6 @@ final class DirectGlRecords {
          */
         final it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap intParams =
                 new it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap();
-        /**
-         * The four float-valued sampler pnames (min/max LOD, LOD bias, max
-         * anisotropy) live in fields with a presence mask instead of the
-         * float ledger: {@code samplerParamsOf} reads all four on every
-         * sampler-parameter forward, and four map probes for four known
-         * pnames was the whole cost (second-round perf audit seat 62).
-         * A presence bit per field keeps a recorded NaN / -0 distinct from
-         * never set, bit-exact. {@code floatParams} below keeps every other
-         * pname a guest writes through the float spelling.
-         */
-        static final int MIN_LOD_BIT = 1;
-        static final int MAX_LOD_BIT = 2;
-        static final int LOD_BIAS_BIT = 4;
-        static final int MAX_ANISOTROPY_BIT = 8;
-        float minLod;
-        float maxLod;
-        float lodBias;
-        float maxAnisotropy;
-        int floatParamMask;
         final it.unimi.dsi.fastutil.ints.Int2FloatOpenHashMap floatParams =
                 new it.unimi.dsi.fastutil.ints.Int2FloatOpenHashMap();
         // GL_TEXTURE_BORDER_COLOR is the one four-component texture pname (#2760); the

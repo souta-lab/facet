@@ -38,90 +38,17 @@ public final class McPatcherProperties {
         // instance afterwards - getAll() already refused the same write.
         // Copying each list once here keeps file order and contents, and
         // makes both accessors hand out only immutable views.
-        Map<String, List<String>> frozen = new LinkedHashMap<>((int) (values.size() / 0.75f) + 1);
+        Map<String, List<String>> frozen = new LinkedHashMap<>(values.size());
         values.forEach((key, list) -> frozen.put(key, List.copyOf(list)));
         this.values = Collections.unmodifiableMap(frozen);
     }
 
     public static McPatcherProperties parse(String text) {
-        // Second-round seat 402: routing the whole text through a
-        // StringReader/BufferedReader copied every physical line out
-        // into its own String before emit scanned it by bounds, and
-        // the entry map grew from the default capacity however many
-        // entries the file held. Scan the text in place instead:
-        // indexOf finds each line end, emit takes the line's bounds,
-        // and the map is presized from the text length. The reader
-        // route below splits on a lone CR as well as LF/CRLF, so a
-        // text carrying a lone CR keeps that route and its rulings
-        // exactly; every other break spelling (VT, FF, NEL, LS, PS)
-        // is ordinary content to both routes.
-        int length = text.length();
-        int cr = text.indexOf('\r');
-        while (cr >= 0) {
-            if (cr + 1 >= length || text.charAt(cr + 1) != '\n') {
-                try {
-                    return parse(new StringReader(text));
-                } catch (IOException e) {
-                    throw new IllegalStateException("StringReader cannot fail", e);
-                }
-            }
-            cr = text.indexOf('\r', cr + 1);
+        try {
+            return parse(new StringReader(text));
+        } catch (IOException e) {
+            throw new IllegalStateException("StringReader cannot fail", e);
         }
-        Map<String, List<String>> map = new LinkedHashMap<>(Math.min(1024, length / 16 + 16));
-        StringBuilder logical = null;
-        boolean continuing = false;
-        int pos = 0;
-        boolean firstLine = true;
-        while (pos < length) {
-            int newline = text.indexOf('\n', pos);
-            int lineEnd = newline < 0 ? length : newline;
-            if (lineEnd > pos && text.charAt(lineEnd - 1) == '\r') {
-                lineEnd--;
-            }
-            int lineStart = pos;
-            pos = newline < 0 ? length : newline + 1;
-            if (firstLine) {
-                firstLine = false;
-                if (lineEnd > lineStart && text.charAt(lineStart) == '\uFEFF') {
-                    lineStart++;
-                }
-            }
-            if (!continuing) {
-                int first = lineStart;
-                while (first < lineEnd && isAsciiWhitespace(text.charAt(first))) {
-                    first++;
-                }
-                if (first == lineEnd || text.charAt(first) == '#' || text.charAt(first) == '!') {
-                    continue;
-                }
-                if (!endsWithOddBackslashes(text, lineStart, lineEnd)) {
-                    emit(map, text, lineStart, lineEnd);
-                    continue;
-                }
-                if (logical == null) {
-                    logical = new StringBuilder();
-                }
-                logical.append(text, lineStart, lineEnd - 1);
-                continuing = true;
-                continue;
-            }
-            int pieceStart = lineStart;
-            while (pieceStart < lineEnd && isAsciiWhitespace(text.charAt(pieceStart))) {
-                pieceStart++;
-            }
-            if (endsWithOddBackslashes(text, lineStart, lineEnd)) {
-                logical.append(text, pieceStart, lineEnd - 1);
-                continue;
-            }
-            logical.append(text, pieceStart, lineEnd);
-            continuing = false;
-            emit(map, logical.toString());
-            logical.setLength(0);
-        }
-        if (logical != null && logical.length() > 0) {
-            emit(map, logical.toString());
-        }
-        return new McPatcherProperties(map);
     }
 
     public static McPatcherProperties parse(Reader reader) throws IOException {
@@ -190,10 +117,6 @@ public final class McPatcherProperties {
     }
 
     private static void emit(Map<String, List<String>> map, String logicalLine) {
-        emit(map, logicalLine, 0, logicalLine.length());
-    }
-
-    private static void emit(Map<String, List<String>> map, String logicalLine, int from, int to) {
         // Scan the logical line by bounds instead of copying it three
         // more times (the trimmed line, then each side of the separator,
         // then each side trimmed again): only the final key and value
@@ -201,11 +124,11 @@ public final class McPatcherProperties {
         // count stays inside the side being trimmed, exactly as it did
         // inside that side's substring - a backslash before the
         // separator never makes a value-side space escaped.
-        int start = from;
-        while (start < to && isAsciiWhitespace(logicalLine.charAt(start))) {
+        int start = 0;
+        while (start < logicalLine.length() && isAsciiWhitespace(logicalLine.charAt(start))) {
             start++;
         }
-        int end = trimmedEnd(logicalLine, start, to);
+        int end = trimmedEnd(logicalLine, start, logicalLine.length());
         if (start >= end) {
             return;
         }
@@ -323,12 +246,8 @@ public final class McPatcherProperties {
     }
 
     private static boolean endsWithOddBackslashes(String s) {
-        return endsWithOddBackslashes(s, 0, s.length());
-    }
-
-    private static boolean endsWithOddBackslashes(String s, int from, int to) {
         int n = 0;
-        for (int i = to - 1; i >= from && s.charAt(i) == '\\'; i--) {
+        for (int i = s.length() - 1; i >= 0 && s.charAt(i) == '\\'; i--) {
             n++;
         }
         return (n & 1) == 1;

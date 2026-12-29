@@ -142,7 +142,6 @@ public final class GLCommand {
     public static final int TEXGEN_FV = 157;         // [cmd:4][coord:4][pname:4][count:4][params:count*4f]
     public static final int TEXGEN_DV = 158;         // [cmd:4][coord:4][pname:4][count:4][params:count*8d]
     public static final int TEXGEN_IV = 159;         // [cmd:4][coord:4][pname:4][count:4][params:count*4]
-    public static final int DEPTH_RANGE = 160;       // [cmd:4][near:8d][far:8d] = 20 bytes
 
     public static final int COMPLEX_REF = 255;       // [cmd:4][index:4] = 8 bytes
 
@@ -254,7 +253,6 @@ public final class GLCommand {
             case TEXGEN_FV -> "TEXGEN_FV";
             case TEXGEN_DV -> "TEXGEN_DV";
             case TEXGEN_IV -> "TEXGEN_IV";
-            case DEPTH_RANGE -> "DEPTH_RANGE";
             default -> "UNKNOWN(" + opcode + ")";
         };
     }
@@ -319,7 +317,6 @@ public final class GLCommand {
 
             case GLCommand.TRANSLATE, GLCommand.SCALE -> 28;  // cmd + 3 doubles
             case GLCommand.CLEAR_DEPTH -> 12;  // cmd + 1 double
-            case GLCommand.DEPTH_RANGE -> 20;  // cmd + 2 doubles
             case GLCommand.ROTATE -> 36;  // cmd + 4 doubles
             case GLCommand.ORTHO, GLCommand.FRUSTUM -> 52;  // cmd + 6 doubles
 

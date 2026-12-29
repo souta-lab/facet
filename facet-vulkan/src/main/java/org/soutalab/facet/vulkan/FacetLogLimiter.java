@@ -2,6 +2,7 @@ package org.soutalab.facet.vulkan;
 
 import org.soutalab.facet.core.DebugProps;
 
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
@@ -76,11 +77,7 @@ public final class FacetLogLimiter {
         if (!java.util.Objects.equals(limitOverride, next)) {
             limitOverride = next;
             if (!PROPERTY_SET) {
-                for (AtomicLong count : BOUNDED_COUNTS) {
-                    if (count != null) {
-                        count.set(0);
-                    }
-                }
+                COUNTS.clear();
             }
         }
     }
@@ -121,61 +118,7 @@ public final class FacetLogLimiter {
             // One line per light level walked through; two per screen opened by a mod that rebuilds its shader.
             "FACET_HAND_LIGHT", "FACET_SHADER_PROGRAM_REFUSED");
 
-    /**
-     * One counter per bounded tag, in a fixed open-addressing table built from
-     * {@link #BOUNDED_TAGS} at class init: the bounded set is a compile-time list
-     * (a tag joins it by editing that list, never at runtime), so admission needs
-     * no map at all. A bounded tag's lines keep arriving for the whole session
-     * long after the limit cut them ({@code FACET_ACQ_SUBMIT} once per async
-     * submission, the per-draw tags once per draw), and the old shape paid two
-     * hash probes for each one - {@code BOUNDED_TAGS.contains} to learn the tag
-     * is bounded, then a {@code ConcurrentHashMap.get} to find its counter. Here
-     * one probe answers both: a slot holding the tag carries its counter, an
-     * empty slot means the tag is unlisted and passes uncounted. The table is
-     * written only during class init and read without locking afterwards; the
-     * counters themselves stay {@link AtomicLong}, so concurrent admissions and
-     * the {@link #setLimitOverride(Integer)} reset keep their old semantics. The
-     * capacity is a power of two at least three times the tag count, and class
-     * init fails loudly if the tag list outgrows that, rather than letting probe
-     * chains lengthen silently.
-     */
-    private static final int BOUNDED_TABLE_MASK = 127;
-    private static final String[] BOUNDED_TABLE_TAGS = new String[BOUNDED_TABLE_MASK + 1];
-    private static final AtomicLong[] BOUNDED_COUNTS = new AtomicLong[BOUNDED_TABLE_MASK + 1];
-
-    static {
-        if (BOUNDED_TAGS.size() * 3 > BOUNDED_TABLE_TAGS.length) {
-            throw new IllegalStateException("bounded tag table too small for " + BOUNDED_TAGS.size() + " tags");
-        }
-        for (String tag : BOUNDED_TAGS) {
-            int slot = boundedSlot(tag);
-            while (BOUNDED_TABLE_TAGS[slot] != null) {
-                slot = (slot + 1) & BOUNDED_TABLE_MASK;
-            }
-            BOUNDED_TABLE_TAGS[slot] = tag;
-            BOUNDED_COUNTS[slot] = new AtomicLong();
-        }
-    }
-
-    private static int boundedSlot(String tag) {
-        int hash = tag.hashCode();
-        return (hash ^ (hash >>> 16)) & BOUNDED_TABLE_MASK;
-    }
-
-    /** {@return the bounded tag's counter}, or null when the tag is not bounded. */
-    private static AtomicLong counterFor(String tag) {
-        int slot = boundedSlot(tag);
-        while (true) {
-            String seated = BOUNDED_TABLE_TAGS[slot];
-            if (seated == null) {
-                return null;
-            }
-            if (seated.equals(tag)) {
-                return BOUNDED_COUNTS[slot];
-            }
-            slot = (slot + 1) & BOUNDED_TABLE_MASK;
-        }
-    }
+    private static final Map<String, AtomicLong> COUNTS = new ConcurrentHashMap<String, AtomicLong>();
 
     private FacetLogLimiter() {
     }
@@ -241,7 +184,7 @@ public final class FacetLogLimiter {
 
     /** {@return whether the tag is one of the named {@link #BOUNDED_TAGS}}. */
     static boolean isBounded(String tag) {
-        return tag != null && counterFor(tag) != null;
+        return tag != null && BOUNDED_TAGS.contains(tag);
     }
 
     /**
@@ -264,15 +207,21 @@ public final class FacetLogLimiter {
      * same as the emit path's. A null or unlisted tag passes uncounted, as in admit.
      */
     public static boolean admitTag(String tag) {
-        if (tag == null) {
+        if (tag == null || !isBounded(tag) || PeriodicLog.enabled() || VulkanDiagnostics.enabled()) {
             return true;
         }
-        // One table probe answers bounded-or-not and finds the counter; an
-        // unlisted tag and the diagnostics/periodic-log opt-ins pass uncounted,
-        // exactly as before.
-        AtomicLong count = counterFor(tag);
-        if (count == null || PeriodicLog.enabled() || VulkanDiagnostics.enabled()) {
-            return true;
+        // Get first, computeIfAbsent only on a tag's first sight: a bounded tag's
+        // lines keep arriving for the whole session (FACET_ACQ_SUBMIT once per
+        // async submission, the per-draw tags once per draw) long after the limit
+        // cut them, and ConcurrentHashMap.computeIfAbsent synchronizes on the
+        // bin head even when the key is already present, so every suppressed
+        // line paid a monitor enter/exit to find the counter it already had.
+        // get() is the lock-free read; racing first sights still meet in
+        // computeIfAbsent, so one counter per tag and the counts, admission
+        // boundary and suppression summary are exactly as before.
+        AtomicLong count = COUNTS.get(tag);
+        if (count == null) {
+            count = COUNTS.computeIfAbsent(tag, ignored -> new AtomicLong());
         }
         return count.incrementAndGet() <= limit();
     }
@@ -287,18 +236,14 @@ public final class FacetLogLimiter {
     public static String suppressionSummary() {
         long suppressed = 0;
         StringBuilder byTag = new StringBuilder();
-        for (int slot = 0; slot < BOUNDED_TABLE_TAGS.length; slot++) {
-            String tag = BOUNDED_TABLE_TAGS[slot];
-            if (tag == null) {
-                continue;
-            }
-            long over = BOUNDED_COUNTS[slot].get() - limit();
+        for (Map.Entry<String, AtomicLong> entry : COUNTS.entrySet()) {
+            long over = entry.getValue().get() - limit();
             if (over > 0) {
                 suppressed += over;
                 if (byTag.length() > 0) {
                     byTag.append(",");
                 }
-                byTag.append(tag).append("=").append(over);
+                byTag.append(entry.getKey()).append("=").append(over);
             }
         }
         String summary = "logLimitSuppressed=" + suppressed;

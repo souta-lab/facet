@@ -6,12 +6,7 @@ package org.soutalab.facet.vulkan.batch;
  * first quad, quad count, instance-data index, texture slot - kept in parallel arrays so capturing
  * thousands of small draws allocates nothing per item. The stage-3 distance key rides as one
  * more parallel column ({@link #distanceKey(int)}). The store is reused across frames:
- * {@link #clear()} only resets the size, so the getters refuse an index outside
- * {@code [0, size)} rather than reading a previous frame's item out of the stale
- * capacity, and {@link #append} refuses an item the plan compiler cannot draw as
- * recorded: a quad range outside the shared index buffer, a flag bit no reader
- * defines, or a distance key outside {@code NO_DISTANCE}/{@code 0..0xFFFF} (the
- * rank masks it to 16 bits, so a larger key would silently alias a nearer one).
+ * {@link #clear()} only resets the size.
  *
  * <p>Threading: render thread only, like the capture path it serves.
  */
@@ -64,20 +59,6 @@ public final class DrawItemStore {
 
     public int append(long sortKey, int vertexOffset, int firstQuad, int quadCount,
                       int instanceDataIndex, int textureSlot, int itemFlags, int distanceKey) {
-        if (firstQuad < 0 || quadCount < 0
-                || firstQuad > SharedQuadIndex.MAX_QUADS - quadCount) {
-            throw new IllegalArgumentException("quad range firstQuad=" + firstQuad
-                    + " quadCount=" + quadCount + " outside the shared index buffer's "
-                    + SharedQuadIndex.MAX_QUADS + " quads");
-        }
-        if ((itemFlags & ~(FLAG_ORDERED | FLAG_TEXTURE_IN_RECORD)) != 0) {
-            throw new IllegalArgumentException("unknown draw item flags " + itemFlags);
-        }
-        if (distanceKey != DrawSortKey.NO_DISTANCE
-                && (distanceKey < 0 || distanceKey > 0xFFFF)) {
-            throw new IllegalArgumentException("distanceKey " + distanceKey
-                    + " is neither NO_DISTANCE nor a 16-bit quantized distance");
-        }
         if (this.size == this.sortKeys.length) {
             grow();
         }
@@ -105,14 +86,6 @@ public final class DrawItemStore {
         this.distanceKeys = java.util.Arrays.copyOf(this.distanceKeys, capacity);
     }
 
-    private int checkIndex(int index) {
-        if (index < 0 || index >= this.size) {
-            throw new IndexOutOfBoundsException(
-                    "draw item index " + index + " outside [0, " + this.size + ")");
-        }
-        return index;
-    }
-
     public int size() {
         return this.size;
     }
@@ -122,31 +95,31 @@ public final class DrawItemStore {
     }
 
     public long sortKey(int index) {
-        return this.sortKeys[checkIndex(index)];
+        return this.sortKeys[index];
     }
 
     public int vertexOffset(int index) {
-        return this.vertexOffsets[checkIndex(index)];
+        return this.vertexOffsets[index];
     }
 
     public int firstQuad(int index) {
-        return this.firstQuads[checkIndex(index)];
+        return this.firstQuads[index];
     }
 
     public int quadCount(int index) {
-        return this.quadCounts[checkIndex(index)];
+        return this.quadCounts[index];
     }
 
     public int instanceDataIndex(int index) {
-        return this.instanceDataIndices[checkIndex(index)];
+        return this.instanceDataIndices[index];
     }
 
     public int textureSlot(int index) {
-        return this.textureSlots[checkIndex(index)];
+        return this.textureSlots[index];
     }
 
     public int flags(int index) {
-        return this.flags[checkIndex(index)];
+        return this.flags[index];
     }
 
     /**
@@ -156,6 +129,6 @@ public final class DrawItemStore {
      * the ranking in {@link ImmediateBatcher#endFrame()}.
      */
     public int distanceKey(int index) {
-        return this.distanceKeys[checkIndex(index)];
+        return this.distanceKeys[index];
     }
 }

@@ -10,9 +10,8 @@ import java.util.function.IntConsumer;
  * textures the terrain currently in the renderer actually samples, counted per texture
  * index over the sections that use them.
  * <p>
- * The gate's per-sprite activity is a deadline a mark stamps
- * ({@code SpriteActivityWindow}, #3366) - it expires a bounded window after the last
- * mark - so the set behind it has to be re-fed for as long as a sprite stays in use,
+ * The gate's per-sprite activity flag is consume-once - the animation pass reads it and
+ * it clears - so the set behind it has to be re-fed for as long as a sprite stays in use,
  * not only at the moment its geometry is built. Before this ledger the only feeds were
  * build-time UV queries and item renders: a section's sprites were marked while chunks
  * were still being built around the player and never again once building settled, so

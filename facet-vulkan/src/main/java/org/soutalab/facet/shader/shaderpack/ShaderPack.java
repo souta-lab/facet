@@ -784,31 +784,16 @@ public class ShaderPack {
 		String location = null;
 		if (colon >= 0) {
 			int secondColon = path.indexOf(':', colon + 1);
-			// The two rulings need no walk over the location text itself.
-			// With no second colon, every character after the first one is
-			// location text, so a location exists exactly when one follows.
-			// With a second colon and a non-colon last character, that last
-			// character is past the second colon, so there is a location
-			// and more than two parts. Only a value ending in a colon past
-			// a second colon still needs a scan, and only past that second
-			// colon: any non-colon there is the extra part, and a location
-			// also exists when text sits between the two colons (it cannot
-			// contain a colon, by construction of secondColon).
-			boolean hasLocation;
+			boolean hasLocation = false;
 			boolean moreThanTwoParts = false;
-			if (secondColon < 0) {
-				hasLocation = colon + 1 < path.length();
-			} else if (path.charAt(path.length() - 1) != ':') {
-				hasLocation = true;
-				moreThanTwoParts = true;
-			} else {
-				for (int i = secondColon + 1; i < path.length(); i++) {
-					if (path.charAt(i) != ':') {
+			for (int i = colon + 1; i < path.length(); i++) {
+				if (path.charAt(i) != ':') {
+					hasLocation = true;
+					if (secondColon >= 0 && i > secondColon) {
 						moreThanTwoParts = true;
 						break;
 					}
 				}
-				hasLocation = secondColon > colon + 1 || moreThanTwoParts;
 			}
 			if (!hasLocation) {
 				ShaderLogger.LOGGER.warn("Resource location " + path + " has no location part, treating it as a plain texture path");

@@ -654,6 +654,12 @@ public final class GLSMRasterizer {
         }
 
     public static void glMinSampleShading(float value) {
+            // A non-finite rate is refused whole, before display-list recording:
+            // the [0,1] clamp below passes NaN straight through, and a recorded
+            // NaN would poison the seat again on replay.
+            if (!Float.isFinite(value)) {
+                return;
+            }
             final RecordMode mode = DisplayListManager.getRecordMode();
             if (mode != RecordMode.NONE) {
                 DisplayListManager.recordMinSampleShading(value);
@@ -661,28 +667,9 @@ public final class GLSMRasterizer {
                     return;
                 }
             }
-            // GL clamps the rate into [0,1] rather than erroring, so an
-            // infinite rate clamps to the nearer end like glSampleCoverage
-            // above. NaN cannot be clamped into order (Math.min/Math.max
-            // pass it straight through), so the whole call is refused with
-            // GL_INVALID_VALUE and neither seat moves. Validation sits
-            // after display-list recording and before
-            // beforeUncapturedStateChange(), so a refused call bumps no
-            // batch-state generation, compile-only records silently, and
-            // replay (which re-enters here) records the error again. This
-            // seat is the one authority: the GLSM record the
-            // GL_MIN_SAMPLE_SHADING_VALUE query answers from and the
-            // indexed record are written together, so the capture and
-            // hint routes converge here instead of moving one record
-            // while the query answered the other.
-            if (Float.isNaN(value)) {
-                EXECUTOR.recordError(GL11.GL_INVALID_VALUE);
-                return;
-            }
-            final float clamped = Math.max(0.0f, Math.min(1.0f, value));
             beforeUncapturedStateChange();
-            ctx().minSampleShadingValue = clamped;
-            org.soutalab.facet.vulkan.GlsmIndexedRasterState.current().minSampleShading(clamped);
+            // GL clamps the rate into [0,1] rather than erroring.
+            ctx().minSampleShadingValue = Math.max(0.0f, Math.min(1.0f, value));
         }
 
     public static void glPrimitiveBoundingBox(float minX, float minY, float minZ, float minW,

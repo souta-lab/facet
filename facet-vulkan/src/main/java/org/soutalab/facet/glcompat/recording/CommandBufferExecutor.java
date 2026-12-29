@@ -523,12 +523,6 @@ public final class CommandBufferExecutor {
                     ptr += 8;
                     GLSMDepthStencilAlpha.glClearDepth(depth);
                 }
-                case GLCommand.DEPTH_RANGE -> {
-                    final double near = memGetDouble(ptr);
-                    final double far = memGetDouble(ptr + 8);
-                    ptr += 16;
-                    GLSMDepthStencilAlpha.glDepthRange(near, far);
-                }
                 case GLCommand.BLEND_COLOR -> {
                     final float r = memGetFloat(ptr);
                     final float g = memGetFloat(ptr + 4);

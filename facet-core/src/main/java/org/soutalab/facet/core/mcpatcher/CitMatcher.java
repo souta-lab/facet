@@ -1461,167 +1461,194 @@ public final class CitMatcher {
         return true;
     }
 
+    // The plain-integer range token shape -?\d+ on the caller's
+    // bounds, scanned in place. \d without UNICODE_CHARACTER_CLASS
+    // is ASCII digits only, so a Unicode digit token still falls
+    // through to the range shape and refuses, exactly as before; a
+    // leading + still refuses too.
+    private static boolean isPlainIntegerToken(String spec, int start, int end) {
+        int i = start < end && spec.charAt(start) == '-' ? start + 1 : start;
+        if (i >= end) {
+            return false;
+        }
+        for (; i < end; i++) {
+            char c = spec.charAt(i);
+            if (c < '0' || c > '9') {
+                return false;
+            }
+        }
+        return true;
+    }
+
     /**
      * Parses a {@code range:} body: a space-delimited list of plain
      * integers and {@code X-Y} ranges, in any order (OptiDocs form).
      * A missing upper bound means 65535, negative bounds are
      * parenthesised ({@code (-9)-(-5)}), and a leading {@code -} alone
-     * is a plain negative integer, not a range. Returns the pairs
-     * flat ({@code [lo0, hi0, lo1, hi1, ...]}), or null when any
-     * token is malformed, reversed, or out of {@code long} range, so
-     * the rule refuses at parse instead of matching nothing silently.
+     * is a plain negative integer, not a range. Returns the
+     * {@code [lo, hi]} pairs, or null when any token is malformed,
+     * reversed, or out of {@code long} range, so the rule refuses at
+     * parse instead of matching nothing silently.
      */
-    static long[] parseRange(String spec) {
+    static List<long[]> parseRange(String spec) {
         return spec == null ? null : parseRange(spec, 0, spec.length());
     }
 
-    private static long[] parseRange(String spec, int from, int to) {
-        // One pass per bound into one flat pair array instead of a
-        // blank pre-scan, a plain-token scan, a bound-end scan, a
-        // signed-zero rescan and a parse rescan per bound, landing
-        // in a list of per-range arrays: rangeMatches reparses the
-        // body on every evaluation. The token separator is exactly
-        // the old \s set (isRawSpace), so maximal non-space runs are
-        // the split's tokens. A token whose first character cannot
-        // start a bound refuses before the pair array exists, and a
-        // blank body allocates nothing. Rulings are unchanged.
-        long[] ranges = null;
-        int count = 0;
+    private static List<long[]> parseRange(String spec, int from, int to) {
+        if (isAsciiBlank(spec, from, to)) {
+            return null;
+        }
+        // Tokens and bounds scanned in place on the spec instead of
+        // a trim copy, a regex split into a token array, and a
+        // Matcher plus group substrings per range token:
+        // rangeMatches reparses the body on every evaluation. The
+        // token separator is exactly the old \s set (isRawSpace),
+        // so maximal non-space runs are the split's tokens, and
+        // the bound scan below is the old
+        // (\(-\d+\)|\d+)-(\(-\d+\)|\d+)? shape read left to right;
+        // the alternatives start with different characters, so no
+        // backtracking case exists. Rulings are unchanged.
+        List<long[]> ranges = new ArrayList<>();
+        int length = to;
         int pos = from;
-        while (pos < to) {
-            while (pos < to && isRawSpace(spec.charAt(pos))) {
+        while (pos < length) {
+            while (pos < length && isRawSpace(spec.charAt(pos))) {
                 pos++;
             }
-            if (pos >= to) {
+            if (pos >= length) {
                 break;
             }
             int start = pos;
-            while (pos < to && !isRawSpace(spec.charAt(pos))) {
+            while (pos < length && !isRawSpace(spec.charAt(pos))) {
                 pos++;
             }
             int end = pos;
-            char first = spec.charAt(start);
-            if ((first < '0' || first > '9') && first != '(' && first != '-') {
-                return null;
-            }
-            if (ranges == null) {
-                ranges = new long[2];
-            } else if (count * 2 + 2 > ranges.length) {
-                ranges = Arrays.copyOf(ranges, ranges.length * 2);
-            }
-            int firstEnd = scanRangeBound(spec, start, end, ranges, count * 2);
-            if (firstEnd < 0) {
-                return null;
-            }
-            long lo = ranges[count * 2];
-            long hi;
-            if (firstEnd == end) {
-                // A parenthesised bound alone is not a plain integer.
-                if (first == '(') {
+            try {
+                if (isPlainIntegerToken(spec, start, end)) {
+                    if (isSignedZero(spec, start, end)) {
+                        return null;
+                    }
+                    long value = parseLongSpan(spec, start, end);
+                    ranges.add(new long[]{value, value});
+                    continue;
+                }
+                int firstEnd = rangeBoundEnd(spec, start, end);
+                if (firstEnd < 0 || firstEnd >= end
+                        || spec.charAt(firstEnd) != '-') {
                     return null;
                 }
-                hi = lo;
-            } else if (first == '-') {
-                // A plain negative cannot open a range; the
-                // parenthesised spelling is the range form.
-                return null;
-            } else if (spec.charAt(firstEnd) == '-') {
-                if (firstEnd + 1 == end) {
+                int secondStart = firstEnd + 1;
+                long lo;
+                long hi;
+                if (secondStart == end) {
+                    if (isSignedZero(spec, start, firstEnd)) {
+                        return null;
+                    }
+                    lo = parseLongSpan(spec, start, firstEnd);
                     hi = 65535L;
                 } else {
-                    // The upper bound is digits or parenthesised
-                    // negative, never a plain negative.
-                    if (spec.charAt(firstEnd + 1) == '-') {
+                    int secondEnd = rangeBoundEnd(spec, secondStart, end);
+                    if (secondEnd != end
+                            || isSignedZero(spec, start, firstEnd)
+                            || isSignedZero(spec, secondStart, secondEnd)) {
                         return null;
                     }
-                    int secondEnd = scanRangeBound(spec, firstEnd + 1, end,
-                            ranges, count * 2 + 1);
-                    if (secondEnd != end) {
-                        return null;
-                    }
-                    hi = ranges[count * 2 + 1];
+                    lo = parseLongSpan(spec, start, firstEnd);
+                    hi = parseLongSpan(spec, secondStart, secondEnd);
                 }
-            } else {
+                if (lo > hi) {
+                    return null;
+                }
+                ranges.add(new long[]{lo, hi});
+            } catch (NumberFormatException e) {
                 return null;
             }
-            if (lo > hi) {
-                return null;
-            }
-            ranges[count * 2 + 1] = hi;
-            count++;
         }
-        if (count == 0) {
-            return null;
-        }
-        return count * 2 == ranges.length
-                ? ranges : Arrays.copyOf(ranges, count * 2);
+        return ranges.isEmpty() ? null : ranges;
     }
 
     /**
-     * One range bound at {@code start} — {@code (-\d+)}, {@code -\d+}
-     * or {@code \d+} — scanned and accumulated in the same pass,
-     * writing the value into {@code ranges[slot]} and returning the
-     * end index, or -1 when the text there is none of those, is a
-     * signed zero ({@code -0}/{@code (-0)}: {@code Long.parseLong}
-     * would land it as plain {@code 0}, even though the grammar
-     * writes neither and other garbled bounds already refuse the
-     * rule whole, mirroring the signed-zero damage/weight/height
-     * spellings), or overflows {@code long}. ASCII digits only, as
-     * {@code \d} read. Accumulation is negative so
-     * {@code Long.MIN_VALUE} parses and one past either end refuses.
-     * Which bound spellings a position accepts is the caller's
-     * ruling, checked on the returned end and first character.
+     * End index of one range bound at {@code start} — the old
+     * {@code \(-\d+\)} or {@code \d+} alternative — or -1 when the
+     * text there is neither. ASCII digits only, as {@code \d} read.
      */
-    private static int scanRangeBound(String spec, int start, int end,
-            long[] ranges, int slot) {
+    private static int rangeBoundEnd(String spec, int start, int end) {
         int i = start;
-        boolean parenthesised = i < end && spec.charAt(i) == '(';
-        if (parenthesised) {
+        if (i < end && spec.charAt(i) == '(') {
             i++;
             if (i >= end || spec.charAt(i) != '-') {
                 return -1;
             }
+            i++;
+            int digits = i;
+            while (i < end && spec.charAt(i) >= '0' && spec.charAt(i) <= '9') {
+                i++;
+            }
+            if (i == digits || i >= end || spec.charAt(i) != ')') {
+                return -1;
+            }
+            return i + 1;
         }
-        boolean negative = i < end && spec.charAt(i) == '-';
+        while (i < end && spec.charAt(i) >= '0' && spec.charAt(i) <= '9') {
+            i++;
+        }
+        return i == start ? -1 : i;
+    }
+
+    /**
+     * A signed-zero bound ({@code -0} plain, {@code (-0)} parenthesised)
+     * on the caller's bounds: {@code Long.parseLong} would land it as
+     * plain {@code 0}, even though the grammar writes neither and
+     * other garbled bounds already refuse the rule whole, mirroring
+     * the signed-zero damage/weight/height spellings.
+     */
+    private static boolean isSignedZero(String spec, int start, int end) {
+        int i = start < end && spec.charAt(start) == '(' ? start + 1 : start;
+        int boundEnd = i > start ? end - 1 : end;
+        if (boundEnd - i <= 1 || spec.charAt(i) != '-') {
+            return false;
+        }
+        for (int j = i + 1; j < boundEnd; j++) {
+            if (spec.charAt(j) != '0') {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * {@code Long.parseLong} on a span the scans above already
+     * proved is an optional parenthesised wrapper around an
+     * optional {@code -} and ASCII digits, with the same overflow
+     * refusal: accumulate negatively so {@code Long.MIN_VALUE}
+     * parses and one past either end throws.
+     */
+    private static long parseLongSpan(String spec, int start, int end) {
+        int i = start;
+        int boundEnd = end;
+        if (spec.charAt(i) == '(') {
+            i++;
+            boundEnd--;
+        }
+        boolean negative = spec.charAt(i) == '-';
         if (negative) {
             i++;
         }
-        int digits = i;
-        boolean nonzero = false;
         long limit = negative ? Long.MIN_VALUE : -Long.MAX_VALUE;
         long multmin = limit / 10;
         long result = 0;
-        while (i < end) {
-            char c = spec.charAt(i);
-            if (c < '0' || c > '9') {
-                break;
-            }
-            int digit = c - '0';
-            nonzero |= digit != 0;
+        for (; i < boundEnd; i++) {
+            int digit = spec.charAt(i) - '0';
             if (result < multmin) {
-                return -1;
+                throw new NumberFormatException("range bound overflow");
             }
             result *= 10;
             if (result < limit + digit) {
-                return -1;
+                throw new NumberFormatException("range bound overflow");
             }
             result -= digit;
-            i++;
         }
-        if (i == digits) {
-            return -1;
-        }
-        if (parenthesised) {
-            if (i >= end || spec.charAt(i) != ')') {
-                return -1;
-            }
-            i++;
-        }
-        if (negative && !nonzero) {
-            return -1;
-        }
-        ranges[slot] = negative ? result : -result;
-        return i;
+        return negative ? result : -result;
     }
 
     /**
@@ -1634,13 +1661,13 @@ public final class CitMatcher {
                 || value instanceof Integer || value instanceof Long)) {
             return false;
         }
-        long[] ranges = parseRange(spec, start, spec.length());
+        List<long[]> ranges = parseRange(spec, start, spec.length());
         if (ranges == null) {
             return false;
         }
         long actual = ((Number) value).longValue();
-        for (int i = 0; i < ranges.length; i += 2) {
-            if (actual >= ranges[i] && actual <= ranges[i + 1]) {
+        for (long[] range : ranges) {
+            if (actual >= range[0] && actual <= range[1]) {
                 return true;
             }
         }

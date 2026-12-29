@@ -547,11 +547,6 @@ final class DirectGlFramebufferController {
 
     /** glFramebufferParameteri seat: the default-shape ledger a no-attachments FBO reads. */
     public void framebufferParameteri(int target, int pname, int param) {
-        if (target != GL_FRAMEBUFFER && target != GL_DRAW_FRAMEBUFFER
-                && target != GL_READ_FRAMEBUFFER) {
-            this.shell.stateTracker.recordError(0x0500); // GL_INVALID_ENUM
-            return;
-        }
         setFramebufferParameter(currentFramebuffer(target), pname, param);
     }
 
@@ -560,44 +555,16 @@ final class DirectGlFramebufferController {
         setFramebufferParameter(this.framebuffers.get(framebuffer), pname, param);
     }
 
-    // The five defined pnames are the whole table: an undefined pname is
-    // GL_INVALID_ENUM, a negative width/height/layers/samples or a
-    // fixed-sample-locations value other than GL_TRUE/GL_FALSE is
-    // GL_INVALID_VALUE, and a refused call moves no ledger entry.
-    // Validation runs before the record lookup result is used, so the
-    // refusal records its error even when the bound/named framebuffer
-    // has no internal record (default or external name); a valid call
-    // on such a name stays the existing silent no-op. Unguarded, an
-    // undefined pname vanished and a negative size was stored, both
-    // with GL_NO_ERROR.
-    private void setFramebufferParameter(DirectGlRecords.Framebuffer rec, int pname, int param) {
-        switch (pname) {
-            case 0x9310, 0x9311, 0x9312, 0x9313 -> { // DEFAULT_WIDTH/HEIGHT/LAYERS/SAMPLES
-                if (param < 0) {
-                    this.shell.stateTracker.recordError(0x0501); // GL_INVALID_VALUE
-                    return;
-                }
-            }
-            case 0x9314 -> { // GL_FRAMEBUFFER_DEFAULT_FIXED_SAMPLE_LOCATIONS
-                if (param != 0 && param != 1) {
-                    this.shell.stateTracker.recordError(0x0501); // GL_INVALID_VALUE
-                    return;
-                }
-            }
-            default -> {
-                this.shell.stateTracker.recordError(0x0500); // GL_INVALID_ENUM
-                return;
-            }
-        }
+    private static void setFramebufferParameter(DirectGlRecords.Framebuffer rec, int pname, int param) {
         if (rec == null) {
             return;
         }
         switch (pname) {
-            case 0x9310 -> rec.defaultWidth = param;
-            case 0x9311 -> rec.defaultHeight = param;
-            case 0x9312 -> rec.defaultLayers = param;
-            case 0x9313 -> rec.defaultSamples = param;
-            case 0x9314 -> rec.defaultFixedSampleLocations = param;
+            case 0x9310 -> rec.defaultWidth = param; // GL_FRAMEBUFFER_DEFAULT_WIDTH
+            case 0x9311 -> rec.defaultHeight = param; // GL_FRAMEBUFFER_DEFAULT_HEIGHT
+            case 0x9312 -> rec.defaultLayers = param; // GL_FRAMEBUFFER_DEFAULT_LAYERS
+            case 0x9313 -> rec.defaultSamples = param; // GL_FRAMEBUFFER_DEFAULT_SAMPLES
+            case 0x9314 -> rec.defaultFixedSampleLocations = param != 0 ? 1 : 0;
             default -> { }
         }
     }

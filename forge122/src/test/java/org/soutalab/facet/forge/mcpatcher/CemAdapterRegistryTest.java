@@ -9,7 +9,6 @@ import net.minecraft.client.model.ModelCow;
 import net.minecraft.client.model.ModelGhast;
 import net.minecraft.client.model.ModelMagmaCube;
 import net.minecraft.client.model.ModelSlime;
-import net.minecraft.client.model.ModelEnderMite;
 import net.minecraft.client.model.ModelSquid;
 import net.minecraft.client.model.ModelRenderer;
 import net.minecraft.client.model.ModelSpider;
@@ -18,7 +17,6 @@ import net.minecraft.client.model.ModelWitch;
 import net.minecraft.client.model.ModelZombie;
 import net.minecraft.entity.monster.EntityBlaze;
 import net.minecraft.entity.monster.EntityCaveSpider;
-import net.minecraft.entity.monster.EntityEndermite;
 import net.minecraft.entity.monster.EntityGhast;
 import net.minecraft.entity.monster.EntityMagmaCube;
 import net.minecraft.entity.monster.EntitySlime;
@@ -58,9 +56,7 @@ class CemAdapterRegistryTest {
                 // magma cube batch (round 23 F35)
                 "magma_cube",
                 // squid batch (issue #5926)
-                "squid",
-                // endermite batch (issue #5926)
-                "endermite"}) {
+                "squid"}) {
             assertNotNull(CemAdapterRegistry.adapterForModel(kind), kind);
         }
         assertNull(CemAdapterRegistry.adapterForModel("unknown_kind"));
@@ -289,27 +285,5 @@ class CemAdapterRegistryTest {
         // No registered parent kind: squid resolves to itself only.
         assertEquals(List.of("squid"),
                 CemAdapterRegistry.modelNamesForClass(EntitySquid.class));
-    }
-
-    @Test
-    void endermitePartsResolveAgainstVanillaModelFields() {
-        // Issue #5926: every registered part id resolves against the vanilla
-        // ModelEnderMite (resolved key set equals the table key set, so a
-        // renamed/missing vanilla field or out-of-range segment index
-        // fails), and each segment is a distinct renderer. The model's
-        // bodyParts array is package-private, so identity is pinned by
-        // distinctness and the boundary parts rather than direct access.
-        Map<String, ModelRenderer> parts = CemAdapterRegistry.resolveParts(
-                new ModelEnderMite(), CemAdapterRegistry.adapterForModel("endermite"));
-        assertEquals(CemAdapterRegistry.adapterForModel("endermite").partFields().keySet(),
-                parts.keySet());
-        assertEquals(4, parts.size());
-        assertEquals(4, new java.util.HashSet<>(parts.values()).size());
-        assertNotNull(parts.get("body1"));
-        assertNotNull(parts.get("body4"));
-
-        // No registered parent kind: endermite resolves to itself only.
-        assertEquals(List.of("endermite"),
-                CemAdapterRegistry.modelNamesForClass(EntityEndermite.class));
     }
 }

@@ -36,14 +36,6 @@ final class PackUpsampleSetLedger {
     private boolean needsWrite;
 
     PackUpsampleSetLedger(int slots) {
-        // The slot table is frozen at this size and acquire indexes it by
-        // slot, so a ledger with no slots could never serve an acquire
-        // (and a negative count died as an unnamed array-size error).
-        // Refuse both here, where the table is built; the sole caller
-        // already clamps frames in flight to at least one.
-        if (slots < 1) {
-            throw new IllegalArgumentException("slots must be at least 1: " + slots);
-        }
         this.views = new long[slots][VIEWS_PER_SET * 4];
         this.epochs = new long[slots][4];
         this.counts = new int[slots];
@@ -64,17 +56,6 @@ final class PackUpsampleSetLedger {
             // while its recording can still be submitted.
             throw new IllegalArgumentException(
                     "epoch " + epoch + " is before the epoch at frame head " + epochAtFrameHead);
-        }
-        // The slot indexes the frozen per-slot tables directly, so a
-        // slot outside them died as a bare array-index error naming
-        // neither the slot nor the table size. Refuse it before any
-        // state moves (needsWrite included), after the epoch-order
-        // refusal above so that precedence is unchanged. The sole
-        // caller floor-mods its frame slot into range, so no real
-        // acquire changes.
-        if (slot < 0 || slot >= views.length) {
-            throw new IllegalArgumentException(
-                    "slot " + slot + " outside 0.." + (views.length - 1));
         }
         long[] slotViews = views[slot];
         long[] slotEpochs = epochs[slot];

@@ -11,7 +11,6 @@ import org.soutalab.facet.shader.shaderpack.option.menu.OptionMenuLinkElement;
 import org.soutalab.facet.shader.shaderpack.option.menu.OptionMenuOptionElement;
 import org.soutalab.facet.shader.shaderpack.option.menu.OptionMenuProfileElement;
 import org.soutalab.facet.shader.shaderpack.option.menu.OptionMenuStringOptionElement;
-import org.soutalab.facet.shader.shaderpack.option.menu.OptionMenuSubElementScreen;
 import org.soutalab.facet.shader.shaderpack.option.menu.ProfileElementTracker;
 import org.soutalab.facet.shader.shaderpack.option.values.OptionValues;
 import org.soutalab.facet.shader.shaderpack.option.values.PendingOptionValues;
@@ -142,46 +141,6 @@ public class FacetShaderPackScreen extends GuiScreen {
         return true;
     }
 
-    /**
-     * Enters a sub-screen and returns the new scroll offset. Scroll is one
-     * offset shared with the pack list above the menu, and it was never
-     * reset on push or pop, so entering a sub-screen while scrolled deep
-     * started mid-list and popping back kept the sub-screen's offset
-     * (#4061). The rule is reset to the top both ways, not a remembered
-     * offset per level. Pure seat, as {@link #resetStackForMenu}.
-     */
-    static <T> int pushSubScreen(Deque<T> stack, T target) {
-        stack.push(target);
-        return 0;
-    }
-
-    /** Leaves one sub-screen level; see {@link #pushSubScreen}. Empty stack is a no-op. */
-    static int popSubScreen(Deque<?> stack) {
-        if (!stack.isEmpty()) {
-            stack.pop();
-        }
-        return 0;
-    }
-
-    /** Whether ESC steps back one sub-screen level instead of leaving to the parent. */
-    static boolean escapePopsSubScreen(int stackDepth) {
-        return stackDepth > 0;
-    }
-
-    /**
-     * The header title: the plain title at the root, and inside a
-     * sub-screen a breadcrumb naming it, so the header says where the
-     * user is (#4061). {@code subScreenName} is the same
-     * {@code screen.<id>} pack text (raw id fallback) the link row
-     * shows; null or empty means the root.
-     */
-    static String headerTitle(String baseTitle, String subScreenName) {
-        if (subScreenName == null || subScreenName.isEmpty()) {
-            return baseTitle;
-        }
-        return baseTitle + " > " + subScreenName;
-    }
-
     /** The active pack's own text for {@code key} in the game language, or {@code raw}. */
     private String packText(String key, String raw) {
         return runtime().translate(mc.gameSettings.language, key, raw);
@@ -217,24 +176,13 @@ public class FacetShaderPackScreen extends GuiScreen {
         drawRect(px, top, px + pw, top + 1, BORDER);
         drawRect(px, bottom - 1, px + pw, bottom, BORDER);
 
-        // Sync before the title and the scroll offset are read, so a stack
-        // left over from a replaced compile cannot name a stale sub-screen
-        // (or keep its scroll) for one frame.
-        OptionMenuContainer menu = syncScreenStack();
-        String subScreenName = !screenStack.isEmpty()
-                && screenStack.peek() instanceof OptionMenuSubElementScreen sub
-                ? packText("screen." + sub.screenId, sub.screenId)
-                : null;
-        String title = headerTitle(I18n.format("facet.options.shaders.title"), subScreenName);
+        String title = I18n.format("facet.options.shaders.title");
+        drawString(fontRenderer, title, px + 12, top + 10, TEXT_PRIMARY);
         String active = runtime().activePackName();
         String activeLabel = active == null
                 ? I18n.format("facet.options.shaders.off")
                 : active;
-        int activeW = fontRenderer.getStringWidth(activeLabel);
-        drawString(fontRenderer,
-                fontRenderer.trimStringToWidth(title, Math.max(0, pw - 32 - activeW)),
-                px + 12, top + 10, TEXT_PRIMARY);
-        drawString(fontRenderer, activeLabel, px + pw - 12 - activeW,
+        drawString(fontRenderer, activeLabel, px + pw - 12 - fontRenderer.getStringWidth(activeLabel),
                 top + 10, ACCENT);
 
         // The activation state line (ruling Q-A section 7 (i)): the machine's state
@@ -297,7 +245,8 @@ public class FacetShaderPackScreen extends GuiScreen {
             y += ROW_HEIGHT;
         }
 
-        // The active pack's option menu (stack already synced above).
+        // The active pack's option menu.
+        OptionMenuContainer menu = syncScreenStack();
         if (menu != null) {
             y += 6;
             OptionMenuElementScreen screen = screenStack.isEmpty() ? menu.mainScreen : screenStack.peek();
@@ -335,7 +284,7 @@ public class FacetShaderPackScreen extends GuiScreen {
         }
         if (!screenStack.isEmpty()) {
             rows.add(new Row(px + 12, footerY, buttonW, 18, "", "", false, false,
-                    leftClickOnly(() -> scrollOffset = popSubScreen(screenStack))));
+                    leftClickOnly(screenStack::pop)));
         }
 
         drawDescription(px, pw, top, contentBottom, mouseX, mouseY);
@@ -449,7 +398,7 @@ public class FacetShaderPackScreen extends GuiScreen {
                         packText("screen." + link.targetScreenId, link.targetScreenId), ">", false, false,
                         ShaderPackDescriptionText.screenDescription(this::packText,
                                 link.targetScreenId),
-                        () -> scrollOffset = pushSubScreen(screenStack, target));
+                        () -> screenStack.push(target));
             }
             return y;
         }
@@ -585,23 +534,6 @@ public class FacetShaderPackScreen extends GuiScreen {
         drawRect(x, y, x + w, y + 18, hover ? BG_ROW_HOVER : BG_ROW);
         drawCenteredString(fontRenderer, label, x + w / 2, y + 5,
                 enabled ? TEXT_PRIMARY : TEXT_MUTED);
-    }
-
-    @Override
-    protected void keyTyped(char typedChar, int keyCode) throws java.io.IOException {
-        if (keyCode == org.lwjgl.input.Keyboard.KEY_ESCAPE) {
-            // One level back inside a sub-screen; at the root, to the
-            // parent, mirroring FacetVideoSettingsScreen instead of the
-            // GuiScreen default close (#4061). Done still closes from
-            // any depth.
-            if (escapePopsSubScreen(screenStack.size())) {
-                scrollOffset = popSubScreen(screenStack);
-            } else {
-                mc.displayGuiScreen(parent);
-            }
-            return;
-        }
-        super.keyTyped(typedChar, keyCode);
     }
 
     @Override

@@ -13,8 +13,6 @@ import org.junit.jupiter.api.Test;
  * object and returns 0. The store recorded any type and handed back a
  * live id, so the GL_SHADER_TYPE query answered a refused type back and
  * the mistake only surfaced at link time as an unsupported stage.
- * The refusal also records GL_INVALID_ENUM: returning 0 alone left
- * glGetError answering GL_NO_ERROR for a refused type.
  */
 class DirectGlCreateShaderTypeContractTest {
 
@@ -25,8 +23,6 @@ class DirectGlCreateShaderTypeContractTest {
     private static final int GL_TESS_CONTROL_SHADER = 0x8E88;
     private static final int GL_COMPUTE_SHADER = 0x91B9;
     private static final int GL_SHADER_TYPE = 0x8B4F;
-    private static final int GL_NO_ERROR = 0;
-    private static final int GL_INVALID_ENUM = 0x0500;
 
     @Test
     void undefinedShaderTypeCreatesNoObject() {
@@ -37,22 +33,6 @@ class DirectGlCreateShaderTypeContractTest {
         int vertex = store.createShader(GL_VERTEX_SHADER);
         assertEquals(1, vertex, "a refused type allocates no id from the shared name space");
         assertTrue(store.isShader(vertex));
-    }
-
-    @Test
-    void undefinedShaderTypeRecordsInvalidEnum() {
-        DirectGlRuntime runtime = new DirectGlRuntime();
-        DirectGlProgramStore store = runtime.programStore;
-        for (int type : new int[] {0, 0x1234, -1, GL_VERTEX_SHADER + 0x100}) {
-            assertEquals(0, store.createShader(type),
-                    "undefined type 0x" + Integer.toHexString(type) + " creates nothing");
-            assertEquals(GL_INVALID_ENUM, runtime.stateTracker.getError(),
-                    "undefined type 0x" + Integer.toHexString(type) + " records GL_INVALID_ENUM");
-        }
-        int vertex = store.createShader(GL_VERTEX_SHADER);
-        assertEquals(1, vertex, "refused types allocate no id from the shared name space");
-        assertEquals(GL_NO_ERROR, runtime.stateTracker.getError(),
-                "a defined type records no error");
     }
 
     @Test

@@ -168,13 +168,6 @@ public final class LightStateRegister implements AutoCloseable {
      * without allocating or copying the first three columns.
      */
     public void translateCurrentMatrix(float x, float y, float z) {
-        // A non-finite component has no translation to apply: writing it
-        // through would poison the stack top for every later draw until a
-        // pop or loadIdentity. Refuse it as a no-op, as rotateCurrentMatrix
-        // refuses a non-finite angle or axis.
-        if (!Float.isFinite(x) || !Float.isFinite(y) || !Float.isFinite(z)) {
-            return;
-        }
         long base = slotOffset(depth - 1);
         for (int row = 0; row < 4; row++) {
             long r = (long) row * Float.BYTES;
@@ -192,12 +185,6 @@ public final class LightStateRegister implements AutoCloseable {
      * without allocating or touching column 3.
      */
     public void scaleCurrentMatrix(float x, float y, float z) {
-        // Non-finite scale factor: no-op, as in translateCurrentMatrix -
-        // multiplying it through would poison the stack top (a zero entry
-        // times an infinite factor is NaN, not zero).
-        if (!Float.isFinite(x) || !Float.isFinite(y) || !Float.isFinite(z)) {
-            return;
-        }
         long base = slotOffset(depth - 1);
         for (int row = 0; row < 4; row++) {
             long r = (long) row * Float.BYTES;

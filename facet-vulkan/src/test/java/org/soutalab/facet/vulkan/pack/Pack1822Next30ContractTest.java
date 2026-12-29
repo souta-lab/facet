@@ -87,15 +87,13 @@ class Pack1822Next30ContractTest {
         String body = methodBody(lane1, "private long pipelineFor(int colorFormat");
         assertTrue(body.contains("pipelineLookup.set(colorFormat, depthFormat, kindOrdinal, general, reversedDepth, noDynLight)"),
                 "pipelineFor re-arms the lookup with the bind's fields");
-        assertTrue(body.contains("pipelines.get(packed)"),
-                "the cache probe is one packed-long probe (seat 103, second round)");
-        assertTrue(body.contains("pipelineFallback.getLong(pipelineLookup)"),
-                "an out-of-domain field keeps the exact reusable-lookup probe");
+        assertTrue(body.contains("pipelines.getLong(pipelineLookup)"),
+                "the cache probe goes through the reusable lookup, primitively (seat 103)");
         assertFalse(body.contains("new PipelineKey("),
                 "pipelineFor itself allocates no key; the copy is taken from the lookup");
-        assertTrue(body.contains("PipelineKey key = packed >= 0L ? null : pipelineLookup.copy();"),
-                "a stored copy is allocated only after a fallback miss");
-        assertTrue(body.indexOf("pipelineFallback.getLong(pipelineLookup)") < body.indexOf("pipelineLookup.copy()"),
+        assertTrue(body.contains("PipelineKey key = pipelineLookup.copy();"),
+                "a stored copy is allocated only after the miss");
+        assertTrue(body.indexOf("pipelines.getLong(pipelineLookup)") < body.indexOf("pipelineLookup.copy()"),
                 "the copy is taken only on the miss path, after the probe");
     }
 

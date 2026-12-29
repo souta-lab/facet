@@ -15,7 +15,6 @@ import org.soutalab.facet.glcompat.states.Color4;
 public final class Color4Stack extends Color4 implements CowStateStack<Color4Stack> {
     protected final Color4[] stack;
     private CowDepths cow = new CowDepths();
-    private boolean restoreBitAssigned;
 
     public Color4Stack(int id) {
         cow.id = id;
@@ -31,21 +30,9 @@ public final class Color4Stack extends Color4 implements CowStateStack<Color4Sta
     }
 
     public Color4Stack restoreBit(int bit) {
-        // Construction-time only: this replaces the CowDepths object, but
-        // GLContextState.init() registers that exact object in depthsById
-        // (and copies restoreBit into restoreBitById). Replacing it after
-        // registration, after a slot is claimed, or a second time would
-        // split claims (live cowDepths()) from pops (depthsById) and lose
-        // the owner, so saved state would never be restored. Refuse
-        // instead of silently desyncing the tables.
-        if (restoreBitAssigned || cow.owner != null || !cow.isEmpty()) {
-            throw new IllegalStateException(
-                    "restoreBit is construction-time only and must be set once before registration");
-        }
         final int id = cow.id;
         cow = new CowDepths(bit);
         cow.id = id;
-        restoreBitAssigned = true;
         return this;
     }
 

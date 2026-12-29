@@ -37,21 +37,12 @@ public final class GpuCheckpointTracker {
 
         void checkpoint(GpuCommandRecorder recorder, int commandCode, Object context, GpuSyncOperations sync) {
             Objects.requireNonNull(recorder, "recorder");
-            // A null context used to match the first never-owned queue in
-            // queueFor and issue fences into it while its owner stayed null,
-            // so the next real context could steal that queue with fences
-            // still pending. Refuse before any queue, id or fence moves;
-            // the one production caller passes a non-null constant.
-            Objects.requireNonNull(context, "context");
-            Objects.requireNonNull(sync, "sync");
             boolean emit = recorder != GpuCommandRecorder.NO_OP;
             FenceQueue queue = queueFor(context);
             if (queue == null) {
                 if (!contextOverflow) {
-                    // Record the overflow only once the event is out: a
-                    // recorder that throws must not suppress the retry.
-                    if (emit) recorder.checkpoint(OVERFLOW, OVERFLOW_CHECKPOINT_ID, commandCode);
                     contextOverflow = true;
+                    if (emit) recorder.checkpoint(OVERFLOW, OVERFLOW_CHECKPOINT_ID, commandCode);
                 }
                 return;
             }
@@ -59,8 +50,8 @@ public final class GpuCheckpointTracker {
             queue.retire(sync, recorder, emit);
             if (queue.size == CHECKPOINT_CAPACITY) {
                 if (!queue.overflow) {
-                    if (emit) recorder.checkpoint(OVERFLOW, OVERFLOW_CHECKPOINT_ID, commandCode);
                     queue.overflow = true;
+                    if (emit) recorder.checkpoint(OVERFLOW, OVERFLOW_CHECKPOINT_ID, commandCode);
                 }
                 return;
             }
@@ -83,18 +74,13 @@ public final class GpuCheckpointTracker {
                 if (queue.owner == context) {
                     return queue;
                 }
-                // Only an empty queue may change owner: a never-owned
-                // queue is empty by construction, and stealing a queue
-                // with fences pending would retire another context's
-                // fences under this one.
-                if (reusable == null && queue.size == 0) {
+                if (reusable == null && (queue.owner == null || queue.size == 0)) {
                     reusable = queue;
                 }
             }
             if (reusable != null) {
                 reusable.owner = context;
                 reusable.head = 0;
-                reusable.size = 0;
                 reusable.overflow = false;
                 contextOverflow = false;
             }
@@ -120,10 +106,12 @@ public final class GpuCheckpointTracker {
         }
 
         private void retire(GpuSyncOperations sync, GpuCommandRecorder recorder, boolean emit) {
-            while (size != 0) {
-                long handle = handles[head];
-                long id = ids[head];
-                int command = commands[head];
+            int slot = head;
+            int remaining = size;
+            while (remaining != 0) {
+                long handle = handles[slot];
+                long id = ids[slot];
+                int command = commands[slot];
                 if (emit) recorder.checkpoint(WAIT_CALL_BEGIN, id, command);
                 GpuSyncStatus status = sync.poll(handle);
                 if (emit) recorder.checkpoint(status.waitEvent, id, command);
@@ -133,21 +121,17 @@ public final class GpuCheckpointTracker {
 
                 if (emit) recorder.checkpoint(DELETE_CALL_BEGIN, id, command);
                 sync.delete(handle);
-                // Commit this fence before the recorder events that follow
-                // it: the fence is deleted, so a recorder, poll or delete
-                // failure later in this pass must not leave head/size
-                // pointing at it for the next checkpoint to poll and
-                // delete a second time. A delete that throws keeps its
-                // fence at the head for retry, as does a poll that throws.
-                head = (head + 1) % CHECKPOINT_CAPACITY;
-                size--;
-                if (size < CHECKPOINT_CAPACITY) {
-                    overflow = false;
-                }
                 if (emit) {
                     recorder.checkpoint(DELETE_CALL_RETURNED, id, command);
                     recorder.checkpoint(status == GpuSyncStatus.COMPLETED ? COMPLETED : FAILED, id, command);
                 }
+                slot = (slot + 1) % CHECKPOINT_CAPACITY;
+                remaining--;
+            }
+            head = slot;
+            size = remaining;
+            if (size < CHECKPOINT_CAPACITY) {
+                overflow = false;
             }
         }
     }

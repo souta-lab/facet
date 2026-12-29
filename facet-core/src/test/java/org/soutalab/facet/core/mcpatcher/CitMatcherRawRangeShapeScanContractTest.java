@@ -62,10 +62,10 @@ class CitMatcherRawRangeShapeScanContractTest {
         assertTrue(matches(7, "range:007"), "leading zeros still read as the value");
         assertTrue(matches(0, "range:0"));
         assertFalse(matches(6, "range:5"));
-        long[] single = CitMatcher.parseRange("-12");
-        assertEquals(1, single.length / 2);
-        assertEquals(-12L, single[0]);
-        assertEquals(-12L, single[1]);
+        List<long[]> single = CitMatcher.parseRange("-12");
+        assertEquals(1, single.size());
+        assertEquals(-12L, single.get(0)[0]);
+        assertEquals(-12L, single.get(0)[1]);
         assertNull(CitMatcher.parseRange("+5"), "a leading + still refuses");
         assertNull(CitMatcher.parseRange("-"), "a lone - is not a plain integer");
         assertNull(CitMatcher.parseRange("-0"), "signed zero still refuses");

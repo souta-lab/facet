@@ -101,15 +101,6 @@ public final class ShadowVertexCensus {
     private static long lastMeasuredShadowIaPrimitives;
     private static long lastMeasuredShadowVsInvocations;
 
-    // voxelizeLightBlocks candidate census (#3844 slice 1): sections whose
-    // light-block candidates were counted, the candidates themselves, and
-    // the most recent section's count. No production caller notes these
-    // yet; they read zero until the mesher wiring slice, and the inert
-    // directive warning stands meanwhile.
-    private static long voxelizeLightSections;
-    private static long voxelizeLightCandidates;
-    private static long lastVoxelizeLightSectionCandidates;
-
     private ShadowVertexCensus() {
     }
 
@@ -176,33 +167,6 @@ public final class ShadowVertexCensus {
 
     public static long gpuCullShadowDraws() {
         return gpuCullShadowDraws;
-    }
-
-    /**
-     * voxelizeLightBlocks census seat (#3844 slice 1): one section's
-     * candidate count, as {@link VoxelizeLightBlockSelection} counted it.
-     * A negative count is refused and moves no census state, so a wiring
-     * bug cannot subtract candidates the census already recorded.
-     */
-    public static void noteVoxelizeLightBlockSection(int candidates) {
-        if (candidates < 0) {
-            throw new IllegalArgumentException("candidates must not be negative: " + candidates);
-        }
-        voxelizeLightSections++;
-        voxelizeLightCandidates += candidates;
-        lastVoxelizeLightSectionCandidates = candidates;
-    }
-
-    public static long voxelizeLightSections() {
-        return voxelizeLightSections;
-    }
-
-    public static long voxelizeLightCandidates() {
-        return voxelizeLightCandidates;
-    }
-
-    public static long lastVoxelizeLightSectionCandidates() {
-        return lastVoxelizeLightSectionCandidates;
     }
 
     /**
@@ -551,9 +515,6 @@ public final class ShadowVertexCensus {
                 + " gpuShadowIaPrimitivesMeasured=" + lastMeasuredShadowIaPrimitives
                 + " gpuShadowVsInvocationsMeasured=" + lastMeasuredShadowVsInvocations
                 + " gpuShadowVsPerQuadMeasured=" + String.format(java.util.Locale.ROOT, "%.3f", measuredShadowVsPerQuad())
-                + " voxelizeLightSections=" + voxelizeLightSections
-                + " voxelizeLightCandidates=" + voxelizeLightCandidates
-                + " voxelizeLightLastSection=" + lastVoxelizeLightSectionCandidates
                 + " cullPath=" + cullPath;
     }
 
@@ -610,8 +571,5 @@ public final class ShadowVertexCensus {
         lastMeasuredShadowIaVertices = 0L;
         lastMeasuredShadowIaPrimitives = 0L;
         lastMeasuredShadowVsInvocations = 0L;
-        voxelizeLightSections = 0L;
-        voxelizeLightCandidates = 0L;
-        lastVoxelizeLightSectionCandidates = 0L;
     }
 }

@@ -16,6 +16,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 public final class GlslTransformHelpers {
 
@@ -141,6 +142,7 @@ public final class GlslTransformHelpers {
             Map.entry("active", 130),
             Map.entry("filter", 130)
     );
+    private static final Set<String> RESERVED_WORDS = RESERVED_WORD_MIN_VERSION.keySet();
 
     private GlslTransformHelpers() {
     }
@@ -242,37 +244,14 @@ public final class GlslTransformHelpers {
     }
 
     private static boolean isReservedWord(String source, int start, int end) {
-        // Length dispatch, then first char for the four 6-letter words,
-        // instead of iterating the eight-word set for every token in the
-        // shader. The literals are exactly the keys of
-        // RESERVED_WORD_MIN_VERSION above (which stays the authority for
-        // restore versions); the contract test pins every word and its
-        // same-length near-misses, so the two cannot drift silently.
-        switch (end - start) {
-            case 5:
-                return source.regionMatches(start, "patch", 0, 5);
-            case 6:
-                switch (source.charAt(start)) {
-                    case 's':
-                        return source.regionMatches(start, "sample", 0, 6);
-                    case 'c':
-                        return source.regionMatches(start, "common", 0, 6);
-                    case 'a':
-                        return source.regionMatches(start, "active", 0, 6);
-                    case 'f':
-                        return source.regionMatches(start, "filter", 0, 6);
-                    default:
-                        return false;
-                }
-            case 8:
-                return source.regionMatches(start, "resource", 0, 8);
-            case 9:
-                return source.regionMatches(start, "partition", 0, 9);
-            case 10:
-                return source.regionMatches(start, "subroutine", 0, 10);
-            default:
-                return false;
+        int length = end - start;
+        for (String reserved : RESERVED_WORDS) {
+            if (reserved.length() == length
+                    && source.regionMatches(start, reserved, 0, length)) {
+                return true;
+            }
         }
+        return false;
     }
 
     /**

@@ -103,9 +103,8 @@ final class ClsScreen {
         final ClsExpression textScale;
         final ClsExpression shadow;
         final BufferedImage image;
-        final List<BufferedImage> frames;
+        final List<BufferedImage> slides;
         final ClsExpression frame;
-        final ClsExpression loop;
         final ClsFont font;
 
         Element(JsonObject data, List<ClsExpression> wrapperConditions, ClsAssets assets,
@@ -131,14 +130,8 @@ final class ClsScreen {
             // every '#' in the pattern takes the slide index, slides
             // load in index order until the first missing one (a
             // missing index 0 is skipped, not the end), and frame
-            // selects the slide instead of a GIF frame. A plain
-            // image keeps frame/loop for an animated image: frame
-            // (default time) selects the decoded frame and loop
-            // (default true) wraps it instead of holding the last
-            // frame. A still image decodes to one frame and draws
-            // exactly as before, frame/loop never evaluated.
-            frame = isText ? null : expression(data, "frame", ClsExpression.compile("time"));
-            loop = parent.equals("builtin/image") ? expression(data, "loop", ALWAYS) : null;
+            // selects the slide instead of a GIF frame.
+            frame = isSlideshow ? expression(data, "frame", ClsExpression.compile("time")) : null;
             if (isSlideshow) {
                 List<BufferedImage> loaded = new ArrayList<>();
                 for (int index = 0; index <= 999; index++) {
@@ -151,15 +144,12 @@ final class ClsScreen {
                     if (!id.contains("#")) break;
                 }
                 if (loaded.isEmpty()) throw new IOException("missing slideshow image " + id);
-                frames = List.copyOf(loaded);
-                image = frames.get(0);
-            } else if (isText) {
-                frames = null;
-                image = null;
+                slides = List.copyOf(loaded);
+                image = slides.get(0);
             } else {
-                frames = assets.frames(id);
-                if (frames == null) throw new IOException("missing image " + id);
-                image = frames.get(0);
+                slides = null;
+                image = isText ? null : assets.image(id);
+                if (!isText && image == null) throw new IOException("missing image " + id);
             }
             if (isText && !fonts.containsKey(id)) {
                 if (fonts.size() >= 8) throw invalid("font sheet limit");
@@ -1084,41 +1074,26 @@ final class ClsScreen {
                 }
             } else {
                 BufferedImage drawn = item.image;
-                if (item.loop == null || item.frames.size() > 1) {
-                    // frame is the slide or animation index,
-                    // evaluated in a child context where frame_count
-                    // is the loaded slide/frame count (the shipped
-                    // CLS sample passes it to slideshow_frame); it
-                    // shadows any user variable of that name inside
-                    // frame (and loop) only and does not leak to
-                    // other expressions. dimension refuses a
-                    // non-finite value. A slideshow always wraps a
-                    // positive index past the end (the default frame
-                    // is monotonic time, so clamping would freeze
-                    // after one pass) and a negative index is the
-                    // first slide. An animated image wraps both ways
-                    // when loop holds (the default), and otherwise
-                    // clamps to the first/last frame. A one-frame
-                    // image never evaluates frame/loop, so a still
-                    // image draws exactly as before.
+                if (item.slides != null) {
+                    // frame is the slide index, evaluated in a child
+                    // context where frame_count is the loaded slide
+                    // count (the shipped CLS sample passes it to
+                    // slideshow_frame); it shadows any user variable
+                    // of that name inside frame only and does not
+                    // leak to other expressions. dimension refuses a
+                    // non-finite value; a positive index past the end
+                    // wraps (the default frame is monotonic time, so
+                    // clamping would freeze after one pass) and a
+                    // negative index is the first slide.
                     Map<String, Object> frameEnv = new HashMap<>(env);
-                    frameEnv.put("frame_count", (long) item.frames.size());
+                    frameEnv.put("frame_count", (long) item.slides.size());
                     // Remainder before narrowing: (int) Math.floor(...)
                     // saturates at Integer.MAX_VALUE for a finite frame
                     // >= 2^31, so 2147483648 over 3 slides picked
                     // 2147483647 % 3 instead of 2^31 % 3.
                     double frame = Math.floor(dimension(item.frame, frameEnv));
-                    int count = item.frames.size();
-                    int index;
-                    if (item.loop == null) {
-                        index = frame < 0 ? 0 : (int) (frame % count);
-                    } else if (truth(value(item.loop, frameEnv))) {
-                        double wrapped = frame % count;
-                        index = (int) (wrapped < 0 ? wrapped + count : wrapped);
-                    } else {
-                        index = frame < 0 ? 0 : frame >= count ? count - 1 : (int) frame;
-                    }
-                    drawn = item.frames.get(index);
+                    drawn = item.slides.get(frame < 0 ? 0
+                            : (int) (frame % item.slides.size()));
                 }
                 int w = coordinate(dimension(item.position.width, env));
                 int h = coordinate(dimension(item.position.height, env));

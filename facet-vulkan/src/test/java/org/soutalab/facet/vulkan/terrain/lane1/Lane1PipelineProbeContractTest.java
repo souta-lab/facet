@@ -1,6 +1,5 @@
 package org.soutalab.facet.vulkan.terrain.lane1;
 
-import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
 import org.junit.jupiter.api.Test;
 
@@ -12,83 +11,21 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Perf seat 103 (#1822, second round): Lane 1's terrain pipeline table is
- * probed per terrain pass per frame. A colour/depth format pair that fits
- * 20 bits each, with a pass kind under 2^17, packs with the three flags
- * into one long key in a {@link Long2LongOpenHashMap} whose absent answer
- * is -1, so the hit path is one primitive probe and a cached 0 is a
- * single-probe hit. A field outside that domain keeps the exact
- * field-for-field object-key fallback probed through the reusable
- * {@code pipelineLookup} key, whose stored {@code copy()} snapshot the
- * probe's next {@code set} cannot move, exactly as before.
+ * Perf seat 103 (#1822): Lane 1's terrain pipeline table is probed per
+ * terrain pass per frame through the reusable {@code pipelineLookup} key.
+ * The key was already allocation-free, but the table was a boxed
+ * {@code HashMap<PipelineKey, Long>}, so every hit unboxed the retained
+ * handle. Now the table is a primitive {@link Object2LongOpenHashMap}; the
+ * stored key is the {@code copy()} snapshot the probe's next {@code set}
+ * cannot move, exactly as before.
  */
 class Lane1PipelineProbeContractTest {
 
     @Test
     void tableIsPrimitiveValued() throws Exception {
         Field field = Lane1TerrainFrontend.class.getDeclaredField("pipelines");
-        assertEquals(Long2LongOpenHashMap.class, field.getType(),
-                "pipelines probes by packed long, no key object per pass");
-        Field fallback = Lane1TerrainFrontend.class.getDeclaredField("pipelineFallback");
-        assertEquals(Object2LongOpenHashMap.class, fallback.getType(),
-                "the out-of-domain fallback answers a primitive long");
-    }
-
-    @Test
-    void packedKeySeparatesEveryField() {
-        long base = Lane1TerrainFrontend.pipelinePackedKey(44, 126, 1, false, false, false);
-        assertTrue(base >= 0L);
-        assertNotEquals(base,
-                Lane1TerrainFrontend.pipelinePackedKey(43, 126, 1, false, false, false),
-                "colour format separates");
-        assertNotEquals(base,
-                Lane1TerrainFrontend.pipelinePackedKey(44, 125, 1, false, false, false),
-                "depth format separates");
-        assertNotEquals(base,
-                Lane1TerrainFrontend.pipelinePackedKey(44, 126, 2, false, false, false),
-                "pass kind separates");
-        assertNotEquals(base,
-                Lane1TerrainFrontend.pipelinePackedKey(44, 126, 1, true, false, false),
-                "general separates");
-        assertNotEquals(base,
-                Lane1TerrainFrontend.pipelinePackedKey(44, 126, 1, false, true, false),
-                "reversed depth separates");
-        assertNotEquals(base,
-                Lane1TerrainFrontend.pipelinePackedKey(44, 126, 1, false, false, true),
-                "no-dynamic-light separates");
-        // Field boundaries: the largest packable values stay packable and
-        // distinct, and one past each boundary is unpackable (fallback).
-        long max = Lane1TerrainFrontend.pipelinePackedKey(
-                (1 << 20) - 1, (1 << 20) - 1, (1 << 17) - 1, true, true, true);
-        assertTrue(max >= 0L, "2^20-1 formats and a 2^17-1 kind pack");
-        assertNotEquals(max, base);
-        assertEquals(-1L, Lane1TerrainFrontend.pipelinePackedKey(
-                1 << 20, 126, 1, false, false, false), "2^20 colour format falls back");
-        assertEquals(-1L, Lane1TerrainFrontend.pipelinePackedKey(
-                44, 1 << 20, 1, false, false, false), "2^20 depth format falls back");
-        assertEquals(-1L, Lane1TerrainFrontend.pipelinePackedKey(
-                44, 126, 1 << 17, false, false, false), "2^17 kind falls back");
-        assertEquals(-1L, Lane1TerrainFrontend.pipelinePackedKey(
-                -1, 126, 1, false, false, false), "negative colour format falls back");
-        assertEquals(-1L, Lane1TerrainFrontend.pipelinePackedKey(
-                44, -1, 1, false, false, false), "negative depth format falls back");
-        assertEquals(-1L, Lane1TerrainFrontend.pipelinePackedKey(
-                44, 126, -1, false, false, false), "negative kind falls back");
-    }
-
-    @Test
-    void packedAbsentDiffersFromCachedZeroAndMinusOne() {
-        Long2LongOpenHashMap table = Lane1TerrainFrontend.packedPipelineTable();
-        long key = Lane1TerrainFrontend.pipelinePackedKey(44, 126, 1, false, false, false);
-        assertEquals(-1L, table.get(key), "absent answers -1");
-        assertFalse(table.containsKey(key));
-        table.put(key, 0L);
-        assertEquals(0L, table.get(key), "a cached 0 is a single-probe hit");
-        assertTrue(table.containsKey(key));
-        long other = Lane1TerrainFrontend.pipelinePackedKey(44, 126, 1, true, false, false);
-        table.put(other, -1L);
-        assertEquals(-1L, table.get(other));
-        assertTrue(table.containsKey(other), "a cached -1 is present, not absent");
+        assertEquals(Object2LongOpenHashMap.class, field.getType(),
+                "pipelines answers a primitive long, no boxed Long per pass");
     }
 
     @Test

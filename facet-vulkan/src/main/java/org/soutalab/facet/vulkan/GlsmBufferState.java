@@ -223,16 +223,8 @@ public final class GlsmBufferState {
     public int unpackSkipPixels() { return this.unpackSkipPixels; }
     public int unpackSkipRows() { return this.unpackSkipRows; }
 
-    /**
-     * Clears every target binding that names {@code name} (the stub forgetBuffer sweep).
-     * Name 0 is the unbound value every empty slot already holds, not a buffer: GL ignores
-     * it in a delete list, and sweeping for it would count every empty slot as a binding
-     * change and bump the version once per slot. A negative name names no generated
-     * buffer either (the binding queries already answer a negative slot as unbound).
-     * Both settle nothing.
-     */
+    /** Clears every target binding that names {@code name} (the stub forgetBuffer sweep). */
     public void unbindName(int name) {
-        if (name <= 0) return;
         for (int target = 0; target < FLAT_MAP_SIZE; target++) {
             if (this.bindings[target] == name) {
                 this.bindings[target] = 0;

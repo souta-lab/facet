@@ -78,29 +78,22 @@ public final class PropertiesTokenizer {
 				}
 			}
 		} else {
-			// Jump straight to each delimiter instead of testing every
-			// character of every token: the segments, their ASCII-edge
-			// trim and the empty-segment ruling are exactly the scalar
-			// scan's, only the search for the next segment end changes.
 			int segmentStart = 0;
-			while (true) {
-				int delimiterIndex = input.indexOf(delimiter, segmentStart);
-				int segmentEnd = delimiterIndex < 0 ? input.length() : delimiterIndex;
-				int start = segmentStart;
-				int end = segmentEnd;
-				while (start < end && isAsciiWhitespace(input.charAt(start))) {
-					start++;
+			for (int i = 0; i <= input.length(); i++) {
+				if (i == input.length() || input.charAt(i) == delimiter) {
+					int start = segmentStart;
+					int end = i;
+					while (start < end && isAsciiWhitespace(input.charAt(start))) {
+						start++;
+					}
+					while (end > start && isAsciiWhitespace(input.charAt(end - 1))) {
+						end--;
+					}
+					if (end > start) {
+						result.add(input.substring(start, end));
+					}
+					segmentStart = i + 1;
 				}
-				while (end > start && isAsciiWhitespace(input.charAt(end - 1))) {
-					end--;
-				}
-				if (end > start) {
-					result.add(input.substring(start, end));
-				}
-				if (delimiterIndex < 0) {
-					break;
-				}
-				segmentStart = delimiterIndex + 1;
 			}
 		}
 

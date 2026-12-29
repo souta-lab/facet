@@ -227,50 +227,18 @@ public final class RecordsRing {
     public void trimTail(int slot, long end, long newEnd) {
         requireSlot(slot);
         if (!this.deleted) {
-            // Both ends are buffer-base offsets of this slot's region: an end in
-            // another slot's region, subtracted down to a region-relative number,
-            // could line up with this slot's cursor and rewind it under a live
-            // slice that the named end never belonged to.
-            requireRegionOffset(slot, end, this.regionBytes, "trimTail end");
-            requireRegionOffset(slot, newEnd, this.regionBytes, "trimTail newEnd");
             long base = slot * this.regionBytes;
             this.allocators[slot].trimTail(end - base, newEnd - base);
         }
     }
 
-    /**
-     * {@return the mapped host address of the buffer base plus {@code offset}}
-     *
-     * <p>The offset must name a byte of {@code slot}'s region (or its
-     * one-past-the-end address): the regions share one mapping, so an offset from
-     * another slot - or past the carved regions into the uncarved tail, or before
-     * the buffer - would otherwise hand back a raw address into a neighbouring
-     * frame's records for a caller to write through. Every production caller
-     * passes an offset {@link #alloc} returned for this slot, so no live call is
-     * refused.
-     */
+    /** {@return the mapped host address of the buffer base plus {@code offset}}. */
     public long mappedAddress(int slot, long offset) {
         requireSlot(slot);
-        requireRegionOffset(slot, offset, this.regionBytes, "mappedAddress");
         if (this.mapped == 0L) {
             throw new IllegalStateException("records ring is deleted");
         }
         return this.mapped + offset;
-    }
-
-    /**
-     * Refuses a buffer-base offset outside {@code slot}'s region
-     * {@code [slot * regionBytes, slot * regionBytes + regionBytes]}. The
-     * one-past-the-end offset stays valid, as an empty slice's address; it is
-     * also the next region's base, where the address is the same either way.
-     */
-    static void requireRegionOffset(int slot, long offset, long regionBytes, String what) {
-        long base = slot * regionBytes;
-        long local = offset - base;
-        if (local < 0L || local > regionBytes) {
-            throw new IllegalArgumentException(what + " offset " + offset
-                    + " is outside slot " + slot + " region " + base + ".." + (base + regionBytes));
-        }
     }
 
     /** {@return the pool's one {@code VkBuffer} handle - the same for every slot}. */

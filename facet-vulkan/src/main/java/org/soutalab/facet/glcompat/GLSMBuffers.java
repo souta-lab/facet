@@ -334,25 +334,6 @@ public final class GLSMBuffers {
 
     public static void glBindBufferRange(int target, int index, int buffer, long offset, long size) {
         final int effective = liveBuffer(buffer);
-        // A negative offset or a non-positive size is GL_INVALID_VALUE and
-        // moves no state; unguarded, the generic and indexed binds still
-        // landed and the executor stored the bad range with GL_NO_ERROR.
-        // The guard runs before the exit capture, the tracked slot, the
-        // generic target bind and the executor's indexed ledger, like the
-        // negative-index guard in bindIndexedBuffer. Buffer 0 is the
-        // unbind form, whose offset/size are ignored, so it stays valid;
-        // the offset+size against the buffer's size and target alignment
-        // checks are not enforced here (a range past a not-yet-sized
-        // buffer is accepted today), so no valid range is over-refused.
-        // An indexed buffer bind has no display-list command here (a
-        // valid call executes at once, compile included), so the refusal
-        // likewise errors at once in every record mode. Every route
-        // (GLSM, hint, capture, noop router, plural expansion) converges
-        // on this seat.
-        if (effective != 0 && (offset < 0 || size <= 0)) {
-            EXECUTOR.recordError(GL11.GL_INVALID_VALUE);
-            return;
-        }
         bindIndexedBuffer(target, index, effective,
             () -> EXECUTOR.bindBufferRange(target, index, effective, offset, size));
     }

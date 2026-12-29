@@ -94,6 +94,7 @@ class IndexedRasterCaptureContractTest {
             DirectGlCaptureEntry.depthRangeIndexed(0, 0.5D, Double.POSITIVE_INFINITY);
             state.minSampleShading(Float.NaN);
             GLSMRasterizer.glMinSampleShading(Float.NaN);
+            GLSMRasterizer.glMinSampleShading(Float.POSITIVE_INFINITY);
 
             assertArrayEquals(new int[]{10, 20, 800, 600},
                     new int[]{viewport.x(), viewport.y(), viewport.width(), viewport.height()},

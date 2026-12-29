@@ -3842,9 +3842,6 @@ public final class ValidationClient {
         if (enabled && HarnessConfig.bool("cameraEventProbe", false)) {
             MinecraftForge.EVENT_BUS.register(new CameraEventProbe());
         }
-        if (enabled && HarnessConfig.bool("guiScreenEventProbe", false)) {
-            MinecraftForge.EVENT_BUS.register(new GuiScreenEventProbe());
-        }
         if (enabled && HarnessConfig.bool("rawFboIdentityProbe", false)) {
             rawFboIdentityProbe = new RawFboIdentityProbe();
             MinecraftForge.EVENT_BUS.register(rawFboIdentityProbe);

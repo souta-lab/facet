@@ -432,6 +432,32 @@ public final class TextureCopyService {
     }
 
     /**
+     * Appends a class name with its package stripped, exactly as the
+     * {@code replaceAll(".*\\.", "")} this replaced ruled: within each
+     * line-terminator-separated segment (the regex dot never crosses one),
+     * everything through the last dot drops, a segment with no dot keeps
+     * whole, and the terminators themselves stay. Scanning the bounds and
+     * appending in place into the caller line's builder avoids compiling
+     * that regex and copying every frame's name for the bounded
+     * FACET_COPY_CALLER lines.
+     */
+    static void appendSimpleClassName(StringBuilder out, String className) {
+        int segmentStart = 0;
+        int lastDot = -1;
+        for (int i = 0; i < className.length(); i++) {
+            char c = className.charAt(i);
+            if (c == '.') {
+                lastDot = i;
+            } else if (c == '\n' || c == '\r' || c == '\u0085' || c == '\u2028' || c == '\u2029') {
+                out.append(className, lastDot >= segmentStart ? lastDot + 1 : segmentStart, i + 1);
+                segmentStart = i + 1;
+                lastDot = -1;
+            }
+        }
+        out.append(className, lastDot >= segmentStart ? lastDot + 1 : segmentStart, className.length());
+    }
+
+    /**
      * Serves one {@code glCopyTexImage2D}/{@code glCopyTexSubImage2D} from an image this renderer owns.
      * <p>
      * The caller is the GL-less stub, which knows the destination texture name, the level and offset the copy names,
@@ -475,7 +501,7 @@ public final class TextureCopyService {
             StackTraceElement[] frames = Thread.currentThread().getStackTrace();
             StringBuilder caller = new StringBuilder();
             for (int i = 2; i < Math.min(frames.length, 16); i++) {
-                SimpleClassName.append(caller, frames[i].getClassName());
+                appendSimpleClassName(caller, frames[i].getClassName());
                 caller.append('.').append(frames[i].getMethodName()).append(':')
                         .append(frames[i].getLineNumber()).append(" <- ");
             }

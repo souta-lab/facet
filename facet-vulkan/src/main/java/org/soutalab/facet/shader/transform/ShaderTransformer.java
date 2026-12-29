@@ -578,24 +578,10 @@ public class ShaderTransformer {
     // interpret), the profile word the pattern consumed is replaced
     // with it, and everything outside the match is copied once.
     static String replaceVersionDirective(String source, int matchStart, int matchEnd, int required) {
-        int length = source.length();
-        // Measured on current main (second-round audit rank 20, seat 498):
-        // for a typical shader source the substring concat lets the JDK
-        // size and fill the result in one pass, where the presized builder
-        // copies through its own buffer first. Below about 1k chars the
-        // builder wins (concat overhead dominates) and above about 64k
-        // the extra substring copies cost more than they save, so those
-        // sizes keep the builder. Both shapes insert the same literal
-        // directive and copy everything outside the match verbatim.
-        if (length >= 1024 && length <= 65536) {
-            return source.substring(0, matchStart)
-                    + "#version " + required + " core"
-                    + source.substring(matchEnd);
-        }
-        return new StringBuilder(length + 16)
+        return new StringBuilder(source.length() + 16)
                 .append(source, 0, matchStart)
                 .append("#version ").append(required).append(" core")
-                .append(source, matchEnd, length)
+                .append(source, matchEnd, source.length())
                 .toString();
     }
 

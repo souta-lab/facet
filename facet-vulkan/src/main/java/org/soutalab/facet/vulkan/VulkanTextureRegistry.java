@@ -3546,6 +3546,7 @@ public final class VulkanTextureRegistry {
 
     /** {@return how many 1x1 mirrors the last invalidation left alone}. */
 
+
     /** @param nearestFilter see {@link VulkanGlTexture#create(VulkanContext, int, int, boolean)} */
     public VulkanGlTexture get(int glTextureId, boolean nearestFilter) {
         if (glTextureId == 0) {
@@ -3788,6 +3789,32 @@ public final class VulkanTextureRegistry {
     }
 
     /**
+     * Appends a class name with its package stripped, exactly as the
+     * {@code replaceAll(".*\\.", "")} this replaced ruled: within each
+     * line-terminator-separated segment (the regex dot never crosses one),
+     * everything through the last dot drops, a segment with no dot keeps
+     * whole, and the terminators themselves stay. Scanning the bounds and
+     * appending in place into the caller line's builder avoids compiling
+     * that regex and copying every frame's name for the bounded
+     * FACET_LARGE_MIRROR_REMOVED lines.
+     */
+    static void appendSimpleClassName(StringBuilder out, String className) {
+        int segmentStart = 0;
+        int lastDot = -1;
+        for (int i = 0; i < className.length(); i++) {
+            char c = className.charAt(i);
+            if (c == '.') {
+                lastDot = i;
+            } else if (c == '\n' || c == '\r' || c == '\u0085' || c == '\u2028' || c == '\u2029') {
+                out.append(className, lastDot >= segmentStart ? lastDot + 1 : segmentStart, i + 1);
+                segmentStart = i + 1;
+                lastDot = -1;
+            }
+        }
+        out.append(className, lastDot >= segmentStart ? lastDot + 1 : segmentStart, className.length());
+    }
+
+    /**
      * Names who removes a large mirror (a block atlas): bounded, with the caller chain. A removed atlas mirror is
      * recreated empty when the terrain next asks for it, and an atlas too large for the stub's capture cannot be
      * refilled from it - the terrain then draws black (ATM3).
@@ -3803,7 +3830,7 @@ public final class VulkanTextureRegistry {
         StackTraceElement[] stack = Thread.currentThread().getStackTrace();
         for (int i = 3; i < stack.length && i < 15; i++) {
             callers.append(i == 3 ? "" : " <- ");
-            SimpleClassName.append(callers, stack[i].getClassName());
+            appendSimpleClassName(callers, stack[i].getClassName());
             callers.append('.').append(stack[i].getMethodName()).append(':').append(stack[i].getLineNumber());
         }
         System.out.println("[Facet] FACET_LARGE_MIRROR_REMOVED id=" + glTextureId + " " + entry.width + "x"

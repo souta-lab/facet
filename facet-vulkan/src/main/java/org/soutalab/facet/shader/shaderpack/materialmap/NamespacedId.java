@@ -21,20 +21,15 @@ public class NamespacedId {
 		// "minecraft" constant: take it directly instead of substringing
 		// the namespace out and rescanning it for uppercase on every id
 		// parsed at pack load. Any other namespace spelling (mixed case
-		// included) takes the general path below unchanged. Each part is
-		// normalised on its bounds in the combined string, so a part is
-		// copied out only once (the substring itself when it is already
-		// lowercase, one char[] when it folds) instead of substringing
-		// first and then copying again into a builder on a fold.
-		int length = combined.length();
+		// included) takes the general path below unchanged.
 		if (combined.startsWith("minecraft:")) {
 			namespace = "minecraft";
-			name = normalise(combined, "minecraft:".length(), length);
+			name = normalise(combined.substring("minecraft:".length()));
 			return;
 		}
 		if (combined.startsWith(":")) {
 			namespace = "minecraft";
-			name = normalise(combined, 1, length);
+			name = normalise(combined.substring(1));
 			return;
 		}
 
@@ -44,8 +39,8 @@ public class NamespacedId {
 			namespace = "minecraft";
 			name = normalise(combined);
 		} else {
-			namespace = normaliseNamespace(combined, 0, colonIdx);
-			name = normalise(combined, colonIdx + 1, length);
+			namespace = normaliseNamespace(combined.substring(0, colonIdx));
+			name = normalise(combined.substring(colonIdx + 1));
 		}
 	}
 
@@ -59,63 +54,22 @@ public class NamespacedId {
 		return normalised.isEmpty() ? "minecraft" : normalised;
 	}
 
-	private static String normaliseNamespace(String combined, int from, int to) {
-		String normalised = normalise(combined, from, to);
-		return normalised.isEmpty() ? "minecraft" : normalised;
-	}
-
 	// ASCII-only lowercasing: String.toLowerCase also folds Unicode
 	// case, so a Kelvin-sign spelling (minecraft:boo\u212A) landed as
 	// the plain registry id instead of staying a differing name like
-	// other Unicode spellings. An already-lowercase part is returned
-	// as itself; a folding part is one char[] copy.
+	// other Unicode spellings.
 	private static String normalise(String part) {
-		int firstUpper = -1;
+		StringBuilder out = null;
 		for (int i = 0; i < part.length(); i++) {
 			char c = part.charAt(i);
 			if (c >= 'A' && c <= 'Z') {
-				firstUpper = i;
-				break;
+				if (out == null) {
+					out = new StringBuilder(part);
+				}
+				out.setCharAt(i, (char) (c + ('a' - 'A')));
 			}
 		}
-		if (firstUpper < 0) {
-			return part;
-		}
-		char[] chars = part.toCharArray();
-		foldFrom(chars, firstUpper);
-		return new String(chars);
-	}
-
-	// The same ruling on the bounds [from, to) of a combined id: an
-	// already-lowercase span is copied out once by the substring, a
-	// folding span is one char[] copy, and neither is substringed
-	// first only to be copied again. Package-private so the contract
-	// test can pin the span ruling directly.
-	static String normalise(String combined, int from, int to) {
-		int firstUpper = -1;
-		for (int i = from; i < to; i++) {
-			char c = combined.charAt(i);
-			if (c >= 'A' && c <= 'Z') {
-				firstUpper = i;
-				break;
-			}
-		}
-		if (firstUpper < 0) {
-			return combined.substring(from, to);
-		}
-		char[] chars = new char[to - from];
-		combined.getChars(from, to, chars, 0);
-		foldFrom(chars, firstUpper - from);
-		return new String(chars);
-	}
-
-	private static void foldFrom(char[] chars, int from) {
-		for (int i = from; i < chars.length; i++) {
-			char c = chars[i];
-			if (c >= 'A' && c <= 'Z') {
-				chars[i] = (char) (c + ('a' - 'A'));
-			}
-		}
+		return out == null ? part : out.toString();
 	}
 
 	public String getNamespace() {

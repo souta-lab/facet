@@ -444,16 +444,7 @@ public final class CtmResolver {
         if (biomes.isEmpty()) {
             return true;
         }
-        if (biome == null) {
-            return false;
-        }
-        // The wanted biome's canonical window is the same for every
-        // token, so find it once here instead of re-scanning for its
-        // namespace colon (and any props colon) inside every
-        // per-token comparison below.
-        int biomeStart = canonicalStart(biome, 0);
-        int biomeEnd = canonicalEnd(biome, 0, biomeStart);
-        if (nextCanonical(biome, biomeStart, biomeEnd) >= biomeEnd) {
+        if (biome == null || canonicalBiomeIsEmpty(biome)) {
             return false;
         }
         String first = biomes.get(0);
@@ -464,14 +455,14 @@ public final class CtmResolver {
             // equalled the wanted biome, so the rule still matched there.
             for (int i = 0; i < biomes.size(); i++) {
                 String b = biomes.get(i);
-                if (canonicalBiomeEquals(b, b.startsWith("!") ? 1 : 0, biome, biomeStart, biomeEnd)) {
+                if (canonicalBiomeEquals(b, b.startsWith("!") ? 1 : 0, biome)) {
                     return false;
                 }
             }
             return true;
         }
         for (String b : biomes) {
-            if (canonicalBiomeEquals(b, 0, biome, biomeStart, biomeEnd)) {
+            if (canonicalBiomeEquals(b, 0, biome)) {
                 return true;
             }
         }
@@ -496,22 +487,10 @@ public final class CtmResolver {
      * a Kelvin-sign or NBSP spelling stays a differing name.
      */
     static boolean canonicalBiomeEquals(String token, int tokenOffset, String biome) {
-        int biomeStart = canonicalStart(biome, 0);
-        return canonicalBiomeEquals(token, tokenOffset, biome, biomeStart,
-                canonicalEnd(biome, 0, biomeStart));
-    }
-
-    /**
-     * As above, with {@code biome}'s canonical window already found by
-     * the caller ({@code biomeStart}..{@code biomeEnd}), so a token
-     * list compared against one wanted biome scans for that biome's
-     * colons once, not once per token.
-     */
-    static boolean canonicalBiomeEquals(String token, int tokenOffset, String biome,
-            int biomeStart, int biomeEnd) {
         int tokenPos = canonicalStart(token, tokenOffset);
         int tokenEnd = canonicalEnd(token, tokenOffset, tokenPos);
-        int biomePos = biomeStart;
+        int biomePos = canonicalStart(biome, 0);
+        int biomeEnd = canonicalEnd(biome, 0, biomePos);
         while (true) {
             tokenPos = nextCanonical(token, tokenPos, tokenEnd);
             biomePos = nextCanonical(biome, biomePos, biomeEnd);
@@ -524,6 +503,13 @@ public final class CtmResolver {
             tokenPos++;
             biomePos++;
         }
+    }
+
+    /** Whether {@code biome}'s canonical name (see above) is empty. */
+    private static boolean canonicalBiomeIsEmpty(String biome) {
+        int start = canonicalStart(biome, 0);
+        int end = canonicalEnd(biome, 0, start);
+        return nextCanonical(biome, start, end) >= end;
     }
 
     /** Start of the {@code bareName} window of {@code s} read from {@code offset}. */

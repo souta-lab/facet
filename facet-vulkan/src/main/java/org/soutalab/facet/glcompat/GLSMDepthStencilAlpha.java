@@ -95,8 +95,9 @@ public final class GLSMDepthStencilAlpha {
     // with GL_INVALID_VALUE (the glSampleCoverage shape; recording stays
     // first, so compile-only is silent and replay records the error), and
     // every mirror (cache, ledger, executor, deferred handler) sees the
-    // same value. glDepthRange joins this shape below with its own
-    // display-list record, so its NaN refusal is record-first too.
+    // same value. glDepthRange below still refuses NaN silently: it has no
+    // display-list record yet, so an error there would fire at compile
+    // time; it joins this shape with its recording seat.
     private static double clamp01(double value) {
         return Math.max(0.0D, Math.min(1.0D, value));
     }
@@ -515,26 +516,10 @@ public final class GLSMDepthStencilAlpha {
         }
 
     public static void glDepthRange(double near, double far) {
-        // Record first, then validate (the clamp-family shape above):
-        // compiling records the range with no error and no live move,
-        // replay re-enters here and a NaN end records GL_INVALID_VALUE
-        // there, and compile-and-execute errors at once and again on
-        // replay. The guard sits before the exit-capture rejection, the
-        // cache, the generation bump and the executor, so a refused call
-        // moves nothing in either cache mode; finite and infinite ends
-        // clamp to [0, 1] below and stay valid, reversed ranges included.
-        final RecordMode mode = DisplayListManager.getRecordMode();
-        if (mode != RecordMode.NONE) {
-            DisplayListManager.recordDepthRange(near, far);
-            if (mode == RecordMode.COMPILE) {
-                return;
-            }
-        }
+        rejectExitCapture();
         if (Double.isNaN(near) || Double.isNaN(far)) {
-            EXECUTOR.recordError(GL11.GL_INVALID_VALUE);
             return;
         }
-        rejectExitCapture();
         near = clamp01(near);
         far = clamp01(far);
         if (!isCachingEnabled() || ctx().viewportState.depthRangeNear != near || ctx().viewportState.depthRangeFar != far) {

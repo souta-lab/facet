@@ -840,9 +840,6 @@ final class DirectGlCaptureQueryRouter {
             case 0x8451: // GL_CURRENT_FOG_COORDINATE - the tracked fog coordinate (glFogCoord* seat)
                 putFloatOrDouble(out, 0, GLStateManager.ctx().currentFogCoordinate, asDouble);
                 return;
-            case 0x8C37: // GL_MIN_SAMPLE_SHADING_VALUE - the GLSM seat every writer converges on
-                putFloatOrDouble(out, 0, GLStateManager.ctx().minSampleShadingValue, asDouble);
-                return;
             // The raster family: glRasterPos is guard-refused in this converter (GLSMDraws), so the
             // raster state can never leave GL's initial values; the answers below are those initials,
             // in every component - the default's single component left the rest of the buffer stale.

@@ -40,13 +40,6 @@ public interface FrameLinearRingAccess {
     /** {@return the bytes handed out of {@code slot} since its last applied reset}, including alignment padding. */
     long used(int slot);
 
-    /**
-     * {@return the mapped host address of {@code slot}'s base plus {@code offset}}
-     *
-     * <p>The offset must lie in {@code [0, slotCapacity(slot)]} - a byte of this
-     * slot's buffer, or its one-past-the-end address. An offset outside that range
-     * is refused with {@link IllegalArgumentException} rather than translated into
-     * a raw address outside the slot's mapping.
-     */
+    /** {@return the mapped host address of {@code slot}'s base plus {@code offset}}. */
     long mappedAddress(int slot, long offset);
 }

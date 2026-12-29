@@ -19,7 +19,7 @@ class CaptureUploadSimpleClassNameContractTest {
 
     private static String simple(String className) {
         StringBuilder out = new StringBuilder("by=");
-        SimpleClassName.append(out, className);
+        CaptureUploadContext.appendSimpleClassName(out, className);
         return out.toString();
     }
 
@@ -52,7 +52,7 @@ class CaptureUploadSimpleClassNameContractTest {
     @Test
     void appendsInPlaceAfterExistingText() {
         StringBuilder out = new StringBuilder("callers=[x <- ");
-        SimpleClassName.append(out, "net.minecraft.client.Minecraft");
+        CaptureUploadContext.appendSimpleClassName(out, "net.minecraft.client.Minecraft");
         out.append(".run:42]");
         assertEquals("callers=[x <- Minecraft.run:42]", out.toString());
     }

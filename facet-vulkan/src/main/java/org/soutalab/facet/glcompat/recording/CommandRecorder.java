@@ -93,10 +93,6 @@ public final class CommandRecorder {
         track(() -> buffer.writeClearDepth(depth));
     }
 
-    public void recordDepthRange(double near, double far) {
-        track(() -> buffer.writeDepthRange(near, far));
-    }
-
     public void recordBlendColor(float r, float g, float b, float a) {
         track(() -> buffer.writeBlendColor(r, g, b, a));
     }

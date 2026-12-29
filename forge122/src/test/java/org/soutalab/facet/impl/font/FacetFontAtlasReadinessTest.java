@@ -35,7 +35,7 @@ class FacetFontAtlasReadinessTest {
     @Test
     void unreadyActivePreservesExistingRegistry() {
         org.soutalab.facet.vulkan.FontAtlasRemap remap =
-                new org.soutalab.facet.vulkan.FontAtlasRemap(4242, 0.5F, 0.25F, 0.5F, 0.5F);
+                new org.soutalab.facet.vulkan.FontAtlasRemap(4242, 0.5F, 0.25F, 0.5F, 0.75F);
         org.soutalab.facet.vulkan.FontAtlasRegistry.setCurrentAtlas(4242);
         org.soutalab.facet.vulkan.FontAtlasRegistry.register(777, remap);
         try {

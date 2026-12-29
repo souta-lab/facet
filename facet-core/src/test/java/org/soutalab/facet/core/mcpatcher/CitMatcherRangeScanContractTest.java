@@ -92,15 +92,15 @@ class CitMatcherRangeScanContractTest {
 
     private static void assertSameAsOracle(String spec) {
         List<long[]> expected = oracle(spec);
-        long[] actual = CitMatcher.parseRange(spec);
+        List<long[]> actual = CitMatcher.parseRange(spec);
         if (expected == null) {
             assertNull(actual, String.valueOf(spec));
             return;
         }
-        assertEquals(expected.size() * 2, actual.length, String.valueOf(spec));
+        assertEquals(expected.size(), actual.size(), String.valueOf(spec));
         for (int i = 0; i < expected.size(); i++) {
-            assertEquals(expected.get(i)[0], actual[i * 2], String.valueOf(spec));
-            assertEquals(expected.get(i)[1], actual[i * 2 + 1], String.valueOf(spec));
+            assertEquals(expected.get(i)[0], actual.get(i)[0], String.valueOf(spec));
+            assertEquals(expected.get(i)[1], actual.get(i)[1], String.valueOf(spec));
         }
     }
 
@@ -123,8 +123,8 @@ class CitMatcherRangeScanContractTest {
             assertSameAsOracle(spec);
         }
         assertSameAsOracle(null);
-        long[] open = CitMatcher.parseRange("5-");
-        assertTrue(open[1] == 65535L);
+        List<long[]> open = CitMatcher.parseRange("5-");
+        assertTrue(open.get(0)[1] == 65535L);
     }
 
     @Test

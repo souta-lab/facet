@@ -150,17 +150,11 @@ public final class FaceTableCensus {
                                               String missingSpriteName, int missingSpriteIndex,
                                               int missingSpriteCell,
                                               String cellZeroName, int cellZeroIndex, int cellZeroSharers) {
-        // Copy (and so validate) the watched list before any field moves:
-        // a null list or element refuses here, and a refused build must
-        // leave the previous reading whole instead of pairing the new
-        // generation/atlas/sprite count with the old watched/missing/
-        // cell-(0,0) rows in summary().
-        List<WatchedFace> snapshot = List.copyOf(watchedFaces);
         generation = buildGeneration;
         atlasWidthPx = atlasWidth;
         atlasHeightPx = atlasHeight;
         spriteCount = sprites;
-        watched = snapshot;
+        watched = List.copyOf(watchedFaces);
         missingName = missingSpriteName;
         missingIndex = missingSpriteIndex;
         missingCell = missingSpriteCell;

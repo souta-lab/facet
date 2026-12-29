@@ -448,6 +448,12 @@ public final class ModGlslTranslator {
     private static final Pattern CONDITION_OCTAL_DIGITS = Pattern.compile("[0-7]+");
     /** The digits a decimal condition number or a leading-zero initializer may carry. */
     private static final Pattern CONDITION_DECIMAL_DIGITS = Pattern.compile("[0-9]+");
+    /** A block comment inside interface-block member text, dropped for the agreement form. */
+    private static final Pattern BLOCK_MEMBER_BLOCK_COMMENT = Pattern.compile("(?s)/\\*.*?\\*/");
+    /** A line comment inside interface-block member text, dropped for the agreement form. */
+    private static final Pattern BLOCK_MEMBER_LINE_COMMENT = Pattern.compile("//[^\\n]*");
+    /** A whitespace run inside interface-block member text, collapsed for the agreement form. */
+    private static final Pattern BLOCK_MEMBER_WHITESPACE = Pattern.compile("\\s+");
     /** A float literal's suffix, dropped before the digits are read as a double. */
     private static final Pattern FLOAT_LITERAL_SUFFIX = Pattern.compile("(?:lf|LF|[fF])$");
 
@@ -2646,82 +2652,11 @@ public final class ModGlslTranslator {
         return -1;
     }
 
-    /**
-     * Member text with comments stripped and whitespace collapsed: the cross-stage agreement form.
-     * Block comments drop first (the earliest close ends one, an unclosed opener stays as text),
-     * then line comments and whitespace runs collapse in one scan, so a block comment inside a
-     * line comment is still dropped first exactly as the three regex passes ordered it. The
-     * whitespace set is the ASCII one {@code \s} spells, via {@link #isAsciiWhitespace(char)};
-     * the edge strip keeps {@code trim()}'s rule of dropping every leading/trailing char at or
-     * below a space, including non-whitespace controls the collapse left at an edge.
-     */
+    /** Member text with comments stripped and whitespace collapsed: the cross-stage agreement form. */
     private static String normalizeBlockMembers(String members) {
-        String s = members;
-        int first = s.indexOf("/*");
-        if (first >= 0) {
-            StringBuilder stripped = null;
-            int copied = 0;
-            int from = first;
-            while (true) {
-                int at = s.indexOf("/*", from);
-                if (at < 0) {
-                    break;
-                }
-                int close = s.indexOf("*/", at + 2);
-                if (close < 0) {
-                    break;
-                }
-                if (stripped == null) {
-                    stripped = new StringBuilder(s.length());
-                }
-                stripped.append(s, copied, at).append(' ');
-                copied = close + 2;
-                from = close + 2;
-            }
-            if (stripped != null) {
-                s = stripped.append(s, copied, s.length()).toString();
-            }
-        }
-        StringBuilder out = new StringBuilder(s.length());
-        boolean pendingSpace = false;
-        boolean started = false;
-        int i = 0;
-        int len = s.length();
-        while (i < len) {
-            char c = s.charAt(i);
-            if (c == '/' && i + 1 < len && s.charAt(i + 1) == '/') {
-                while (i < len && s.charAt(i) != '\n') {
-                    i++;
-                }
-                pendingSpace = started;
-                continue;
-            }
-            if (isAsciiWhitespace(c)) {
-                pendingSpace = started;
-                i++;
-                continue;
-            }
-            if (pendingSpace) {
-                out.append(' ');
-                pendingSpace = false;
-            }
-            int start = i;
-            while (i < len && !isAsciiWhitespace(s.charAt(i))
-                    && !(s.charAt(i) == '/' && i + 1 < len && s.charAt(i + 1) == '/')) {
-                i++;
-            }
-            out.append(s, start, i);
-            started = true;
-        }
-        int a = 0;
-        int b = out.length();
-        while (a < b && out.charAt(a) <= ' ') {
-            a++;
-        }
-        while (b > a && out.charAt(b - 1) <= ' ') {
-            b--;
-        }
-        return a == 0 && b == out.length() ? out.toString() : out.substring(a, b);
+        String withoutComments = BLOCK_MEMBER_LINE_COMMENT
+                .matcher(BLOCK_MEMBER_BLOCK_COMMENT.matcher(members).replaceAll(" ")).replaceAll(" ");
+        return BLOCK_MEMBER_WHITESPACE.matcher(withoutComments).replaceAll(" ").trim();
     }
 
     /**

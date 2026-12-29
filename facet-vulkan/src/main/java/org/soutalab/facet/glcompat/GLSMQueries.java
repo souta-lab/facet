@@ -12,7 +12,6 @@ package org.soutalab.facet.glcompat;
 import org.soutalab.facet.glcompat.ffp.ShaderManager;
 import org.soutalab.facet.glcompat.ffp.VAOManager;
 import org.soutalab.facet.glcompat.hooks.GLSMInitConfig;
-import org.joml.Matrix4f;
 import org.joml.Vector3f;
 import org.joml.Vector4f;
 import org.lwjgl.BufferUtils;
@@ -79,60 +78,6 @@ import static org.soutalab.facet.glcompat.GLStateManager.requireContext;
 public final class GLSMQueries {
 
     private GLSMQueries() {}
-
-    /*
-     * Buffer query answers cap at the elements remaining, as the legacy
-     * vector answers (LegacyQueries) and the bypass tracker's vector
-     * answers already do: a buffer shorter than the pname's width takes
-     * the prefix that fits at its position, an empty buffer takes
-     * nothing, and elements past the remaining count keep their values.
-     * Writing the whole width regardless threw IndexOutOfBoundsException
-     * after partially overwriting the caller's buffer (and the colour /
-     * viewport / scissor helpers wrote from index 0, ignoring the
-     * position), so the same query answered, capped, or crashed
-     * depending on the cache mode and spelling. No GL error is recorded
-     * for a short buffer, matching the capped routes.
-     */
-    private static void putCapped(ByteBuffer params, int pos, int index, byte value) {
-        if (index < params.remaining()) params.put(pos + index, value);
-    }
-
-    private static void putCapped(IntBuffer params, int pos, int index, int value) {
-        if (index < params.remaining()) params.put(pos + index, value);
-    }
-
-    private static void putCapped(FloatBuffer params, int pos, int index, float value) {
-        if (index < params.remaining()) params.put(pos + index, value);
-    }
-
-    private static void putCapped(DoubleBuffer params, int pos, int index, double value) {
-        if (index < params.remaining()) params.put(pos + index, value);
-    }
-
-    private static void putMatrixCapped(FloatBuffer params, Matrix4f matrix) {
-        if (params.remaining() >= 16) {
-            matrix.get(params.position(), params);
-            return;
-        }
-        // Short buffer only: the full matrix goes through a scratch so
-        // the prefix that fits can be copied without writing past the
-        // remaining count. The exact/wider path above allocates nothing.
-        final FloatBuffer scratch = BufferUtils.createFloatBuffer(16);
-        matrix.get(0, scratch);
-        final int pos = params.position();
-        for (int i = 0; i < params.remaining(); i++) {
-            params.put(pos + i, scratch.get(i));
-        }
-    }
-
-    private static void putColorCapped(FloatBuffer params,
-                                       org.soutalab.facet.glcompat.stacks.Color4Stack color) {
-        final int pos = params.position();
-        putCapped(params, pos, 0, color.getRed());
-        putCapped(params, pos, 1, color.getGreen());
-        putCapped(params, pos, 2, color.getBlue());
-        putCapped(params, pos, 3, color.getAlpha());
-    }
 
     private static boolean isEmulatedClipQuery(int pname) {
         return (pname == GL11.GL_MAX_CLIP_PLANES || ClipPlaneBooleanState.isClipPlane(pname))
@@ -247,14 +192,14 @@ public final class GLSMQueries {
         switch (pname) {
             case GL11.GL_COLOR_WRITEMASK -> {
                 final int pos = params.position();
-                putCapped(params, pos, 0, (byte) (ctx().colorMask.red ? GL11.GL_TRUE : GL11.GL_FALSE));
-                putCapped(params, pos, 1, (byte) (ctx().colorMask.green ? GL11.GL_TRUE : GL11.GL_FALSE));
-                putCapped(params, pos, 2, (byte) (ctx().colorMask.blue ? GL11.GL_TRUE : GL11.GL_FALSE));
-                putCapped(params, pos, 3, (byte) (ctx().colorMask.alpha ? GL11.GL_TRUE : GL11.GL_FALSE));
+                params.put(pos, (byte) (ctx().colorMask.red ? GL11.GL_TRUE : GL11.GL_FALSE));
+                params.put(pos + 1, (byte) (ctx().colorMask.green ? GL11.GL_TRUE : GL11.GL_FALSE));
+                params.put(pos + 2, (byte) (ctx().colorMask.blue ? GL11.GL_TRUE : GL11.GL_FALSE));
+                params.put(pos + 3, (byte) (ctx().colorMask.alpha ? GL11.GL_TRUE : GL11.GL_FALSE));
             }
             default -> {
                 if (!HAS_MULTIPLE_SET.contains(pname)) {
-                    putCapped(params, params.position(), 0, (byte) (glGetBoolean(pname) ? GL11.GL_TRUE : GL11.GL_FALSE));
+                    params.put(params.position(), (byte) (glGetBoolean(pname) ? GL11.GL_TRUE : GL11.GL_FALSE));
                 } else if (!LegacyQueries.getBooleanv(ctx(), pname, params)) {
                     EXECUTOR.getBoolean(pname, params);
                 }
@@ -417,33 +362,19 @@ public final class GLSMQueries {
         }
 
         switch (pname) {
-            case GL11.GL_VIEWPORT -> {
-                final var viewport = ctx().viewportState;
-                final int pos = params.position();
-                putCapped(params, pos, 0, viewport.x);
-                putCapped(params, pos, 1, viewport.y);
-                putCapped(params, pos, 2, viewport.width);
-                putCapped(params, pos, 3, viewport.height);
-            }
-            case GL11.GL_SCISSOR_BOX -> {
-                final var scissor = ctx().scissorState;
-                final int pos = params.position();
-                putCapped(params, pos, 0, scissor.x);
-                putCapped(params, pos, 1, scissor.y);
-                putCapped(params, pos, 2, scissor.width);
-                putCapped(params, pos, 3, scissor.height);
-            }
+            case GL11.GL_VIEWPORT -> ctx().viewportState.get(params);
+            case GL11.GL_SCISSOR_BOX -> ctx().scissorState.get(params);
             case GL11.GL_COLOR_WRITEMASK -> {
                 final int pos = params.position();
-                putCapped(params, pos, 0, ctx().colorMask.red ? 1 : 0);
-                putCapped(params, pos, 1, ctx().colorMask.green ? 1 : 0);
-                putCapped(params, pos, 2, ctx().colorMask.blue ? 1 : 0);
-                putCapped(params, pos, 3, ctx().colorMask.alpha ? 1 : 0);
+                params.put(pos, ctx().colorMask.red ? 1 : 0);
+                params.put(pos + 1, ctx().colorMask.green ? 1 : 0);
+                params.put(pos + 2, ctx().colorMask.blue ? 1 : 0);
+                params.put(pos + 3, ctx().colorMask.alpha ? 1 : 0);
             }
             case GL11.GL_POLYGON_MODE -> {
                 final int pos = params.position();
-                putCapped(params, pos, 0, ctx().polygonState.getFrontMode());
-                putCapped(params, pos, 1, ctx().polygonState.getBackMode());
+                params.put(pos, ctx().polygonState.getFrontMode());
+                params.put(pos + 1, ctx().polygonState.getBackMode());
             }
             default -> {
                 if (LegacyQueries.desc(pname) != 0) {
@@ -451,7 +382,7 @@ public final class GLSMQueries {
                 } else if (HAS_MULTIPLE_SET.contains(pname)) {
                     EXECUTOR.getInteger(pname, params);
                 } else {
-                    putCapped(params, params.position(), 0, glGetInteger(pname));
+                    params.put(params.position(), glGetInteger(pname));
                 }
             }
         }
@@ -503,32 +434,31 @@ public final class GLSMQueries {
         }
 
         switch (pname) {
-            case GL11.GL_MODELVIEW_MATRIX -> putMatrixCapped(params, ctx().modelViewMatrix);
-            case GL11.GL_PROJECTION_MATRIX -> putMatrixCapped(params, ctx().projectionMatrix);
-            case GL11.GL_TEXTURE_MATRIX -> putMatrixCapped(params,
-                ctx().textures.getTextureUnitMatrix(getActiveTextureUnit()));
-            case ARBImaging.GL_COLOR_MATRIX -> putMatrixCapped(params, ctx().colorMatrix);
-            case GL11.GL_COLOR_CLEAR_VALUE -> putColorCapped(params, ctx().clearColor);
-            case GL11.GL_CURRENT_COLOR -> putColorCapped(params, ctx().color);
-            case GL14.GL_CURRENT_SECONDARY_COLOR -> putColorCapped(params, ctx().secondaryColor);
+            case GL11.GL_MODELVIEW_MATRIX -> ctx().modelViewMatrix.get(params.position(), params);
+            case GL11.GL_PROJECTION_MATRIX -> ctx().projectionMatrix.get(params.position(), params);
+            case GL11.GL_TEXTURE_MATRIX -> ctx().textures.getTextureUnitMatrix(getActiveTextureUnit()).get(params.position(), params);
+            case ARBImaging.GL_COLOR_MATRIX -> ctx().colorMatrix.get(params.position(), params);
+            case GL11.GL_COLOR_CLEAR_VALUE -> ctx().clearColor.get(params);
+            case GL11.GL_CURRENT_COLOR -> ctx().color.get(params);
+            case GL14.GL_CURRENT_SECONDARY_COLOR -> ctx().secondaryColor.get(params);
             case GL11.GL_DEPTH_RANGE -> {
                 final int pos = params.position();
-                putCapped(params, pos, 0, (float) ctx().viewportState.depthRangeNear);
-                putCapped(params, pos, 1, (float) ctx().viewportState.depthRangeFar);
+                params.put(pos, (float) ctx().viewportState.depthRangeNear);
+                params.put(pos + 1, (float) ctx().viewportState.depthRangeFar);
             }
             case GL14.GL_BLEND_COLOR -> {
                 final int pos = params.position();
-                putCapped(params, pos, 0, ctx().blendState.getBlendColorR());
-                putCapped(params, pos, 1, ctx().blendState.getBlendColorG());
-                putCapped(params, pos, 2, ctx().blendState.getBlendColorB());
-                putCapped(params, pos, 3, ctx().blendState.getBlendColorA());
+                params.put(pos, ctx().blendState.getBlendColorR());
+                params.put(pos + 1, ctx().blendState.getBlendColorG());
+                params.put(pos + 2, ctx().blendState.getBlendColorB());
+                params.put(pos + 3, ctx().blendState.getBlendColorA());
             }
             case GL11.GL_CURRENT_NORMAL -> {
                 final Vector3f normal = ShaderManager.getCurrentNormal();
                 final int pos = params.position();
-                putCapped(params, pos, 0, normal.x);
-                putCapped(params, pos, 1, normal.y);
-                putCapped(params, pos, 2, normal.z);
+                params.put(pos, normal.x);
+                params.put(pos + 1, normal.y);
+                params.put(pos + 2, normal.z);
             }
             case GL11.GL_CURRENT_TEXTURE_COORDS -> {
                 // Legacy GL reports the coordinates of the active texture unit; unit 1 is the
@@ -537,74 +467,67 @@ public final class GLSMQueries {
                 final int unit = glCtx.activeTextureUnit.getValue();
                 final int pos = params.position();
                 if (unit == 1) {
-                    putCapped(params, pos, 0, glCtx.lastBrightnessX);
-                    putCapped(params, pos, 1, glCtx.lastBrightnessY);
-                    putCapped(params, pos, 2, 0.0f);
-                    putCapped(params, pos, 3, 1.0f);
+                    params.put(pos, glCtx.lastBrightnessX);
+                    params.put(pos + 1, glCtx.lastBrightnessY);
+                    params.put(pos + 2, 0.0f);
+                    params.put(pos + 3, 1.0f);
                 } else if (unit >= 0 && unit < glCtx.ffp.currentTexCoords.length) {
                     final Vector4f tc = glCtx.ffp.currentTexCoords[unit];
-                    putCapped(params, pos, 0, tc.x);
-                    putCapped(params, pos, 1, tc.y);
-                    putCapped(params, pos, 2, tc.z);
-                    putCapped(params, pos, 3, tc.w);
+                    params.put(pos, tc.x);
+                    params.put(pos + 1, tc.y);
+                    params.put(pos + 2, tc.z);
+                    params.put(pos + 3, tc.w);
                 } else {
                     // Units beyond the tracked slots start at the GL initial value.
-                    putCapped(params, pos, 0, 0.0f);
-                    putCapped(params, pos, 1, 0.0f);
-                    putCapped(params, pos, 2, 0.0f);
-                    putCapped(params, pos, 3, 1.0f);
+                    params.put(pos, 0.0f);
+                    params.put(pos + 1, 0.0f);
+                    params.put(pos + 2, 0.0f);
+                    params.put(pos + 3, 1.0f);
                 }
             }
             case GL11.GL_FOG_COLOR -> {
                 final FloatBuffer fogBuf = ctx().fogState.getFogColorBuffer();
                 final int pos = params.position();
-                putCapped(params, pos, 0, fogBuf.get(0));
-                putCapped(params, pos, 1, fogBuf.get(1));
-                putCapped(params, pos, 2, fogBuf.get(2));
-                putCapped(params, pos, 3, fogBuf.get(3));
+                params.put(pos, fogBuf.get(0));
+                params.put(pos + 1, fogBuf.get(1));
+                params.put(pos + 2, fogBuf.get(2));
+                params.put(pos + 3, fogBuf.get(3));
             }
             case GL11.GL_TEXTURE_ENV_COLOR -> {
                 final var envState = ctx().textures.getTexEnvState(getActiveTextureUnit());
                 final int pos = params.position();
-                putCapped(params, pos, 0, envState.envColorR);
-                putCapped(params, pos, 1, envState.envColorG);
-                putCapped(params, pos, 2, envState.envColorB);
-                putCapped(params, pos, 3, envState.envColorA);
+                params.put(pos, envState.envColorR);
+                params.put(pos + 1, envState.envColorG);
+                params.put(pos + 2, envState.envColorB);
+                params.put(pos + 3, envState.envColorA);
             }
             case GL11.GL_COLOR_WRITEMASK -> {
                 final int pos = params.position();
-                putCapped(params, pos, 0, ctx().colorMask.red ? 1.0f : 0.0f);
-                putCapped(params, pos, 1, ctx().colorMask.green ? 1.0f : 0.0f);
-                putCapped(params, pos, 2, ctx().colorMask.blue ? 1.0f : 0.0f);
-                putCapped(params, pos, 3, ctx().colorMask.alpha ? 1.0f : 0.0f);
+                params.put(pos, ctx().colorMask.red ? 1.0f : 0.0f);
+                params.put(pos + 1, ctx().colorMask.green ? 1.0f : 0.0f);
+                params.put(pos + 2, ctx().colorMask.blue ? 1.0f : 0.0f);
+                params.put(pos + 3, ctx().colorMask.alpha ? 1.0f : 0.0f);
             }
             case GL11.GL_LINE_WIDTH_RANGE, GL12.GL_ALIASED_LINE_WIDTH_RANGE -> {
                 final int pos = params.position();
-                putCapped(params, pos, 0, GlDeviceLimits.lineWidthMin());
-                putCapped(params, pos, 1, GlDeviceLimits.lineWidthMax());
+                params.put(pos, GlDeviceLimits.lineWidthMin());
+                params.put(pos + 1, GlDeviceLimits.lineWidthMax());
             }
             case GL11.GL_POINT_SIZE_RANGE, GL12.GL_ALIASED_POINT_SIZE_RANGE -> {
                 final int pos = params.position();
-                putCapped(params, pos, 0, GlDeviceLimits.pointSizeRangeMin());
-                putCapped(params, pos, 1, GlDeviceLimits.pointSizeRangeMax());
+                params.put(pos, GlDeviceLimits.pointSizeRangeMin());
+                params.put(pos + 1, GlDeviceLimits.pointSizeRangeMax());
             }
-            case GL11.GL_LIGHT_MODEL_AMBIENT -> {
-                final Vector4f ambient = ctx().lightModel.ambient;
-                final int pos = params.position();
-                putCapped(params, pos, 0, ambient.x);
-                putCapped(params, pos, 1, ambient.y);
-                putCapped(params, pos, 2, ambient.z);
-                putCapped(params, pos, 3, ambient.w);
-            }
+            case GL11.GL_LIGHT_MODEL_AMBIENT -> ctx().lightModel.ambient.get(params.position(), params);
             case GL14.GL_POINT_DISTANCE_ATTENUATION -> {
                 final int pos = params.position();
-                putCapped(params, pos, 0, ctx().pointState.getAttenuationConstant());
-                putCapped(params, pos, 1, ctx().pointState.getAttenuationLinear());
-                putCapped(params, pos, 2, ctx().pointState.getAttenuationQuadratic());
+                params.put(pos, ctx().pointState.getAttenuationConstant());
+                params.put(pos + 1, ctx().pointState.getAttenuationLinear());
+                params.put(pos + 2, ctx().pointState.getAttenuationQuadratic());
             }
             default -> {
                 if (!HAS_MULTIPLE_SET.contains(pname)) {
-                    putCapped(params, params.position(), 0, glGetFloat(pname));
+                    params.put(params.position(), glGetFloat(pname));
                 } else {
                     EXECUTOR.getFloat(pname, params);
                 }
@@ -648,21 +571,21 @@ public final class GLSMQueries {
 
         final int pos = params.position();
         switch (pname) {
-            case GL11.GL_DEPTH_CLEAR_VALUE -> putCapped(params, pos, 0, glCtx.depthState.getClearValue());
+            case GL11.GL_DEPTH_CLEAR_VALUE -> params.put(pos, glCtx.depthState.getClearValue());
             case GL11.GL_DEPTH_RANGE -> {
-                putCapped(params, pos, 0, glCtx.viewportState.depthRangeNear);
-                putCapped(params, pos, 1, glCtx.viewportState.depthRangeFar);
+                params.put(pos, glCtx.viewportState.depthRangeNear);
+                params.put(pos + 1, glCtx.viewportState.depthRangeFar);
             }
-            case GL11.GL_MODELVIEW_MATRIX, GL11.GL_PROJECTION_MATRIX, GL11.GL_TEXTURE_MATRIX -> widenFromFloat(pname, params, Math.min(16, params.remaining()));
+            case GL11.GL_MODELVIEW_MATRIX, GL11.GL_PROJECTION_MATRIX, GL11.GL_TEXTURE_MATRIX -> widenFromFloat(pname, params, 16);
             case GL11.GL_COLOR_CLEAR_VALUE, GL11.GL_CURRENT_COLOR, GL11.GL_CURRENT_TEXTURE_COORDS, GL11.GL_FOG_COLOR,
                 GL11.GL_LIGHT_MODEL_AMBIENT, GL14.GL_BLEND_COLOR, GL14.GL_CURRENT_SECONDARY_COLOR,
-                GL11.GL_TEXTURE_ENV_COLOR, GL11.GL_COLOR_WRITEMASK -> widenFromFloat(pname, params, Math.min(4, params.remaining()));
-            case GL11.GL_CURRENT_NORMAL, GL14.GL_POINT_DISTANCE_ATTENUATION -> widenFromFloat(pname, params, Math.min(3, params.remaining()));
-            case GL11.GL_LINE_WIDTH_RANGE, GL12.GL_ALIASED_LINE_WIDTH_RANGE -> widenFromFloat(pname, params, Math.min(2, params.remaining()));
-            case GL11.GL_CURRENT_INDEX, GL14.GL_CURRENT_FOG_COORDINATE -> widenFromFloat(pname, params, Math.min(1, params.remaining()));
+                GL11.GL_TEXTURE_ENV_COLOR, GL11.GL_COLOR_WRITEMASK -> widenFromFloat(pname, params, 4);
+            case GL11.GL_CURRENT_NORMAL, GL14.GL_POINT_DISTANCE_ATTENUATION -> widenFromFloat(pname, params, 3);
+            case GL11.GL_LINE_WIDTH_RANGE, GL12.GL_ALIASED_LINE_WIDTH_RANGE -> widenFromFloat(pname, params, 2);
+            case GL11.GL_CURRENT_INDEX, GL14.GL_CURRENT_FOG_COORDINATE -> widenFromFloat(pname, params, 1);
             default -> {
                 if (!HAS_MULTIPLE_SET.contains(pname)) {
-                    putCapped(params, pos, 0, glGetDouble(pname));
+                    params.put(pos, glGetDouble(pname));
                 } else {
                     EXECUTOR.getDouble(pname, params);
                 }
@@ -803,17 +726,16 @@ public final class GLSMQueries {
 
     public static void glGetIntegeri_v(int pname, int index, IntBuffer params) {
         rejectExitCapture();
-            putCapped(params, params.position(), 0, indexedIntegerOrBackend(pname, index));
+            params.put(params.position(), indexedIntegerOrBackend(pname, index));
         }
 
     public static void glGetIntegeri_v(int pname, int index, int[] params) {
-            if (params.length == 0) return;
             params[0] = indexedIntegerOrBackend(pname, index);
         }
 
     public static void glGetBooleani_v(int pname, int index, ByteBuffer params) {
         rejectExitCapture();
-            putCapped(params, params.position(), 0, (byte) (indexedIntegerOrBackend(pname, index) != 0 ? GL11.GL_TRUE : GL11.GL_FALSE));
+            params.put(params.position(), (byte) (indexedIntegerOrBackend(pname, index) != 0 ? GL11.GL_TRUE : GL11.GL_FALSE));
         }
 
     public static boolean glGetBooleani(int pname, int index) {

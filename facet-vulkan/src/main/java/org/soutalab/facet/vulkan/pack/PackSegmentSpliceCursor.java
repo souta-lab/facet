@@ -35,28 +35,11 @@ final class PackSegmentSpliceCursor implements PackCommandBatch.SpliceTarget {
     private VkCommandBuffer active;
 
     PackSegmentSpliceCursor(SegmentOps ops) {
-        this.ops = java.util.Objects.requireNonNull(ops, "ops");
+        this.ops = ops;
     }
 
-    /**
-     * Rebinds the cursor to a new frame: segment index and active buffer reset.
-     * The whole binding is validated before any field moves, so a refused
-     * rebind leaves the previous frame's binding intact instead of half-bound
-     * (segments replaced, then a bare array-index error on an empty table, or
-     * a null builder that only fails inside a splice after the current
-     * primary was already ended).
-     */
+    /** Rebinds the cursor to a new frame: segment index and active buffer reset. */
     void beginFrame(VkCommandBuffer[] segments, PackCommandBatch.Builder batchBuilder) {
-        java.util.Objects.requireNonNull(segments, "segments");
-        java.util.Objects.requireNonNull(batchBuilder, "batchBuilder");
-        if (segments.length == 0) {
-            throw new IllegalArgumentException("segments must hold at least the first segment");
-        }
-        for (int i = 0; i < segments.length; i++) {
-            if (segments[i] == null) {
-                throw new IllegalArgumentException("segments[" + i + "] must not be null");
-            }
-        }
         this.segments = segments;
         this.batchBuilder = batchBuilder;
         this.nextSegment = 1;
@@ -70,17 +53,8 @@ final class PackSegmentSpliceCursor implements PackCommandBatch.SpliceTarget {
 
     @Override
     public VkCommandBuffer spliceExternalPrimary(VkCommandBuffer currentCmd, VkCommandBuffer cachedPrimary) {
-        if (cachedPrimary == null) {
+        if (cachedPrimary == null || nextSegment >= segments.length) {
             return null;
-        }
-        if (segments == null) {
-            throw new IllegalStateException("splice before beginFrame bound a frame");
-        }
-        if (nextSegment >= segments.length) {
-            return null;
-        }
-        if (currentCmd == null) {
-            throw new IllegalArgumentException("currentCmd must not be null");
         }
         ops.endPrimary(currentCmd);
         batchBuilder.appendSplicedPair(currentCmd, cachedPrimary);

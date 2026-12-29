@@ -1279,32 +1279,6 @@ public final class HudCacheController {
             mode |= 4;
         }
         f.modeBits = mode;
-        fillLookTarget(mc, f);
-    }
-
-    /**
-     * Fills the crosshair look target (#6237) from {@code objectMouseOver}: look-at tooltips
-     * in the cached {@code Post(ALL)} seat follow it, so a target change must invalidate
-     * through the fingerprint instead of waiting for the bounded refresh. Identity only
-     * (block position + hit side, or entity id), allocation-free: {@code getBlockPos}
-     * returns the hit's own position. A null hit, a miss, or a hit missing its block
-     * position / entity records no target; a missing hit side records -1.
-     */
-    private static void fillLookTarget(Minecraft mc, VanillaHudFingerprint.Fields f) {
-        net.minecraft.util.math.RayTraceResult hit = mc.objectMouseOver;
-        if (hit != null && hit.typeOfHit == net.minecraft.util.math.RayTraceResult.Type.BLOCK) {
-            net.minecraft.util.math.BlockPos pos = hit.getBlockPos();
-            if (pos != null) {
-                f.setLookBlock(pos.getX(), pos.getY(), pos.getZ(),
-                        hit.sideHit == null ? -1 : hit.sideHit.getIndex());
-                return;
-            }
-        } else if (hit != null && hit.typeOfHit == net.minecraft.util.math.RayTraceResult.Type.ENTITY
-                && hit.entityHit != null) {
-            f.setLookEntity(hit.entityHit.getEntityId());
-            return;
-        }
-        f.clearLookTarget();
     }
 
     /**

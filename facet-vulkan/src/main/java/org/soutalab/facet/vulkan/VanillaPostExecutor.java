@@ -195,46 +195,12 @@ final class VanillaPostExecutor {
         int[] offsets = spec.blockOffsetsView();
         if (names == null || offsets == null || names.length != offsets.length) return "missing block layout";
         // A post block is the four head members plus a program's extras - single digits in
-        // every bundled chain - so membership is answered in one pass over the supplied
-        // names against the block's precomputed member arrays, with a seen-mask carrying
-        // duplicate and missing membership, instead of a map probe per supplied name plus
-        // a quadratic duplicate scan and a missing scan per declared member. The pass
-        // refuses at the same index with the same message the scans did (first
-        // unknown/drifted/duplicate member, then first missing in declaration order,
-        // which is the lowest unset mask bit). A block wider than the mask keeps the
-        // scans/set below, so nothing goes quadratic on a wide block.
-        String[] memberNames = block.memberNames;
-        if (memberNames.length <= 31) {
-            int[] memberOffsets = block.memberOffsets;
-            int seen = 0;
-            for (int i = 0; i < names.length; i++) {
-                String name = names[i];
-                int member = -1;
-                if (name != null) {
-                    for (int j = 0; j < memberNames.length; j++) {
-                        if (name.equals(memberNames[j])) {
-                            member = j;
-                            break;
-                        }
-                    }
-                }
-                if (member < 0) {
-                    return "block member " + name + " at " + offsets[i] + " expected null";
-                }
-                int bit = 1 << member;
-                if (memberOffsets[member] != offsets[i] || (seen & bit) != 0) {
-                    return "block member " + name + " at " + offsets[i]
-                            + " expected " + memberOffsets[member];
-                }
-                seen |= bit;
-            }
-            int full = (1 << memberNames.length) - 1;
-            if (seen != full) {
-                return "missing block member "
-                        + memberNames[Integer.numberOfTrailingZeros(~seen & full)];
-            }
-            return null;
-        }
+        // every bundled chain - so duplicate/missing membership is answered by scanning
+        // the supplied names instead of allocating and hashing into a HashSet per pass per
+        // frame. The scan refuses at the same index with the same message the set did
+        // (first unknown/drifted/duplicate member, then first missing in key order); a
+        // layout wider than the bound keeps the set, so the scan never goes quadratic on
+        // a wide block.
         if (names.length <= 16) {
             for (int i = 0; i < names.length; i++) {
                 Integer expected = block.offsets.get(names[i]);
@@ -660,23 +626,11 @@ final class VanillaPostExecutor {
 
         /** Declared member name -> byte offset, in declaration order. */
         final Map<String, Integer> offsets = new LinkedHashMap<>();
-        /** Declared member names in declaration order, for {@code blockRefusal}'s mask pass. */
-        final String[] memberNames;
-        /** Declared member byte offsets, parallel to {@link #memberNames}. */
-        final int[] memberOffsets;
         /** The end of the block: the furthest byte any member occupies. */
         final int bytes;
 
         private SpirvBlock(Map<String, Integer> offsets, int bytes) {
             this.offsets.putAll(offsets);
-            this.memberNames = new String[offsets.size()];
-            this.memberOffsets = new int[offsets.size()];
-            int member = 0;
-            for (Map.Entry<String, Integer> entry : offsets.entrySet()) {
-                this.memberNames[member] = entry.getKey();
-                this.memberOffsets[member] = entry.getValue();
-                member++;
-            }
             this.bytes = bytes;
         }
 

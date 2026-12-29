@@ -7,18 +7,13 @@ import org.objectweb.asm.tree.ClassNode;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Iterator;
 import java.util.List;
 import java.util.stream.Stream;
 
 public class MixinClassValidator {
     private static final String MIXIN_DESC = "Lorg/spongepowered/asm/mixin/Mixin;";
-    private static final byte[] MIXIN_DESC_BYTES = MIXIN_DESC.getBytes(StandardCharsets.US_ASCII);
-    // 'w' occurs once in MIXIN_DESC, at this offset; the guard scan anchors on it.
-    private static final int MIXIN_DESC_ANCHOR_OFFSET = MIXIN_DESC.indexOf('w');
 
     /**
      * Walks {@code packageRoot} recursively and returns the relative dot-separated class names
@@ -60,15 +55,6 @@ public class MixinClassValidator {
             return false;
         }
 
-        // A @Mixin annotation's descriptor is a constant-pool Utf8 entry, so its
-        // bytes are present verbatim in any class that carries one. When they are
-        // absent the ASM parse cannot find the annotation and is skipped; when
-        // they are present (annotation, or the same text elsewhere) the parse
-        // below decides exactly as before.
-        if (!containsMixinDescriptor(bytecode)) {
-            return false;
-        }
-
         try {
             return isMixinClass(fromBytecode(bytecode));
         } catch (RuntimeException e) {
@@ -77,18 +63,6 @@ public class MixinClassValidator {
             System.err.println("[Facet] Skipping unreadable class file " + classPath + ": " + e);
             return false;
         }
-    }
-
-    static boolean containsMixinDescriptor(byte[] bytecode) {
-        int lastStart = bytecode.length - MIXIN_DESC_BYTES.length;
-        for (int i = MIXIN_DESC_ANCHOR_OFFSET; i <= lastStart + MIXIN_DESC_ANCHOR_OFFSET; i++) {
-            if (bytecode[i] == 'w' && Arrays.equals(bytecode, i - MIXIN_DESC_ANCHOR_OFFSET,
-                    i - MIXIN_DESC_ANCHOR_OFFSET + MIXIN_DESC_BYTES.length,
-                    MIXIN_DESC_BYTES, 0, MIXIN_DESC_BYTES.length)) {
-                return true;
-            }
-        }
-        return false;
     }
 
     public static ClassNode fromBytecode(byte[] bytecode) {

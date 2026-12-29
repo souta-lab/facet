@@ -34,8 +34,8 @@ public final class SkyLayer {
     public static final float DEFAULT_TRANSITION_SECONDS = 1.0f;
     public static final int MAX_LIST_ENTRIES = 256;
 
-    // The whitespace field sites below (token lists, axis triple)
-    // used to ASCII-trim-copy every value
+    // The three whitespace field sites below (numeric blend pair,
+    // token lists, axis triple) used to ASCII-trim-copy every value
     // and run the shared \s+ regex split over that copy, per value
     // in every layer on pack load. Scan the field bounds in place
     // instead, cutting each field out of the original value once.
@@ -186,9 +186,9 @@ public final class SkyLayer {
             // lower-case is a plain ASCII letter is the Kelvin sign
             // (to k), and no blend name contains k, so long-s,
             // dotless-i and dotted-capital-I spellings still miss
-            // like any other mistyped name. The numeric form below
-            // is parsed on the same bounds; only the unknown-blend
-            // warning builds the trimmed string, to name it.
+            // like any other mistyped name. The trimmed string is
+            // only built on the numeric/unknown path below, which
+            // splits and names it.
             int start = 0;
             int end = raw.length();
             while (start < end && isAsciiWhitespace(raw.charAt(start))) {
@@ -201,36 +201,31 @@ public final class SkyLayer {
             if (named != null) {
                 return of(named);
             }
-            // The numeric <src> <dst> form is parsed on the trimmed
-            // bounds themselves: the old form cut the value into a
-            // field array of substrings and ran the plain-digits
-            // parser over each copy, throwing (and catching) for
-            // every unknown or garbled spelling. Exactly two
-            // plain-digit fields separated by ASCII whitespace land,
-            // with the same overflow, sign and leading-zero rulings
-            // as that parser; anything else is the same invalid
-            // blend as before, without the copies or the exception.
-            long pair = numericPair(raw, start, end);
-            if (pair != -1L) {
-                int src = (int) (pair >> 32);
-                int dst = (int) pair;
-                if (MCPATCHER_SOURCE_FACTORS.contains(src)
-                        && MCPATCHER_DESTINATION_FACTORS.contains(dst)) {
-                    if (profile == Profile.MCPATCHER) {
-                        return custom(src, dst);
+            String[] parts = whitespaceFields(raw, start, end);
+            if (parts.length == 2) {
+                try {
+                    int src = parsePlainInt(parts[0]);
+                    int dst = parsePlainInt(parts[1]);
+                    if (MCPATCHER_SOURCE_FACTORS.contains(src)
+                            && MCPATCHER_DESTINATION_FACTORS.contains(dst)) {
+                        if (profile == Profile.MCPATCHER) {
+                            return custom(src, dst);
+                        }
+                        // The numeric form follows the named mode it
+                        // duplicates (#2746 ruling). A pair that
+                        // duplicates no named mode stays gated and
+                        // is named in the warning.
+                        BlendMode duplicate = namedDuplicate(src, dst);
+                        if (duplicate != null) {
+                            return of(duplicate);
+                        }
+                        warnings.add("blend=" + src + " " + dst
+                                + " is a MCPatcher-only custom blend;"
+                                + " falling back to add in OPTIFINE_G5");
+                        return of(BlendMode.ADD);
                     }
-                    // The numeric form follows the named mode it
-                    // duplicates (#2746 ruling). A pair that
-                    // duplicates no named mode stays gated and
-                    // is named in the warning.
-                    BlendMode duplicate = namedDuplicate(src, dst);
-                    if (duplicate != null) {
-                        return of(duplicate);
-                    }
-                    warnings.add("blend=" + src + " " + dst
-                            + " is a MCPatcher-only custom blend;"
-                            + " falling back to add in OPTIFINE_G5");
-                    return of(BlendMode.ADD);
+                } catch (NumberFormatException ignored) {
+                    // fall through to invalid
                 }
             }
             if (profile == Profile.MCPATCHER) {
@@ -239,53 +234,6 @@ public final class SkyLayer {
             warnings.add("unknown blend '" + raw.substring(start, end)
                     + "'; falling back to add");
             return of(BlendMode.ADD);
-        }
-
-        /**
-         * The two plain-digit fields the trimmed bounds spell as a
-         * packed {@code src << 32 | dst} pair, or {@code -1} when
-         * they spell anything else: a field that is empty, signed,
-         * garbled or overflowing, a missing or extra field, or a
-         * separator outside the ASCII whitespace set. Leading zeros
-         * land on their value, however many there are.
-         */
-        private static long numericPair(String raw, int start, int end) {
-            int i = start;
-            long packed = 0;
-            for (int field = 0; field < 2; field++) {
-                int value = 0;
-                boolean overflow = false;
-                int digits = 0;
-                while (i < end) {
-                    char c = raw.charAt(i);
-                    if (c < '0' || c > '9') {
-                        break;
-                    }
-                    digits++;
-                    if (!overflow) {
-                        int digit = c - '0';
-                        if (value > (Integer.MAX_VALUE - digit) / 10) {
-                            overflow = true;
-                        } else {
-                            value = value * 10 + digit;
-                        }
-                    }
-                    i++;
-                }
-                if (digits == 0 || overflow) {
-                    return -1L;
-                }
-                packed = (packed << 32) | value;
-                if (field == 0) {
-                    if (i >= end || !isAsciiWhitespace(raw.charAt(i))) {
-                        return -1L;
-                    }
-                    while (i < end && isAsciiWhitespace(raw.charAt(i))) {
-                        i++;
-                    }
-                }
-            }
-            return i == end ? packed : -1L;
         }
 
         /**

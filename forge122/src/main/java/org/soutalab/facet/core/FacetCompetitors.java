@@ -146,22 +146,6 @@ public final class FacetCompetitors {
                     "the entity / block-entity occlusion culling, which Facet performs itself"
                             + " with its per-AABB Hi-Z test (issue #429 section 1); Facet's"
                             + " implementation supersedes it, remove Entity Culling"
-                            + " - see README.md"),
-            // Second Vulkan renderers (issue #6196, Souta's verdict): both draw the world
-            // through their own Vulkan pipeline/presentation, and two Vulkan renderers cannot
-            // share one frame, so they get the EntityCulling treatment - refused at startup
-            // naming the conflict instead of corrupting rendering silently. Markers are the
-            // mods' @Mod classes, verified in vulkanmodnext-1.12.2-0.11.0.jar (mcmod.info
-            // modid "vulkanmodnext", sha256 008e9100...) and in
-            // Vulcanizator-1.12.2-0.22.0-alpha22.jar (mcmod.info name "Vulcanizator", modid
-            // "vulkanmod_legacy", sha256 dd555461...).
-            List.of("net/vulkanmodnext/VulkanModNext.class", "VulkanMod-Next (vulkanmodnext)",
-                    "the terrain renderer with its own Vulkan pipeline; two Vulkan renderers"
-                            + " cannot share one frame, remove VulkanMod-Next"
-                            + " - see README.md"),
-            List.of("net/vulkanmod/legacy/VulkanModLegacy.class", "Vulcanizator (vulkanmod_legacy)",
-                    "presentation with its own Vulkan pipeline; two Vulkan renderers"
-                            + " cannot share one frame, remove Vulcanizator"
                             + " - see README.md")
     );
 

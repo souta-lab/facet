@@ -1895,10 +1895,6 @@ public final class DirectGlStateTracker {
             case 0x2A00 -> this.polygonOffsetUnits; // GL_POLYGON_OFFSET_UNITS
             case 0x0B73 -> (float) this.clearDepth; // GL_DEPTH_CLEAR_VALUE
             case 0x80AA -> this.sampleCoverageValue; // GL_SAMPLE_COVERAGE_VALUE
-            // The GLSM seat is the one authority for the min-sample-shading
-            // rate; the bypass-cache query route answers from here, so
-            // without this case it answered 0.0f whatever was set.
-            case 0x8C37 -> GLStateManager.ctx().minSampleShadingValue; // GL_MIN_SAMPLE_SHADING_VALUE
             case 0x0B26 -> (float) this.lineStippleFactor; // GL_LINE_STIPPLE_REPEAT
             case 0x0B25 -> (float) this.lineStipplePattern; // GL_LINE_STIPPLE_PATTERN
             default -> 0.0f;

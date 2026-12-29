@@ -5,6 +5,7 @@ import org.lwjgl.vulkan.VK10;
 import org.soutalab.facet.vulkan.VulkanBuffer;
 import org.soutalab.facet.vulkan.VulkanContext;
 
+import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongIterator;
@@ -45,12 +46,11 @@ public final class DeviceLocalSlabSpace implements SlabSpace, AutoCloseable {
     private MemorySegment shadow;
     // Transient staging ledger, keyed by slab offset: segment() files a chunk
     // and flushRange() probes/removes it on every staged terrain upload range,
-    // so the table is primitive-keyed (no Long box per probe). The filed
-    // segment itself carries the chunk address (it is created as
-    // MemorySegment.ofAddress(addr).reinterpret(length), so address() is
-    // exactly the allocation to retire or free), so no second address table
-    // is probed and written beside it. A filed address is never 0
-    // (segment() throws when the allocation returns 0).
+    // so the tables are primitive-keyed (no Long box per probe) and the
+    // address table primitive-valued too. A stored address is never 0
+    // (segment() throws when the allocation returns 0), so 0 is the exact
+    // absent answer put/remove hand back, replacing the old null checks.
+    private final Long2LongOpenHashMap stagingAddresses = new Long2LongOpenHashMap();
     private final Long2ObjectOpenHashMap<MemorySegment> stagingSegments = new Long2ObjectOpenHashMap<>();
     private final LongArrayList retiredAddresses = new LongArrayList();
 
@@ -99,11 +99,12 @@ public final class DeviceLocalSlabSpace implements SlabSpace, AutoCloseable {
                 throw new OutOfMemoryError("nmemAlignedAlloc(" + length + ") failed for transient terrain staging");
             }
             MemorySegment segment = MemorySegment.ofAddress(addr).reinterpret(length);
-            MemorySegment previous = stagingSegments.put(offset, segment);
-            if (previous != null) {
+            long previous = stagingAddresses.put(offset, addr);
+            stagingSegments.put(offset, segment);
+            if (previous != 0L) {
                 // A range re-segmented before its flush: the earlier chunk's segment may
                 // still be referenced by its writer, so it is retired at close() instead.
-                retiredAddresses.add(previous.address());
+                retiredAddresses.add(previous);
             }
             return segment;
         }
@@ -154,7 +155,7 @@ public final class DeviceLocalSlabSpace implements SlabSpace, AutoCloseable {
             // upload itself copies out of the chunk synchronously into the upload ring
             // (VulkanContext.uploadToBuffer memCopy), so freeing the chunk afterwards is safe.
             stagingSegments.remove(offset);
-            long addr = staging.address();
+            long addr = stagingAddresses.remove(offset);
             try {
                 context.uploadToBuffer(deviceBuffer, offset, staging.address(), length, 0);
             } finally {
@@ -195,9 +196,10 @@ public final class DeviceLocalSlabSpace implements SlabSpace, AutoCloseable {
     @Override
     public void close() {
         deviceBuffer.delete();
-        for (MemorySegment staging : stagingSegments.values()) {
-            MemoryUtil.nmemAlignedFree(staging.address());
+        for (LongIterator it = stagingAddresses.values().iterator(); it.hasNext(); ) {
+            MemoryUtil.nmemAlignedFree(it.nextLong());
         }
+        stagingAddresses.clear();
         stagingSegments.clear();
         for (LongIterator it = retiredAddresses.iterator(); it.hasNext(); ) {
             MemoryUtil.nmemAlignedFree(it.nextLong());

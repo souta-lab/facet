@@ -17,7 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
  * the static block and only read after, so a stray write could
  * rebind a modern name (say {@code grass_block}) onto another legacy
  * block for every later pack load in the process. Both tables are
- * now frozen with {@code Map.copyOf} at every nesting level once registration finishes
+ * now frozen with {@code Map.copyOf} once registration finishes
  * (the builders are cleared, so no writable alias to the rows
  * remains, and late registration fails loudly); the rows and the
  * {@code toLegacy}/{@code getUnmappedStateProperties} rulings are
@@ -25,17 +25,6 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
  * {@code EntityFlatteningMap} tables.
  */
 class FlatteningMapFrozenTablesContractTest {
-
-    private static int stateRowCount() {
-        int rows = 0;
-        for (Map<String, Map<String, List<BlockEntry>>> byProperty
-                : FlatteningMap.BY_STATE.values()) {
-            for (Map<String, List<BlockEntry>> byValue : byProperty.values()) {
-                rows += byValue.size();
-            }
-        }
-        return rows;
-    }
 
     private static void assertRow(List<BlockEntry> row, String legacyName, Set<Integer> metas) {
         assertEquals(1, row.size());
@@ -47,7 +36,7 @@ class FlatteningMapFrozenTablesContractTest {
     @Test
     void tablesHoldEveryRow() {
         assertEquals(399, FlatteningMap.BY_MODERN_NAME.size());
-        assertEquals(1139, stateRowCount());
+        assertEquals(1139, FlatteningMap.BY_STATE.size());
         assertRow(FlatteningMap.BY_MODERN_NAME.get("grass_block"), "grass", Set.of());
         assertRow(FlatteningMap.BY_MODERN_NAME.get("granite"), "stone", Set.of(1));
         assertRow(FlatteningMap.BY_MODERN_NAME.get("oak_pressure_plate"),
@@ -62,9 +51,9 @@ class FlatteningMapFrozenTablesContractTest {
         assertEquals("2", FlatteningMap.BY_MODERN_NAME
                 .get("zombie_head").get(0).getNbtProperties().get("SkullType").value());
         assertEquals(2, FlatteningMap.BY_MODERN_NAME.get("water").size());
-        assertRow(FlatteningMap.BY_STATE.get("snow").get("layers").get("3"), "snow_layer", Set.of(2));
-        assertRow(FlatteningMap.BY_STATE.get("snow").get("layers").get("1"), "snow_layer", Set.of(0));
-        assertEquals(2, FlatteningMap.BY_STATE.get("water").get("level").get("0").size());
+        assertRow(FlatteningMap.BY_STATE.get("snow|layers=3"), "snow_layer", Set.of(2));
+        assertRow(FlatteningMap.BY_STATE.get("snow|layers=1"), "snow_layer", Set.of(0));
+        assertEquals(2, FlatteningMap.BY_STATE.get("water|level=0").size());
     }
 
     @Test
@@ -75,19 +64,12 @@ class FlatteningMapFrozenTablesContractTest {
                 () -> FlatteningMap.BY_MODERN_NAME.remove("grass_block"));
         assertThrows(UnsupportedOperationException.class,
                 () -> FlatteningMap.BY_MODERN_NAME.clear());
-        // Every nesting level of the state table refuses writes.
         assertThrows(UnsupportedOperationException.class,
-                () -> FlatteningMap.BY_STATE.put("snow", Map.of()));
+                () -> FlatteningMap.BY_STATE.put("snow|layers=3", List.of()));
         assertThrows(UnsupportedOperationException.class,
-                () -> FlatteningMap.BY_STATE.remove("snow"));
+                () -> FlatteningMap.BY_STATE.remove("snow|layers=3"));
         assertThrows(UnsupportedOperationException.class,
                 () -> FlatteningMap.BY_STATE.clear());
-        assertThrows(UnsupportedOperationException.class,
-                () -> FlatteningMap.BY_STATE.get("snow").put("layers", Map.of()));
-        assertThrows(UnsupportedOperationException.class,
-                () -> FlatteningMap.BY_STATE.get("snow").get("layers").put("3", List.of()));
-        assertThrows(UnsupportedOperationException.class,
-                () -> FlatteningMap.BY_STATE.get("snow").get("layers").clear());
         // The row lists were already List.of; pin that they stay so.
         assertThrows(UnsupportedOperationException.class,
                 () -> FlatteningMap.BY_MODERN_NAME.get("grass_block").add(

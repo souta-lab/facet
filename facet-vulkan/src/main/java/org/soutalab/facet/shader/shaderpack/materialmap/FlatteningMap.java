@@ -43,14 +43,9 @@ public final class FlatteningMap {
     // frozen-table seats. Same shape as ItemFlatteningMap's and
     // EntityFlatteningMap's tables.
     static final Map<String, List<BlockEntry>> BY_MODERN_NAME;
-    // Nested modern -> property -> value -> row, so a state lookup
-    // probes with the strings it already has instead of concatenating
-    // a "modern|property=value" key (and hashing the whole thing) for
-    // every property of every block entry at pack load.
-    static final Map<String, Map<String, Map<String, List<BlockEntry>>>> BY_STATE;
+    static final Map<String, List<BlockEntry>> BY_STATE;
     private static final Map<String, List<BlockEntry>> BY_MODERN_NAME_BUILDER = new HashMap<>();
-    private static final Map<String, Map<String, Map<String, List<BlockEntry>>>> BY_STATE_BUILDER =
-            new HashMap<>();
+    private static final Map<String, List<BlockEntry>> BY_STATE_BUILDER = new HashMap<>();
 
     // Frozen prefix tables: the index is the legacy metadata value
     // (dye colour for COLORS, species for WOOD_TYPES), so the order
@@ -70,16 +65,7 @@ public final class FlatteningMap {
         registerStateMappings();
         BY_MODERN_NAME = Map.copyOf(BY_MODERN_NAME_BUILDER);
         BY_MODERN_NAME_BUILDER.clear();
-        // Freeze every level: a writable inner map would let a stray
-        // write rebind one state row just as the flat table could.
-        Map<String, Map<String, Map<String, List<BlockEntry>>>> frozenState = new HashMap<>();
-        BY_STATE_BUILDER.forEach((modern, byProperty) -> {
-            Map<String, Map<String, List<BlockEntry>>> frozenByProperty = new HashMap<>();
-            byProperty.forEach((property, byValue) ->
-                    frozenByProperty.put(property, Map.copyOf(byValue)));
-            frozenState.put(modern, Map.copyOf(frozenByProperty));
-        });
-        BY_STATE = Map.copyOf(frozenState);
+        BY_STATE = Map.copyOf(BY_STATE_BUILDER);
         BY_STATE_BUILDER.clear();
     }
 
@@ -734,15 +720,6 @@ public final class FlatteningMap {
     // Package-private so the contract test can pin the alternate walk
     // directly, matching the frozen-table seats above.
     static List<BlockEntry> stateCandidates(String modernName, String property, String value) {
-        // Resolve the value map once for the whole alternate walk.
-        // Null modern/property still miss (the flat key simply never
-        // matched), and a null value still throws in the walk below,
-        // exactly as before; the frozen maps themselves refuse null
-        // keys, so the guards are what keep those rulings.
-        Map<String, Map<String, List<BlockEntry>>> byProperty =
-                modernName == null ? null : BY_STATE.get(modernName);
-        Map<String, List<BlockEntry>> byValue =
-                byProperty == null || property == null ? null : byProperty.get(property);
         List<BlockEntry> union = null;
         // Walk the comma alternates in place instead of split(",", -1):
         // the common single-value property (facing=north) allocated a
@@ -759,7 +736,7 @@ public final class FlatteningMap {
             String alternate = comma < 0
                     ? (start == 0 ? value : value.substring(start))
                     : value.substring(start, comma);
-            List<BlockEntry> candidates = byValue == null ? null : byValue.get(alternate);
+            List<BlockEntry> candidates = BY_STATE.get(stateKey(modernName, property, alternate));
             if (candidates != null) {
                 if (union == null) {
                     union = new ArrayList<>(candidates);
@@ -888,9 +865,11 @@ public final class FlatteningMap {
         if (BY_STATE != null) {
             throw new IllegalStateException("FlatteningMap state table is frozen");
         }
-        BY_STATE_BUILDER.computeIfAbsent(modern, ignored -> new HashMap<>())
-                .computeIfAbsent(property, ignored -> new HashMap<>())
-                .put(value, List.of(entries));
+        BY_STATE_BUILDER.put(stateKey(modern, property, value), List.of(entries));
+    }
+
+    private static String stateKey(String modern, String property, String value) {
+        return modern + "|" + property + "=" + value;
     }
 
     private static void liquidLevels(String modern, String legacyStatic, String legacyDynamic) {

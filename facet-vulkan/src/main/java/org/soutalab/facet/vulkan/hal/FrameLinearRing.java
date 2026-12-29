@@ -182,38 +182,14 @@ public final class FrameLinearRing implements FrameLinearRingAccess {
         return this.buffers[slot];
     }
 
-    /**
-     * {@return the mapped host address of {@code slot}'s base plus {@code offset}}
-     *
-     * <p>The offset must name a byte of this slot's buffer (or its one-past-the-end
-     * address, which the staging adapter already treats as in range for an empty
-     * write): a negative offset, or one past the slot's capacity, would hand back a
-     * raw address outside the mapping - before the buffer, or into whatever follows
-     * it - for a caller to write through. Every production caller passes an offset
-     * {@link #alloc} or {@link #allocRecords} returned for this slot, so no live
-     * call is refused.
-     */
+    /** {@return the mapped host address of {@code slot}'s base plus {@code offset}}. */
     @Override
     public long mappedAddress(int slot, long offset) {
         requireSlot(slot);
-        requireSlotOffset(slot, offset, this.allocators[slot].capacity(), "mappedAddress");
         if (this.mapped[slot] == 0L) {
             throw new IllegalStateException("frame linear ring slot " + slot + " is deleted");
         }
         return this.mapped[slot] + offset;
-    }
-
-    /**
-     * Refuses an offset outside {@code [0, capacity]} for {@code slot}: the slot's
-     * offsets are slot-relative, so an offset naming another slot's slice (or no
-     * slice at all) must not be translated or trimmed against this slot. The
-     * one-past-the-end offset stays valid, as an empty slice's address.
-     */
-    static void requireSlotOffset(int slot, long offset, long capacity, String what) {
-        if (offset < 0L || offset > capacity) {
-            throw new IllegalArgumentException(what + " offset " + offset
-                    + " is outside slot " + slot + " range 0.." + capacity);
-        }
     }
 
     /** {@return the bytes handed out of {@code slot} since its last applied reset}, including alignment padding. */
@@ -302,12 +278,6 @@ public final class FrameLinearRing implements FrameLinearRingAccess {
         synchronized (this) {
             requireSlot(slot);
             if (!this.deleted && this.windowAllocators != null && this.windowActive[slot]) {
-                // Both ends are window-relative offsets of this slot: an end past
-                // the window names a general-tenant slice (or another slot's), and
-                // trimming against it could rewind the window allocator under a
-                // live records slice when the numbers happen to line up.
-                requireSlotOffset(slot, end, this.recordsWindowBytes, "trimRecordsTail end");
-                requireSlotOffset(slot, newEnd, this.recordsWindowBytes, "trimRecordsTail newEnd");
                 this.windowAllocators[slot].trimTail(end, newEnd);
             }
         }

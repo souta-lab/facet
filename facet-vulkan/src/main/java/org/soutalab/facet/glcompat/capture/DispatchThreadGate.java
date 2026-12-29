@@ -19,11 +19,6 @@ public final class DispatchThreadGate {
     private int depth;
 
     public int enter(Thread self) {
-        if (self == null) {
-            // A null arrival is not a thread: admitting it would leave the gate looking free
-            // (active stays null) while depth says occupied, so the next arrival enters too.
-            return REFUSED;
-        }
         Thread current = this.active.get();
         if (current == self) {
             this.depth++;
@@ -37,12 +32,6 @@ public final class DispatchThreadGate {
     }
 
     public void exit(Thread self) {
-        if (self == null || this.active.get() != self) {
-            // Only the occupying thread unwinds its own depth. A foreign, refused, or
-            // unmatched exit must not free the gate under the owner still inside, drive
-            // depth negative, or touch depth at all (only the owner touches it).
-            return;
-        }
         if (--this.depth == 0) {
             this.active.set(null);
         }

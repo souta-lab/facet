@@ -26,14 +26,14 @@ class CitMatcherSignedZeroScanContractTest {
     }
 
     private static void assertBound(String bound, long value) {
-        long[] parsed = CitMatcher.parseRange(bound);
+        List<long[]> parsed = CitMatcher.parseRange(bound);
         if (oracleSignedZero(bound)) {
             assertNull(parsed, bound);
         } else {
             assertNotNull(parsed, bound);
-            assertEquals(1, parsed.length / 2, bound);
-            assertEquals(value, parsed[0], bound);
-            assertEquals(value, parsed[1], bound);
+            assertEquals(1, parsed.size(), bound);
+            assertEquals(value, parsed.get(0)[0], bound);
+            assertEquals(value, parsed.get(0)[1], bound);
         }
     }
 
@@ -55,14 +55,14 @@ class CitMatcherSignedZeroScanContractTest {
         assertBound("-10", -10);
         assertBound("-101", -101);
         assertBound("5", 5);
-        long[] range = CitMatcher.parseRange("(-9)-0");
+        List<long[]> range = CitMatcher.parseRange("(-9)-0");
         assertNotNull(range);
-        assertEquals(-9, range[0]);
-        assertEquals(0, range[1]);
-        long[] open = CitMatcher.parseRange("3-");
+        assertEquals(-9, range.get(0)[0]);
+        assertEquals(0, range.get(0)[1]);
+        List<long[]> open = CitMatcher.parseRange("3-");
         assertNotNull(open);
-        assertEquals(3, open[0]);
-        assertEquals(65535L, open[1]);
+        assertEquals(3, open.get(0)[0]);
+        assertEquals(65535L, open.get(0)[1]);
     }
 
     @Test
@@ -83,13 +83,13 @@ class CitMatcherSignedZeroScanContractTest {
             // Parenthesised form only exists for negative bounds in
             // an X-Y token; pair it with a fixed upper bound.
             if (negative) {
-                long[] parsed = CitMatcher.parseRange("(" + bound + ")-5");
+                List<long[]> parsed = CitMatcher.parseRange("(" + bound + ")-5");
                 if (oracleSignedZero("(" + bound + ")")) {
                     assertNull(parsed, bound);
                 } else {
                     assertNotNull(parsed, bound);
-                    assertEquals(value, parsed[0], bound);
-                    assertEquals(5, parsed[1], bound);
+                    assertEquals(value, parsed.get(0)[0], bound);
+                    assertEquals(5, parsed.get(0)[1], bound);
                 }
             }
         }

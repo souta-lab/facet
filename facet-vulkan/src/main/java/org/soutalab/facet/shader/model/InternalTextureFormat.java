@@ -117,84 +117,66 @@ public enum InternalTextureFormat {
         // spelling refuses as empty without throwing and catching an
         // IllegalArgumentException first. Only the canonical names
         // resolve, exactly as valueOf resolved them.
-        //
-        // Probe the exact spelling first: canonical tokens (the common
-        // pack spelling) resolve without the ASCII-upper scan at all.
-        // Only a miss pays for the fold, and an unchanged fold (no
-        // lower-case present) refuses without a second switch probe.
-        InternalTextureFormat exact = exactFormat(name);
-        if (exact != null) {
-            return Optional.of(exact);
-        }
-        String folded = asciiUpperCase(name);
-        return folded == name
-                ? Optional.empty()
-                : Optional.ofNullable(exactFormat(folded));
-    }
-
-    // Package-private for the contract test. Exact canonical spelling
-    // only; fromString folds and retries for lower/mixed spellings.
-    static InternalTextureFormat exactFormat(String name) {
-        return switch (name) {
-            case "RGBA" -> RGBA;
-            case "R8" -> R8;
-            case "RG8" -> RG8;
-            case "RGB8" -> RGB8;
-            case "RGBA8" -> RGBA8;
-            case "R8_SNORM" -> R8_SNORM;
-            case "RG8_SNORM" -> RG8_SNORM;
-            case "RGB8_SNORM" -> RGB8_SNORM;
-            case "RGBA8_SNORM" -> RGBA8_SNORM;
-            case "R16" -> R16;
-            case "RG16" -> RG16;
-            case "RGB16" -> RGB16;
-            case "RGBA16" -> RGBA16;
-            case "R16_SNORM" -> R16_SNORM;
-            case "RG16_SNORM" -> RG16_SNORM;
-            case "RGB16_SNORM" -> RGB16_SNORM;
-            case "RGBA16_SNORM" -> RGBA16_SNORM;
-            case "R16F" -> R16F;
-            case "RG16F" -> RG16F;
-            case "RGB16F" -> RGB16F;
-            case "RGBA16F" -> RGBA16F;
-            case "R32F" -> R32F;
-            case "RG32F" -> RG32F;
-            case "RGB32F" -> RGB32F;
-            case "RGBA32F" -> RGBA32F;
-            case "R8I" -> R8I;
-            case "RG8I" -> RG8I;
-            case "RGB8I" -> RGB8I;
-            case "RGBA8I" -> RGBA8I;
-            case "R8UI" -> R8UI;
-            case "RG8UI" -> RG8UI;
-            case "RGB8UI" -> RGB8UI;
-            case "RGBA8UI" -> RGBA8UI;
-            case "R16I" -> R16I;
-            case "RG16I" -> RG16I;
-            case "RGB16I" -> RGB16I;
-            case "RGBA16I" -> RGBA16I;
-            case "R16UI" -> R16UI;
-            case "RG16UI" -> RG16UI;
-            case "RGB16UI" -> RGB16UI;
-            case "RGBA16UI" -> RGBA16UI;
-            case "R32I" -> R32I;
-            case "RG32I" -> RG32I;
-            case "RGB32I" -> RGB32I;
-            case "RGBA32I" -> RGBA32I;
-            case "R32UI" -> R32UI;
-            case "RG32UI" -> RG32UI;
-            case "RGB32UI" -> RGB32UI;
-            case "RGBA32UI" -> RGBA32UI;
-            case "RGBA2" -> RGBA2;
-            case "RGBA4" -> RGBA4;
-            case "R3_G3_B2" -> R3_G3_B2;
-            case "RGB5_A1" -> RGB5_A1;
-            case "RGB565" -> RGB565;
-            case "RGB10_A2" -> RGB10_A2;
-            case "RGB10_A2UI" -> RGB10_A2UI;
-            case "R11F_G11F_B10F" -> R11F_G11F_B10F;
-            case "RGB9_E5" -> RGB9_E5;
-            default -> null;
+        return switch (asciiUpperCase(name)) {
+            case "RGBA" -> Optional.of(RGBA);
+            case "R8" -> Optional.of(R8);
+            case "RG8" -> Optional.of(RG8);
+            case "RGB8" -> Optional.of(RGB8);
+            case "RGBA8" -> Optional.of(RGBA8);
+            case "R8_SNORM" -> Optional.of(R8_SNORM);
+            case "RG8_SNORM" -> Optional.of(RG8_SNORM);
+            case "RGB8_SNORM" -> Optional.of(RGB8_SNORM);
+            case "RGBA8_SNORM" -> Optional.of(RGBA8_SNORM);
+            case "R16" -> Optional.of(R16);
+            case "RG16" -> Optional.of(RG16);
+            case "RGB16" -> Optional.of(RGB16);
+            case "RGBA16" -> Optional.of(RGBA16);
+            case "R16_SNORM" -> Optional.of(R16_SNORM);
+            case "RG16_SNORM" -> Optional.of(RG16_SNORM);
+            case "RGB16_SNORM" -> Optional.of(RGB16_SNORM);
+            case "RGBA16_SNORM" -> Optional.of(RGBA16_SNORM);
+            case "R16F" -> Optional.of(R16F);
+            case "RG16F" -> Optional.of(RG16F);
+            case "RGB16F" -> Optional.of(RGB16F);
+            case "RGBA16F" -> Optional.of(RGBA16F);
+            case "R32F" -> Optional.of(R32F);
+            case "RG32F" -> Optional.of(RG32F);
+            case "RGB32F" -> Optional.of(RGB32F);
+            case "RGBA32F" -> Optional.of(RGBA32F);
+            case "R8I" -> Optional.of(R8I);
+            case "RG8I" -> Optional.of(RG8I);
+            case "RGB8I" -> Optional.of(RGB8I);
+            case "RGBA8I" -> Optional.of(RGBA8I);
+            case "R8UI" -> Optional.of(R8UI);
+            case "RG8UI" -> Optional.of(RG8UI);
+            case "RGB8UI" -> Optional.of(RGB8UI);
+            case "RGBA8UI" -> Optional.of(RGBA8UI);
+            case "R16I" -> Optional.of(R16I);
+            case "RG16I" -> Optional.of(RG16I);
+            case "RGB16I" -> Optional.of(RGB16I);
+            case "RGBA16I" -> Optional.of(RGBA16I);
+            case "R16UI" -> Optional.of(R16UI);
+            case "RG16UI" -> Optional.of(RG16UI);
+            case "RGB16UI" -> Optional.of(RGB16UI);
+            case "RGBA16UI" -> Optional.of(RGBA16UI);
+            case "R32I" -> Optional.of(R32I);
+            case "RG32I" -> Optional.of(RG32I);
+            case "RGB32I" -> Optional.of(RGB32I);
+            case "RGBA32I" -> Optional.of(RGBA32I);
+            case "R32UI" -> Optional.of(R32UI);
+            case "RG32UI" -> Optional.of(RG32UI);
+            case "RGB32UI" -> Optional.of(RGB32UI);
+            case "RGBA32UI" -> Optional.of(RGBA32UI);
+            case "RGBA2" -> Optional.of(RGBA2);
+            case "RGBA4" -> Optional.of(RGBA4);
+            case "R3_G3_B2" -> Optional.of(R3_G3_B2);
+            case "RGB5_A1" -> Optional.of(RGB5_A1);
+            case "RGB565" -> Optional.of(RGB565);
+            case "RGB10_A2" -> Optional.of(RGB10_A2);
+            case "RGB10_A2UI" -> Optional.of(RGB10_A2UI);
+            case "R11F_G11F_B10F" -> Optional.of(R11F_G11F_B10F);
+            case "RGB9_E5" -> Optional.of(RGB9_E5);
+            default -> Optional.empty();
         };
     }
 
@@ -219,14 +201,13 @@ public enum InternalTextureFormat {
         if (firstLower < 0) {
             return name;
         }
-        final char[] folded = name.toCharArray();
-        for (int i = firstLower; i < folded.length; i++) {
-            final char c = folded[i];
-            if (c >= 'a' && c <= 'z') {
-                folded[i] = (char) (c - ('a' - 'A'));
-            }
+        final StringBuilder builder = new StringBuilder(name.length());
+        builder.append(name, 0, firstLower);
+        for (int i = firstLower; i < name.length(); i++) {
+            final char c = name.charAt(i);
+            builder.append(c >= 'a' && c <= 'z' ? (char) (c - ('a' - 'A')) : c);
         }
-        return new String(folded);
+        return builder.toString();
     }
 
     public int getGlFormat() {

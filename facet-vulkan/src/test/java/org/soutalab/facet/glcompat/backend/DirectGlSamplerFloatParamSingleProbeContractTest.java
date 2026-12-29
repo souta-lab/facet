@@ -91,7 +91,7 @@ class DirectGlSamplerFloatParamSingleProbeContractTest {
         // Overwrite wins, and removing the record returns to the fallback.
         store.texParameterf(GL_TEXTURE_2D, GL_TEXTURE_MIN_LOD, 3.0f);
         assertBits(3.0f, DirectGlResourceStore.samplerParamsOf(rec).minLod(), "overwrite");
-        rec.floatParamMask &= ~DirectGlRecords.Texture.MIN_LOD_BIT;
+        rec.floatParams.remove(GL_TEXTURE_MIN_LOD);
         assertBits(-1000.0f, DirectGlResourceStore.samplerParamsOf(rec).minLod(),
                 "removed record falls back");
     }
@@ -113,10 +113,10 @@ class DirectGlSamplerFloatParamSingleProbeContractTest {
                     float value = random.nextBoolean()
                             ? pool[random.nextInt(pool.length)]
                             : (random.nextFloat() - 0.5f) * 4000.0f;
-                    store.texParameterf(GL_TEXTURE_2D, PNAMES[i], value);
+                    rec.floatParams.put(PNAMES[i], value);
                     expected[i] = value;
                 } else {
-                    rec.floatParamMask &= ~(1 << i);
+                    rec.floatParams.remove(PNAMES[i]);
                 }
             }
             assertAnswers(rec, expected, "random trial " + trial);
@@ -152,7 +152,7 @@ class DirectGlSamplerFloatParamSingleProbeContractTest {
                 "recorded -0 answers bit-exact");
         assertBits(8.0f, store.getTextureParameterf(texture, GL_TEXTURE_2D,
                 GL_TEXTURE_MAX_ANISOTROPY_EXT), "recorded value answers as recorded");
-        rec.floatParamMask &= ~DirectGlRecords.Texture.LOD_BIAS_BIT;
+        rec.floatParams.remove(GL_TEXTURE_LOD_BIAS);
         assertBits(0f, store.getTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_LOD_BIAS),
                 "removed record answers 0f again");
         assertBits(0f, store.getTextureParameterf(texture, GL_TEXTURE_2D,

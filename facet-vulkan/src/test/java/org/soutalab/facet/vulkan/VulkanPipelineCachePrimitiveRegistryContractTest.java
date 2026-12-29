@@ -1,5 +1,6 @@
 package org.soutalab.facet.vulkan;
 
+import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Field;
@@ -9,12 +10,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Perf seat 115 under #1822: {@code cacheFor} runs on every graphics pipeline
- * creation, so the per-device pipeline-cache registry is primitive instead of
- * a boxed {@code ConcurrentHashMap<Long, Long>} that allocated a {@code Long}
- * for the device address on every probe. Behind the volatile last-registered
- * slot the registry is an immutable snapshot probed lock-free (second-round
- * audit), rebuilt on the cold register/unregister/drop paths, so a lookup for
- * any other live device takes no monitor. The answers stay exact: an absent device
+ * creation, so the per-device pipeline-cache registry is a primitive
+ * {@code Long2LongOpenHashMap} instead of a boxed
+ * {@code ConcurrentHashMap<Long, Long>} that allocated a {@code Long} for the
+ * device address on every probe. The answers stay exact: an absent device
  * reads {@code 0} ({@code VK_NULL_HANDLE}), a device only ever gets its own
  * cache, re-registration replaces, the conditional unregister removes only
  * the entry naming that cache - including a registered {@code 0} handle,
@@ -32,58 +31,13 @@ class VulkanPipelineCachePrimitiveRegistryContractTest {
         return 0xCA5E10000000L + n;
     }
 
-    /** Whether the published snapshot holds an entry for {@code dev}, by scanning its occupied cells. */
-    private static boolean snapshotHolds(long dev) throws Exception {
-        Field field = VulkanPipelineCache.class.getDeclaredField("snapshot");
+    @Test
+    void registryTableIsPrimitive() throws Exception {
+        Field field = VulkanPipelineCache.class.getDeclaredField("CACHES_BY_DEVICE");
         field.setAccessible(true);
-        Object snap = field.get(null);
-        Field keysField = snap.getClass().getDeclaredField("keys");
-        keysField.setAccessible(true);
-        Field occupiedField = snap.getClass().getDeclaredField("occupied");
-        occupiedField.setAccessible(true);
-        long[] keys = (long[]) keysField.get(snap);
-        boolean[] occupied = (boolean[]) occupiedField.get(snap);
-        for (int i = 0; i < keys.length; i++) {
-            if (occupied[i] && keys[i] == dev) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    @Test
-    void registryBehindTheSlotIsAnImmutableSnapshot() throws Exception {
-        Field field = VulkanPipelineCache.class.getDeclaredField("snapshot");
-        assertTrue(java.lang.reflect.Modifier.isVolatile(field.getModifiers()),
-                "the snapshot must be published through a volatile reference");
-        assertTrue(field.getType().getSimpleName().equals("RegistrySnapshot"),
-                "the registry behind the slot must be the snapshot type, was " + field.getType());
-    }
-
-    @Test
-    void rotatingDevicesEachAnswerFromTheSnapshot() {
-        long[] devs = {device(10), device(11), device(12)};
-        try {
-            for (int i = 0; i < devs.length; i++) {
-                VulkanPipelineCache.register(devs[i], cache(10 + i));
-            }
-            // Only the last registration sits in the slot; the others answer
-            // from the snapshot, each with its own cache.
-            for (int round = 0; round < 3; round++) {
-                for (int i = 0; i < devs.length; i++) {
-                    assertEquals(cache(10 + i), VulkanPipelineCache.cacheFor(devs[i]));
-                }
-            }
-            VulkanPipelineCache.drop(devs[1]);
-            assertEquals(0L, VulkanPipelineCache.cacheFor(devs[1]));
-            assertEquals(cache(10), VulkanPipelineCache.cacheFor(devs[0]),
-                    "dropping one device leaves the surviving snapshot entries intact");
-            assertEquals(cache(12), VulkanPipelineCache.cacheFor(devs[2]));
-        } finally {
-            for (long dev : devs) {
-                VulkanPipelineCache.drop(dev);
-            }
-        }
+        Object raw = field.get(null);
+        assertTrue(raw instanceof Long2LongOpenHashMap,
+                "CACHES_BY_DEVICE must be a primitive Long2Long table, was " + raw.getClass());
     }
 
     @Test
@@ -162,15 +116,24 @@ class VulkanPipelineCachePrimitiveRegistryContractTest {
     @Test
     void registeredZeroHandleUnregistersByPresenceNotValue() throws Exception {
         long dev = device(5);
+        Field field = VulkanPipelineCache.class.getDeclaredField("CACHES_BY_DEVICE");
+        field.setAccessible(true);
+        Long2LongOpenHashMap table = (Long2LongOpenHashMap) field.get(null);
         try {
             VulkanPipelineCache.register(dev, 0L);
-            assertTrue(snapshotHolds(dev), "a registered 0 handle is a live entry");
+            synchronized (table) {
+                assertTrue(table.containsKey(dev), "a registered 0 handle is a live entry");
+            }
             VulkanPipelineCache.unregister(dev, cache(5));
-            assertTrue(snapshotHolds(dev),
-                    "an unregister naming another cache keeps the 0-handle entry");
+            synchronized (table) {
+                assertTrue(table.containsKey(dev),
+                        "an unregister naming another cache keeps the 0-handle entry");
+            }
             VulkanPipelineCache.unregister(dev, 0L);
-            assertTrue(!snapshotHolds(dev),
-                    "an unregister naming the 0 handle removes its entry");
+            synchronized (table) {
+                assertTrue(!table.containsKey(dev),
+                        "an unregister naming the 0 handle removes its entry");
+            }
         } finally {
             VulkanPipelineCache.drop(dev);
         }

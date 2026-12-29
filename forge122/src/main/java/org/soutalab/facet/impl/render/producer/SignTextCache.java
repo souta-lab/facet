@@ -64,12 +64,6 @@ public final class SignTextCache {
             return GuiUtilRenderComponents.splitText(component, width, font, trimSpace, forceTextColor);
         }
         List<ITextComponent> lines = SPLIT.get(PROBE.set(component, width, font, trimSpace, forceTextColor));
-        // The probe's work ends at the get: an insertion stores its own key, so clear the
-        // probe's references instead of retaining the last-asked component and font (the
-        // RandomEntityCache probe rule). Retained, they outlive eviction and invalidate()
-        // - a font reload drops every cached answer but the probe would keep the old
-        // component and font alive until the next split ask.
-        PROBE.set(null, 0, null, false, false);
         if (lines == null) {
             misses++;
             lines = GuiUtilRenderComponents.splitText(component, width, font, trimSpace, forceTextColor);
@@ -130,7 +124,6 @@ public final class SignTextCache {
         SPLIT.clear();
         FORMATTED.clear();
         FORMATTED_ORDER.clear();
-        PROBE.set(null, 0, null, false, false);
     }
 
     /**

@@ -35,25 +35,8 @@ public final class CowDepths {
     }
 
     public int claim(int depth) {
-        requireSlot();
         slotDepth[pointer] = depth;
         return pointer++;
-    }
-
-    // The slot table is frozen at MAX_ATTRIB_STACK_DEPTH entries, one per
-    // attrib level, and both claim routes share it: the depth claim from
-    // beforeModify and the unconditional claim from push(). The attrib
-    // depth cap bounds either route alone, but a stack claimed through
-    // both routes can present a claim past the table while the attrib
-    // depth is still legal. Refuse it the way the neighbouring stack
-    // bounds refuse (attribStackOverflow, CowStateStack.pop underflow):
-    // IllegalStateException before any slot or pointer moves, instead of
-    // an ArrayIndexOutOfBoundsException out of the table write.
-    private void requireSlot() {
-        if (pointer >= slotDepth.length) {
-            throw new IllegalStateException(
-                "Attrib stack overflow: max depth " + slotDepth.length + " reached");
-        }
     }
 
     public boolean claimedAt(int depth) {
@@ -61,7 +44,6 @@ public final class CowDepths {
     }
 
     public int claimUnconditional() {
-        requireSlot();
         slotDepth[pointer] = -1;
         return pointer++;
     }

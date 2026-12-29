@@ -187,33 +187,11 @@ public final class GlsmNameLedger {
     }
 
     public void addNames(int first, int count) {
-        if (!rangeIsIssuable(first, count)) {
-            return;
-        }
         for (int i = 0; i < count; i++) addName(first + i);
     }
 
     public void addNames(int first, int count, NameKind kind) {
-        if (!rangeIsIssuable(first, count)) {
-            return;
-        }
         for (int i = 0; i < count; i++) this.addName(first + i, kind);
-    }
-
-    /**
-     * Whether the whole {@code [first, first + count)} range is names a generation seat
-     * could have handed out. The per-name refusal in {@link #addName(int)} is not enough
-     * for a range: the names are constructed arithmetically, so a range starting in the
-     * reserved/never-issued region walks across it into positive names
-     * ({@code addNames(-2, 5)} registered 1 and 2), and a range running past
-     * {@link Integer#MAX_VALUE} wraps into negative names after registering its head -
-     * either way a call no generation seat issued moves the live set, the kind claims
-     * and the lease generations. Validate the whole range before registering any of
-     * it, so a refused range moves no state, the same silent no-op as
-     * {@code addName(0)}. A non-positive count stays the no-op it already was.
-     */
-    private static boolean rangeIsIssuable(int first, int count) {
-        return count > 0 && first > 0 && (long) first + count - 1L <= Integer.MAX_VALUE;
     }
 
     /** @return true when the name was live (a delete of an unknown name is a GL no-op). */

@@ -100,10 +100,8 @@ public final class GlsmIndexedRasterState {
 
     /** @return whether the write was accepted (see {@link #viewportIndexed}) */
     public boolean minSampleShading(float value) {
-        // The [0,1] clamp passes NaN straight through, so NaN refuses;
-        // an infinite rate is orderable and clamps to the nearer end,
-        // matching the GLSM seat that mirrors accepted writes here.
-        if (Float.isNaN(value)) return false;
+        // Same NaN-through-the-clamp shape as the depth range above.
+        if (!Float.isFinite(value)) return false;
         this.minSampleShading = Math.max(0.0F, Math.min(1.0F, value));
         this.version++;
         return true;

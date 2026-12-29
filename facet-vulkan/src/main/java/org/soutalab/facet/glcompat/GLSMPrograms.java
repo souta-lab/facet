@@ -730,16 +730,9 @@ public final class GLSMPrograms {
 
     public static void glProgramBinary(int program, int binaryFormat, ByteBuffer binary) {
         rejectExitCapture();
-        // Retire the previous link's compat-uniform locations before the
-        // load, as glLinkProgram does: a failed load sets GL_LINK_STATUS
-        // false and the old locations no longer describe the program, so
-        // leaving them published let onUseProgram keep uploading under
-        // them. Beginning the epoch first also means a load that does
-        // succeed publishes under an epoch no earlier link can reuse.
-        final long linkEpoch = CompatUniformManager.beforeLinkProgram(program);
         EXECUTOR.programBinary(program, binaryFormat, binary);
         if (EXECUTOR.getProgrami(program, GL20.GL_LINK_STATUS) == GL11.GL_TRUE) {
-            CompatUniformManager.onLinkProgram(program, linkEpoch);
+            CompatUniformManager.onLinkProgram(program, CompatUniformManager.beforeLinkProgram(program));
         }
     }
 

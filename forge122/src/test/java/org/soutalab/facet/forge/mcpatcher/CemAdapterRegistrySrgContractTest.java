@@ -125,28 +125,6 @@ class CemAdapterRegistrySrgContractTest {
         assertSame(model.field_78201_b[7], parts.get("tentacle8"));
     }
 
-    /** ModelEnderMite as production presents it: SRG field names only. */
-    private static final class SrgEndermiteModel extends ModelBase {
-        @SuppressWarnings("unused")
-        private final ModelRenderer[] field_178713_d = {
-                new ModelRenderer(this), new ModelRenderer(this),
-                new ModelRenderer(this), new ModelRenderer(this)};
-    }
-
-    @Test
-    void endermitePartsResolveUnderProductionNames() {
-        // Issue #5926: the shipped jar presents ModelEnderMite's segment
-        // array under its SRG name (MCP stable 39-1.12 fields.csv), so the
-        // endermite table must resolve through the SRG fallback, boundary
-        // segments included.
-        SrgEndermiteModel model = new SrgEndermiteModel();
-        Map<String, ModelRenderer> parts = CemAdapterRegistry.resolveParts(
-                model, CemAdapterRegistry.adapterForModel("endermite"));
-        assertEquals(4, parts.size());
-        assertSame(model.field_178713_d[0], parts.get("body1"));
-        assertSame(model.field_178713_d[3], parts.get("body4"));
-    }
-
     @Test
     void unknownFieldStillResolvesToNothing() {
         Map<String, ModelRenderer> parts = CemAdapterRegistry.resolveParts(

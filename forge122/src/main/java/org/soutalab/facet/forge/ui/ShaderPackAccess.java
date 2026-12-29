@@ -232,29 +232,6 @@ public final class ShaderPackAccess {
                 && wanted.equals(activePackName);
     }
 
-    /**
-     * Whether a fresh-selection sync must carry the pending option edits
-     * across its re-seed (#4062): re-selecting the same pack while it sits
-     * in COMPILE_FAILED or FAILED is the retry route after a failed Apply,
-     * and the re-seed from saved overrides used to silently discard the
-     * very edits that failed, leaving nothing to tweak and retry. The
-     * activation that follows compiles from the applied/persisted baseline,
-     * so preserved edits stay pending - visible in the menu diff and
-     * retryable through Apply - without being compiled early. Every other
-     * route keeps the plain re-seed: a different pack, Off, the initial
-     * load (no retained selection), ACTIVE (the redundant-reselection
-     * no-op already preserves edits), and BACKOFF (its automatic retry
-     * never re-seeds). Pure decision, split out so the contract is
-     * testable without a device or a live runtime.
-     */
-    static boolean shouldPreservePendingOnReselect(String wanted, String selectedName,
-                                                   PackActivationMachine.State state) {
-        return (state == PackActivationMachine.State.COMPILE_FAILED
-                || state == PackActivationMachine.State.FAILED)
-                && wanted != null && !wanted.isEmpty()
-                && wanted.equals(selectedName);
-    }
-
     /** Why the last select/apply could not be saved, or null when it saved. */
     public static synchronized String lastSaveFailure() {
         return lastSaveFailure;
@@ -514,25 +491,10 @@ public final class ShaderPackAccess {
             // seeds both the applied/persisted overrides automatic recompiles
             // compile from and the pending menu overlay. The file-change retry
             // keeps both: pending edits stay pending instead of being dropped,
-            // and the retry compiles only the applied/persisted set. The same
-            // preservation applies to re-selecting a COMPILE_FAILED / FAILED
-            // pack (#4062): that click is the retry route after a failed
-            // Apply, so the pending overlay is restored after the re-seed
-            // while the applied baseline still comes from the saved
-            // overrides the activation below compiles from.
+            // and the retry compiles only the applied/persisted set.
             pendingOptionPersistFailed = false;
-            java.util.Map<String, String> preservedPending =
-                    shouldPreservePendingOnReselect(wanted,
-                            rt.activationMachine().selectedName(),
-                            rt.activationMachine().state())
-                            ? new java.util.LinkedHashMap<>(rt.pendingOptionValues())
-                            : null;
             rt.resetOptionValues(
                     cfg.shaders.shaderPackOptionOverrides.getOrDefault(wanted, java.util.Map.of()));
-            if (preservedPending != null) {
-                rt.pendingOptionValues().clear();
-                rt.pendingOptionValues().putAll(preservedPending);
-            }
         }
         boolean activated = rt.activate(wanted);
         if (activated && rt.compiledPack() != null) {

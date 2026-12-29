@@ -24,7 +24,6 @@ import org.soutalab.facet.shader.shaderpack.DimensionId;
 import org.soutalab.facet.shader.shaderpack.ShaderPack;
 import org.soutalab.facet.shader.texture.AtlasPbrCompanionSource;
 import org.soutalab.facet.shader.shaderpack.discovery.ShaderpackDirectoryManager;
-import org.soutalab.facet.shader.shaderpack.option.OptionSet;
 import org.soutalab.facet.shader.shaderpack.option.menu.OptionMenuContainer;
 import org.soutalab.facet.shader.shaderpack.option.values.OptionValues;
 import org.soutalab.facet.vulkan.VulkanContext;
@@ -156,9 +155,6 @@ public final class ShaderPackRuntime {
     private Map<String, String> appliedOptionOverrides;
     /** (pack, option) pairs whose dropped null override was already warned about. */
     static final java.util.Set<String> NULL_OVERRIDE_WARNED =
-            java.util.concurrent.ConcurrentHashMap.newKeySet();
-    /** (pack, option) pairs whose stale saved override was already warned about. */
-    static final java.util.Set<String> STALE_OVERRIDE_WARNED =
             java.util.concurrent.ConcurrentHashMap.newKeySet();
     private final PackActivationMachine machine;
 
@@ -485,42 +481,6 @@ public final class ShaderPackRuntime {
     }
 
     /**
-     * Names each saved override the compiled pack does not declare, once per
-     * (pack, option). A stale key - an option a pack update removed or
-     * renamed - is already ignored by the compiler and kept in
-     * facet-options.json on purpose, so a pack version that restores the
-     * option keeps the user's setting; without this line it read as silently
-     * dropped, and it never reaches the config screen (only declared options
-     * get rows). The entry itself is not pruned here: deleting it would lose
-     * the setting irreversibly, and the warning tells the user where to
-     * remove it by hand. Declared boolean and string options are never
-     * named; null entries already got their own warning at the compile
-     * boundary and are skipped.
-     */
-    static void warnStaleOverridesOnce(String packName, Map<String, String> overrides,
-                                       OptionSet declared) {
-        if (overrides == null || declared == null) {
-            return;
-        }
-        for (String name : overrides.keySet()) {
-            if (name == null
-                    || declared.getBooleanOptions().containsKey(name)
-                    || declared.getStringOptions().containsKey(name)) {
-                continue;
-            }
-            if (!STALE_OVERRIDE_WARNED.add(packName + '\n' + name)) {
-                continue;
-            }
-            ShaderLogger.LOGGER.warn(
-                    "Shader pack '{}': the saved option override '{}' names an option"
-                            + " this pack does not declare, so it is ignored. The entry"
-                            + " stays in facet-options.json in case a pack version"
-                            + " restores the option; remove it there to silence this.",
-                    packName, name);
-        }
-    }
-
-    /**
      * The active pack's own text for {@code key} in {@code language} (falling back to its
      * {@code en_us} file), or {@code fallback} when no pack is active or the pack has no such
      * entry. The option menu labels its rows with this ({@code option.<NAME>},
@@ -667,8 +627,6 @@ public final class ShaderPackRuntime {
             this.frameAttempts = 0L;
             this.faultInjectAt = faultInjectAtFromProperty(
                     System.getProperty("facet.vulkan.packFaultInject"));
-            warnStaleOverridesOnce(packName, optionOverrides,
-                    compiled.sourcePack().getShaderPackOptions().getOptionValues().getOptionSet());
             machine.activated(packName, seatState.seatFrameId);
             ShaderLogger.LOGGER.info("Activated shader pack '{}': {} ordered passes, {} render targets",
                     packName, compiled.executionPlan().passes().size(),

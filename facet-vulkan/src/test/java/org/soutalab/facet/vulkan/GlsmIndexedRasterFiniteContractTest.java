@@ -10,9 +10,8 @@ import org.junit.jupiter.api.Test;
  * The indexed raster record ({@link GlsmIndexedRasterState}) is what per-index
  * queries answer from, so a write GL would refuse must not land in it: a
  * negative viewport/scissor width or height is GL_INVALID_VALUE with the
- * state untouched, and a non-finite component is not a viewport or depth
- * range value at all; a NaN sample-shading rate is refused the same way
- * (an infinite rate clamps into [0, 1] instead). The depth-range and min-sample-shading
+ * state untouched, and a non-finite component is not a viewport, depth range
+ * or sample-shading value at all. The depth-range and min-sample-shading
  * clamps pass NaN straight through ({@code Math.min}/{@code Math.max} with
  * NaN answer NaN), so without a guard the record itself stored NaN and every
  * later query answered it. A refused write also must not bump the version
@@ -47,6 +46,7 @@ class GlsmIndexedRasterFiniteContractTest {
             owner.depthRangeIndexed(INDEX, Double.NaN, 1.0D);
             owner.depthRangeIndexed(INDEX, 0.0D, Double.POSITIVE_INFINITY);
             owner.minSampleShading(Float.NaN);
+            owner.minSampleShading(Float.NEGATIVE_INFINITY);
 
             assertArrayEquals(new float[] {10f, 20f, 100f, 50f}, owner.viewport(INDEX),
                     "a refused viewport write keeps the recorded viewport");

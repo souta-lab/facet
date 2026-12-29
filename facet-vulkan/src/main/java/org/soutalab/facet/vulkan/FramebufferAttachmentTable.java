@@ -67,10 +67,14 @@ public final class FramebufferAttachmentTable {
         if (framebuffer < 0) return;
         if (texture < 0) texture = 0;
         int previous = this.colorTextureByFbo.get(framebuffer);
-        int[] existingSlots = this.colorSlotsByFbo.get(framebuffer);
-        int replaced = slot == 0 ? previous
-                : existingSlots == null ? 0 : existingSlots[slot];
         if (slot == 0) {
+            // The stub record's guard: a texture shared with another framebuffer keeps its
+            // reverse entry when this framebuffer re-attaches (several FBOs share one depth
+            // texture in the measured packs; colour shares the same rule here).
+            if (previous != 0 && previous != texture
+                    && reverseNames(this.fboByColorTexture, previous, framebuffer)) {
+                this.fboByColorTexture.remove(previous);
+            }
             if (texture != 0) {
                 this.colorTextureByFbo.put(framebuffer, texture);
                 this.fboByColorTexture.put(texture, framebuffer);
@@ -78,25 +82,12 @@ public final class FramebufferAttachmentTable {
                 this.colorTextureByFbo.remove(framebuffer);
             }
         }
-        int[] slots = existingSlots;
+        int[] slots = this.colorSlotsByFbo.get(framebuffer);
         if (slots == null) {
             slots = new int[COLOR_SLOTS];
             this.colorSlotsByFbo.put(framebuffer, slots);
         }
         slots[slot] = texture;
-        // The replaced texture's reverse entry is repaired only after the
-        // forward records move: when it names this framebuffer and this
-        // framebuffer no longer attaches the texture at any slot, the entry
-        // is re-pointed at a surviving owner (or dropped when none survives)
-        // instead of being erased while another framebuffer still attaches
-        // it, which left framebufferOfTexture answering 0 for a live
-        // attachment. A replaced texture still attached here at another
-        // slot, or whose reverse entry names another owner, keeps it.
-        if (replaced != 0 && replaced != texture
-                && reverseNames(this.fboByColorTexture, replaced, framebuffer)
-                && !this.attachesColor(framebuffer, replaced)) {
-            this.repointColorReverse(replaced);
-        }
         this.version++;
     }
 
@@ -106,19 +97,15 @@ public final class FramebufferAttachmentTable {
         if (framebuffer < 0) return;
         if (texture < 0) texture = 0;
         int previous = this.depthTextureByFbo.get(framebuffer);
+        if (previous != 0 && previous != texture
+                && reverseNames(this.fboByDepthTexture, previous, framebuffer)) {
+            this.fboByDepthTexture.remove(previous);
+        }
         if (texture != 0) {
             this.depthTextureByFbo.put(framebuffer, texture);
             this.fboByDepthTexture.put(texture, framebuffer);
         } else {
             this.depthTextureByFbo.remove(framebuffer);
-        }
-        // As in attachColor: a shared depth texture (several FBOs share one
-        // in the measured packs) whose reverse entry names this framebuffer
-        // is re-pointed at a surviving owner when this framebuffer moves
-        // on, not erased while the survivor still attaches it.
-        if (previous != 0 && previous != texture
-                && reverseNames(this.fboByDepthTexture, previous, framebuffer)) {
-            this.repointDepthReverse(previous);
         }
         this.version++;
     }
@@ -152,31 +139,18 @@ public final class FramebufferAttachmentTable {
         // One probe each: the forward maps only ever store a non-zero texture
         // (attach guards texture != 0), so remove answering the 0 default is
         // exactly "no record", where containsKey + remove probed twice on a hit.
-        // A reverse entry naming another framebuffer is untouched. One naming
-        // this framebuffer is re-pointed at a surviving owner (slot 0 first,
-        // then the MRT slots, as the self-healing resolution scans) or
-        // dropped when none survives: erasing it outright left
-        // framebufferOfTexture answering 0 for a texture a surviving
-        // framebuffer still attaches. The MRT slot textures are repaired
-        // too, since the self-healing resolution can have named this
-        // framebuffer for a texture it holds only at slots 1..7.
+        // The reverse entry goes only when it names this framebuffer, as in the
+        // attach guards: a texture shared with another framebuffer keeps the
+        // reverse entry naming that survivor when this framebuffer is deleted.
         int color = this.colorTextureByFbo.remove(framebuffer);
-        int depth = this.depthTextureByFbo.remove(framebuffer);
-        int[] slots = this.colorSlotsByFbo.remove(framebuffer);
         if (color != 0 && reverseNames(this.fboByColorTexture, color, framebuffer)) {
-            this.repointColorReverse(color);
+            this.fboByColorTexture.remove(color);
         }
-        if (slots != null) {
-            for (int slotTexture : slots) {
-                if (slotTexture != 0 && slotTexture != color
-                        && reverseNames(this.fboByColorTexture, slotTexture, framebuffer)) {
-                    this.repointColorReverse(slotTexture);
-                }
-            }
-        }
+        int depth = this.depthTextureByFbo.remove(framebuffer);
         if (depth != 0 && reverseNames(this.fboByDepthTexture, depth, framebuffer)) {
-            this.repointDepthReverse(depth);
+            this.fboByDepthTexture.remove(depth);
         }
+        this.colorSlotsByFbo.remove(framebuffer);
         this.version++;
     }
 
@@ -329,44 +303,6 @@ public final class FramebufferAttachmentTable {
         } else {
             out[0] = this.colorTexture(framebuffer);
         }
-    }
-
-    /**
-     * Re-points {@code texture}'s colour reverse entry at a framebuffer that
-     * still attaches it — slot 0 forward records first, then MRT slots, the
-     * self-healing resolution's scan order — or drops the entry when no
-     * owner survives, so a colour miss falls through to the depth reverse
-     * again. Runs on the attach/delete routes only; the readers stay
-     * single-probe.
-     */
-    private void repointColorReverse(int texture) {
-        for (Int2IntMap.Entry entry : this.colorTextureByFbo.int2IntEntrySet()) {
-            if (entry.getIntValue() == texture) {
-                this.fboByColorTexture.put(texture, entry.getIntKey());
-                return;
-            }
-        }
-        for (Int2ObjectMap.Entry<int[]> entry : this.colorSlotsByFbo.int2ObjectEntrySet()) {
-            int[] slots = entry.getValue();
-            for (int slot = 1; slot < slots.length; slot++) {
-                if (slots[slot] == texture) {
-                    this.fboByColorTexture.put(texture, entry.getIntKey());
-                    return;
-                }
-            }
-        }
-        this.fboByColorTexture.remove(texture);
-    }
-
-    /** The depth twin of {@link #repointColorReverse(int)}. */
-    private void repointDepthReverse(int texture) {
-        for (Int2IntMap.Entry entry : this.depthTextureByFbo.int2IntEntrySet()) {
-            if (entry.getIntValue() == texture) {
-                this.fboByDepthTexture.put(texture, entry.getIntKey());
-                return;
-            }
-        }
-        this.fboByDepthTexture.remove(texture);
     }
 
     /**

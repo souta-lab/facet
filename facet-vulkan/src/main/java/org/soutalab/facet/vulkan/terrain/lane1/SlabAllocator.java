@@ -47,14 +47,4 @@ public interface SlabAllocator {
 
     /** Deferred releases not yet collected. */
     int pendingFreeCount();
-
-    /**
-     * Requested bytes of deferred releases not yet collected: the parked share of
-     * {@link #usedBytes()} that is already on its way back once the GPU passes the
-     * releases' timeline values (#3484 accounting seat). A deferred release adds its
-     * requested bytes, collection subtracts only the entries it actually collects,
-     * and an immediate release never enters it. Under releases that name live
-     * allocations this never exceeds {@code usedBytes()}.
-     */
-    long pendingFreeBytes();
 }

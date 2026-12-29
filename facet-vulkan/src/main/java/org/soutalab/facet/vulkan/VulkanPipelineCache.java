@@ -37,43 +37,41 @@ final class VulkanPipelineCache {
      * {@code cacheFor} runs on every graphics pipeline creation, and the boxed
      * {@code ConcurrentHashMap<Long, Long>} allocated a {@code Long} for the
      * device address on every probe and another for the handle on every hit.
-     * The answers stay exact: an absent device reads {@code 0}, which is
-     * exactly {@code VK_NULL_HANDLE}, and the conditional unregister keeps its
-     * remove-only-if-it-still-names-this-cache meaning (a registered {@code 0}
-     * handle is told from an absent entry by presence, as the boxed form told
-     * it by a non-null value).
+     * The table holds one entry per live device, so a monitor-guarded
+     * {@code Long2LongOpenHashMap} keeps the same answers with no boxing: an
+     * absent device reads the map's default {@code 0}, which is exactly
+     * {@code VK_NULL_HANDLE}, and the conditional unregister keeps its
+     * remove-only-if-it-still-names-this-cache meaning under the same lock
+     * (a registered {@code 0} handle is told from an absent entry by
+     * {@code containsKey}, as the boxed form told it by a non-null value).
+     * The lock is the table itself; no caller holds it across a call back in.
      * <p>
-     * The most recently registered device sits in a volatile slot in front of
-     * the table: one immutable {device, handle} pair, replaced whole under
-     * the registry lock by register and cleared under the same lock by an
+     * The monitor on every lookup was the regression in that seat (all-seats
+     * audit, seat 115: 0.290x against the old lock-free
+     * {@code ConcurrentHashMap} get, with normally exactly one live device),
+     * so the most recently registered device also sits in a volatile slot in
+     * front of the table: one immutable {device, handle} pair, replaced
+     * whole under the lock by register and cleared under the same lock by an
      * unregister or drop that removes that device's entry. {@code cacheFor}
      * reads the slot once - a hit needs no monitor, and the pair can never
-     * tear, so a device is never handed another device's cache.
-     * <p>
-     * Behind the slot the registry is an immutable open-addressing snapshot
-     * (second-round audit, seat 115), rebuilt on the cold register/unregister/
-     * drop paths under the lock and published through a volatile reference,
-     * so a lookup for any other live device - the window backend beside a
-     * world backend, or a second terrain backend on its own device - probes
-     * it lock-free instead of taking a monitor on every pipeline creation.
-     * A lookup racing a teardown linearizes at its slot or snapshot read, the
-     * same answer the locked table gave a lookup that won the lock first;
-     * once unregister/drop returns, neither the slot nor the snapshot names
-     * the removed device, so a successor device that reuses the address is
-     * never served the dead cache. Lookups never write the slot, so rotating
-     * devices pay no volatile write per lookup.
+     * tear, so a device is never handed another device's cache. A miss
+     * (another device, or no slot) falls through to the table under the
+     * lock, exactly as before, and never writes the slot, so rotating
+     * devices pay no volatile write per lookup. A lookup racing a teardown
+     * linearizes at its slot read, the same answer the locked table gave a
+     * lookup that won the lock first; once unregister/drop returns, the
+     * slot no longer names the removed device, so a successor device that
+     * reuses the address is never served the dead cache.
      */
-    private static final Object REGISTRY_LOCK = new Object();
+    private static final it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap CACHES_BY_DEVICE =
+            new it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap();
 
-    /** The immutable registry snapshot; replaced whole under {@link #REGISTRY_LOCK}, probed lock-free. */
-    private static volatile RegistrySnapshot snapshot = RegistrySnapshot.EMPTY;
-
-    /** The last registered {deviceAddress, cacheHandle} pair, or null. Written only under the registry lock. */
+    /** The last registered {deviceAddress, cacheHandle} pair, or null. Written only under the table lock. */
     private static volatile long[] lastRegistered;
 
     static void register(long deviceAddress, long cacheHandle) {
-        synchronized (REGISTRY_LOCK) {
-            snapshot = snapshot.with(deviceAddress, cacheHandle);
+        synchronized (CACHES_BY_DEVICE) {
+            CACHES_BY_DEVICE.put(deviceAddress, cacheHandle);
             lastRegistered = new long[] {deviceAddress, cacheHandle};
         }
     }
@@ -84,14 +82,17 @@ final class VulkanPipelineCache {
         if (last != null && last[0] == deviceAddress) {
             return last[1];
         }
-        return snapshot.get(deviceAddress);
+        synchronized (CACHES_BY_DEVICE) {
+            return CACHES_BY_DEVICE.get(deviceAddress);
+        }
     }
 
     /** Removes the entry for {@code deviceAddress} if it still names {@code cacheHandle}. */
     static void unregister(long deviceAddress, long cacheHandle) {
-        synchronized (REGISTRY_LOCK) {
-            if (snapshot.hasEntry(deviceAddress, cacheHandle)) {
-                snapshot = snapshot.without(deviceAddress);
+        synchronized (CACHES_BY_DEVICE) {
+            if (CACHES_BY_DEVICE.containsKey(deviceAddress)
+                    && CACHES_BY_DEVICE.get(deviceAddress) == cacheHandle) {
+                CACHES_BY_DEVICE.remove(deviceAddress);
                 long[] last = lastRegistered;
                 if (last != null && last[0] == deviceAddress) {
                     lastRegistered = null;
@@ -102,128 +103,12 @@ final class VulkanPipelineCache {
 
     /** Removes whatever entry {@code deviceAddress} has; for teardown paths that must not serve the device again. */
     static void drop(long deviceAddress) {
-        synchronized (REGISTRY_LOCK) {
-            snapshot = snapshot.without(deviceAddress);
+        synchronized (CACHES_BY_DEVICE) {
+            CACHES_BY_DEVICE.remove(deviceAddress);
             long[] last = lastRegistered;
             if (last != null && last[0] == deviceAddress) {
                 lastRegistered = null;
             }
-        }
-    }
-
-    /**
-     * One immutable generation of the registry: open addressing over primitive
-     * arrays, load at most one half, presence kept apart from the value so a
-     * registered {@code 0} handle and a {@code 0} device address both stay
-     * exact. Rebuilt whole on every cold change; never mutated after publish.
-     */
-    private static final class RegistrySnapshot {
-
-        static final RegistrySnapshot EMPTY =
-                new RegistrySnapshot(new long[0], new long[0], new boolean[0]);
-
-        private final long[] keys;
-        private final long[] values;
-        private final boolean[] occupied;
-
-        private RegistrySnapshot(long[] keys, long[] values, boolean[] occupied) {
-            this.keys = keys;
-            this.values = values;
-            this.occupied = occupied;
-        }
-
-        private static int slot(long deviceAddress, int mask) {
-            return (int) ((deviceAddress * 0x9E3779B97F4A7C15L) >>> 32) & mask;
-        }
-
-        long get(long deviceAddress) {
-            if (keys.length == 0) {
-                return VK_NULL_HANDLE;
-            }
-            int mask = keys.length - 1;
-            int cell = slot(deviceAddress, mask);
-            while (occupied[cell]) {
-                if (keys[cell] == deviceAddress) {
-                    return values[cell];
-                }
-                cell = (cell + 1) & mask;
-            }
-            return VK_NULL_HANDLE;
-        }
-
-        boolean hasEntry(long deviceAddress, long cacheHandle) {
-            if (keys.length == 0) {
-                return false;
-            }
-            int mask = keys.length - 1;
-            int cell = slot(deviceAddress, mask);
-            while (occupied[cell]) {
-                if (keys[cell] == deviceAddress) {
-                    return values[cell] == cacheHandle;
-                }
-                cell = (cell + 1) & mask;
-            }
-            return false;
-        }
-
-        RegistrySnapshot with(long deviceAddress, long cacheHandle) {
-            return rebuild(deviceAddress, cacheHandle, true);
-        }
-
-        RegistrySnapshot without(long deviceAddress) {
-            // An absent drop changes nothing, so it republishes nothing.
-            if (keys.length == 0) {
-                return this;
-            }
-            int mask = keys.length - 1;
-            int cell = slot(deviceAddress, mask);
-            while (occupied[cell]) {
-                if (keys[cell] == deviceAddress) {
-                    return rebuild(deviceAddress, VK_NULL_HANDLE, false);
-                }
-                cell = (cell + 1) & mask;
-            }
-            return this;
-        }
-
-        private RegistrySnapshot rebuild(long deviceAddress, long cacheHandle, boolean keep) {
-            int count = keep ? 1 : 0;
-            for (int i = 0; i < keys.length; i++) {
-                if (occupied[i] && keys[i] != deviceAddress) {
-                    count++;
-                }
-            }
-            if (count == 0) {
-                return EMPTY;
-            }
-            int capacity = 8;
-            while (capacity < count * 2) {
-                capacity <<= 1;
-            }
-            long[] newKeys = new long[capacity];
-            long[] newValues = new long[capacity];
-            boolean[] newOccupied = new boolean[capacity];
-            int mask = capacity - 1;
-            for (int i = 0; i < keys.length; i++) {
-                if (occupied[i] && keys[i] != deviceAddress) {
-                    insert(newKeys, newValues, newOccupied, mask, keys[i], values[i]);
-                }
-            }
-            if (keep) {
-                insert(newKeys, newValues, newOccupied, mask, deviceAddress, cacheHandle);
-            }
-            return new RegistrySnapshot(newKeys, newValues, newOccupied);
-        }
-
-        private static void insert(long[] keys, long[] values, boolean[] occupied, int mask,
-                long deviceAddress, long cacheHandle) {
-            int cell = slot(deviceAddress, mask);
-            while (occupied[cell]) {
-                cell = (cell + 1) & mask;
-            }
-            occupied[cell] = true;
-            keys[cell] = deviceAddress;
-            values[cell] = cacheHandle;
         }
     }
 

@@ -39,11 +39,6 @@ public interface StagingRing {
     /**
      * Copies {@code source}'s remaining bytes to the slot-relative {@code offset} (one previously
      * returned by {@link #allocate}). The source's position is not advanced.
-     *
-     * @throws IllegalArgumentException when the write would run outside the current slot
-     *                                  (a negative offset, or {@code offset} plus the source's
-     *                                  remaining bytes past {@link #slotCapacity()}); nothing
-     *                                  is written. An empty write at the slot end is legal.
      */
     void write(long offset, ByteBuffer source);
 

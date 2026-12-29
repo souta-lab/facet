@@ -160,16 +160,6 @@ public final class FramebufferClearState {
      * later depth-only clear cannot replace the colour an earlier colour clear was issued with.
      */
     public void issue(int mask, int drawFbo, boolean isMain) {
-        if (mask == 0) {
-            // A clear naming no buffer erases nothing, so it latches nothing: the
-            // capture route reaches here with an effective mask of 0 for a plain
-            // glClear(0) and for a clear whose every named buffer is write-masked
-            // off. Falling through would still rewrite the pending clear's
-            // framebuffer/isMain context (attributing an earlier latched clear to
-            // this call's target), count a main/foreign clear that never happened,
-            // and bump the version, so return before anything moves.
-            return;
-        }
         this.pendingMask |= mask;
         this.pendingDrawFbo = drawFbo;
         this.pendingIsMain = isMain;

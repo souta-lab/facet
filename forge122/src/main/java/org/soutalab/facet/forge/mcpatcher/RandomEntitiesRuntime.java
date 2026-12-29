@@ -7,9 +7,7 @@ import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 
 import net.minecraft.entity.EntityLivingBase;
 import net.minecraft.entity.monster.EntityZombieVillager;
-import net.minecraft.entity.passive.EntitySheep;
 import net.minecraft.entity.passive.EntityVillager;
-import net.minecraft.entity.passive.EntityWolf;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.util.ResourceLocation;
 import net.minecraft.util.math.BlockPos;
@@ -87,9 +85,6 @@ public final class RandomEntitiesRuntime {
         // Live custom name at last resolution: name.N must
         // re-evaluate on a rename.
         String name;
-        // Live fleece/collar dye id at last resolution: colors.N
-        // must re-evaluate on a re-dye.
-        Integer color;
 
         ExtraInfo(EntityLivingBase entity, int seed, int origX, int origY, int origZ, String origBiome) {
             this.entityRef = new WeakReference<>(entity);
@@ -101,7 +96,6 @@ public final class RandomEntitiesRuntime {
             this.baby = isBaby(entity);
             this.profession = professionOf(entity);
             this.name = nameOf(entity);
-            this.color = colorOf(entity);
         }
     }
 
@@ -197,19 +191,13 @@ public final class RandomEntitiesRuntime {
                 String name = nameOf(entity);
                 boolean nameChanged = name == null ? existing.name != null
                         : !name.equals(existing.name);
-                Integer color = colorOf(entity);
-                boolean colorChanged = color == null ? existing.color != null
-                        : !color.equals(existing.color);
-                if (existing.baby != isBaby(entity) || professionChanged || nameChanged
-                        || colorChanged) {
-                    // Grew up / was made a baby, profession changed,
-                    // renamed, or re-dyed: baby.N / professions.N /
-                    // name.N / colors.N answers are stale for every
-                    // texture of this entity.
+                if (existing.baby != isBaby(entity) || professionChanged || nameChanged) {
+                    // Grew up / was made a baby, profession changed, or
+                    // renamed: baby.N / professions.N / name.N answers
+                    // are stale for every texture of this entity.
                     existing.baby = isBaby(entity);
                     existing.profession = profession;
                     existing.name = name;
-                    existing.color = color;
                     TEXTURE_CACHE.evictEntity(entityId);
                 } else {
                     ResourceLocation cached = TEXTURE_CACHE.get(baseTexture, entityId);
@@ -236,8 +224,7 @@ public final class RandomEntitiesRuntime {
                     info.origBiome,
                     isBaby(entity),
                     professionOf(entity),
-                    nameOf(entity),
-                    colorOf(entity));
+                    nameOf(entity));
             ResourceLocation resolved = chosenPath.equals(baseAssetPath)
                     ? baseTexture
                     : toResourceLocation(chosenPath, baseTexture);
@@ -266,24 +253,6 @@ public final class RandomEntitiesRuntime {
         }
         if (entity instanceof EntityZombieVillager zombieVillager) {
             return zombieVillager.getProfession();
-        }
-        return null;
-    }
-
-    /**
-     * Live fleece/collar dye id ({@code EnumDyeColor} metadata), or
-     * {@code null} for entities with no such colour. Sheep fleece and
-     * wolf collar are the 1.12.2 suppliers; ocelot (no collar-colour
-     * data in 1.12.2), llama carpet, shulker, and shulker-box/bed
-     * block entities are not supplied. An untamed wolf still carries
-     * a collar data value, read as-is like a profession.
-     */
-    private static Integer colorOf(EntityLivingBase entity) {
-        if (entity instanceof EntitySheep sheep) {
-            return sheep.getFleeceColor().getMetadata();
-        }
-        if (entity instanceof EntityWolf wolf) {
-            return wolf.getCollarColor().getMetadata();
         }
         return null;
     }

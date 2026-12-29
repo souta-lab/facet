@@ -26,32 +26,8 @@ public final class BatchStateGuard {
 
     private BatchStateGuard() {}
 
-    public static void suspend() {
-        // The counter is the whole suspension state: wrapping past
-        // Integer.MAX_VALUE would leave it negative, which reads as
-        // suspended forever and blocks every drain below. Refuse the
-        // wrap instead of moving the counter, like the unmatched
-        // resume below.
-        if (suspended == Integer.MAX_VALUE) {
-            throw new IllegalStateException("batch state guard suspension count overflow");
-        }
-        suspended++;
-    }
-
-    public static void resume() {
-        // An unmatched resume drove the counter negative, and
-        // isSuspended()/run() test it against zero, so the guard then
-        // read as suspended for good: no drain ever ran again and each
-        // later balanced suspend/resume pair only returned it to the
-        // same negative value. Refuse the unmatched resume and move
-        // no state, as StackIdAllocator.endContext refuses an end
-        // without a begin. Paired and nested suspend/resume, the only
-        // shapes the callers use, are unchanged.
-        if (suspended <= 0) {
-            throw new IllegalStateException("batch state guard resumed without suspend");
-        }
-        suspended--;
-    }
+    public static void suspend() { suspended++; }
+    public static void resume() { suspended--; }
     public static boolean isSuspended() { return suspended != 0; }
 
     /** Whether the renderer currently in control defers its draws into a batch. */

@@ -875,31 +875,7 @@ public final class McPatcherPackScanner {
                     default -> null;
                 };
                 if (label != null) {
-                    String entry = label + " (" + root + "/" + seg[3] + "/)";
-                    if (label.equals("custom GUI")) {
-                        // Custom panorama alternates and per-dimension
-                        // loading backgrounds (#5900) have no consumer
-                        // yet and are not the container screens #2763
-                        // stages, so name each dead part instead of
-                        // lumping it under custom GUI. The counts
-                        // partition the old custom-GUI total: every
-                        // gui/ file still counts exactly once, and a
-                        // pack using neither form is unchanged.
-                        // Honouring them (weighted alternate selection,
-                        // blur/overlay, per-dimension loading art) is
-                        // the later slice. ASCII matching as above, so
-                        // a dotless-i load\u0131ng stays generic.
-                        if ((seg.length == 5 && isStemProperties(seg[4], "background"))
-                                || (seg.length >= 6 && isPanoramaAlternateFolder(seg[4]))) {
-                            entry = "custom panorama (" + root + "/" + seg[3]
-                                    + "/background*/)";
-                        } else if (seg.length >= 6
-                                && asciiEqualsIgnoreCase(seg[4], "loading")) {
-                            entry = "custom loading screens (" + root + "/" + seg[3]
-                                    + "/" + seg[4] + "/)";
-                        }
-                    }
-                    counts.merge(entry, 1, Integer::sum);
+                    counts.merge(label + " (" + root + "/" + seg[3] + "/)", 1, Integer::sum);
                 }
             }
         }
@@ -910,27 +886,6 @@ public final class McPatcherPackScanner {
                         || entry.contains("emissive.properties")
                         ? entry : entry + " x" + count));
         return List.copyOf(out);
-    }
-
-    /**
-     * Whether {@code segment} is a custom-panorama alternate folder
-     * ({@code background1}, {@code background2}, ...): the
-     * {@code background} stem in any ASCII case followed by digits
-     * only, so {@code background}, {@code backgroundX} and
-     * {@code background1a} stay generic custom GUI.
-     */
-    private static boolean isPanoramaAlternateFolder(String segment) {
-        if (segment.length() <= "background".length()
-                || !asciiEqualsIgnoreCase(segment, 0, "background".length(), "background")) {
-            return false;
-        }
-        for (int i = "background".length(); i < segment.length(); i++) {
-            char c = segment.charAt(i);
-            if (c < '0' || c > '9') {
-                return false;
-            }
-        }
-        return true;
     }
 
     /** Whether {@code fileName} ends in a {@code .png} extension, any case. */

@@ -3,7 +3,6 @@ package org.soutalab.facet.vulkan.hal;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -236,90 +235,5 @@ class LinearRingAllocatorTest {
         assertThrows(IllegalArgumentException.class, () -> ring.reserveHead(1024));
         assertEquals(0L, ring.floor());
         assertEquals(0L, ring.alloc(8, 1));
-    }
-
-    // -------------------------------------------------- trimTail stays inside the newest slice
-
-    @Test
-    void trimTailCannotRewindIntoAnEarlierSlice() {
-        LinearRingAllocator ring = new LinearRingAllocator(1024);
-        assertEquals(0L, ring.alloc(256, 1));
-        assertEquals(256L, ring.alloc(256, 1));
-        // The newest slice is 256..512; rewinding below 256 would hand the
-        // still-live first slice's bytes to the next allocation.
-        assertThrows(IllegalArgumentException.class, () -> ring.trimTail(512, 255));
-        assertThrows(IllegalArgumentException.class, () -> ring.trimTail(512, 0));
-        // A refused trim moves nothing.
-        assertEquals(512L, ring.used());
-        // Giving back the whole newest slice, down to its own start, stays legal.
-        assertTrue(ring.trimTail(512, 256));
-        assertEquals(256L, ring.used());
-        assertEquals(256L, ring.alloc(100, 1));
-    }
-
-    @Test
-    void trimTailCanShortenTheSameSliceRepeatedlyDownToItsStart() {
-        LinearRingAllocator ring = new LinearRingAllocator(1024);
-        assertEquals(0L, ring.alloc(100, 1));
-        assertEquals(100L, ring.alloc(100, 1));
-        assertTrue(ring.trimTail(200, 150));
-        assertTrue(ring.trimTail(150, 100));
-        assertThrows(IllegalArgumentException.class, () -> ring.trimTail(100, 99));
-        assertEquals(100L, ring.used());
-    }
-
-    @Test
-    void trimTailNamingAnOlderEndStillChangesNothing() {
-        LinearRingAllocator ring = new LinearRingAllocator(1024);
-        assertEquals(0L, ring.alloc(256, 1));
-        assertEquals(256L, ring.alloc(256, 1));
-        assertFalse(ring.trimTail(256, 0));
-        assertEquals(512L, ring.used());
-    }
-
-    @Test
-    void aFailedAllocationDoesNotMoveTheNewestSliceStart() {
-        LinearRingAllocator ring = new LinearRingAllocator(512);
-        assertEquals(0L, ring.alloc(100, 1));
-        assertEquals(100L, ring.alloc(100, 1));
-        assertEquals(-1L, ring.alloc(400, 1));
-        assertThrows(IllegalArgumentException.class, () -> ring.trimTail(200, 50));
-        assertTrue(ring.trimTail(200, 100));
-    }
-
-    @Test
-    void trimTailCannotRewindThroughAlignmentPadding() {
-        LinearRingAllocator ring = new LinearRingAllocator(1024);
-        assertEquals(0L, ring.alloc(10, 1));
-        assertEquals(256L, ring.alloc(8, 256));
-        // 10..256 is padding in front of the newest slice, not its tail.
-        assertThrows(IllegalArgumentException.class, () -> ring.trimTail(264, 10));
-        assertEquals(264L, ring.used());
-        assertTrue(ring.trimTail(264, 256));
-    }
-
-    @Test
-    void resetForgetsTheOldNewestSliceStart() {
-        LinearRingAllocator ring = new LinearRingAllocator(1024);
-        assertEquals(0L, ring.alloc(256, 1));
-        assertEquals(256L, ring.alloc(256, 1));
-        assertTrue(ring.reset());
-        assertEquals(0L, ring.alloc(128, 1));
-        assertEquals(128L, ring.alloc(128, 1));
-        // Same end as before the reset, but the newest slice now starts at 128.
-        assertThrows(IllegalArgumentException.class, () -> ring.trimTail(256, 0));
-        assertTrue(ring.trimTail(256, 128));
-        assertEquals(128L, ring.used());
-    }
-
-    @Test
-    void trimTailStaysInsideTheNewestSliceAboveAReservedHead() {
-        LinearRingAllocator ring = new LinearRingAllocator(1024);
-        ring.reserveHead(256);
-        assertEquals(256L, ring.alloc(100, 1));
-        assertEquals(356L, ring.alloc(100, 1));
-        assertThrows(IllegalArgumentException.class, () -> ring.trimTail(456, 300));
-        assertEquals(200L, ring.used());
-        assertTrue(ring.trimTail(456, 356));
     }
 }

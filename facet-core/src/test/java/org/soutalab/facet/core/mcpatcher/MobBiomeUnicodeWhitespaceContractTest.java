@@ -21,13 +21,13 @@ class MobBiomeUnicodeWhitespaceContractTest {
     private static MobRuleList.Entry exclusionOnly() {
         return new MobRuleList.Entry(
                 1, false, List.of(1), List.of(1),
-                Set.of(), Set.of("desert"), List.of(), null, Set.of(), null, Set.of(), false);
+                Set.of(), Set.of("desert"), List.of(), null, Set.of(), null, false);
     }
 
     private static MobRuleList.Entry inclusionOnly() {
         return new MobRuleList.Entry(
                 1, false, List.of(1), List.of(1),
-                Set.of("plains"), Set.of(), List.of(), null, Set.of(), null, Set.of(), false);
+                Set.of("plains"), Set.of(), List.of(), null, Set.of(), null, false);
     }
 
     @Test

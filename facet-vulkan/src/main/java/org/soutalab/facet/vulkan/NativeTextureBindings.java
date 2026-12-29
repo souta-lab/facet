@@ -83,15 +83,6 @@ public final class NativeTextureBindings {
         }
     }
 
-    private boolean otherBound(int texture) {
-        if (this.otherBindings.isEmpty()) return false;
-        it.unimi.dsi.fastutil.longs.LongIterator bindings = this.otherBindings.keySet().iterator();
-        while (bindings.hasNext()) {
-            if (this.otherBindings.get(bindings.nextLong()) == texture) return true;
-        }
-        return false;
-    }
-
     public boolean enabled2d(int unit) { return this.enabled2d[unitIndex(unit)]; }
     public void enabled2d(boolean enabled) {
         enabled2d(this.activeUnit, enabled);
@@ -104,35 +95,18 @@ public final class NativeTextureBindings {
         this.boundaries.flushBeforeChange();
         this.enabled2d[index] = enabled;
     }
-    /**
-     * Deletion changes future bindings; already accepted groups keep their own texture
-     * generation and lease. Every reference this ledger holds to the name settles here:
-     * the per-unit 2D slots, the other-target slots, and the manager route's last-bound
-     * name. The last-bound name is the fallback the upload, parameter and copy paths
-     * file under when no per-unit binding answers, so leaving it standing after the
-     * delete filed that work under a dead (later recycled) name even when the texture
-     * was no longer bound anywhere - a raw rebind of the unit moves the slot without
-     * moving the last-bound name. Callers pairing this with {@link #forgetBoundTexture}
-     * keep working; the second call then finds nothing.
-     */
+    /** Deletion changes future bindings; already accepted groups keep their own texture generation and lease. */
     public void delete(int texture) {
         if (texture <= 0) return;
         boolean bound = false;
         for (int value : this.texture2d) bound |= value == texture;
-        boolean other = otherBound(texture);
-        if (this.lastBoundTexture == texture) {
-            this.lastBoundTexture = -1;
-        }
-        if (!bound && !other) return;
+        if (!bound) return;
         if (PortalRingTrace.ENABLED) {
             PortalRingTrace.noteBinding("delete name=" + texture + " activeUnit=" + this.activeUnit);
         }
         this.boundaries.flushBeforeChange();
         for (int unit = 0; unit < this.texture2d.length; unit++) {
             if (this.texture2d[unit] == texture) this.texture2d[unit] = 0;
-        }
-        if (other) {
-            forgetBoundTexture(texture);
         }
     }
 }

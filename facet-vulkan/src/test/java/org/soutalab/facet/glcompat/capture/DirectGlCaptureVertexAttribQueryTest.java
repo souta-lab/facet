@@ -2,7 +2,6 @@ package org.soutalab.facet.glcompat.capture;
 
 import org.junit.jupiter.api.Test;
 import org.lwjgl.system.MemoryUtil;
-import org.soutalab.facet.glcompat.backend.DirectGlExecutor;
 import org.soutalab.facet.vulkan.GlsmClientArrayState;
 
 import java.nio.ByteBuffer;
@@ -42,14 +41,10 @@ final class DirectGlCaptureVertexAttribQueryTest {
             attrib.offset = 0x1234L;
             DirectGlCaptureVertexAttribQuery.getVertexAttribPointer(1, GL_VERTEX_ATTRIB_ARRAY_POINTER, addr);
             assertEquals(0x1234L, MemoryUtil.memGetLong(addr));
-            // A non-pointer pname is refused: GL_INVALID_ENUM, buffer untouched.
-            DirectGlExecutor.EXECUTOR.getError();
             DirectGlCaptureVertexAttribQuery.getVertexAttribPointer(1, GL_VERTEX_ATTRIB_ARRAY_SIZE, addr);
-            assertEquals(0x0500, DirectGlExecutor.EXECUTOR.getError());
-            assertEquals(0x1234L, MemoryUtil.memGetLong(addr));
+            assertEquals(0L, MemoryUtil.memGetLong(addr));
         } finally {
             attrib.offset = previous;
-            DirectGlExecutor.EXECUTOR.getError();
             MemoryUtil.memFree(out);
         }
     }

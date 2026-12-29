@@ -1,6 +1,5 @@
 package org.soutalab.facet.vulkan.terrain.lane4;
 
-import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
 
 import org.joml.Matrix4f;
@@ -158,14 +157,11 @@ public final class Lane4LodFrontend implements PackLodDriver, AutoCloseable {
     private final int lightDebug;
 
     // Pipeline tables probed per LOD pass per frame (opaque + translucent, vanilla
-    // and pack). A colour/depth format pair that fits 30 bits each packs with the
-    // two flags into one long key, so the hit path is one primitive probe with no
-    // key object, hashCode or equals. VkFormat values are small (extension formats
-    // stay below 2^30), but a format outside that domain keeps the exact
-    // field-for-field object-key table below: one reusable probe per fallback
-    // table, a stored key is a fresh snapshot that is never mutated after
-    // insertion, and the probe itself is never inserted. Same single recording
-    // thread the plain HashMaps assumed.
+    // and pack). The keys are mutable so one reusable probe per table answers the
+    // hit path with no record allocation and no boxed Long to unbox; a stored key
+    // is a fresh snapshot that is never mutated after insertion, and the probe
+    // itself is never inserted. Equality is field-for-field, exactly the records
+    // these replace. Same single recording thread the plain HashMaps assumed.
     static final class VanillaPipelineKey {
         private int colorFormat;
         private int depthFormat;
@@ -241,34 +237,10 @@ public final class Lane4LodFrontend implements PackLodDriver, AutoCloseable {
         }
     }
 
-    // -1 is the absent answer on the packed table, so a cached 0 (VK_NULL_HANDLE)
-    // is a single-probe hit; a cached -1 handle, which no successful create
-    // returns, still stays distinguishable through containsKey on that answer.
-    private final Long2LongOpenHashMap vanillaPipelines = packedPipelineTable();
-    private final Object2LongOpenHashMap<VanillaPipelineKey> vanillaPipelineFallback =
-            new Object2LongOpenHashMap<>();
-    // The pack key is one format plus a flag; its probe hash is already cheap
-    // and a packed probe measured even, so that table keeps its probe shape.
+    private final Object2LongOpenHashMap<VanillaPipelineKey> vanillaPipelines = new Object2LongOpenHashMap<>();
     private final Object2LongOpenHashMap<PackPipelineKey> packPipelines = new Object2LongOpenHashMap<>();
     private final VanillaPipelineKey vanillaPipelineProbe = new VanillaPipelineKey();
     private final PackPipelineKey packPipelineProbe = new PackPipelineKey();
-
-    private static Long2LongOpenHashMap packedPipelineTable() {
-        Long2LongOpenHashMap table = new Long2LongOpenHashMap();
-        table.defaultReturnValue(-1L);
-        return table;
-    }
-
-    /** Packed vanilla key, or -1 when a format does not fit its 30-bit field. */
-    static long vanillaPipelinePackedKey(int colorFormat, int depthFormat,
-                                         boolean translucent, boolean reversedDepth) {
-        if (((colorFormat | depthFormat) >>> 30) != 0) {
-            return -1L;
-        }
-        return ((long) colorFormat << 32) | ((long) depthFormat << 2)
-                | (translucent ? 2L : 0L) | (reversedDepth ? 1L : 0L);
-    }
-
 
     // Pack ON transient lodDepth (0 MB when packs are OFF; §3.2 / §4.2)
     private TransientAttachmentSlab lodDepthSlab;
@@ -1276,28 +1248,17 @@ public final class Lane4LodFrontend implements PackLodDriver, AutoCloseable {
     }
 
     private long vanillaPipelineFor(int colorFormat, int depthFormat, boolean translucent, boolean zeroToOne) {
-        long packed = vanillaPipelinePackedKey(colorFormat, depthFormat, translucent, zeroToOne);
-        if (packed >= 0L) {
-            long cached = vanillaPipelines.get(packed);
-            if (cached != -1L || vanillaPipelines.containsKey(packed)) {
-                return cached;
-            }
-            long pipeline = createGraphicsPipeline(colorFormat, depthFormat, fragVanillaModule, translucent,
-                    false, lodDepthCompareOp(zeroToOne));
-            vanillaPipelines.put(packed, pipeline);
-            return pipeline;
-        }
         VanillaPipelineKey probe = vanillaPipelineProbe.set(colorFormat, depthFormat, translucent, zeroToOne);
-        long cached = vanillaPipelineFallback.getLong(probe);
+        long cached = vanillaPipelines.getLong(probe);
         // 0 is both the absent answer and VK_NULL_HANDLE; the containsKey probe
         // runs only on that answer, so a cached 0 stays cached exactly as the
         // boxed computeIfAbsent kept it, and the hit path stays one probe.
-        if (cached != 0L || vanillaPipelineFallback.containsKey(probe)) {
+        if (cached != 0L || vanillaPipelines.containsKey(probe)) {
             return cached;
         }
         long pipeline = createGraphicsPipeline(colorFormat, depthFormat, fragVanillaModule, translucent,
                 false, lodDepthCompareOp(zeroToOne));
-        vanillaPipelineFallback.put(probe.snapshot(), pipeline);
+        vanillaPipelines.put(probe.snapshot(), pipeline);
         return pipeline;
     }
 
@@ -1640,10 +1601,6 @@ public final class Lane4LodFrontend implements PackLodDriver, AutoCloseable {
             VK10.vkDestroyPipeline(context.device(), p, null);
         }
         vanillaPipelines.clear();
-        for (long p : vanillaPipelineFallback.values()) {
-            VK10.vkDestroyPipeline(context.device(), p, null);
-        }
-        vanillaPipelineFallback.clear();
         for (long p : packPipelines.values()) {
             VK10.vkDestroyPipeline(context.device(), p, null);
         }

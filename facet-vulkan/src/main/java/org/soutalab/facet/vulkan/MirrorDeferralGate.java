@@ -26,20 +26,6 @@ final class MirrorDeferralGate {
     /** A world frame asks about about 194 names; 256 covers a frame's worth before the array has to grow. */
     private static final int MINIMUM_CAPACITY = 256;
 
-    /**
-     * The largest GL name this gate will remember an answer for. The table is indexed by the name
-     * itself, so remembering a name costs an array slot for every name below it: past this bound the
-     * table would be megabytes of mostly-empty slots bought to skip one lookup, and the growth
-     * arithmetic itself overflows near {@link Integer#MAX_VALUE} (where {@code glTextureId + 1} wraps
-     * negative and the "grown" copy truncates the table it was meant to extend, dropping every
-     * deferral already recorded before the write throws). A name at or past the bound is simply not
-     * remembered - {@link #isCurrent} keeps answering false and the caller asks the capture again,
-     * which is the same safe answer an unknown name gets. GL names are handed out sequentially, so a
-     * name this large means over a million textures were created before it; the deferral is an
-     * economy, never a correctness input, and it is not worth unbounded memory.
-     */
-    static final int MAX_TRACKED_NAME = 1 << 20;
-
     private long[] serialByTexture = new long[MINIMUM_CAPACITY];
     private boolean[] recorded = new boolean[MINIMUM_CAPACITY];
     private int namesDeferred;
@@ -69,9 +55,7 @@ final class MirrorDeferralGate {
      * must keep being asked, because the next thing that happens to it may be its first upload.
      */
     void note(int glTextureId, long contentSerial) {
-        if (glTextureId <= 0 || glTextureId >= MAX_TRACKED_NAME || contentSerial == Long.MIN_VALUE) {
-            // A name past the tracked bound records nothing and moves no state: the table keeps
-            // every deferral it already holds, and the name keeps being asked (see MAX_TRACKED_NAME).
+        if (glTextureId <= 0 || contentSerial == Long.MIN_VALUE) {
             return;
         }
         if (glTextureId >= this.serialByTexture.length) {

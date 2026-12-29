@@ -11,8 +11,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-import org.soutalab.facet.core.util.CharSplit;
-
 /**
  * Parses G5 CEM {@code .jem} files (and referenced {@code .jpm} part models) into a validated
  * {@link CemProgram}. Any unknown part, unknown variable/function, type mismatch, missing
@@ -32,23 +30,42 @@ public final class CemModelParser {
     // Perf seat 414 (under #1822): these helpers ran the compiled
     // patterns' Matcher/list/regex split on every external .jpm
     // reference (resolveJpmPath) and every hierarchical part-path
-    // lookup (resolvePartPath) while parsing CEM models. Second-round
-    // seat 168: the two-pass in-place scan that replaced the patterns
-    // still walked every path character twice, so the split is now
-    // the shared CharSplit primitive - short values keep that scan,
-    // longer values walk indexOf(separator) between segment starts.
-    // The limit -1 ruling is kept exactly: leading, doubled and
-    // trailing separators keep their empty segments, and a string
-    // with no separator (or an empty one) stays a single segment.
+    // lookup (resolvePartPath) while parsing CEM models. The segments
+    // are now scanned in place in two passes (count, then fill an
+    // exact-sized array), so the only allocations left are the result
+    // array and its segment strings. The limit -1 ruling is kept
+    // exactly: leading, doubled and trailing separators keep their
+    // empty segments, and a string with no separator (or an empty
+    // one) stays a single segment.
 
     /** Keep-trailing slash split, exactly as {@code String.split("/", -1)} ruled. */
     static String[] splitSlashKeepTrailing(String path) {
-        return CharSplit.splitKeepTrailing(path, '/');
+        return splitKeepTrailing(path, '/');
     }
 
     /** Keep-trailing colon split, exactly as {@code String.split(":", -1)} ruled. */
     static String[] splitColonKeepTrailing(String partPath) {
-        return CharSplit.splitKeepTrailing(partPath, ':');
+        return splitKeepTrailing(partPath, ':');
+    }
+
+    private static String[] splitKeepTrailing(String value, char separator) {
+        int count = 1;
+        for (int i = 0; i < value.length(); i++) {
+            if (value.charAt(i) == separator) {
+                count++;
+            }
+        }
+        String[] segments = new String[count];
+        int segment = 0;
+        int start = 0;
+        for (int i = 0; i < value.length(); i++) {
+            if (value.charAt(i) == separator) {
+                segments[segment++] = value.substring(start, i);
+                start = i + 1;
+            }
+        }
+        segments[segment] = value.substring(start);
+        return segments;
     }
 
     // Perf seat 521 (under #1822): a numeric animation value was spelled

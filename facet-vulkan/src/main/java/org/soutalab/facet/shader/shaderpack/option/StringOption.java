@@ -102,14 +102,7 @@ public class StringOption extends BaseOption {
 	}
 
 	private static String[] bracketValues(String comment, int start, int end) {
-		// Small growing array instead of an ArrayList plus a toArray
-		// copy per string option at pack load: brackets hold a handful
-		// of values, so the array starts lazily at the first value
-		// (an empty bracket allocates only the empty result), doubles
-		// when full, and is trimmed once at the end - or returned
-		// as-is when it filled exactly.
-		String[] values = null;
-		int count = 0;
+		java.util.ArrayList<String> values = new java.util.ArrayList<>();
 		int i = start;
 		while (i < end) {
 			while (i < end && isAsciiWhitespace(comment.charAt(i))) {
@@ -120,18 +113,10 @@ public class StringOption extends BaseOption {
 				i++;
 			}
 			if (valueStart < i) {
-				if (values == null) {
-					values = new String[4];
-				} else if (count == values.length) {
-					values = java.util.Arrays.copyOf(values, count * 2);
-				}
-				values[count++] = comment.substring(valueStart, i);
+				values.add(comment.substring(valueStart, i));
 			}
 		}
-		if (values == null) {
-			return new String[0];
-		}
-		return count == values.length ? values : java.util.Arrays.copyOf(values, count);
+		return values.toArray(String[]::new);
 	}
 
 	// The retained comment is the text outside the bracket, ASCII-trimmed.

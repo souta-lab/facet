@@ -573,13 +573,6 @@ public class RenderSystem {
     }
 
     public static void blendFuncSeparatei(int buffer, int srcRGB, int dstRGB, int srcAlpha, int dstAlpha) {
-        // Same draw-buffer bound as GLSMBlend.glBlendFuncSeparatei: an index
-        // outside [0, GL_MAX_DRAW_BUFFERS=8) is GL_INVALID_VALUE and moves
-        // neither the executor record nor the cached unknown marking.
-        if (buffer < 0 || buffer >= 8) {
-            EXECUTOR.recordError(GL11.GL_INVALID_VALUE);
-            return;
-        }
         EXECUTOR.blendFuncSeparatei(buffer, srcRGB, dstRGB, srcAlpha, dstAlpha);
         // The cache does not hold this per-buffer write; mark it unknown (as
         // GLSMBlend.glBlendFuncSeparatei does) so the next unindexed set broadcasts.

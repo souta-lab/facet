@@ -181,7 +181,6 @@ final class DirectGlProgramStore {
             case GL_VERTEX_SHADER, GL_FRAGMENT_SHADER, GL_GEOMETRY_SHADER, GL_COMPUTE_SHADER,
                     0x8E88, 0x8E87 -> { } // GL_TESS_CONTROL_SHADER, GL_TESS_EVALUATION_SHADER
             default -> {
-                this.shell.stateTracker.recordError(0x0500); // GL_INVALID_ENUM
                 return 0;
             }
         }

@@ -7,7 +7,6 @@ import static org.soutalab.facet.glcompat.capture.DirectGlCaptureEntry.vulkanBac
 import static org.soutalab.facet.glcompat.backend.DirectGlExecutor.EXECUTOR;
 
 import org.lwjgl.opengl.GL11;
-import org.soutalab.facet.glcompat.GLSMAttribStack;
 import org.soutalab.facet.glcompat.GLSMDraws;
 import org.soutalab.facet.glcompat.GLStateManager;
 import org.soutalab.facet.vulkan.FramebufferViewportState;
@@ -69,13 +68,6 @@ final class DirectGlCaptureAttribStacks {
     }
 
     static void pushAttrib(int mask) {
-        // An undefined mask bit is GL_INVALID_VALUE with nothing pushed,
-        // the same guard the GLSM seat applies; checked before the
-        // snapshot, the census and the installed-entry test so a refused
-        // raw push moves no state and still records its error.
-        if (GLSMAttribStack.refusePushAttribMask(mask)) {
-            return;
-        }
         DirectGlCaptureEntry stub = DirectGlCaptureEntry.installed();
         if (stub == null) {
             return;

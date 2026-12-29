@@ -1277,13 +1277,6 @@ public final class RenderStateTable {
     }
 
     public void translate(float x, float y, float z) {
-        // Non-finite component: no-op before the dirty mark, as rotate
-        // refuses a non-finite angle or axis - writing it through would
-        // poison the stack top (and the modelview origin ledger) for
-        // every later draw until a pop or loadIdentity.
-        if (!Float.isFinite(x) || !Float.isFinite(y) || !Float.isFinite(z)) {
-            return;
-        }
         if (this.matrixMode == GL_MODELVIEW) {
             translateModelview(x, y, z);
             return;
@@ -1329,11 +1322,6 @@ public final class RenderStateTable {
     }
 
     public void scale(float x, float y, float z) {
-        // Non-finite scale factor: no-op before the dirty mark, as in
-        // translate above.
-        if (!Float.isFinite(x) || !Float.isFinite(y) || !Float.isFinite(z)) {
-            return;
-        }
         float[] stack = activeStack();
         int top = (activeDepth() - 1) * MATRIX_FLOATS;
         for (int row = 0; row < 4; row++) {

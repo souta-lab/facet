@@ -30,10 +30,10 @@ class CitMatcherRangePatternContractTest {
     }
 
     private static void assertRange(String spec, long lo, long hi) {
-        long[] ranges = CitMatcher.parseRange(spec);
-        assertEquals(1, ranges.length / 2, spec);
-        assertEquals(lo, ranges[0], spec);
-        assertEquals(hi, ranges[1], spec);
+        List<long[]> ranges = CitMatcher.parseRange(spec);
+        assertEquals(1, ranges.size(), spec);
+        assertEquals(lo, ranges.get(0)[0], spec);
+        assertEquals(hi, ranges.get(0)[1], spec);
     }
 
     @Test
@@ -60,14 +60,14 @@ class CitMatcherRangePatternContractTest {
 
     @Test
     void tokenSplitIsExact() {
-        long[] ranges = CitMatcher.parseRange("  1-2\t3\n4-5\r\n6  ");
-        assertEquals(4, ranges.length / 2);
-        assertEquals(1L, ranges[0]);
-        assertEquals(2L, ranges[1]);
-        assertEquals(3L, ranges[2]);
-        assertEquals(4L, ranges[4]);
-        assertEquals(5L, ranges[5]);
-        assertEquals(6L, ranges[6]);
+        List<long[]> ranges = CitMatcher.parseRange("  1-2\t3\n4-5\r\n6  ");
+        assertEquals(4, ranges.size());
+        assertEquals(1L, ranges.get(0)[0]);
+        assertEquals(2L, ranges.get(0)[1]);
+        assertEquals(3L, ranges.get(1)[0]);
+        assertEquals(4L, ranges.get(2)[0]);
+        assertEquals(5L, ranges.get(2)[1]);
+        assertEquals(6L, ranges.get(3)[0]);
         assertNull(CitMatcher.parseRange("5\u00A09"),
                 "a non-breaking space is not \\s and does not split");
         assertNull(CitMatcher.parseRange(null));
@@ -83,10 +83,10 @@ class CitMatcherRangePatternContractTest {
             assertFalse(matches(4, "range:5-"));
             assertTrue(matches(-7, "range:(-9)-(-5)"));
             assertFalse(matches(-4, "range:(-9)-(-5)"));
-            long[] two = CitMatcher.parseRange("5-9 20-30");
-            assertEquals(2, two.length / 2);
-            assertEquals(20L, two[2]);
-            assertEquals(30L, two[3]);
+            List<long[]> two = CitMatcher.parseRange("5-9 20-30");
+            assertEquals(2, two.size());
+            assertEquals(20L, two.get(1)[0]);
+            assertEquals(30L, two.get(1)[1]);
         }
     }
 }

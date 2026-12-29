@@ -3,12 +3,6 @@ package org.soutalab.facet.core.cem;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
 
 import org.junit.jupiter.api.Test;
 
@@ -71,43 +65,6 @@ class CemSplitPatternContractTest {
         assertArrayEquals(new String[] {"a/b", "c"},
                 CemModelParser.splitColonKeepTrailing("a/b:c"),
                 "slashes are not colon separators");
-    }
-
-    @Test
-    void splitsDelegateToTheSharedCharSplit() throws IOException {
-        // Second-round seat 168: the local two-pass scan is gone and
-        // both helpers delegate to the shared CharSplit primitive.
-        // Structural pin, labelled as such: the delegation is not
-        // observable from the segments returned.
-        String source = Files.readString(findRepoFile(
-                "facet-core/src/main/java/org/soutalab/facet/core/cem/CemModelParser.java"))
-                .replace("\r\n", "\n");
-        assertTrue(source.contains("CharSplit.splitKeepTrailing(path, '/')"),
-                "the slash split must delegate to CharSplit");
-        assertTrue(source.contains("CharSplit.splitKeepTrailing(partPath, ':')"),
-                "the colon split must delegate to CharSplit");
-        assertTrue(!source.contains("private static String[] splitKeepTrailing"),
-                "the local two-pass scan must not return");
-        // Long-route rulings through the delegates.
-        assertArrayEquals(
-                new String[] {"assets", "minecraft", "optifine", "cem", "hat.jpm"},
-                CemModelParser.splitSlashKeepTrailing("assets/minecraft/optifine/cem/hat.jpm"));
-        assertArrayEquals(
-                new String[] {"body", "head", "hat", "brim", "band"},
-                CemModelParser.splitColonKeepTrailing("body:head:hat:brim:band"));
-    }
-
-    private static Path findRepoFile(String repoRelative) {
-        Path direct = Paths.get(repoRelative);
-        if (Files.exists(direct)) {
-            return direct;
-        }
-        Path fromModule = Paths.get("..").resolve(repoRelative);
-        if (Files.exists(fromModule)) {
-            return fromModule;
-        }
-        throw new IllegalStateException("cannot locate " + repoRelative + " from "
-                + Paths.get("").toAbsolutePath());
     }
 
     @Test

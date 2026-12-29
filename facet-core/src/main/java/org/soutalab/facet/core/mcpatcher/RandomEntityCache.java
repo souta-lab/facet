@@ -67,16 +67,7 @@ public final class RandomEntityCache<K, V> {
         }
         this.highWater = highWater;
         this.lowWater = lowWater;
-        // The initial capacity is only a sizing hint - the bound itself is
-        // enforced by the size check in put - so cap the hint instead of
-        // deriving it from the bound unchecked: highWater near
-        // Integer.MAX_VALUE overflowed highWater + 16 to a negative
-        // capacity and the constructor died inside LinkedHashMap for a
-        // bound its own validation had just accepted, and a merely large
-        // bound pre-allocated a table for entries that may never arrive.
-        // The map grows as entries actually arrive; the default bound
-        // (250) keeps its exact previous hint.
-        this.entries = new LinkedHashMap<>((int) Math.min((long) highWater + 16L, 1024L), 0.75f, false);
+        this.entries = new LinkedHashMap<>(highWater + 16, 0.75f, false);
     }
 
     public V get(K texture, int entityId) {
