@@ -1371,6 +1371,27 @@ public final class HudCacheRuntime {
                 ? measuredIntervalNanos : 0L;
     }
 
+    /**
+     * Whether the {@code FACET_HUD_CACHE} census line is due at this GUI-frame count.
+     * With periodic logs opted in the line repeats every 60 GUI frames, as before.
+     * Without that opt-in it still prints at bounded decade counts (60, 600, 6,000,
+     * 60,000 GUI frames per recorder): the Dec 29, 2026 RTX 4080 leg armed only the
+     * harness {@code passSplit} key, which does not enable periodic logs, so both arms
+     * produced no census line at all and gate engagement could not be read from the
+     * log. Four bounded lines let a leg read the counters and their deltas without
+     * turning the census into per-frame log spam; repeats stay opt-in.
+     */
+    public static boolean censusLineDue(long guiFrames, boolean periodicLogs) {
+        if (guiFrames <= 0L) {
+            return false;
+        }
+        if (periodicLogs) {
+            return guiFrames % 60L == 0L;
+        }
+        return guiFrames == 60L || guiFrames == 600L
+                || guiFrames == 6_000L || guiFrames == 60_000L;
+    }
+
     /** Test seam: pins the gate's vsync/measured-interval inputs; nulls restore production. */
     static synchronized void setRedrawGateInputsForTest(Boolean vsync, Long intervalNanos) {
         redrawGateVsyncOverride = vsync;
