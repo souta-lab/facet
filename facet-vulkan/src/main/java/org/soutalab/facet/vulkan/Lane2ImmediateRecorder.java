@@ -10811,7 +10811,8 @@ public final class Lane2ImmediateRecorder implements org.soutalab.facet.vulkan.h
             if (this.hudCacheFrameId >= 0L) {
                 org.soutalab.facet.vulkan.hud.HudCacheRuntime.noteGuiFrameGroups(this.hudCacheFrameGroups);
                 this.hudCacheLineFrames++;
-                if (this.hudCacheLineFrames % 60L == 0L && PeriodicLog.enabled()
+                if (org.soutalab.facet.vulkan.hud.HudCacheRuntime.censusLineDue(
+                        this.hudCacheLineFrames, PeriodicLog.enabled())
                         && org.soutalab.facet.vulkan.hud.HudCacheRuntime.enabled()) {
                     System.out.println("[Facet] "
                             + org.soutalab.facet.vulkan.hud.HudCacheRuntime.hudCacheLine());
