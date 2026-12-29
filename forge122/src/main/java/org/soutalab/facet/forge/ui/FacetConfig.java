@@ -120,6 +120,15 @@ public class FacetConfig {
         public int hudCacheRefreshHz = 10;
 
         /**
+         * Cap cached-HUD repaint cycle starts at the measured monitor refresh while
+         * vsync is off (#3410): fingerprint/bounded-refresh rebuilds start at most
+         * once per display interval, the retained front face presenting meanwhile.
+         * Structural changes bypass; vsync on and unmeasured refresh are uncapped.
+         * Default ON; turn off to restore zero-delay repaint starts.
+         */
+        public boolean capHudRedrawAtRefresh = true;
+
+        /**
          * Overlay element names (RenderGameOverlayEvent.ElementType) the user forces to draw
          * live every frame even while the HUD cache is on, on top of the ruling's fixed Live set.
          */
