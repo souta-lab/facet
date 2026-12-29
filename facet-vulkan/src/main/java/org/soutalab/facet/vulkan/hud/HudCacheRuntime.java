@@ -106,6 +106,14 @@ public final class HudCacheRuntime {
     // every write still happens under that lock (configure/resetForTest).
     private static volatile boolean enabled;
     private static int refreshHz = 10;
+    /**
+     * The #3410 redraw cap opt-out (config {@code capHudRedrawAtRefresh}, default on):
+     * when off, deferrable cycle starts are uncapped exactly as before the gate.
+     */
+    private static volatile boolean redrawGateEnabled = true;
+    // Test seams for the gate interval selection; null means read production state.
+    private static Boolean redrawGateVsyncOverride;
+    private static Long redrawGateIntervalOverride;
     private static VulkanContext context;
     private static HudCacheTarget target;
     /**
@@ -171,27 +179,6 @@ public final class HudCacheRuntime {
     private static boolean ridingActive;
     private static long ridingBypassFrames;
     private static final Map<Invalidation, Long> INVALIDATIONS = new EnumMap<>(Invalidation.class);
-    /**
-     * The #3410 redraw gate: with vsync off and the world uncapped, cached-element rebuild
-     * initiation (fingerprint invalidation and the bounded refresh) is capped at the measured
-     * monitor refresh. The invalidation is recorded at once; only the repaint waits for the
-     * next display interval, and the completed front face keeps presenting meanwhile, so no
-     * frame holes. Structural/config changes bypass the gate and anchor the next window.
-     * Always-Live elements and open GUI screens draw straight to the main target with no
-     * retained face and are deliberately not gated here - skipping their draw would hole
-     * the frame; capping them needs the retained-face work staged in #2844.
-     */
-    private static final HudRefreshGate REDRAW_GATE = new HudRefreshGate();
-    private static boolean pendingVanillaRedraw;
-    private static boolean pendingRefreshRedraw;
-    /** Whether the pending repaint was held past its request frame (census honesty). */
-    private static boolean pendingRedrawDeferred;
-    private static long redrawGateDeferred;
-    private static long redrawGateReleased;
-    // Test seams for the gate's three inputs; null means read production state.
-    private static Boolean redrawGateVsyncOverride;
-    private static Long redrawGateIntervalOverride;
-    private static Long redrawGateNowOverride;
 
     private HudCacheRuntime() {
     }
@@ -204,14 +191,6 @@ public final class HudCacheRuntime {
     public static synchronized void configure(boolean useHudCache, int hudCacheRefreshHz) {
         boolean was = enabled;
         enabled = useHudCache;
-        if (was != enabled) {
-            // A lifecycle restart owes no deferred repaint and the first rebuild is due
-            // at once, never held behind a window anchored before the toggle.
-            pendingVanillaRedraw = false;
-            pendingRefreshRedraw = false;
-            pendingRedrawDeferred = false;
-            REDRAW_GATE.reset();
-        }
         if (enabled) {
             releasePending = false;
         }
@@ -322,10 +301,6 @@ public final class HudCacheRuntime {
         passCaptureFailed = false;
         cycleDrew = false;
         frontFaceEmpty = false;
-        pendingVanillaRedraw = false;
-        pendingRefreshRedraw = false;
-        pendingRedrawDeferred = false;
-        REDRAW_GATE.reset();
         if (oldTarget == null) {
             return;
         }
@@ -1069,8 +1044,8 @@ public final class HudCacheRuntime {
             // boundary between the frame's main render and its HUD draws.
             compositeSeat.worldStageReadback();
         }
-        releasePendingRedraw();
-        HudPassPartition.Range range = scheduler.beginFrame(Math.max(1, groupCountHint), null);
+        HudPassPartition.Range range = scheduler.beginFrame(Math.max(1, groupCountHint), null,
+                System.nanoTime(), redrawGateIntervalNanos());
         passCaptureFailed = false;
         passInFlight = range != null;
         currentRange = range;
@@ -1360,6 +1335,48 @@ public final class HudCacheRuntime {
         return ridingBypassFrames;
     }
 
+    /** Pushes the #3410 redraw-cap opt-out in from config through the settings bridge. */
+    public static synchronized void setRedrawGateEnabled(boolean enabled) {
+        redrawGateEnabled = enabled;
+    }
+
+    /**
+     * The interval deferrable cycle starts are capped at this frame (#3410), or 0 for
+     * uncapped. The cap applies only where a retained face actually covers the held
+     * frames - cache enabled, a completed front face presentable, a composite seat
+     * wired - and only with vsync off, since vsync on already presents at refresh.
+     * The interval is the SDL-measured refresh only, never the pacing fallback or a
+     * pacing target; unmeasured reads 0 and stays uncapped. Always-Live elements,
+     * user exclusions, the animated/glint HOTBAR and open GUI screens draw straight
+     * to the main target with no retained face and are not gated by this seat.
+     */
+    private static long redrawGateIntervalNanos() {
+        boolean vsync = redrawGateVsyncOverride != null
+                ? redrawGateVsyncOverride.booleanValue()
+                : VulkanSwapchain.vsyncRequested();
+        long measured = redrawGateIntervalOverride != null
+                ? redrawGateIntervalOverride.longValue()
+                : FacetFramePacing.measuredRefreshIntervalNanos();
+        return redrawGateInterval(redrawGateEnabled, vsync, presentable(),
+                compositeSeat != null, measured);
+    }
+
+    /** Pure form of {@link #redrawGateIntervalNanos()} so the contract tests pin every route. */
+    static long redrawGateInterval(boolean gateEnabled, boolean vsync, boolean presentable,
+                                   boolean compositeWired, long measuredIntervalNanos) {
+        if (!gateEnabled || vsync || !presentable || !compositeWired) {
+            return 0L;
+        }
+        return HudRefreshGate.facet$validInterval(measuredIntervalNanos)
+                ? measuredIntervalNanos : 0L;
+    }
+
+    /** Test seam: pins the gate's vsync/measured-interval inputs; nulls restore production. */
+    static synchronized void setRedrawGateInputsForTest(Boolean vsync, Long intervalNanos) {
+        redrawGateVsyncOverride = vsync;
+        redrawGateIntervalOverride = intervalNanos;
+    }
+
     /**
      * Immediate invalidation from the forge control point (structural or fingerprint).
      * Structural invalidation abandons any in-flight cycle at once: a resize, world, screen or
@@ -1372,139 +1389,25 @@ public final class HudCacheRuntime {
      */
     public static synchronized void invalidate(Invalidation kind) {
         count(kind);
-        if (scheduler == null) {
-            return;
-        }
-        if (kind == Invalidation.VANILLA) {
-            if (redrawGateApplies()) {
-                // Recorded now, repainted at the frame head once the display interval
-                // arrives: the front face keeps presenting, and the cycle that
-                // eventually runs captures the newest state, so coalescing several
-                // changes into one repaint loses nothing the display could have
-                // shown. Releasing at the head (not here) anchors the window to the
-                // cycle's actual start frame, including a restart queued behind an
-                // in-flight cycle's flip.
-                pendingVanillaRedraw = true;
-                if (!redrawGateDue()) {
-                    pendingRedrawDeferred = true;
-                    redrawGateDeferred++;
-                }
-                return;
+        if (scheduler != null) {
+            if (kind == Invalidation.VANILLA) {
+                // Coalesced behind the in-flight cycle, which keeps its owed clear.
+                scheduler.invalidateCoalesced();
+            } else {
+                // The cycle is abandoned; its owed clear dies with it and the fresh
+                // cycle re-arms at its own pass 0.
+                backFaceNeedsClear = false;
+                scheduler.invalidate();
             }
-            REDRAW_GATE.markDrawn(redrawGateNow());
-            // Coalesced behind the in-flight cycle, which keeps its owed clear.
-            scheduler.invalidateCoalesced();
-        } else {
-            // Structural/config changes are never capped: the old face may not cover
-            // the new geometry/world/screen at all. They also anchor the next capped
-            // window, so a repaint cannot follow them inside the same display interval.
-            pendingVanillaRedraw = false;
-            pendingRefreshRedraw = false;
-            pendingRedrawDeferred = false;
-            REDRAW_GATE.markDrawn(redrawGateNow());
-            // The cycle is abandoned; its owed clear dies with it and the fresh
-            // cycle re-arms at its own pass 0.
-            backFaceNeedsClear = false;
-            scheduler.invalidate();
         }
     }
 
     /** The bounded periodic refresh (tick-synced) from the forge control point. */
     public static synchronized void requestRefresh() {
         count(Invalidation.REFRESH);
-        if (scheduler == null) {
-            return;
-        }
-        if (redrawGateApplies()) {
-            pendingRefreshRedraw = true;
-            if (!redrawGateDue()) {
-                pendingRedrawDeferred = true;
-                redrawGateDeferred++;
-            }
-            return;
-        }
-        REDRAW_GATE.markDrawn(redrawGateNow());
-        scheduler.requestRefresh();
-    }
-
-    /**
-     * Whether a cached-element repaint may start now (#3410). The cap applies only with
-     * vsync off: with vsync on, presentation already runs at refresh and today's
-     * zero-delay invalidation stands. An unknown or absurd measured interval is
-     * uncapped, never a guessed cap ({@link HudRefreshGate#due}).
-     */
-    private static boolean redrawGateApplies() {
-        boolean vsync = redrawGateVsyncOverride != null
-                ? redrawGateVsyncOverride.booleanValue()
-                : VulkanSwapchain.vsyncRequested();
-        return !vsync && HudRefreshGate.facet$validInterval(redrawGateInterval());
-    }
-
-    private static long redrawGateInterval() {
-        return redrawGateIntervalOverride != null
-                ? redrawGateIntervalOverride.longValue()
-                : FacetFramePacing.measuredRefreshIntervalNanos();
-    }
-
-    private static boolean redrawGateDue() {
-        return !redrawGateApplies()
-                || REDRAW_GATE.due(redrawGateNow(), redrawGateInterval());
-    }
-
-    private static long redrawGateNow() {
-        return redrawGateNowOverride != null
-                ? redrawGateNowOverride.longValue()
-                : System.nanoTime();
-    }
-
-    /**
-     * Releases a deferred repaint at the frame head once its display interval arrives,
-     * before the scheduler hands out this frame's pass, so the released cycle starts on
-     * this frame rather than the next. If the cap stopped applying meanwhile (vsync
-     * turned on, refresh no longer measured), the repaint releases at once: deferring
-     * under today's-behaviour conditions would only add latency.
-     */
-    private static void releasePendingRedraw() {
-        if ((!pendingVanillaRedraw && !pendingRefreshRedraw) || scheduler == null) {
-            return;
-        }
-        if (!redrawGateDue()) {
-            return;
-        }
-        boolean vanilla = pendingVanillaRedraw;
-        boolean refresh = pendingRefreshRedraw;
-        boolean deferred = pendingRedrawDeferred;
-        pendingVanillaRedraw = false;
-        pendingRefreshRedraw = false;
-        pendingRedrawDeferred = false;
-        REDRAW_GATE.markDrawn(redrawGateNow());
-        if (deferred) {
-            redrawGateReleased++;
-        }
-        if (vanilla) {
-            scheduler.invalidateCoalesced();
-        }
-        if (refresh) {
+        if (scheduler != null) {
             scheduler.requestRefresh();
         }
-    }
-
-    /** Test seam: pins the redraw gate's vsync/interval/clock inputs; nulls restore production. */
-    static synchronized void setRedrawGateInputsForTest(Boolean vsync, Long intervalNanos,
-                                                       Long nowNanos) {
-        redrawGateVsyncOverride = vsync;
-        redrawGateIntervalOverride = intervalNanos;
-        redrawGateNowOverride = nowNanos;
-    }
-
-    /** {@return repaint requests the #3410 gate deferred past their request frame}. */
-    static synchronized long redrawGateDeferred() {
-        return redrawGateDeferred;
-    }
-
-    /** {@return deferred repaints the #3410 gate has released at a frame head}. */
-    static synchronized long redrawGateReleased() {
-        return redrawGateReleased;
     }
 
     private static void count(Invalidation kind) {
@@ -1628,9 +1531,9 @@ public final class HudCacheRuntime {
                 + " compositeWired=" + compositeWired()
                 + " riding=" + ridingActive
                 + " ridingBypassFrames=" + ridingBypassFrames
-                + " redrawGateDeferred=" + redrawGateDeferred
-                + " redrawGateReleased=" + redrawGateReleased
-                + " redrawGatePending=" + (pendingVanillaRedraw || pendingRefreshRedraw);
+                + " redrawGateEnabled=" + redrawGateEnabled
+                + " redrawGateIntervalNanos=" + redrawGateIntervalNanos()
+                + " gatedCycleStarts=" + (scheduler == null ? 0L : scheduler.gatedCycleStarts());
     }
 
     // -- test seam (the caller census flag is a process property; tests drive the state directly) --
@@ -1695,15 +1598,9 @@ public final class HudCacheRuntime {
         hotbarTransitionSkips = 0L;
         hotbarLiveAnimated = false;
         hotbarTransitionPending = null;
-        pendingVanillaRedraw = false;
-        pendingRefreshRedraw = false;
-        pendingRedrawDeferred = false;
-        redrawGateDeferred = 0L;
-        redrawGateReleased = 0L;
+        redrawGateEnabled = true;
         redrawGateVsyncOverride = null;
         redrawGateIntervalOverride = null;
-        redrawGateNowOverride = null;
-        REDRAW_GATE.reset();
         INVALIDATIONS.clear();
     }
 }
