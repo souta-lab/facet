@@ -701,6 +701,43 @@ public final class PackLane2Windows implements PackFrameEnvironment.Lane2Windows
         }
     }
 
+    @Override
+    public void consumeSkippedMainDraws(boolean translucent) {
+        ensureBuckets();
+        Lane2CaptureLedger ledger = session.ledger();
+        if (translucent) {
+            consumeMainBucketAsSkipped(ledger, tailBucket);
+        } else {
+            consumeMainBucketAsSkipped(ledger, skyBucket);
+            consumeMainBucketAsSkipped(ledger, entitiesBucket);
+        }
+    }
+
+    @Override
+    public void consumeSkippedHandDraws() {
+        ensureBuckets();
+        consumeMainBucketAsSkipped(session.ledger(), handBucket);
+    }
+
+    /**
+     * Settles one window bucket's inputs as skipped under the directive
+     * reason, for a frame whose draw windows the pack's directives
+     * suppressed. An input already settled this frame - by an earlier
+     * window's own directive skip, or by a repeated call over the same
+     * bucket - is not consumed twice: the ledger counts a second consume
+     * as a duplicate, and the frame's accounting must stay exact.
+     */
+    private static void consumeMainBucketAsSkipped(Lane2CaptureLedger ledger,
+                                                   List<Lane2CaptureLedger.Input> bucket) {
+        for (int i = 0, n = bucket.size(); i < n; i++) {
+            Lane2CaptureLedger.Input input = bucket.get(i);
+            if (!ledger.consumedMain(input.id())) {
+                ledger.consumeSkippedMain(input.id(),
+                        Lane2CaptureLedger.SkipReason.DISABLED_BY_DIRECTIVE);
+            }
+        }
+    }
+
     /** Number of active shadow-casting Lane 2 inputs found by the most recent fingerprint pass. */
     int activeShadowCasterCount() {
         return lastActiveShadowCasterCount;

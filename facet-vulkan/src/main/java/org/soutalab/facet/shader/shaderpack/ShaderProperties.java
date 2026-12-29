@@ -1071,13 +1071,6 @@ public class ShaderProperties {
 		if (voxelizeLightBlocks == OptionalBoolean.TRUE) {
 			inert("voxelizeLightBlocks=true", "no light-block voxelization consumer exists");
 		}
-		if (skipAllRendering == OptionalBoolean.TRUE) {
-			// Parsed and carried on PackDirectives, but no consumer skips
-			// the gbuffer draws yet (#2744 slice 2), so true would read as
-			// applied while the full scene still renders. false requests
-			// exactly the current behaviour and stays silent.
-			inert("skipAllRendering=true", "gbuffer rendering is not skipped yet");
-		}
 		if (fallbackTex != 0) {
 			inert("fallbackTex=" + fallbackTex, "no fallback-texture binding exists");
 		}

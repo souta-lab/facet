@@ -213,6 +213,26 @@ public interface PackFrameEnvironment {
         }
 
         /**
+         * Accounts for one gbuffer half's captured main inputs when the pack's
+         * {@code skipAllRendering} directive suppresses the half's draw windows:
+         * the opaque half ({@code translucent == false}) settles the sky and
+         * entity inputs, the translucent half the tail inputs, each as skipped
+         * under the directive's own reason, so the frame's ledger accounting
+         * stays exact while nothing draws.
+         */
+        default void consumeSkippedMainDraws(boolean translucent) {
+        }
+
+        /**
+         * Accounts for this frame's captured hand inputs when
+         * {@code skipAllRendering} suppresses the hand stage: the hand inputs
+         * are settled as skipped under the directive's own reason, like the
+         * gbuffer halves' inputs in {@link #consumeSkippedMainDraws}.
+         */
+        default void consumeSkippedHandDraws() {
+        }
+
+        /**
          * The sky inside the gbuffer stage, ahead of every terrain kind (the opaque side,
          * before TRANSLUCENT): the seat the Sol ruling (SOL-LANE2WINDOWS-RULING-2026-11-29)
          * found empty - sky programs compiled but nothing emitted sky geometry into them.

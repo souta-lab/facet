@@ -727,8 +727,22 @@ public final class PackFrameExecutor implements AutoCloseable {
     private final ArrayList<PackAttachments.HalfResScratch> halfResScratchList = new ArrayList<>();
     private final float[] lodComposeMvScratch = new float[16];
     private final float[] lodComposeProjScratch = new float[16];
+    /**
+     * The draw windows the pack's {@code skipAllRendering} directive (#2744)
+     * suppresses, in frame execution order: the gbuffer stage's sky window,
+     * its terrain kinds, its entity window and its translucent tail window,
+     * and the hand stage's hand window. This is the judgement's one
+     * enumeration seat - the stage code below refers here instead of
+     * restating the set, and the contract test pins the seats against it.
+     * Stages outside the list (shadow, depth copy, deferred, composite and
+     * the rest of the post chain) are never suppressed.
+     */
+    static final List<String> SKIP_ALL_RENDERING_WINDOWS =
+            List.of("sky", "terrain", "entities", "translucentTail", "hand");
+
     private final boolean cloudsOff;
     private final org.soutalab.facet.shader.shaderpack.ParticleRenderingSettings particleOrdering;
+    private final boolean skipAllRendering;
 
     public PackFrameExecutor(VulkanContext context, CompiledShaderPack pack,
                              PackTerrainDriver terrainDriver, PackSubmitter submitter,
@@ -787,6 +801,7 @@ public final class PackFrameExecutor implements AutoCloseable {
                 == org.soutalab.facet.shader.shaderpack.CloudSetting.OFF;
         this.particleOrdering = directives.getParticleRenderingSettings().orElse(
                 org.soutalab.facet.shader.shaderpack.ParticleRenderingSettings.MIXED);
+        this.skipAllRendering = directives.shouldSkipAllRendering();
         // Construction rolls back on failure (BH6-2): a constructor that throws
         // leaves the caller with no executor to retire - ShaderPackRuntime's
         // retireExecutor() is a no-op while its executor field is unassigned -
@@ -3232,75 +3247,86 @@ public final class PackFrameExecutor implements AutoCloseable {
         org.soutalab.facet.vulkan.FramePassTimings.end("gbPrep");
         stream.beginRendering(clear);
         try {
-            if (!translucent && env.lane2() != PackFrameEnvironment.Lane2Windows.NONE) {
-                // The sky window (Sol ruling, SOL-LANE2WINDOWS-RULING-2026-11-29):
-                // ahead of every terrain kind on the opaque side - the sky is
-                // the frame's first writer, as in the fixed path's order. With
-                // the NONE windows (no capture session bound) the seat does
-                // not exist.
-                org.soutalab.facet.vulkan.FramePassTimings.begin("gbSky");
-                env.lane2().drawMainSky(cmd, stageTarget("gbuffers", clear, slot));
-                org.soutalab.facet.vulkan.FramePassTimings.end("gbSky");
-            }
-            org.soutalab.facet.vulkan.FramePassTimings.begin("gbTerrain");
-            if (!translucent && (mainSolidDepthPrepass || mainCutoutDepthPrepass)) {
-                // Unified in-scope depth prepass: resolve the winning frontmost depth across
-                // both MAIN_SOLID and MAIN_CUTOUT first, then shade surviving fragments with
-                // EQUAL depth test (depthWrite = false). Eliminates SOLID-behind-CUTOUT and
-                // CUTOUT-behind-CUTOUT overdraw with zero render-pass splits.
-                try {
-                    terrainBindMode = TerrainBindMode.DEPTH_PREPASS;
-                    stream.setCoarseShadingRateAllowed(false);
-                    for (int kindIdx = 0; kindIdx < pass.terrainKinds().size(); kindIdx++) {
-                        var kind = pass.terrainKinds().get(kindIdx);
-                        boolean prepassKind = (kind == TerrainPassKind.MAIN_SOLID && mainSolidDepthPrepass)
-                                || (kind == TerrainPassKind.MAIN_CUTOUT && mainCutoutDepthPrepass);
-                        if (!prepassKind) {
-                            continue;
-                        }
-                        var program = pack.terrainPrograms().programOrNull(kind);
-                        if (program != null) {
-                            activeTerrainDriver().recordTerrainDrawsInScope(stream, kind, program);
-                        }
-                    }
-                    for (int kindIdx = 0; kindIdx < pass.terrainKinds().size(); kindIdx++) {
-                        var kind = pass.terrainKinds().get(kindIdx);
-                        var program = pack.terrainPrograms().programOrNull(kind);
-                        if (program == null) {
-                            continue;
-                        }
-                        boolean prepassKind = (kind == TerrainPassKind.MAIN_SOLID && mainSolidDepthPrepass)
-                                || (kind == TerrainPassKind.MAIN_CUTOUT && mainCutoutDepthPrepass);
-                        stream.setCoarseShadingRateLevel(0);
-                        terrainBindMode = prepassKind ? TerrainBindMode.EQUAL_COLOR : TerrainBindMode.NORMAL;
-                        activeTerrainDriver().recordTerrainDrawsInScope(stream, kind, program);
-                    }
-                } finally {
-                    terrainBindMode = TerrainBindMode.NORMAL;
-                    stream.setCoarseShadingRateAllowed(true);
-                }
+            if (skipAllRendering) {
+                // skipAllRendering (#2744): the scope still runs - it carries
+                // this half's clear - but no draw window records into it
+                // (SKIP_ALL_RENDERING_WINDOWS: on the opaque half the sky
+                // window, the terrain kinds and the entity window; on the
+                // translucent half the tail window). The half's captured
+                // inputs are consumed as skipped instead, so the frame's
+                // ledger accounting stays exact.
+                env.lane2().consumeSkippedMainDraws(translucent);
             } else {
-                try {
-                    for (int kindIdx = 0; kindIdx < pass.terrainKinds().size(); kindIdx++) {
-                        var kind = pass.terrainKinds().get(kindIdx);
-                        var program = pack.terrainPrograms().programOrNull(kind);
-                        if (program != null) {
+                if (!translucent && env.lane2() != PackFrameEnvironment.Lane2Windows.NONE) {
+                    // The sky window (Sol ruling, SOL-LANE2WINDOWS-RULING-2026-11-29):
+                    // ahead of every terrain kind on the opaque side - the sky is
+                    // the frame's first writer, as in the fixed path's order. With
+                    // the NONE windows (no capture session bound) the seat does
+                    // not exist.
+                    org.soutalab.facet.vulkan.FramePassTimings.begin("gbSky");
+                    env.lane2().drawMainSky(cmd, stageTarget("gbuffers", clear, slot));
+                    org.soutalab.facet.vulkan.FramePassTimings.end("gbSky");
+                }
+                org.soutalab.facet.vulkan.FramePassTimings.begin("gbTerrain");
+                if (!translucent && (mainSolidDepthPrepass || mainCutoutDepthPrepass)) {
+                    // Unified in-scope depth prepass: resolve the winning frontmost depth across
+                    // both MAIN_SOLID and MAIN_CUTOUT first, then shade surviving fragments with
+                    // EQUAL depth test (depthWrite = false). Eliminates SOLID-behind-CUTOUT and
+                    // CUTOUT-behind-CUTOUT overdraw with zero render-pass splits.
+                    try {
+                        terrainBindMode = TerrainBindMode.DEPTH_PREPASS;
+                        stream.setCoarseShadingRateAllowed(false);
+                        for (int kindIdx = 0; kindIdx < pass.terrainKinds().size(); kindIdx++) {
+                            var kind = pass.terrainKinds().get(kindIdx);
+                            boolean prepassKind = (kind == TerrainPassKind.MAIN_SOLID && mainSolidDepthPrepass)
+                                    || (kind == TerrainPassKind.MAIN_CUTOUT && mainCutoutDepthPrepass);
+                            if (!prepassKind) {
+                                continue;
+                            }
+                            var program = pack.terrainPrograms().programOrNull(kind);
+                            if (program != null) {
+                                activeTerrainDriver().recordTerrainDrawsInScope(stream, kind, program);
+                            }
+                        }
+                        for (int kindIdx = 0; kindIdx < pass.terrainKinds().size(); kindIdx++) {
+                            var kind = pass.terrainKinds().get(kindIdx);
+                            var program = pack.terrainPrograms().programOrNull(kind);
+                            if (program == null) {
+                                continue;
+                            }
+                            boolean prepassKind = (kind == TerrainPassKind.MAIN_SOLID && mainSolidDepthPrepass)
+                                    || (kind == TerrainPassKind.MAIN_CUTOUT && mainCutoutDepthPrepass);
                             stream.setCoarseShadingRateLevel(0);
+                            terrainBindMode = prepassKind ? TerrainBindMode.EQUAL_COLOR : TerrainBindMode.NORMAL;
                             activeTerrainDriver().recordTerrainDrawsInScope(stream, kind, program);
                         }
+                    } finally {
+                        terrainBindMode = TerrainBindMode.NORMAL;
+                        stream.setCoarseShadingRateAllowed(true);
                     }
-                } finally {
-                    stream.setCoarseShadingRateLevel(1);
+                } else {
+                    try {
+                        for (int kindIdx = 0; kindIdx < pass.terrainKinds().size(); kindIdx++) {
+                            var kind = pass.terrainKinds().get(kindIdx);
+                            var program = pack.terrainPrograms().programOrNull(kind);
+                            if (program != null) {
+                                stream.setCoarseShadingRateLevel(0);
+                                activeTerrainDriver().recordTerrainDrawsInScope(stream, kind, program);
+                            }
+                        }
+                    } finally {
+                        stream.setCoarseShadingRateLevel(1);
+                    }
                 }
+                org.soutalab.facet.vulkan.FramePassTimings.end("gbTerrain");
+                org.soutalab.facet.vulkan.FramePassTimings.begin("gbLane2");
+                if (!translucent) {
+                    env.lane2().drawMainEntities(cmd, stageTarget("gbuffers", clear, slot));
+                } else {
+                    env.lane2().drawMainTranslucentTail(cmd, stageTarget("gbuffers", clear, slot));
+                }
+                org.soutalab.facet.vulkan.FramePassTimings.end("gbLane2");
             }
-            org.soutalab.facet.vulkan.FramePassTimings.end("gbTerrain");
-            org.soutalab.facet.vulkan.FramePassTimings.begin("gbLane2");
-            if (!translucent) {
-                env.lane2().drawMainEntities(cmd, stageTarget("gbuffers", clear, slot));
-            } else {
-                env.lane2().drawMainTranslucentTail(cmd, stageTarget("gbuffers", clear, slot));
-            }
-            org.soutalab.facet.vulkan.FramePassTimings.end("gbLane2");
         } finally {
             org.soutalab.facet.vulkan.FramePassTimings.begin("gbEnd");
             stream.endRendering();
@@ -3351,6 +3377,15 @@ public final class PackFrameExecutor implements AutoCloseable {
     private void runHandStage(VkCommandBuffer cmd, PackExecutionPlan.OrderedPass.HandPass pass,
                               int slot, PackFrameEnvironment env) {
         applyBarrier(cmd, pass.barrier());
+        if (skipAllRendering) {
+            // skipAllRendering (#2744): the hand window is suppressed (see
+            // SKIP_ALL_RENDERING_WINDOWS), so the stage ends at its barrier.
+            // The hand inputs are consumed as skipped, and the depth echo
+            // below cannot fire either - depthtex1 keeps the depthtex2
+            // content, exactly the no-hand state.
+            env.lane2().consumeSkippedHandDraws();
+            return;
+        }
         if (!env.lane2().hasMainHandInputs()) {
             // Nothing to draw: the scene stays on the read side, so neither the
             // snapshot nor the flip below is needed.
