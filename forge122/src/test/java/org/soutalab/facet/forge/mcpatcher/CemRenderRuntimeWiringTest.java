@@ -66,6 +66,26 @@ class CemRenderRuntimeWiringTest {
                 "the bound sheet must be the program's resolved root texture");
     }
 
+    @Test
+    void shadowSizeIsConsumedAtTheShadowMixinSeat() throws Exception {
+        // Structural pin, same label as above: the shadow seat is game-bound, so
+        // the wiring is pinned at the source seam; resolution itself is executed
+        // in CemShadowSizeResolverContractTest.
+        String mixin = readSource(
+                "org/soutalab/facet/forge/mixin/features/render/entity/RenderShadowMixin.java");
+        int suppression = mixin.indexOf("shouldSuppressVanillaEntityShadows()");
+        int resolver = mixin.indexOf("CemRenderRuntime.shadowSizeFor(entity, this.shadowSize)");
+        int record = mixin.indexOf("EntityShadowBatch.instance().record(");
+        assertTrue(suppression >= 0 && resolver > suppression,
+                "shader-pack suppression must precede the CEM shadowSize resolution");
+        assertTrue(record > resolver, "the batch record must follow the resolution");
+        assertTrue(mixin.contains("partialTicks, effectiveShadowSize)"),
+                "the resolved size, not this.shadowSize, must be the record argument");
+        assertTrue(mixin.indexOf("effectiveShadowSize == 0.0f") > resolver
+                        && mixin.indexOf("effectiveShadowSize == 0.0f") < record,
+                "the zero branch must cancel before record");
+    }
+
     private static String readSource(String relPath) throws Exception {
         Path[] candidates = {
                 Paths.get("forge122/src/main/java").resolve(relPath),

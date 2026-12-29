@@ -310,11 +310,22 @@ public final class CemProgram {
     public int textureHeight() { return textureHeight; }
 
     /**
-     * The root {@code shadowSize} the pack declared (1 when absent). Recorded so it is
-     * named in {@link #unsupportedFeatures()} instead of silently ignored; no shadow
-     * consumer seat applies it yet.
+     * The root {@code shadowSize} the pack declared (1 when absent). The shadow
+     * consumer seat (issue #2774) replaces the renderer's own shadow size with this
+     * value when it is {@link #shadowSizeConsumable() consumable}; a value outside the
+     * era range is named in {@link #unsupportedFeatures()} instead of being applied.
      */
     public float shadowSize() { return shadowSize; }
+
+    /**
+     * Whether the shadow consumer seat may apply {@link #shadowSize()}: the era
+     * document ({@code cem_model.txt}) defines it as a size in the range 0.0-1.0, so
+     * only values inside that range are consumable. Out-of-range values are neither
+     * applied nor clamped; they stay named unsupported.
+     */
+    public boolean shadowSizeConsumable() {
+        return shadowSize >= 0.0f && shadowSize <= 1.0f;
+    }
     public List<PartSlot> parts() { return parts; }
     public int partCount() { return parts.size(); }
     public List<CemModelEntry> models() { return models; }
@@ -414,7 +425,8 @@ public final class CemProgram {
      * and on every part of an {@code attach=false} entry holding such a part, because the
      * vanilla part is then kept instead of being half replaced. A custom part
      * scale or an animation of {@code sx}/{@code sy}/{@code sz} is never applied, and a
-     * root {@code shadowSize} other than 1 is never applied (no shadow consumer seat yet).
+     * root {@code shadowSize} outside the era range 0..1 is never applied (in-range
+     * values are consumed by the shadow seat, issue #2774).
      * {@code attach} itself is not reported: it is false by default and animation-only
      * packs work without it.
      */
@@ -446,8 +458,8 @@ public final class CemProgram {
         if (!partTextures.isEmpty()) {
             out.add("per-part texture is never bound (" + String.join(", ", partTextures) + ")");
         }
-        if (shadowSize != 1.0f) {
-            out.add("shadowSize is never applied (" + shadowSize + ")");
+        if (shadowSize != 1.0f && !shadowSizeConsumable()) {
+            out.add("shadowSize outside era range 0..1 is never applied (" + shadowSize + ")");
         }
         return out;
     }

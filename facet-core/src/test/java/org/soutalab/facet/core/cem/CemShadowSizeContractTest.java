@@ -9,10 +9,10 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 /**
- * Root CEM {@code shadowSize} (round 23 F51 record-half): the key was parsed nowhere
- * and absent from {@code unsupportedFeatures()}, so a pack's declared shadow size was
- * silently ignored. It is now recorded on the program and named unsupported until a
- * shadow consumer seat applies it; the numbered-variant half stays queued.
+ * Root CEM {@code shadowSize} (round 23 F51 record-half, consumer in issue #2774):
+ * the key is recorded on the program, in-era-range values are consumed by the
+ * shadow seat and no longer named unsupported, and values outside the era range
+ * 0..1 stay named unsupported with the range reason instead of being applied.
  */
 class CemShadowSizeContractTest {
 
@@ -24,7 +24,7 @@ class CemShadowSizeContractTest {
                 """;
         CemProgram program = CemModelParser.parse("wolf", jem);
         assertEquals(2.5f, program.shadowSize());
-        assertEquals(List.of("shadowSize is never applied (2.5)"),
+        assertEquals(List.of("shadowSize outside era range 0..1 is never applied (2.5)"),
                 program.unsupportedFeatures());
     }
 
@@ -42,20 +42,18 @@ class CemShadowSizeContractTest {
     }
 
     @Test
-    void zeroShadowSizeIsRecordedAndNamedUnsupported() {
+    void zeroShadowSizeIsRecordedAndConsumed() {
         CemProgram program = CemModelParser.parse("wolf",
                 "{ \"shadowSize\": 0, \"models\": [ { \"part\": \"head\", \"id\": \"h\" } ] }");
         assertEquals(0.0f, program.shadowSize());
-        assertTrue(program.unsupportedFeatures().stream()
-                .anyMatch(s -> s.contains("shadowSize")));
+        assertEquals(List.of(), program.unsupportedFeatures());
     }
 
     @Test
     void shadowSizeWithoutModelsIsStillRecorded() {
         CemProgram program = CemModelParser.parse("wolf", "{ \"shadowSize\": 0.5 }");
         assertEquals(0.5f, program.shadowSize());
-        assertEquals(List.of("shadowSize is never applied (0.5)"),
-                program.unsupportedFeatures());
+        assertEquals(List.of(), program.unsupportedFeatures());
     }
 
     @Test
