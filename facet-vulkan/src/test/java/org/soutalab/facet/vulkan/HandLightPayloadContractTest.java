@@ -70,4 +70,19 @@ final class HandLightPayloadContractTest {
         assertTrue(recorder.contains("this.lighting.facet$lightParams(state, modelView)"),
                 "the fast-path snapshot keeps the modelview payload outside the hand bracket");
     }
+
+    @Test
+    void handLightDirectivesAreReadFromThePayloadSeatOnly() throws IOException {
+        // #2761 structural pin: GroupLighting (the payload seat) is the sole
+        // reader of the two hand-light directive getters; the recorder must
+        // not grow a second consumer.
+        String lighting = read(LIGHTING);
+        assertTrue(lighting.contains("directives.isDynamicHandLight()"),
+                "the payload seat reads dynamicHandLight from PackDirectives");
+        assertTrue(lighting.contains("directives.isOldHandLight()"),
+                "the payload seat reads oldHandLight from PackDirectives");
+        String recorder = read(RECORDER);
+        assertTrue(!recorder.contains("isDynamicHandLight") && !recorder.contains("isOldHandLight"),
+                "no second hand-light directive consumer in the recorder");
+    }
 }

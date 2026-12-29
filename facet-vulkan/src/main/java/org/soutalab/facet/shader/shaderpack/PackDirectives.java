@@ -56,6 +56,7 @@ public class PackDirectives {
 	@Getter private boolean oldLighting;
 	private boolean concurrentCompute;
 	@Getter private boolean oldHandLight;
+	@Getter private boolean dynamicHandLight;
 	@Getter private boolean prepareBeforeShadow;
 	@Getter private boolean supportsColorCorrection;
 	@Getter private int fallbackTex;
@@ -130,6 +131,7 @@ public class PackDirectives {
 		supportsColorCorrection = properties.getSupportsColorCorrection().orElse(false);
 		concurrentCompute = properties.getConcurrentCompute().orElse(false);
 		oldHandLight = properties.getOldHandLight().orElse(true);
+		dynamicHandLight = properties.getDynamicHandLight().orElse(true);
 		explicitFlips = properties.getExplicitFlips();
 		scaleOverrides = properties.getTextureScaleOverrides();
 		prepareBeforeShadow = properties.getPrepareBeforeShadow().orElse(false);
@@ -178,6 +180,7 @@ public class PackDirectives {
 		oldLighting = directives.oldLighting;
 		concurrentCompute = directives.concurrentCompute;
 		oldHandLight = directives.oldHandLight;
+		dynamicHandLight = directives.dynamicHandLight;
 		prepareBeforeShadow = directives.prepareBeforeShadow;
 		supportsColorCorrection = directives.supportsColorCorrection;
 		fallbackTex = directives.fallbackTex;

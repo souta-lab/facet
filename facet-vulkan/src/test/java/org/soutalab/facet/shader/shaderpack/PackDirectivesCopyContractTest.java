@@ -65,6 +65,7 @@ class PackDirectivesCopyContractTest {
         assertTrue(copy.shouldRenderWeather());
         assertTrue(copy.shouldRenderWeatherParticles());
         assertTrue(copy.isOldHandLight());
+        assertTrue(copy.isDynamicHandLight());
         assertTrue(copy.shouldUseFrustumCulling());
         assertTrue(copy.shouldUseOcclusionCulling());
         assertFalse(copy.shouldSkipAllRendering());
@@ -83,6 +84,7 @@ class PackDirectivesCopyContractTest {
                 sky = false
                 weather = false false
                 oldHandLight = false
+                dynamicHandLight = false
                 supportsColorCorrection = true
                 fallbackTex = 7
                 rain.depth = true
@@ -112,6 +114,7 @@ class PackDirectivesCopyContractTest {
         assertFalse(copy.shouldRenderWeather());
         assertFalse(copy.shouldRenderWeatherParticles());
         assertFalse(copy.isOldHandLight());
+        assertFalse(copy.isDynamicHandLight());
         assertTrue(copy.isSupportsColorCorrection());
         assertEquals(7, copy.getFallbackTex());
         assertTrue(copy.rainDepth());

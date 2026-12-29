@@ -1039,13 +1039,8 @@ public class ShaderProperties {
 		if (occlusionCulling == OptionalBoolean.FALSE) {
 			inert("occlusion.culling=false", "terrain is always occlusion-culled");
 		}
-		if (dynamicHandLight == OptionalBoolean.TRUE) {
-			inert("dynamicHandLight=true", "no dynamic hand-light emission exists");
-		}
-		if (oldHandLight != OptionalBoolean.DEFAULT) {
-			inert("oldHandLight=" + oldHandLight.toString().toLowerCase(),
-					"the held-item lighting model is fixed");
-		}
+		// dynamicHandLight / oldHandLight are no longer inert (#2761): the
+		// hand-light payload seat in GroupLighting reads both flags.
 		if (supportsColorCorrection == OptionalBoolean.FALSE) {
 			inert("supportsColorCorrection=false",
 					"no engine-side color-correction pass exists");

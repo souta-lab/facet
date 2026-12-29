@@ -1,5 +1,6 @@
 package org.soutalab.facet.vulkan;
 
+import org.soutalab.facet.shader.shaderpack.PackDirectives;
 import org.soutalab.facet.vulkan.lane2.Lane2ImmediateState;
 
 /**
@@ -54,6 +55,61 @@ final class GroupLighting {
 
     private float[] lastHandLightParams;
     private long lastHandLightGen = -1L;
+    private long lastHandLightKey = Long.MIN_VALUE;
+
+    // #2761: the frame's hand-light inputs, supplied by the host frame feed
+    // before the hand bracket draws. Era defaults (dynamic on, main-hand
+    // model) until a supply lands, matching PackDirectives' own defaults.
+    private static volatile int suppliedMainHandLightLevel;
+    private static volatile int suppliedOffHandLightLevel;
+    private static volatile boolean suppliedDynamicHandLight = true;
+    private static volatile boolean suppliedOldHandLight = true;
+
+    /**
+     * Supplies the frame's held-item light levels and the active pack's
+     * hand-light directives (#2761). This payload seat is the only reader
+     * of {@link PackDirectives#isDynamicHandLight()} /
+     * {@link PackDirectives#isOldHandLight()} in the vulkan module.
+     */
+    static void facet$supplyHandLight(int mainHandLightLevel, int offHandLightLevel,
+            PackDirectives directives) {
+        suppliedMainHandLightLevel = mainHandLightLevel;
+        suppliedOffHandLightLevel = offHandLightLevel;
+        if (directives != null) {
+            suppliedDynamicHandLight = directives.isDynamicHandLight();
+            suppliedOldHandLight = directives.isOldHandLight();
+        }
+    }
+
+    /**
+     * The pure hand-light core (#2761): the dynamic contribution level the
+     * held items add to the hand payload. {@code dynamicHandLight=false}
+     * is a hard off (zero for every hand/flag combination);
+     * {@code oldHandLight=true} reads the main hand only; otherwise both
+     * hands contribute, combined as max (the brighter held item dominates;
+     * summation would exceed the vanilla light-level range).
+     *
+     * @return a one-element array holding the contribution level (0..15)
+     */
+    static float[] handLightContribution(int mainHandLightLevel, int offHandLightLevel,
+            boolean dynamicHandLight, boolean oldHandLight) {
+        if (!dynamicHandLight) {
+            return new float[]{0f};
+        }
+        int level = oldHandLight ? mainHandLightLevel
+                : Math.max(mainHandLightLevel, offHandLightLevel);
+        return new float[]{Math.max(0, level)};
+    }
+
+    /** The cache key for the eye-space payload: generation plus every hand-light input. */
+    static long facet$handLightCacheKey(long generation, int mainHandLightLevel,
+            int offHandLightLevel, boolean dynamicHandLight, boolean oldHandLight) {
+        long key = generation * 31L + mainHandLightLevel;
+        key = key * 31L + offHandLightLevel;
+        key = key * 31L + (dynamicHandLight ? 1L : 0L);
+        key = key * 31L + (oldHandLight ? 1L : 0L);
+        return key;
+    }
 
     /**
      * The lit payload for a draw whose normals already live in eye space - the first-person hand bracket
@@ -74,14 +130,35 @@ final class GroupLighting {
             return null;
         }
         long generation = b.immediateState.lightGeneration();
-        if (this.lastHandLightParams != null && generation == this.lastHandLightGen) {
+        // #2761: the cache key carries the hand-light inputs as well as the
+        // generation, so a torch swap (or a pack toggle) changes the payload
+        // within one frame even when lightGeneration does not move.
+        int mainLevel = suppliedMainHandLightLevel;
+        int offLevel = suppliedOffHandLightLevel;
+        boolean dynamic = suppliedDynamicHandLight;
+        boolean old = suppliedOldHandLight;
+        long handKey = facet$handLightCacheKey(generation, mainLevel, offLevel, dynamic, old);
+        if (this.lastHandLightParams != null && generation == this.lastHandLightGen
+                && handKey == this.lastHandLightKey) {
             return this.lastHandLightParams;
         }
         float[] computed = facet$lightParamsFromRotation(state, IDENTITY_ROTATION, this.lightParamsScratch);
         if (computed == null) {
             return null;
         }
+        // Fold the dynamic contribution into the payload with max semantics
+        // (design §3.4): the ambient term - the payload's player-brightness
+        // seed - is raised to the held item's contribution fraction when
+        // the held item is the brighter source.
+        float contribution = handLightContribution(mainLevel, offLevel, dynamic, old)[0];
+        if (contribution > 0f) {
+            float fraction = Math.min(1f, contribution / 15f);
+            computed[8] = Math.max(computed[8], fraction);
+            computed[9] = Math.max(computed[9], fraction);
+            computed[10] = Math.max(computed[10], fraction);
+        }
         this.lastHandLightGen = generation;
+        this.lastHandLightKey = handKey;
         if (this.lastHandLightParams != null && java.util.Arrays.equals(this.lastHandLightParams, computed)) {
             return this.lastHandLightParams;
         }

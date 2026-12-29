@@ -36,16 +36,12 @@ class ShaderPropertiesInertToggleContractTest {
         ShaderProperties properties = properties(tempDir, """
                 frustum.culling=false
                 occlusion.culling=false
-                dynamicHandLight=true
-                oldHandLight=true
                 supportsColorCorrection=false
                 fallbackTex=1
                 """);
         assertEquals(List.of(
                 "frustum.culling=false",
                 "occlusion.culling=false",
-                "dynamicHandLight=true",
-                "oldHandLight=true",
                 "supportsColorCorrection=false",
                 "fallbackTex=1"), properties.getInertDirectives());
     }
@@ -63,15 +59,16 @@ class ShaderPropertiesInertToggleContractTest {
     }
 
     @Test
-    void oldHandLightWarnsOnEitherSelection(@TempDir Path tempDir) {
-        // The key selects between two hand-lighting models; Facet has one
-        // fixed model, so either explicit choice is unhonored.
-        assertEquals(List.of("oldHandLight=true"),
-                properties(tempDir, "oldHandLight=true\n").getInertDirectives());
-        assertEquals(List.of("oldHandLight=false"),
-                properties(tempDir, "oldHandLight=false\n").getInertDirectives());
-        assertTrue(properties(tempDir, "").getInertDirectives().isEmpty(),
-                "undeclared stays silent");
+    void handLightDirectivesAreNoLongerInertOnAnyValue(@TempDir Path tempDir) {
+        // #2761: GroupLighting's hand payload reads both directives, so no
+        // explicit value of either key is inert any more.
+        for (String contents : List.of(
+                "dynamicHandLight=true\n", "dynamicHandLight=false\n",
+                "oldHandLight=true\n", "oldHandLight=false\n",
+                "dynamicHandLight=true\noldHandLight=false\n")) {
+            assertTrue(properties(tempDir, contents).getInertDirectives().isEmpty(),
+                    "hand-light directives must not warn as inert: " + contents);
+        }
     }
 
     @Test
