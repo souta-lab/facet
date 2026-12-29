@@ -193,6 +193,98 @@ class HudSchedulingContractTest {
     }
 
     @Test
+    void redrawGateCapsDeferrableCycleStartsAtTheDisplayInterval() {
+        // #3410: single-pass cycles, 60 Hz interval. The first cycle is never gated;
+        // a fingerprint restart inside the interval is held without being consumed,
+        // then starts on the boundary frame.
+        HudScheduler scheduler = new HudScheduler(100, 100_000, 8);
+        long t0 = 1_000_000_000L;
+        long interval = 16_700_000L;
+        assertNotNull(scheduler.beginFrame(6, null, t0, interval));
+        scheduler.completePass(600);
+        scheduler.invalidateCoalesced();
+        assertNotNull(scheduler.beginFrame(6, null, t0, interval),
+                "first deferrable start anchors the window");
+        scheduler.completePass(600);
+
+        scheduler.invalidateCoalesced();
+        assertNull(scheduler.beginFrame(6, null, t0 + 1_000_000L, interval),
+                "start inside the display interval is held; front face presents");
+        assertEquals(1, scheduler.gatedCycleStarts());
+        assertNotNull(scheduler.beginFrame(6, null, t0 + interval, interval),
+                "held start releases on the boundary frame, not consumed by the hold");
+        scheduler.completePass(600);
+
+        // Bounded refresh is deferrable the same way.
+        scheduler.requestRefresh();
+        assertNull(scheduler.beginFrame(6, null, t0 + interval + 1_000_000L, interval));
+        assertNotNull(scheduler.beginFrame(6, null, t0 + 2 * interval, interval));
+        scheduler.completePass(600);
+
+        // Unknown/absurd interval is uncapped, never a guessed cap.
+        scheduler.invalidateCoalesced();
+        assertNotNull(scheduler.beginFrame(6, null, t0 + 2 * interval + 1_000_000L, 0L));
+        scheduler.completePass(600);
+        scheduler.invalidateCoalesced();
+        assertNotNull(scheduler.beginFrame(6, null, t0 + 2 * interval + 2_000_000L, 5L));
+    }
+
+    @Test
+    void redrawGateStructuralBypassAnchorsAndIsNotDowngraded() {
+        HudScheduler scheduler = new HudScheduler(100, 100_000, 8);
+        long t0 = 2_000_000_000L;
+        long interval = 16_700_000L;
+        assertNotNull(scheduler.beginFrame(6, null, t0, interval));
+        scheduler.completePass(600);
+        scheduler.invalidateCoalesced();
+        assertNotNull(scheduler.beginFrame(6, null, t0, interval));
+        scheduler.completePass(600);
+
+        // Structural invalidation inside the interval starts at once; a later
+        // fingerprint request must not downgrade that pending bypass.
+        scheduler.invalidate();
+        scheduler.invalidateCoalesced();
+        scheduler.requestRefresh();
+        assertNotNull(scheduler.beginFrame(6, null, t0 + 1_000_000L, interval),
+                "structural start bypasses the gate");
+        scheduler.completePass(600);
+
+        // The bypass start anchored the window.
+        scheduler.invalidateCoalesced();
+        assertNull(scheduler.beginFrame(6, null, t0 + 2_000_000L, interval));
+        assertNotNull(scheduler.beginFrame(6, null, t0 + 1_000_000L + interval, interval));
+    }
+
+    @Test
+    void redrawGateHoldsCoalescedRestartAtItsStartNotItsQueueing() {
+        // Multi-pass cycle: fingerprint changes queue a restart behind the flip;
+        // the gate judges that restart when it would start, inside the interval.
+        HudScheduler scheduler = new HudScheduler(100, 250, 8);
+        long t0 = 3_000_000_000L;
+        long interval = 16_700_000L;
+        assertNotNull(scheduler.beginFrame(6, null, t0, interval));
+        while (scheduler.cycleActive()) {
+            scheduler.completePass(200);
+            if (scheduler.cycleActive()) {
+                assertNotNull(scheduler.beginFrame(6, null, t0, interval));
+            }
+        }
+        scheduler.invalidateCoalesced();
+        assertNotNull(scheduler.beginFrame(6, null, t0, interval));
+        while (scheduler.cycleActive()) {
+            scheduler.invalidateCoalesced();
+            scheduler.completePass(200);
+            if (scheduler.cycleActive()) {
+                assertNotNull(scheduler.beginFrame(6, null, t0 + 1_000_000L, interval),
+                        "passes of an in-flight cycle are never gated");
+            }
+        }
+        assertNull(scheduler.beginFrame(6, null, t0 + 2_000_000L, interval),
+                "restart queued behind the flip is held to the interval");
+        assertNotNull(scheduler.beginFrame(6, null, t0 + interval, interval));
+    }
+
+    @Test
     void aChangedGroupSequenceRestartsTheCycle() {
         HudScheduler scheduler = new HudScheduler(100, 250, 8);
         assertNotNull(scheduler.beginFrame(6, null));
