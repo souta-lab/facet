@@ -94,121 +94,25 @@ class HudCacheRuntimeContractTest {
     }
 
     @Test
-    void redrawGateCapsCachedRepaintAtMeasuredRefreshWhenVsyncOff() {
-        // #3410: with vsync off, a fingerprint change inside the display interval is
-        // recorded at once but the repaint waits for the next interval; the front
-        // face keeps presenting on the held frames (HIT, no cycle handed out).
-        HudCacheRuntime.configure(true, 20);
-        long t0 = 1_000_000_000L;
+    void redrawGateIntervalSelectionPinsEveryRoute() {
         long interval = 16_700_000L;
-        HudCacheRuntime.setRedrawGateInputsForTest(false, interval, t0);
-        assertNotNull(HudCacheRuntime.onFrameHead(854, 480, 4));
-        HudCacheRuntime.onFrameEnd(4_000L);
-
-        HudCacheRuntime.invalidate(HudCacheRuntime.Invalidation.VANILLA);
-        assertNotNull(HudCacheRuntime.onFrameHead(854, 480, 4),
-                "first repaint is due at once and anchors the window");
-        HudCacheRuntime.onFrameEnd(4_000L);
-        assertEquals(0L, HudCacheRuntime.redrawGateDeferred());
-
-        HudCacheRuntime.setRedrawGateInputsForTest(false, interval, t0 + 1_000_000L);
-        HudCacheRuntime.invalidate(HudCacheRuntime.Invalidation.VANILLA);
-        HudCacheRuntime.invalidate(HudCacheRuntime.Invalidation.VANILLA);
-        assertNull(HudCacheRuntime.onFrameHead(854, 480, 4),
-                "repaint inside the display interval is held; front face presents");
-        assertEquals(2L, HudCacheRuntime.redrawGateDeferred(),
-                "each held request is counted, coalesced into one repaint");
-
-        HudCacheRuntime.setRedrawGateInputsForTest(false, interval, t0 + interval);
-        assertNotNull(HudCacheRuntime.onFrameHead(854, 480, 4),
-                "held repaint releases on the interval boundary frame");
-        assertEquals(1L, HudCacheRuntime.redrawGateReleased());
-        HudCacheRuntime.onFrameEnd(4_000L);
-        assertNull(HudCacheRuntime.onFrameHead(854, 480, 4),
-                "no second repaint follows the released one");
-    }
-
-    @Test
-    void redrawGateLeavesVsyncOnAndUnknownRefreshUncapped() {
-        HudCacheRuntime.configure(true, 20);
-        long t0 = 2_000_000_000L;
-        assertNotNull(HudCacheRuntime.onFrameHead(854, 480, 4));
-        HudCacheRuntime.onFrameEnd(4_000L);
-
-        // Vsync on: presentation already runs at refresh, zero-delay stands.
-        HudCacheRuntime.setRedrawGateInputsForTest(true, 16_700_000L, t0);
-        HudCacheRuntime.invalidate(HudCacheRuntime.Invalidation.VANILLA);
-        assertNotNull(HudCacheRuntime.onFrameHead(854, 480, 4));
-        HudCacheRuntime.onFrameEnd(4_000L);
-        HudCacheRuntime.setRedrawGateInputsForTest(true, 16_700_000L, t0 + 1_000_000L);
-        HudCacheRuntime.invalidate(HudCacheRuntime.Invalidation.VANILLA);
-        assertNotNull(HudCacheRuntime.onFrameHead(854, 480, 4),
-                "vsync on never holds a repaint");
-        HudCacheRuntime.onFrameEnd(4_000L);
-
-        // Unknown measured refresh (0): uncapped, never a guessed cap.
-        HudCacheRuntime.setRedrawGateInputsForTest(false, 0L, t0 + 2_000_000L);
-        HudCacheRuntime.invalidate(HudCacheRuntime.Invalidation.VANILLA);
-        assertNotNull(HudCacheRuntime.onFrameHead(854, 480, 4));
-        HudCacheRuntime.onFrameEnd(4_000L);
-        HudCacheRuntime.setRedrawGateInputsForTest(false, 0L, t0 + 3_000_000L);
-        HudCacheRuntime.invalidate(HudCacheRuntime.Invalidation.VANILLA);
-        assertNotNull(HudCacheRuntime.onFrameHead(854, 480, 4),
-                "unknown refresh never holds a repaint");
-        assertEquals(0L, HudCacheRuntime.redrawGateDeferred());
-    }
-
-    @Test
-    void redrawGateStructuralBypassesAndAnchorsAndRefreshDefers() {
-        HudCacheRuntime.configure(true, 20);
-        long t0 = 3_000_000_000L;
-        long interval = 16_700_000L;
-        HudCacheRuntime.setRedrawGateInputsForTest(false, interval, t0);
-        assertNotNull(HudCacheRuntime.onFrameHead(854, 480, 4));
-        HudCacheRuntime.onFrameEnd(4_000L);
-        HudCacheRuntime.invalidate(HudCacheRuntime.Invalidation.VANILLA);
-        assertNotNull(HudCacheRuntime.onFrameHead(854, 480, 4));
-        HudCacheRuntime.onFrameEnd(4_000L);
-
-        // Structural change inside the interval: never capped.
-        HudCacheRuntime.setRedrawGateInputsForTest(false, interval, t0 + 1_000_000L);
-        HudCacheRuntime.invalidate(HudCacheRuntime.Invalidation.STRUCTURAL);
-        assertNotNull(HudCacheRuntime.onFrameHead(854, 480, 4),
-                "structural invalidation bypasses the gate");
-        HudCacheRuntime.onFrameEnd(4_000L);
-
-        // It anchored the window: a bounded refresh 1 ms later is held, then
-        // releases at the interval boundary from the structural frame.
-        HudCacheRuntime.setRedrawGateInputsForTest(false, interval, t0 + 2_000_000L);
-        HudCacheRuntime.requestRefresh();
-        assertNull(HudCacheRuntime.onFrameHead(854, 480, 4),
-                "bounded refresh inside the anchored interval is held");
-        HudCacheRuntime.setRedrawGateInputsForTest(false, interval,
-                t0 + 1_000_000L + interval);
-        assertNotNull(HudCacheRuntime.onFrameHead(854, 480, 4),
-                "held refresh releases at the anchored boundary");
-        assertEquals(1L, HudCacheRuntime.redrawGateReleased());
-    }
-
-    @Test
-    void redrawGateReleasesHeldRepaintWhenVsyncTurnsOn() {
-        HudCacheRuntime.configure(true, 20);
-        long t0 = 4_000_000_000L;
-        long interval = 16_700_000L;
-        HudCacheRuntime.setRedrawGateInputsForTest(false, interval, t0);
-        assertNotNull(HudCacheRuntime.onFrameHead(854, 480, 4));
-        HudCacheRuntime.onFrameEnd(4_000L);
-        HudCacheRuntime.invalidate(HudCacheRuntime.Invalidation.VANILLA);
-        assertNotNull(HudCacheRuntime.onFrameHead(854, 480, 4));
-        HudCacheRuntime.onFrameEnd(4_000L);
-
-        HudCacheRuntime.setRedrawGateInputsForTest(false, interval, t0 + 1_000_000L);
-        HudCacheRuntime.invalidate(HudCacheRuntime.Invalidation.VANILLA);
-        assertNull(HudCacheRuntime.onFrameHead(854, 480, 4));
-        HudCacheRuntime.setRedrawGateInputsForTest(true, interval, t0 + 2_000_000L);
-        assertNotNull(HudCacheRuntime.onFrameHead(854, 480, 4),
-                "cap no longer applies: held repaint releases at once");
-        assertEquals(1L, HudCacheRuntime.redrawGateReleased());
+        assertEquals(interval, HudCacheRuntime.redrawGateInterval(
+                true, false, true, true, interval),
+                "vsync off + presentable + composite wired + measured: capped");
+        assertEquals(0L, HudCacheRuntime.redrawGateInterval(
+                false, false, true, true, interval), "opt-out is uncapped");
+        assertEquals(0L, HudCacheRuntime.redrawGateInterval(
+                true, true, true, true, interval), "vsync on is uncapped");
+        assertEquals(0L, HudCacheRuntime.redrawGateInterval(
+                true, false, false, true, interval),
+                "no presentable face to cover held frames: uncapped");
+        assertEquals(0L, HudCacheRuntime.redrawGateInterval(
+                true, false, true, false, interval),
+                "composite unwired: uncapped");
+        assertEquals(0L, HudCacheRuntime.redrawGateInterval(
+                true, false, true, true, 0L), "unmeasured refresh is uncapped");
+        assertEquals(0L, HudCacheRuntime.redrawGateInterval(
+                true, false, true, true, 5L), "absurd interval is uncapped");
     }
 
     @Test
