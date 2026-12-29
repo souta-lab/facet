@@ -294,6 +294,7 @@ public final class HudCacheController {
 
     private static volatile Boolean enabledOverride;
     private static volatile Integer refreshHzOverride;
+    private static volatile Boolean redrawGateOverride;
     private static volatile java.util.List<String> exclusionsOverride;
 
     /** Settings-bridge seats (same override pattern as FacetF3Overlay). */
@@ -304,6 +305,11 @@ public final class HudCacheController {
 
     public static void setRefreshHzOverride(Integer refreshHz) {
         refreshHzOverride = refreshHz;
+        pushConfig();
+    }
+
+    public static void setRedrawGateOverride(Boolean capAtRefresh) {
+        redrawGateOverride = capAtRefresh;
         pushConfig();
     }
 
@@ -417,6 +423,7 @@ public final class HudCacheController {
     private static void pushConfig() {
         HudCacheRuntime.configure(Boolean.TRUE.equals(enabledOverride),
                 refreshHzOverride == null ? 10 : refreshHzOverride.intValue());
+        HudCacheRuntime.setRedrawGateEnabled(!Boolean.FALSE.equals(redrawGateOverride));
     }
 
     private static final Set<String> LIVE_BY_NAME = new HashSet<>();
