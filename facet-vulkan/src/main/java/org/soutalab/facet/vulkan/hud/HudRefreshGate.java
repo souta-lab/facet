@@ -1,11 +1,11 @@
 package org.soutalab.facet.vulkan.hud;
 
 /**
- * The redraw deadline for one non-interactive HUD element class (#3410 slice 2): a retained
+ * The redraw deadline for the non-interactive cached HUD class (#3410): a retained
  * face is rebuilt at most once per display refresh interval, however fast the world renders.
  * Pure state and arithmetic beside {@link HudScheduler} - the caller owns the clock, the
- * measured interval, and the drawing; nothing consults this gate yet, so no element class is
- * capped by this slice.
+ * measured interval, and the drawing; {@link HudCacheRuntime} consults it at rebuild
+ * initiation, so cached-element redraw is capped while the front face keeps presenting.
  * <p>
  * The interval is the measured display refresh only
  * ({@code FacetFramePacing.measuredRefreshIntervalNanos()}), never a pacing target: the
