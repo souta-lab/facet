@@ -15,15 +15,16 @@ import org.soutalab.facet.shader.shaderpack.option.ShaderPackOptions;
 import com.google.common.collect.ImmutableList;
 
 /**
- * {@code skipAllRendering} (#2744) was not parsed at all, so a pack
- * declaring it got only the generic unknown-key warning while the full
- * scene rendered underneath its post chain. Slice 1 parses and carries
- * the directive and warns once, through the inert-directives path, that
- * gbuffer rendering is not skipped yet; the honouring slice removes
- * that warning. {@code false} requests exactly the current behaviour
- * and stays silent, like the neighbouring inert toggles.
+ * {@code skipAllRendering} (#2744) slice 1 parsed and carried the
+ * directive but warned, through the inert-directives path, that gbuffer
+ * rendering was not skipped yet. The honouring slice (slice 2) removed
+ * that warning: the executor now suppresses the gbuffer draw windows
+ * and the hand window, so {@code true} no longer reads as applied while
+ * doing nothing. The parse itself is unchanged - the value still lands
+ * on the properties in every accepted form, and {@code false} still
+ * requests exactly the full-rendering behaviour.
  */
-class ShaderPropertiesSkipAllRenderingInertContractTest {
+class ShaderPropertiesSkipAllRenderingHonouredContractTest {
 
     private static ShaderProperties properties(Path tempDir, String contents) {
         IncludeGraph graph = new IncludeGraph(tempDir, ImmutableList.of());
@@ -31,14 +32,13 @@ class ShaderPropertiesSkipAllRenderingInertContractTest {
     }
 
     @Test
-    void skipAllRenderingTrueWarnsInert(@TempDir Path tempDir) {
-        assertEquals(List.of("skipAllRendering=true"),
-                properties(tempDir, "skipAllRendering=true\n").getInertDirectives());
-        assertEquals(List.of("skipAllRendering=true"),
-                properties(tempDir, "skipAllRendering=1\n").getInertDirectives());
+    void skipAllRenderingTrueParsesWithoutInertWarning(@TempDir Path tempDir) {
+        assertTrue(properties(tempDir, "skipAllRendering=true\n").getInertDirectives().isEmpty(),
+                "true is honoured now, so no inert warning remains");
+        assertTrue(properties(tempDir, "skipAllRendering=1\n").getInertDirectives().isEmpty());
         assertEquals(OptionalBoolean.TRUE,
                 properties(tempDir, "skipAllRendering=true\n").getSkipAllRendering(),
-                "the parsed value still lands; only the warning is new");
+                "the parsed value still lands, exactly as slice 1 left it");
         assertTrue(properties(tempDir, "skipAllRendering=true\n").getUnknownKeys().isEmpty(),
                 "the key stays claimed, not unknown");
     }
@@ -59,7 +59,7 @@ class ShaderPropertiesSkipAllRenderingInertContractTest {
     }
 
     @Test
-    void directiveStrippedByInactiveConditionDoesNotWarn(@TempDir Path tempDir) {
+    void directiveStrippedByInactiveConditionStaysUnset(@TempDir Path tempDir) {
         ShaderProperties properties = properties(tempDir, """
                 #if 0
                 skipAllRendering=true
