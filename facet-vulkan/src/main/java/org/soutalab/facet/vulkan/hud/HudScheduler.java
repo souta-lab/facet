@@ -55,6 +55,18 @@ public final class HudScheduler {
     private boolean startPending = true;
     /** A coalesced invalidation landed mid-cycle: restart once, right after this cycle flips. */
     private boolean restartAfterCycle;
+    /**
+     * The #3410 redraw gate: deferrable cycle starts (fingerprint invalidation, bounded
+     * refresh) are capped at the measured display refresh the caller passes to
+     * {@link #beginFrame(int, long[], long, long)}. Gating at cycle start - not at
+     * invalidation - is what makes start-to-start spacing the guarantee, including a
+     * coalesced restart queued behind a flip. A gated start is not consumed: the caller
+     * presents the completed front face on that HIT frame and the start stays pending.
+     */
+    private final HudRefreshGate redrawGate = new HudRefreshGate();
+    /** The next start bypasses the gate: structural/config/budget/sequence changes. */
+    private boolean nextStartBypass = true;
+    private long gatedCycleStarts;
 
     /**
      * @param fallbackGroupNanos the per-group cost used before any measurement exists (the census'
@@ -94,6 +106,11 @@ public final class HudScheduler {
         return this.cyclesAbandoned;
     }
 
+    /** {@return deferrable cycle starts the #3410 redraw gate has held to a later frame}. */
+    public long gatedCycleStarts() {
+        return this.gatedCycleStarts;
+    }
+
     public StartReason lastStartReason() {
         return this.lastStartReason;
     }
@@ -114,6 +131,7 @@ public final class HudScheduler {
         this.cycleActive = false;
         this.startPending = true;
         this.restartAfterCycle = false;
+        this.nextStartBypass = true;
         this.lastStartReason = StartReason.INVALIDATED;
     }
 
@@ -136,7 +154,12 @@ public final class HudScheduler {
      */
     public void invalidateCoalesced() {
         if (!this.cycleActive) {
-            invalidate();
+            // Deferrable start: unlike invalidate(), this must not claim the gate
+            // bypass - but it must not clear a bypass a structural change already
+            // queued either, so the flag is left exactly as it stands.
+            this.startPending = true;
+            this.restartAfterCycle = false;
+            this.lastStartReason = StartReason.INVALIDATED;
             return;
         }
         this.restartAfterCycle = true;
@@ -152,6 +175,7 @@ public final class HudScheduler {
             this.cycleActive = false;
             this.startPending = true;
             this.restartAfterCycle = false;
+            this.nextStartBypass = true;
             this.lastStartReason = StartReason.BUDGET_CHANGED;
         }
     }
@@ -165,6 +189,20 @@ public final class HudScheduler {
      *         due (the caller presents the front face and draws the HUD live elements only)
      */
     public HudPassPartition.Range beginFrame(int groupCount, long[] observedGroupNanos) {
+        return beginFrame(groupCount, observedGroupNanos, 0L, 0L);
+    }
+
+    /**
+     * As {@link #beginFrame(int, long[])}, with the #3410 redraw gate: a deferrable
+     * cycle start inside {@code intervalNanos} of the previous start returns null
+     * without consuming the pending start, so the caller presents the front face and
+     * the repaint begins on the first frame at or after the display interval. An
+     * interval that does not read as a measured refresh (0, absurd) is uncapped, the
+     * first cycle is never gated, and a bypass start (structural/config/budget/
+     * sequence) always starts and anchors the next window.
+     */
+    public HudPassPartition.Range beginFrame(int groupCount, long[] observedGroupNanos,
+                                             long nowNanos, long intervalNanos) {
         if (groupCount <= 0) {
             return null;
         }
@@ -173,12 +211,20 @@ public final class HudScheduler {
             this.cycleActive = false;
             this.startPending = true;
             this.restartAfterCycle = false;
+            this.nextStartBypass = true;
             this.lastStartReason = StartReason.SEQUENCE_CHANGED;
         }
         if (!this.cycleActive) {
             if (!this.startPending && this.cyclesCompleted > 0) {
                 return null;
             }
+            if (this.cyclesCompleted > 0 && !this.nextStartBypass
+                    && !this.redrawGate.due(nowNanos, intervalNanos)) {
+                this.gatedCycleStarts++;
+                return null;
+            }
+            this.nextStartBypass = false;
+            this.redrawGate.markDrawn(nowNanos);
             long[] costs = observedGroupNanos;
             if (costs == null && this.costModel.groupNanos() > 0L) {
                 costs = uniformCosts(groupCount, this.costModel.groupNanos());
