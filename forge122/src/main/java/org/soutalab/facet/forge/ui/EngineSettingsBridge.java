@@ -66,6 +66,7 @@ public final class EngineSettingsBridge {
     public static void applyHudCache(FacetConfig config) {
         org.soutalab.facet.forge.hud.HudCacheController.setEnabledOverride(config.performance.useHudCache);
         org.soutalab.facet.forge.hud.HudCacheController.setRefreshHzOverride(config.performance.hudCacheRefreshHz);
+        org.soutalab.facet.forge.hud.HudCacheController.setRedrawGateOverride(config.performance.capHudRedrawAtRefresh);
         org.soutalab.facet.forge.hud.HudCacheController.setLiveExclusionsOverride(config.performance.hudCacheLiveExclusions);
     }
 
