@@ -78,7 +78,28 @@ final class GroupLighting {
         if (directives != null) {
             suppliedDynamicHandLight = directives.isDynamicHandLight();
             suppliedOldHandLight = directives.isOldHandLight();
+        } else {
+            // No active pack: the era defaults stand, so a pack that was
+            // removed (or replaced) cannot leave its flags behind.
+            suppliedDynamicHandLight = true;
+            suppliedOldHandLight = true;
         }
+    }
+
+    static int facet$suppliedMainHandLightLevel() {
+        return suppliedMainHandLightLevel;
+    }
+
+    static int facet$suppliedOffHandLightLevel() {
+        return suppliedOffHandLightLevel;
+    }
+
+    static boolean facet$suppliedDynamicHandLight() {
+        return suppliedDynamicHandLight;
+    }
+
+    static boolean facet$suppliedOldHandLight() {
+        return suppliedOldHandLight;
     }
 
     /**

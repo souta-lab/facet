@@ -279,6 +279,46 @@ public abstract class EntityRendererMixin {
             this.facet$handSavedStateValid = false;
         }
         facet$seedHandLightmapFromPlayer();
+        facet$supplyHandLightToPayload();
+    }
+
+    /**
+     * The forge122 host feeder for the hand payload seat (#2761): at the hand
+     * pass' head - after the camera-setup frame feed and before any
+     * hand-bracket draw - the frame's held-item light levels and the active
+     * pack's directives are supplied to {@code GroupLighting} through its
+     * public bridge {@code HandLightSupply}. The levels are the dynamic-light
+     * service's stack light under its current policy, read through the one
+     * held-light seat the frame feeder also uses
+     * ({@code ShaderFrameStateFeeder.heldBlockLight}), so the payload, the
+     * pack's held-light uniforms and the dynamic-light gather all value a
+     * held stack the same way. The directives come from
+     * {@code ShaderPackAccess.activePackDirectives()} - null when no pack is
+     * active, which the seat reads as the era defaults. This seat only
+     * supplies inputs; the dynamic contribution itself stays in the payload
+     * builder (design D3). Guarded like the seed above: a supply must never
+     * break the frame it feeds.
+     */
+    private static void facet$supplyHandLightToPayload() {
+        try {
+            net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getMinecraft();
+            net.minecraft.entity.player.EntityPlayer player = mc == null ? null : mc.player;
+            if (player == null) {
+                org.soutalab.facet.vulkan.HandLightSupply.supply(0, 0,
+                        org.soutalab.facet.forge.ui.ShaderPackAccess.activePackDirectives());
+                return;
+            }
+            org.soutalab.facet.forge.light.DynamicLightPolicy policy =
+                    org.soutalab.facet.forge.light.MinecraftDynamicLightService.currentPolicy();
+            int mainLevel = org.soutalab.facet.forge.ShaderFrameStateFeeder.heldBlockLight(
+                    player.getHeldItemMainhand(), policy);
+            int offLevel = org.soutalab.facet.forge.ShaderFrameStateFeeder.heldBlockLight(
+                    player.getHeldItemOffhand(), policy);
+            org.soutalab.facet.vulkan.HandLightSupply.supply(mainLevel, offLevel,
+                    org.soutalab.facet.forge.ui.ShaderPackAccess.activePackDirectives());
+        } catch (RuntimeException | LinkageError ignored) {
+            // A hint must never break the frame.
+        }
     }
 
     /**
