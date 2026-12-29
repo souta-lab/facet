@@ -116,6 +116,29 @@ class HudCacheRuntimeContractTest {
     }
 
     @Test
+    void censusLineDueBoundsDefaultLinesAndKeepsPeriodicCadence() {
+        // Without the periodic-logs opt-in (the Dec 29, 2026 leg armed only
+        // passSplit, which does not enable it) the census still prints at bounded
+        // decade GUI-frame counts, so gate engagement is readable from the log.
+        assertTrue(HudCacheRuntime.censusLineDue(60L, false));
+        assertTrue(HudCacheRuntime.censusLineDue(600L, false));
+        assertTrue(HudCacheRuntime.censusLineDue(6_000L, false));
+        assertTrue(HudCacheRuntime.censusLineDue(60_000L, false));
+        assertFalse(HudCacheRuntime.censusLineDue(0L, false));
+        assertFalse(HudCacheRuntime.censusLineDue(59L, false));
+        assertFalse(HudCacheRuntime.censusLineDue(120L, false),
+                "default census must not repeat every 60 frames");
+        assertFalse(HudCacheRuntime.censusLineDue(600_000L, false),
+                "default census stays bounded");
+        // Opted in, the established every-60-GUI-frames cadence is unchanged.
+        assertTrue(HudCacheRuntime.censusLineDue(60L, true));
+        assertTrue(HudCacheRuntime.censusLineDue(120L, true));
+        assertTrue(HudCacheRuntime.censusLineDue(600_000L, true));
+        assertFalse(HudCacheRuntime.censusLineDue(0L, true));
+        assertFalse(HudCacheRuntime.censusLineDue(61L, true));
+    }
+
+    @Test
     void perTickVanillaInvalidationDoesNotStarveAMultiPassCycle() {
         // Fingerprint fields such as air (underwater) and hurt time change on consecutive
         // ticks. At one tick per frame - any frame rate below 20 fps per pass - a hard
