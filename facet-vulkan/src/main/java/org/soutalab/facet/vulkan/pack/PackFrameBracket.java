@@ -59,6 +59,49 @@ public final class PackFrameBracket {
         }
     }
 
+    /**
+     * The reason a deferred (async worker) pack frame was not accepted, as one
+     * log-ready string naming the exact outcome field that failed. Issue #2970:
+     * the r5.10.1 legs recorded single {@code frame_failed} backoffs whose log
+     * line ("failed without a completed command batch") could not distinguish a
+     * worker that recorded nothing from one whose final stage was skipped, an
+     * empty batch, or a frame mismatch - so the seat of the failure stayed
+     * invisible in exactly the runs that produced it. Every other failure seat
+     * in the runtime names its reason; this is the deferred seat's equivalent.
+     * Pure: it only reads the outcome record, so the contract test drives it
+     * directly.
+     *
+     * @param outcome         the worker's outcome, or null when none arrived
+     * @param outcomeMismatch whether the caller already judged the outcome to
+     *                        name a different frame or slot than the seated one
+     */
+    public static String deferredFailureReason(RecordingOutcome outcome, boolean outcomeMismatch) {
+        if (outcomeMismatch && outcome != null) {
+            return "frame mismatch: the outcome names frame " + outcome.frameId()
+                    + " slot " + outcome.frameSlot() + ", not the seated frame";
+        }
+        if (outcome == null) {
+            return "the worker produced no outcome";
+        }
+        if (outcome.fatalError() != null) {
+            return "the worker threw " + outcome.fatalError();
+        }
+        if (!outcome.recorded()) {
+            return "the worker recorded nothing";
+        }
+        if (!outcome.finalCompleted()) {
+            return "the worker's final stage did not complete";
+        }
+        PackCommandBatch batch = outcome.commandBatch();
+        if (batch == null) {
+            return "the worker produced no command batch";
+        }
+        if (batch.isEmpty()) {
+            return "the worker's command batch was empty";
+        }
+        return "the outcome was complete but the frame was not accepted";
+    }
+
     /** Phase 3 summary returned after main-thread settlement and promotion. */
     public record CommitResult(
             long frameId,

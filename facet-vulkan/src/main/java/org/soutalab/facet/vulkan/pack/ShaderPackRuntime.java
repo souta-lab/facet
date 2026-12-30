@@ -1113,17 +1113,17 @@ public final class ShaderPackRuntime {
                                        PackFrameBracket.RecordingOutcome outcome,
                                        boolean outcomeMismatch, PackFrameSink sink) {
         long frameId = prepared.frameId();
-        if (outcomeMismatch) {
-            ShaderLogger.LOGGER.warn("Shader pack '{}' seated frame {} slot {} "
-                            + "refusing deferred outcome for frame {} slot {}: frame mismatch",
-                    activePackName, frameId, prepared.frameSlot(),
-                    outcome.frameId(), outcome.frameSlot());
-        } else if (outcome != null && outcome.fatalError() != null) {
-            ShaderLogger.LOGGER.warn("Shader pack '{}' async worker frame {} threw",
-                    activePackName, frameId, outcome.fatalError());
-        } else if (outcome != null) {
-            ShaderLogger.LOGGER.warn("Shader pack '{}' async worker frame {} failed without"
-                    + " a completed command batch", activePackName, frameId);
+        // Name the exact outcome field that failed (issue #2970): the old line
+        // collapsed every non-throwable failure into "failed without a completed
+        // command batch", which is how the r5.10.1 legs' single frame_failed
+        // backoffs stayed seat-less in the log.
+        String failureReason = PackFrameBracket.deferredFailureReason(outcome, outcomeMismatch);
+        if (outcome != null && outcome.fatalError() != null) {
+            ShaderLogger.LOGGER.warn("Shader pack '{}' async worker frame {} failed: {}",
+                    activePackName, frameId, failureReason, outcome.fatalError());
+        } else {
+            ShaderLogger.LOGGER.warn("Shader pack '{}' async worker frame {} failed: {}",
+                    activePackName, frameId, failureReason);
         }
         if (prepared.recordingBegun() && sink != null) {
             sink.endPackRecording();
