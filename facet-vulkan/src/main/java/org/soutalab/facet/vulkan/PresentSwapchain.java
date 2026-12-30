@@ -607,6 +607,24 @@ final class PresentSwapchain {
         return swapchainWidth == targetWidth && swapchainHeight == targetHeight;
     }
 
+    /**
+     * The borrow's recording guard (#1494): a borrow is refused only while a recording is
+     * actually open - the frame's unified buffer open, or its command buffer recording.
+     * Pure and stateless, like the extent gate above. The guard used to consult
+     * {@code Lane2ImmediateRecorder.facet$recordingOpen()}, whose predicate is the retire
+     * guard's, not the borrow's: it also keys on the GL-side {@code immediateWindowBusy}
+     * batching flag, which the HUD-cache composite, the panorama/sink composite and
+     * {@code drawPendingImmediate} all raise before they open the frame's recording head.
+     * Keying the borrow on it made the verdict depend on which path happened to open the
+     * frame's recording, and the refusal was silent (it precedes every bypass note in the
+     * borrow seat), so consecutive frames could alternate between the borrowed image with
+     * the direct present and the owned image with the composed present.
+     */
+    static boolean facet$borrowBlockedByOpenRecording(boolean frameBufferOpen,
+            boolean commandBufferRecording) {
+        return frameBufferOpen || commandBufferRecording;
+    }
+
     void facet$ensureBorrowedFrameImage() {
         if (!(funnel.frameTarget instanceof GllessFrameTarget)) {
             return;
@@ -624,7 +642,13 @@ final class PresentSwapchain {
         if (target.hasLivePresentBorrow()) {
             return;
         }
-        if (funnel.facet$recordingOpen()) {
+        // #1494: refuse only on a recording that is actually open - the invariant this
+        // seat's contract names - not on the retire guard's wider predicate, whose
+        // immediateWindowBusy term flips with the path that opens the frame's recording
+        // head and silently alternated the borrow verdict between frames (see
+        // facet$borrowBlockedByOpenRecording).
+        if (facet$borrowBlockedByOpenRecording(frame.frameBufferOpen,
+                frame.commandState != null && frame.commandState.recording())) {
             return;
         }
         // 0. The game is still loading. Mods open a frame recording while they initialise and the game
