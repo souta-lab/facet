@@ -1493,9 +1493,10 @@ public final class FacetTerrainDriver {
         }
         if (faceData != null && faceDataPackSettings != configuredPackBlockSettings) {
             // The pack changed under a built table (diagnosis T1-2f): the mc_Entity
-            // column was packed against the previous settings. Drop the table - it is
-            // rebuilt below against the current settings - and requeue every present
-            // section so its slab rows are rewritten with the new ids.
+            // column and ambientOcclusionLevel were baked against the previous settings.
+            // Drop the table - it is rebuilt below against the current settings - and
+            // requeue every present section so its slab rows are rewritten with the new
+            // ids and AO steps.
             faceData = null;
             for (long k : present) {
                 markDirty(k);

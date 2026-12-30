@@ -5,12 +5,14 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.WeakHashMap;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.ModelBase;
 import net.minecraft.client.model.ModelRenderer;
+import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityLivingBase;
 import net.minecraft.util.ResourceLocation;
 import org.soutalab.facet.core.cem.CemProgram;
@@ -306,6 +308,50 @@ public final class CemRenderRuntime {
             }
         }
         return null;
+    }
+
+    /**
+     * The effective drop-shadow size for {@code entity} (issue #2774): when the
+     * entity's kind resolves — through the same shared mapping as the transform and
+     * texture seats — to a loaded program with a registered adapter, and that program
+     * declares a consumable {@code shadowSize} other than 1, the pack value
+     * <em>replaces</em> the renderer's own field value (era {@code cem_model.txt}
+     * defines it as an absolute size in 0.0-1.0, not a scale factor). Every miss
+     * (non-living entity, no programs loaded, no program for the kind, no adapter,
+     * absent/unit size, out-of-era-range size) returns {@code vanillaSize}
+     * untouched. The value applies at the top-level shadow seat only; nested
+     * entities keep the vanilla size (the batch excludes them by design), except
+     * that a resolved size of 0 cancels the shadow outright at the mixin seat.
+     * The {@code EntityLiving} modifier stack inside the shadow batch still applies
+     * on top of the returned value, exactly as it does on the vanilla field.
+     */
+    public static float shadowSizeFor(Entity entity, float vanillaSize) {
+        if (!(entity instanceof EntityLivingBase living) || !FacetCem.hasPrograms()) {
+            return vanillaSize;
+        }
+        return resolveShadowSize(CemAdapterRegistry.modelNamesForEntity(living),
+                name -> FacetCem.program(name) != null,
+                FacetCem::program,
+                name -> CemAdapterRegistry.adapterForModel(name) != null,
+                vanillaSize);
+    }
+
+    /** Pure core of {@link #shadowSizeFor}, unit-testable without Minecraft objects. */
+    static float resolveShadowSize(List<String> candidateNames,
+            Predicate<String> hasProgram,
+            Function<String, CemProgram> programLookup,
+            Predicate<String> hasAdapter,
+            float vanillaSize) {
+        String modelName = resolveModelName(candidateNames, hasProgram);
+        if (modelName == null || !hasAdapter.test(modelName)) {
+            return vanillaSize;
+        }
+        CemProgram program = programLookup.apply(modelName);
+        if (program == null || !program.shadowSizeConsumable()
+                || program.shadowSize() == 1.0f) {
+            return vanillaSize;
+        }
+        return program.shadowSize();
     }
 
     /**

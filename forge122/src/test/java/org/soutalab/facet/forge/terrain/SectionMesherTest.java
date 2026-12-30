@@ -89,6 +89,7 @@ class SectionMesherTest {
         }
 
         final Row[] rows = new Row[16];
+        float ambientOcclusionLevel = 1.0f;
         final java.util.Set<Integer> opaqueTextures = new java.util.HashSet<>();
         TerrainCtm ctm;
 
@@ -271,6 +272,11 @@ class SectionMesherTest {
         @Override
         public float aoLightValue(int state) {
             return rows[state].ao;
+        }
+
+        @Override
+        public float ambientOcclusionLevel() {
+            return ambientOcclusionLevel;
         }
 
         @Override

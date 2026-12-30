@@ -1837,6 +1837,33 @@ public final class TerrainSectionStore {
      * cloned once per slot-table mutation so worker-thread terrain culling/recording cannot race
      * with MC-thread chunk loads or unloads.
      */
+    // alloc2790: see the reuse note in snapshotSlotView(). Element equality
+    // over the live prefix is the exact condition under which the previous
+    // clone already holds this epoch's table contents.
+    private static <T> T[] reuseOrCopy(T[] prev, T[] live, int len) {
+        if (prev != null && prev.length == len
+                && Arrays.equals(prev, 0, len, live, 0, len)) {
+            return prev;
+        }
+        return Arrays.copyOf(live, len);
+    }
+
+    private static int[] reuseOrCopy(int[] prev, int[] live, int len) {
+        if (prev != null && prev.length == len
+                && Arrays.equals(prev, 0, len, live, 0, len)) {
+            return prev;
+        }
+        return Arrays.copyOf(live, len);
+    }
+
+    private static boolean[] reuseOrCopy(boolean[] prev, boolean[] live, int len) {
+        if (prev != null && prev.length == len
+                && Arrays.equals(prev, 0, len, live, 0, len)) {
+            return prev;
+        }
+        return Arrays.copyOf(live, len);
+    }
+
     public synchronized SlotView snapshotSlotView() {
         long key = slotMutationSeq ^ (generation * 0x9E3779B97F4A7C15L);
         SlotView cached = cachedImmutableSlotView;
@@ -1878,18 +1905,28 @@ public final class TerrainSectionStore {
         int hw = slotHighWater;
         int ac = activeCount;
         int tc = translucentCount;
+        // alloc2790: a mutation epoch change does not imply every table
+        // changed. The previous view's arrays are private clones that no
+        // consumer mutates and that already carry exactly this snapshot's
+        // shallow-copy isolation (nested arrays are shared with the live
+        // tables either way), so an array whose live prefix is element-equal
+        // to the previous clone is reused instead of cloned again. Only the
+        // tables that actually changed pay a clone. The equality scan is
+        // allocation-free and runs under this store's monitor, so the live
+        // tables cannot change mid-scan.
+        SlotView prev = cachedImmutableSlotView;
         SlotView v = new SlotView();
         v.generation = generation;
         v.translucentGeneration = translucentGeneration;
-        v.descs = Arrays.copyOf(slotDescs, hw);
-        v.layers = Arrays.copyOf(slotLayers, hw);
-        v.axisFaceCounts = Arrays.copyOf(slotFaceCounts, hw);
-        v.translucentCentroids = Arrays.copyOf(slotCentroids, hw);
-        v.translucentCoplanar = Arrays.copyOf(slotCoplanar, hw);
-        v.sectionCoords = Arrays.copyOf(slotCoords, hw * 3);
-        v.activeSlots = Arrays.copyOf(activeSlots, ac);
+        v.descs = reuseOrCopy(prev == null ? null : prev.descs, slotDescs, hw);
+        v.layers = reuseOrCopy(prev == null ? null : prev.layers, slotLayers, hw);
+        v.axisFaceCounts = reuseOrCopy(prev == null ? null : prev.axisFaceCounts, slotFaceCounts, hw);
+        v.translucentCentroids = reuseOrCopy(prev == null ? null : prev.translucentCentroids, slotCentroids, hw);
+        v.translucentCoplanar = reuseOrCopy(prev == null ? null : prev.translucentCoplanar, slotCoplanar, hw);
+        v.sectionCoords = reuseOrCopy(prev == null ? null : prev.sectionCoords, slotCoords, hw * 3);
+        v.activeSlots = reuseOrCopy(prev == null ? null : prev.activeSlots, activeSlots, ac);
         v.activeCount = ac;
-        v.translucentSlots = Arrays.copyOf(translucentSlots, tc);
+        v.translucentSlots = reuseOrCopy(prev == null ? null : prev.translucentSlots, translucentSlots, tc);
         v.translucentCount = tc;
         v.slotHighWater = hw;
         v.regionLiveBlocks = LOGICAL_REGIONS ? regionSlots.liveBlockCount() : 0;

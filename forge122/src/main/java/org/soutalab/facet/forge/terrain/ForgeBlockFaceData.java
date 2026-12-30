@@ -172,6 +172,7 @@ public final class ForgeBlockFaceData implements BlockFaceData {
     private final String[] ctmBlockNames;
     private final Tables tables;
     private final org.soutalab.facet.shader.block_rendering.BlockRenderingSettings packSettings;
+    private final float ambientOcclusionLevel;
     // 0 = unbuilt, 1 = built on demand. Atomic so the background row warmer's
     // release-store publishes the row's table writes to the render thread's
     // acquire-load in isRowPopulated (q-facet-v040-1362).
@@ -433,6 +434,7 @@ public final class ForgeBlockFaceData implements BlockFaceData {
         this.sprites = sprites;
         this.tables = tables;
         this.packSettings = packSettings;
+        this.ambientOcclusionLevel = resolveAmbientOcclusionLevel(packSettings);
         this.states = tables.statesList;
         this.stateIds = tables.stateIds;
         this.resolvesActual = tables.resolvesActual;
@@ -4082,6 +4084,24 @@ public final class ForgeBlockFaceData implements BlockFaceData {
         }
         StateRow row = row(state);
         return row != null ? row.lightEmission : lightEmission[state] & 0xFF;
+    }
+
+    /**
+     * Resolves the pack's {@code ambientOcclusionLevel} into a finite {@code [0, 1]} scale
+     * ({@code 1.0f} when no pack is active or the value is non-finite).
+     */
+    static float resolveAmbientOcclusionLevel(
+            @org.jetbrains.annotations.Nullable
+            org.soutalab.facet.shader.block_rendering.BlockRenderingSettings packSettings) {
+        if (packSettings == null) {
+            return 1.0f;
+        }
+        return SectionMesher.sanitizeAmbientOcclusionLevel(packSettings.ambientOcclusionLevel());
+    }
+
+    @Override
+    public float ambientOcclusionLevel() {
+        return ambientOcclusionLevel;
     }
 
     @Override

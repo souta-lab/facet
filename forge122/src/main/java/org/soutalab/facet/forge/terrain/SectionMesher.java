@@ -175,6 +175,41 @@ public final class SectionMesher {
     /** Scratch cell coordinates of the merge-key grid cell currently being filled. */
     private final int[] gridCell = new int[3];
     private final SectionVisibilityBaker visibilityBaker = new SectionVisibilityBaker();
+    /** Active pack's sanitized {@code ambientOcclusionLevel} in {@code [0, 1]} for this bake. */
+    private float currentAmbientOcclusionLevel = 1.0f;
+
+    /**
+     * Sanitizes {@code ambientOcclusionLevel} to a finite float in {@code [0, 1]},
+     * returning {@code 1.0f} for non-finite inputs and normalizing {@code -0.0f} to {@code +0.0f}.
+     */
+    static float sanitizeAmbientOcclusionLevel(float level) {
+        if (!Float.isFinite(level)) {
+            return 1.0f;
+        }
+        if (level <= 0.0f) {
+            return 0.0f;
+        }
+        if (level >= 1.0f) {
+            return 1.0f;
+        }
+        return level;
+    }
+
+    /**
+     * Quantizes a four-sample smooth AO sum ({@code aoSum} in {@code [0, 4]}) into the
+     * 4-bit corner light field AO step ({@code 0..15}) scaled by {@code aoLevel} in
+     * {@code [0, 1]}: {@code effectiveAo = 1 - aoLevel * (1 - rawAo)}.
+     * When {@code aoLevel == 1.0f}, evaluates {@code aoSum * 0.25f * 15.0f} directly
+     * for bit-for-bit identity with the unscaled path.
+     */
+    static int quantizeAoStep(float aoSum, float aoLevel) {
+        if (aoLevel == 1.0f) {
+            return Math.max(0, Math.min(15, Math.round(aoSum * 0.25f * 15.0f)));
+        }
+        float rawAo = aoSum * 0.25f;
+        float effectiveAo = 1.0f - aoLevel * (1.0f - rawAo);
+        return Math.max(0, Math.min(15, Math.round(effectiveAo * 15.0f)));
+    }
 
     private TerrainCtm.Tile ctmTile(WorldSectionSnapshot snapshot, BlockFaceData data,
                                    int index, int dir, int original) {
@@ -222,6 +257,7 @@ public final class SectionMesher {
     public void mesh(WorldSectionSnapshot snapshot, BlockFaceData data, MesherOptions options, MeshBuffers out) {
         this.currentPackInUse = options.packInUse();
         this.currentGreedyEnabled = options.greedyEnabled();
+        this.currentAmbientOcclusionLevel = sanitizeAmbientOcclusionLevel(data.ambientOcclusionLevel());
         this.flatWaterCount = 0;
         this.flatWaterSinglePlane = true;
         out.reset(options.requirements().needsAuxiliaryColumn(),
@@ -1360,7 +1396,7 @@ public final class SectionMesher {
         float aoSum = data.aoLightValue(snapshot.stateAt(fIndex)) + aoEa
                 + data.aoLightValue(snapshot.stateAt(ebIndex))
                 + (diagUsed ? data.aoLightValue(snapshot.stateAt(diagIndex)) : aoEa);
-        int ao = Math.max(0, Math.min(15, Math.round(aoSum * 0.25f * 15.0f)));
+        int ao = quantizeAoStep(aoSum, currentAmbientOcclusionLevel);
         return skySum | (blockSum << 6) | (ao << 12);
     }
 
@@ -1441,6 +1477,7 @@ public final class SectionMesher {
 
         boolean aIsU = (axisA == uAxis);
         boolean bIsU = (axisB == uAxis);
+        float aoLevel = currentAmbientOcclusionLevel;
         long fields = 0L;
         for (int cv = 0; cv <= 1; cv++) {
             int signV = cv == 1 ? 1 : -1;
@@ -1492,7 +1529,7 @@ public final class SectionMesher {
                 int skySum = centerSky + (ea & 0xFF) + (eb & 0xFF) + (dg & 0xFF);
                 int blockSum = centerBlock + (ea >> 8) + (eb >> 8) + (dg >> 8);
                 float aoSum = aoF + aoEa + aoEb + aoDg;
-                int ao = Math.max(0, Math.min(15, Math.round(aoSum * 0.25f * 15.0f)));
+                int ao = quantizeAoStep(aoSum, aoLevel);
                 int field = skySum | (blockSum << 6) | (ao << 12);
                 fields |= (field & 0xFFFFL) << (16 * (cu + 2 * cv));
             }

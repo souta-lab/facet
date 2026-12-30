@@ -258,6 +258,16 @@ public interface BlockFaceData {
     float aoLightValue(int state);
 
     /**
+     * The active shader pack's {@code ambientOcclusionLevel} directive in {@code [0, 1]}
+     * ({@code 1.0f} when no pack is active or the directive is unset). Scales smooth corner
+     * ambient occlusion strength toward unoccluded {@code 1.0f}:
+     * {@code effectiveAo = 1.0f - level * (1.0f - ao)}.
+     */
+    default float ambientOcclusionLevel() {
+        return 1.0f;
+    }
+
+    /**
      * Whether the state's baked model opts into ambient occlusion - vanilla's
      * {@code IBakedModel.isAmbientOcclusion(state)}, the {@code "ambientocclusion"} flag of
      * the model JSON. Vanilla's {@code BlockModelRenderer} sends a model that answers

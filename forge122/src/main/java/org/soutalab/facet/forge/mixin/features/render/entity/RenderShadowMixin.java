@@ -4,6 +4,7 @@ import net.minecraft.client.renderer.GlStateManager;
 import net.minecraft.client.renderer.entity.Render;
 import net.minecraft.client.renderer.entity.RenderManager;
 import net.minecraft.entity.Entity;
+import org.soutalab.facet.forge.mcpatcher.CemRenderRuntime;
 import org.soutalab.facet.impl.render.entity.EntityShadowBatch;
 import org.soutalab.facet.vulkan.pack.ShaderPackRuntime;
 import org.spongepowered.asm.mixin.Final;
@@ -37,8 +38,15 @@ public abstract class RenderShadowMixin {
             ci.cancel();
             return;
         }
+        float effectiveShadowSize = CemRenderRuntime.shadowSizeFor(entity, this.shadowSize);
+        if (effectiveShadowSize == 0.0f) {
+            // A zero-size shadow is no shadow (issue #2774): record nothing, and
+            // never let a zero size reach the batch's UV division.
+            ci.cancel();
+            return;
+        }
         if (EntityShadowBatch.instance().record(this.renderManager.world, entity,
-                x, y, z, shadowAlpha, partialTicks, this.shadowSize)) {
+                x, y, z, shadowAlpha, partialTicks, effectiveShadowSize)) {
             GlStateManager.blendFunc(GlStateManager.SourceFactor.SRC_ALPHA,
                     GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA);
             GlStateManager.color(1.0F, 1.0F, 1.0F, 1.0F);
