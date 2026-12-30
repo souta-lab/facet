@@ -883,6 +883,22 @@ public interface PackSpirvCompiler {
         return org.soutalab.facet.core.DebugProps.parse(selected, false);
     }
 
+    /**
+     * Whether every FP16 form is suppressed for {@code programName}: membership
+     * in the exclusion set, or the {@code facet.pack.noFp16} kill switch. This
+     * is the one gate all FP16 forms answer to - the type-level and value-level
+     * lowerings and the RelaxedPrecision decoration rewrite in
+     * {@code compileLowered}, and the RADV fullscreen lowering
+     * ({@link SpirvRadvFp16Pass}) applied by {@code FacetPackCompiler}. #3515
+     * recorded the last two running outside the gate, so a program the
+     * exclusion set protects (and a user who set the kill switch) still
+     * received FP16 forms through them.
+     */
+    static boolean fp16LoweringSuppressed(String programName) {
+        return isFp16Excluded(programName) || noFp16(System.getProperty("facet.pack.noFp16"),
+                org.soutalab.facet.core.FacetDebugFlags.probeString("facet.pack.noFp16"));
+    }
+
     private static boolean isFp16Excluded(String programName) {
         if (FP16_EXCLUDED_PROGRAMS.contains(programName)) {
             return true;
@@ -1114,17 +1130,26 @@ public interface PackSpirvCompiler {
                     ? bytesToWords(vertBytes)
                     : SpirvConstPowPass.rewrite(bytesToWords(vertBytes));
             int[] fragRaw = bytesToWords(fragBytes);
-            int[] fragWords = SpirvRelaxedPrecisionPass.rewrite(
-                    SpirvPhiWebSplitPass.rewrite(constPowDisabled ? fragRaw : SpirvConstPowPass.rewrite(fragRaw)));
+            // The FP16 gate is read before every pass that can introduce an FP16
+            // form, the RelaxedPrecision decoration rewrite included: #3515
+            // recorded that this rewrite ran ahead of the gate, so an excluded
+            // program (and the facet.pack.noFp16 kill switch) still received
+            // RelaxedPrecision decorations - the decoration form of the same
+            // FP16 exposure the exclusion set exists to keep off the sky chain.
+            boolean fp16Excluded = isFp16Excluded(programName);
+            boolean fp16Disabled = noFp16(System.getProperty("facet.pack.noFp16"),
+                    org.soutalab.facet.core.FacetDebugFlags.probeString("facet.pack.noFp16"));
+            int[] fragPre = SpirvPhiWebSplitPass.rewrite(
+                    constPowDisabled ? fragRaw : SpirvConstPowPass.rewrite(fragRaw));
+            int[] fragWords = fp16Excluded || fp16Disabled
+                    ? fragPre
+                    : SpirvRelaxedPrecisionPass.rewrite(fragPre);
             java.util.List<NamedDescriptorBinding> named = namedBindings(lowered);
             org.soutalab.facet.shader.features.PackCompilerCapabilities fp16Caps =
                     org.soutalab.facet.shader.features.PackCompilerCapabilities.active();
             boolean fp16SizeEligible = !fp16Caps.isIntelGpu()
                     || org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.pack.fp16All")
                     || (fragWords.length >= 5_000 && fragWords.length <= 10_500);
-            boolean fp16Excluded = isFp16Excluded(programName);
-            boolean fp16Disabled = noFp16(System.getProperty("facet.pack.noFp16"),
-                    org.soutalab.facet.core.FacetDebugFlags.probeString("facet.pack.noFp16"));
             int fragWordsIn = fragWords.length;
             int fp16LoweredIds = -1;
             // FP16 lowering stack (#646 gating + #643 forms): the exclusion set

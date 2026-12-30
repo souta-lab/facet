@@ -3696,7 +3696,12 @@ public final class FacetPackCompiler {
                         : spirvCompiler.compileGraphics(programName, patched.vertex(), patched.fragment(),
                                 patched.geometry(), uniformLayout),
                 caps));
-        if (stage == TextureStage.DEFERRED || stage == TextureStage.COMPOSITE_AND_FINAL) {
+        if ((stage == TextureStage.DEFERRED || stage == TextureStage.COMPOSITE_AND_FINAL)
+                && !PackSpirvCompiler.fp16LoweringSuppressed(programName)) {
+            // The RADV fullscreen lowering answers to the same FP16 gate as the
+            // graphics-path lowerings (#3515): the deferred/composite/final
+            // chain carries the sky gradient, so an excluded program - or the
+            // facet.pack.noFp16 kill switch - must keep this pass off it too.
             SpirvModuleBundle optimized = SpirvRadvFp16Pass.applyToFullscreenPass(
                     compiled.spirv(), compiled.namedBindings(), caps);
             if (optimized != compiled.spirv()) {
