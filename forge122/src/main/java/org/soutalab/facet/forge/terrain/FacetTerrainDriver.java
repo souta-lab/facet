@@ -26,6 +26,7 @@ import org.soutalab.facet.forge.mixin.core.terrain.ChunkProviderClientAccessor;
 import org.soutalab.facet.impl.compat.littletiles.LittleTilesTerrainAdapter;
 import org.soutalab.facet.impl.render.terrain.sprite.SpriteUtil;
 
+import it.unimi.dsi.fastutil.longs.Long2BooleanOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
@@ -434,6 +435,39 @@ public final class FacetTerrainDriver {
     private long beCensusSetTileDriven;
     private long beCensusShadowDriven;
     private int beCensusSincePrint;
+    /**
+     * #1735 beWalk temporal reuse: memoized Hi-Z culling verdicts for the indexed
+     * block-entity walk. Only the two backend occlusion queries (per-section and
+     * per-TE) are memoized - never a TESR invocation, and never the per-TE frustum
+     * test (render boxes can be dynamic). A verdict is reused only while the
+     * tile-entity index generation is unchanged ({@link #resetTileEntityIndex}
+     * bumps it and clears both maps, so any index rebuild or clear invalidates
+     * every verdict) and the camera-motion budget holds: render-view position
+     * delta under 1.0 block and look-direction dot over 0.999 against the
+     * snapshot taken at the last full re-walk, with a hard cap of
+     * {@link #BE_VERDICT_MEMO_MAX_REUSED_FRAMES} reused drives before a full
+     * re-walk. Any budget breach re-walks fully that drive and re-snapshots.
+     * Gated by the {@code facet.debug.beWalkVerdictMemo} probe (default off) so
+     * the discriminating leg can A/B it against the identical jar.
+     */
+    private static final boolean BE_VERDICT_MEMO_PROBE =
+            org.soutalab.facet.core.FacetDebugFlags.probeBool("facet.debug.beWalkVerdictMemo");
+    static final int BE_VERDICT_MEMO_MAX_REUSED_FRAMES = 20;
+    static final double BE_VERDICT_MEMO_MAX_POSITION_DELTA_SQ = 1.0;
+    static final double BE_VERDICT_MEMO_MIN_LOOK_DOT = 0.999;
+    private final Long2BooleanOpenHashMap beSectionVerdictMemo = new Long2BooleanOpenHashMap();
+    private final Long2BooleanOpenHashMap beTeVerdictMemo = new Long2BooleanOpenHashMap();
+    private long beVerdictGeneration;
+    private boolean beMemoSnapshotValid;
+    private double beMemoSnapX;
+    private double beMemoSnapY;
+    private double beMemoSnapZ;
+    private double beMemoSnapLookX;
+    private double beMemoSnapLookY;
+    private double beMemoSnapLookZ;
+    private int beMemoReusedDrives;
+    private long beWalkReused;
+    private long beWalkRewalked;
     /**
      * Probe gate for the #1735 per-TE-class census (probe
      * {@code facet.debug.beClassCensus}, default off): lets a discriminating
@@ -2350,6 +2384,11 @@ public final class FacetTerrainDriver {
         tileEntityPopulationByColumn.clear();
         tileEntityPopulation = 0;
         tileEntityIndexBuilt = built;
+        // Any index rebuild or clear invalidates every memoized beWalk verdict.
+        beVerdictGeneration++;
+        beSectionVerdictMemo.clear();
+        beTeVerdictMemo.clear();
+        beMemoSnapshotValid = false;
     }
 
     private void indexChunkTileEntities(Chunk chunk) {
@@ -3996,7 +4035,9 @@ public final class FacetTerrainDriver {
                 .append(" shadowDriven=").append(beCensusShadowDriven)
                 .append(" renderTotalMs=").append(totalNanos / 1_000_000L)
                 .append(" flTotalMs=").append(flNanos / 1_000_000L)
-                .append(" flN=").append(flCount);
+                .append(" flN=").append(flCount)
+                .append(" beWalkReused=").append(beWalkReused)
+                .append(" beWalkRewalked=").append(beWalkRewalked);
         long[] flSplit = org.soutalab.facet.core.FlSplitCensus.totals();
         line.append(" flSplit=callLists:").append(flSplit[1])
                 .append(",ms=").append(flSplit[2] / 1_000_000L)
@@ -4025,6 +4066,81 @@ public final class FacetTerrainDriver {
                     .append(",maxMs=").append(v[2] / 1_000_000L);
         }
         System.out.println(line.toString());
+    }
+
+    /**
+     * Decides whether this indexed walk may reuse the memoized Hi-Z verdicts
+     * (#1735 temporal reuse). On a reuse drive it returns true and the memo
+     * maps are consulted first. On a re-walk drive it clears the maps,
+     * re-snapshots the render-view position and look direction, and returns
+     * false; the walk then re-pays every query and repopulates the maps.
+     */
+    private boolean beVerdictMemoReuseDrive(float partialTicks) {
+        if (!BE_VERDICT_MEMO_PROBE) {
+            return false;
+        }
+        net.minecraft.entity.Entity view =
+                net.minecraft.client.Minecraft.getMinecraft().getRenderViewEntity();
+        if (view == null) {
+            beMemoSnapshotValid = false;
+            return false;
+        }
+        double px = view.prevPosX + (view.posX - view.prevPosX) * partialTicks;
+        double py = view.prevPosY + (view.posY - view.prevPosY) * partialTicks;
+        double pz = view.prevPosZ + (view.posZ - view.prevPosZ) * partialTicks;
+        net.minecraft.util.math.Vec3d look = view.getLook(partialTicks);
+        if (beMemoSnapshotValid && beMemoReusedDrives < BE_VERDICT_MEMO_MAX_REUSED_FRAMES) {
+            double dx = px - beMemoSnapX;
+            double dy = py - beMemoSnapY;
+            double dz = pz - beMemoSnapZ;
+            double dot = look.x * beMemoSnapLookX + look.y * beMemoSnapLookY
+                    + look.z * beMemoSnapLookZ;
+            if (dx * dx + dy * dy + dz * dz < BE_VERDICT_MEMO_MAX_POSITION_DELTA_SQ
+                    && dot > BE_VERDICT_MEMO_MIN_LOOK_DOT) {
+                beMemoReusedDrives++;
+                beWalkReused++;
+                return true;
+            }
+        }
+        beSectionVerdictMemo.clear();
+        beTeVerdictMemo.clear();
+        beMemoSnapX = px;
+        beMemoSnapY = py;
+        beMemoSnapZ = pz;
+        beMemoSnapLookX = look.x;
+        beMemoSnapLookY = look.y;
+        beMemoSnapLookZ = look.z;
+        beMemoReusedDrives = 0;
+        beMemoSnapshotValid = true;
+        beWalkRewalked++;
+        return false;
+    }
+
+    /** Section Hi-Z verdict, memoized under the #1735 temporal-reuse window when {@code reuse}. */
+    private boolean sectionOcclusionVisibleMemo(FacetBackend backend, long sectionKey, boolean reuse) {
+        if (reuse && beSectionVerdictMemo.containsKey(sectionKey)) {
+            return beSectionVerdictMemo.get(sectionKey);
+        }
+        boolean visible = backend.facet$isSectionOcclusionVisible(
+                keyX(sectionKey), keyY(sectionKey), keyZ(sectionKey));
+        if (BE_VERDICT_MEMO_PROBE) {
+            beSectionVerdictMemo.put(sectionKey, visible);
+        }
+        return visible;
+    }
+
+    /** Per-TE Hi-Z verdict, memoized under the #1735 temporal-reuse window when {@code reuse}. */
+    private boolean teOcclusionVisibleMemo(FacetBackend backend, long key,
+                                           net.minecraft.util.math.AxisAlignedBB box, boolean reuse) {
+        if (reuse && beTeVerdictMemo.containsKey(key)) {
+            return beTeVerdictMemo.get(key);
+        }
+        boolean visible = backend.facet$queryBoxOcclusionVisible(
+                key, box.minX, box.minY, box.minZ, box.maxX, box.maxY, box.maxZ, 0.0, 0.0, 0.0);
+        if (BE_VERDICT_MEMO_PROBE) {
+            beTeVerdictMemo.put(key, visible);
+        }
+        return visible;
     }
 
     public void renderBlockEntities(ICamera camera, float partialTicks) {
@@ -4063,6 +4179,7 @@ public final class FacetTerrainDriver {
             });
         } else {
             FacetBackend backend = FacetBackends.current();
+            boolean memoReuse = backend != null && beVerdictMemoReuseDrive(partialTicks);
             ObjectIterator<Long2ObjectMap.Entry<TileEntitySectionBucket>> it =
                     tileEntitiesBySection.long2ObjectEntrySet().fastIterator();
             while (it.hasNext()) {
@@ -4073,8 +4190,7 @@ public final class FacetTerrainDriver {
                 // Everything Culling Step 2: skip the entire section's block entities when
                 // the shared Hi-Z pyramid confirmed this section is occluded.
                 boolean sectionOcclusionVisible = backend == null
-                        || backend.facet$isSectionOcclusionVisible(
-                                keyX(sectionKey), keyY(sectionKey), keyZ(sectionKey));
+                        || sectionOcclusionVisibleMemo(backend, sectionKey, memoReuse);
                 ArrayList<TileEntity> bucketEntities = bucket.entities;
                 for (int i = 0, n = bucketEntities.size(); i < n; i++) {
                     TileEntity te = bucketEntities.get(i);
@@ -4100,11 +4216,8 @@ public final class FacetTerrainDriver {
                     // without clobbering X's sign bit (bit 63).
                     if (!globalRenderer && backend != null && box != null
                             && !TileEntity.INFINITE_EXTENT_AABB.equals(box)
-                            && !backend.facet$queryBoxOcclusionVisible(
-                                    (1L << 37) | te.getPos().toLong(),
-                                    box.minX, box.minY, box.minZ,
-                                    box.maxX, box.maxY, box.maxZ,
-                                    0.0, 0.0, 0.0)) {
+                            && !teOcclusionVisibleMemo(
+                                    backend, (1L << 37) | te.getPos().toLong(), box, memoReuse)) {
                         continue;
                     }
                     mainDrivenBlockEntities.add(te);
