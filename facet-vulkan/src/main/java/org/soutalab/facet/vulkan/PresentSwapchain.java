@@ -625,6 +625,35 @@ final class PresentSwapchain {
         return frameBufferOpen || commandBufferRecording;
     }
 
+    /** Bounded FACET_PRESENT_OWNED_UNTOUCHED lines; the refusals themselves are not bounded. */
+    private int ownedUntouchedPresentLines;
+
+    /**
+     * #1494: whether this present may serve the frame target's owned colour image. The
+     * direct present has the untouched-borrow gate ({@code facet$borrowPresentUntouched} in
+     * {@code VulkanSwapchain}); the composed present had no counterpart, so it blitted
+     * whatever the owned image still held - and while frames borrow, nothing overwrites
+     * that image, so a frame the current frame never wrote could be served indefinitely.
+     * A non-GL-less target keeps the historical behaviour (it has no borrow, so its image
+     * is written by every frame that presents it).
+     */
+    private boolean facet$ownedImageWrittenThisFrame(String seat) {
+        if (!(funnel.frameTarget instanceof GllessFrameTarget ownedTarget)) {
+            return true;
+        }
+        if (ownedTarget.facet$ownedColorWritten()) {
+            return true;
+        }
+        if (this.ownedUntouchedPresentLines < 4) {
+            this.ownedUntouchedPresentLines++;
+            System.out.println("[Facet] FACET_PRESENT_OWNED_UNTOUCHED seat=" + seat
+                    + " frame=" + frame.frameId
+                    + " (the composed present is refused: this frame did not write its owned"
+                    + " image, so the previous image stays on screen)");
+        }
+        return false;
+    }
+
     void facet$ensureBorrowedFrameImage() {
         if (!(funnel.frameTarget instanceof GllessFrameTarget)) {
             return;
@@ -651,6 +680,9 @@ final class PresentSwapchain {
                 frame.commandState != null && frame.commandState.recording())) {
             return;
         }
+        // #1494: a frame head starts with an unwritten owned image; the composed present
+        // may only serve what this frame writes into it (facet$ownedImageWrittenThisFrame).
+        target.facet$resetOwnedColorWritten();
         // 0. The game is still loading. Mods open a frame recording while they initialise and the game
         //    submits it seconds later; a resize in between rebuilds the swapchain, and the submission would then
         //    draw into, and wait on the acquire of, an image that no longer exists.
@@ -1007,6 +1039,7 @@ final class PresentSwapchain {
             }
         }
         boolean reached = false;
+        boolean ownedUntouched = false;
         try {
             if (funnel.frameTarget == null || funnel.swapchain == null) {
                 return;
@@ -1025,6 +1058,8 @@ final class PresentSwapchain {
                     ? org.lwjgl.vulkan.KHRSwapchain.VK_IMAGE_LAYOUT_PRESENT_SRC_KHR
                     : GllessFrameTarget.COLOR_RENDER_LAYOUT;
             boolean presentedCandidateBorrowed = presentBorrow != null;
+            ownedUntouched = presentBorrow == null
+                    && !facet$ownedImageWrittenThisFrame("worker");
             Lane3FrameTargetCensus.notePresent(presentedCandidateImage, presentedCandidateBorrowed,
                     funnel.frameTarget.colorImage());
             Lane3ArmCensus.notePresent(packetFrameId, presentedCandidateImage);
@@ -1038,6 +1073,12 @@ final class PresentSwapchain {
                             && borrowTarget.hasLivePresentBorrow());
             if (presentBorrow != null) {
                 funnel.lastPresentResult = funnel.swapchain.presentDirect(funnel.frameTarget);
+            } else if (ownedUntouched) {
+                // #1494: the composed present would serve an owned image this frame never
+                // wrote; the previous image stays on screen, as with a dropped borrow.
+                funnel.lastPresentResult = "present image: the frame did not write its owned"
+                        + " image, so the composed present is refused (the previous image stays"
+                        + " on screen; the frame is dropped)";
             } else {
                 int presentSourceLayout = funnel.frameTarget.colorImageLayout();
                 funnel.lastPresentResult = funnel.swapchain.presentImage(funnel.frameTarget.colorImage(),
@@ -1054,8 +1095,9 @@ final class PresentSwapchain {
             this.swapPointImageNanos += presentImageNanos;
             facet$noteSwapPointImage(presentImageNanos);
             funnel.presentAttempts++;
-            funnel.presentSkipReason = "presented";
-            reached = funnel.swapchain.lastPresentSucceeded();
+            funnel.presentSkipReason = ownedUntouched
+                    ? "owned image not written this frame" : "presented";
+            reached = !ownedUntouched && funnel.swapchain.lastPresentSucceeded();
             if (reached) {
                 funnel.frameTarget.facet$notePresentedFrame(presentedCandidateImage,
                         presentedCandidateLayout, presentedCandidateBorrowed);
@@ -1082,7 +1124,8 @@ final class PresentSwapchain {
             funnel.lastPresentResult = "present threw: " + error;
             reached = false;
         }
-        if (!reached || (funnel.swapchain != null && funnel.swapchain.rebuildNeeded())) {
+        if ((!reached && !ownedUntouched)
+                || (funnel.swapchain != null && funnel.swapchain.rebuildNeeded())) {
             frame.workerDetectedSwapchainRebuild = true;
         }
         funnel.facet$noteStalledOnDeviceLoss();
@@ -1394,6 +1437,8 @@ final class PresentSwapchain {
                     ? org.lwjgl.vulkan.KHRSwapchain.VK_IMAGE_LAYOUT_PRESENT_SRC_KHR
                     : GllessFrameTarget.COLOR_RENDER_LAYOUT;
             boolean presentedCandidateBorrowed = presentBorrow != null;
+            boolean ownedUntouched = presentBorrow == null
+                    && !facet$ownedImageWrittenThisFrame("sync");
             // The C-03 composition census's present seat (q-facet-v040-1613): the image
             // this present serves, beside the frame target's own colour image, so a leg
             // can separate "draws landed in the target" from "the present showed it".
@@ -1470,6 +1515,12 @@ final class PresentSwapchain {
             }
             if (presentBorrow != null) {
                 funnel.lastPresentResult = funnel.swapchain.presentDirect(funnel.frameTarget);
+            } else if (ownedUntouched) {
+                // #1494: the composed present would serve an owned image this frame never
+                // wrote; the previous image stays on screen, as with a dropped borrow.
+                funnel.lastPresentResult = "present image: the frame did not write its owned"
+                        + " image, so the composed present is refused (the previous image stays"
+                        + " on screen; the frame is dropped)";
             } else {
                 int presentSourceLayout = funnel.frameTarget.colorImageLayout();
                 funnel.lastPresentResult = funnel.swapchain.presentImage(funnel.frameTarget.colorImage(),
@@ -1486,8 +1537,9 @@ final class PresentSwapchain {
             this.swapPointImageNanos += presentImageNanos;
             facet$noteSwapPointImage(presentImageNanos);
             funnel.presentAttempts++;
-            funnel.presentSkipReason = "presented";
-            reached = funnel.swapchain.lastPresentSucceeded();
+            funnel.presentSkipReason = ownedUntouched
+                    ? "owned image not written this frame" : "presented";
+            reached = !ownedUntouched && funnel.swapchain.lastPresentSucceeded();
             if (reached) {
                 funnel.frameTarget.facet$notePresentedFrame(presentedCandidateImage,
                         presentedCandidateLayout, presentedCandidateBorrowed);

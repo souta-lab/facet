@@ -322,6 +322,20 @@ public final class GllessFrameTarget implements FrameImageTarget {
      */
     private boolean borrowedColorWritten;
     /**
+     * Whether the current frame has written the owned colour image (#1494): the composed
+     * present's counterpart to {@link #borrowedColorWritten}. Set at
+     * {@link #recordAcquireBarriers} when a pass attaches the frame image while no borrow is
+     * live, when {@link #applyGameClears} records a colour clear into the owned image, and
+     * when {@link #materializeBorrowedColorToOwned} copies the live borrow into it; reset at
+     * every frame head by the borrow seat ({@code PresentSwapchain.facet$ensureBorrowedFrameImage})
+     * and when a borrow is installed, and rolled back with the recording snapshot when a
+     * recording is discarded. The composed present refuses to serve the owned image while
+     * this stands false: unlike the direct present, which has the untouched-borrow gate, the
+     * composed path used to blit whatever the owned image still held - and while frames
+     * borrow, nothing overwrites it, so one stale frame could be served indefinitely.
+     */
+    private boolean ownedColorWritten;
+    /**
      * Whether a game colour clear has already been recorded into the live borrow (#1494 seat G'):
      * set at {@link #recordAcquireBarriers} when {@link #applyGameClears} records a colour clear
      * while a borrow is live, reset at borrow acquire and at borrow release, and rolled back with
@@ -751,6 +765,16 @@ public final class GllessFrameTarget implements FrameImageTarget {
         return this.borrowedColorWritten;
     }
 
+    /** {@return whether the current frame has written the owned colour image} (#1494). */
+    public boolean facet$ownedColorWritten() {
+        return this.ownedColorWritten;
+    }
+
+    /** Marks the owned colour image unwritten: a new frame head starts here (#1494). */
+    public void facet$resetOwnedColorWritten() {
+        this.ownedColorWritten = false;
+    }
+
     /**
      * Resets this target's owner layout record to the foreign-layout ledger's confirmed fact,
      * called by the ledger's choke-point reconcile when it rejects the record as stale (#1494
@@ -971,6 +995,7 @@ public final class GllessFrameTarget implements FrameImageTarget {
                     this.ownedColorImageLayout = this.colorImageLayout;
                     this.presentBorrow = pre;
                     this.borrowedColorWritten = false;
+                    this.ownedColorWritten = false;
                     this.borrowColourClearApplied = false;
                     this.borrowContentBegun = false;
                     this.colorImageLayout = pre.initialLayout();
@@ -1036,6 +1061,7 @@ public final class GllessFrameTarget implements FrameImageTarget {
         this.ownedColorImageLayout = this.colorImageLayout;
         this.presentBorrow = borrowed;
         this.borrowedColorWritten = false;
+        this.ownedColorWritten = false;
         this.borrowColourClearApplied = false;
         this.borrowContentBegun = false;
         this.colorImageLayout = borrowed.initialLayout();
@@ -1482,6 +1508,8 @@ public final class GllessFrameTarget implements FrameImageTarget {
                     Discrim1494PresentProbe.noteAttachDeclare(FramebufferClearState.current().hasPending()
                             || mainClearLatched() || this.neverCleared);
                 }
+            } else {
+                this.ownedColorWritten = true; // #1494: an attach on the owned image is a write
             }
             recordLayoutBarriers(commandBuffer, false);
             this.firstAcquire = false;
@@ -1490,6 +1518,11 @@ public final class GllessFrameTarget implements FrameImageTarget {
         }
         applyGameClears(commandBuffer);
         boolean colourClearRecorded = this.lastClearsRecordedColour;
+        if (!hasLivePresentBorrow() && colourClearRecorded) {
+            // #1494: a colour clear recorded into the owned image is a write even when no
+            // pass attached it (a frame that only clears still has content to serve).
+            this.ownedColorWritten = true;
+        }
         if (hasLivePresentBorrow()) {
             // #1494 seat G': the borrow clear gate's state advances with what this
             // acquire actually recorded - a colour clear into the borrowed image
@@ -1606,6 +1639,7 @@ public final class GllessFrameTarget implements FrameImageTarget {
         private int depthImageLayout;
         private int ownedColorImageLayout;
         private boolean borrowedColorWritten;
+        private boolean ownedColorWritten;
         private boolean borrowColourClearApplied;
         private boolean borrowContentBegun;
         // GLSM stage 2 (S2-2): the frame latch's ClearState record, and the applied count its
@@ -1638,6 +1672,7 @@ public final class GllessFrameTarget implements FrameImageTarget {
         snapshot.depthImageLayout = this.depthImageLayout;
         snapshot.ownedColorImageLayout = this.ownedColorImageLayout;
         snapshot.borrowedColorWritten = this.borrowedColorWritten;
+        snapshot.ownedColorWritten = this.ownedColorWritten;
         snapshot.borrowColourClearApplied = this.borrowColourClearApplied;
         snapshot.borrowContentBegun = this.borrowContentBegun;
         if (this.glsmFrameState != null) {
@@ -1686,6 +1721,7 @@ public final class GllessFrameTarget implements FrameImageTarget {
         this.depthImageLayout = snapshot.depthImageLayout;
         this.ownedColorImageLayout = snapshot.ownedColorImageLayout;
         this.borrowedColorWritten = snapshot.borrowedColorWritten;
+        this.ownedColorWritten = snapshot.ownedColorWritten;
         this.borrowColourClearApplied = snapshot.borrowColourClearApplied;
         this.borrowContentBegun = snapshot.borrowContentBegun;
         if (snapshot.glsmSnapshot && this.glsmFrameState != null) {
@@ -4270,6 +4306,9 @@ public final class GllessFrameTarget implements FrameImageTarget {
         }
         Discrim1957Probe.logOwner("materialize-post", ownedImage,
                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, true, cmdAddr);
+        // #1494: the owned image now holds this frame's content, so a composed present of
+        // this frame may serve it.
+        this.ownedColorWritten = true;
         this.ownedColorImageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         VulkanForeignLayoutLedger.facet$journalOwned("OWNER_ADVANCE site=materializeBorrowedColorToOwned"
                 + " layout=" + VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
