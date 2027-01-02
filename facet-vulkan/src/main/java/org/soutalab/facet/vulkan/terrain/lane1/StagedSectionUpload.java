@@ -49,7 +49,8 @@ public final class StagedSectionUpload {
     private final TerrainSectionStore.TranslucentMeta translucentMeta;
     private final int[] faceCounts;
     private final int sectionFlags;
-    private final int[] precomputedClusterBounds;
+    private final long clusterBoundsRunOffset;
+    private final int clusterBoundsCount;
     private boolean consumed;
 
     public StagedSectionUpload(StagingChunk chunk, int[] axisCounts, int[] generalCounts,
@@ -58,7 +59,8 @@ public final class StagedSectionUpload {
                                long midRunOffset, long midBlockRunOffset,
                                short[] mcEntityIds, float[] midTexCoords, int[] midBlock,
                                TerrainSectionStore.TranslucentMeta translucentMeta,
-                               int[] faceCounts, int sectionFlags) {
+                               int[] faceCounts, int sectionFlags,
+                               long clusterBoundsRunOffset, int clusterBoundsCount) {
         this.chunk = Objects.requireNonNull(chunk, "chunk");
         this.axisCounts = Objects.requireNonNull(axisCounts, "axisCounts");
         this.generalCounts = Objects.requireNonNull(generalCounts, "generalCounts");
@@ -82,13 +84,13 @@ public final class StagedSectionUpload {
         this.translucentMeta = Objects.requireNonNull(translucentMeta, "translucentMeta");
         this.faceCounts = Objects.requireNonNull(faceCounts, "faceCounts");
         this.sectionFlags = sectionFlags;
-        int totalAxisQuads = 0;
-        for (int layer = 0; layer < TerrainSectionStore.LAYER_COUNT; layer++) {
-            totalAxisQuads += axisCounts[layer];
-        }
-        this.precomputedClusterBounds = (ClusterBoundsPacker.CLUSTER_CULL_ENABLED && totalAxisQuads > 0)
-                ? ClusterBoundsPacker.packSectionToArray(axisReadbackSegment(), totalAxisQuads)
-                : null;
+        // The worker packed the cluster bounds into the chunk itself (the run after
+        // the mid-block column): this descriptor outlives the pooled mesh buffers,
+        // so the bounds cannot ride in a worker scratch the next build overwrites.
+        // Offset -1 / count 0 means none were packed; the store then falls back to
+        // packing from the axis segment at publish time.
+        this.clusterBoundsRunOffset = clusterBoundsRunOffset;
+        this.clusterBoundsCount = clusterBoundsCount;
     }
 
     /** The chunk holding the payload; disposition goes through its pool. */
@@ -187,9 +189,21 @@ public final class StagedSectionUpload {
         return sectionFlags;
     }
 
-    /** Wave 16: worker-precomputed 64-quad cluster AABBs (null when section has 0 axis quads). */
-    public int[] precomputedClusterBounds() {
-        return precomputedClusterBounds;
+    /**
+     * Wave 16: the chunk slice holding the worker-precomputed 64-quad cluster
+     * AABBs, or null when none were packed (cluster culling off, or no axis quads).
+     */
+    public MemorySegment precomputedClusterBoundsSegment() {
+        if (clusterBoundsCount <= 0 || clusterBoundsRunOffset < 0L) {
+            return null;
+        }
+        return chunk.segment().asSlice(clusterBoundsRunOffset - chunk.offset(),
+                (long) clusterBoundsCount * Integer.BYTES);
+    }
+
+    /** How many cluster words {@link #precomputedClusterBoundsSegment()} holds. */
+    public int precomputedClusterBoundsCount() {
+        return clusterBoundsCount;
     }
 
     /**
