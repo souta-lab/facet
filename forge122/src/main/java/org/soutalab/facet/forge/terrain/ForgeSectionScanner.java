@@ -7,6 +7,7 @@ import net.minecraft.init.Blocks;
 import net.minecraft.util.BitArray;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.IBlockAccess;
+import net.minecraft.world.biome.BiomeColorHelper;
 import net.minecraft.world.chunk.BlockStateContainer;
 import net.minecraft.world.chunk.Chunk;
 import net.minecraft.world.chunk.IBlockStatePalette;
@@ -379,6 +380,97 @@ public final class ForgeSectionScanner {
             new net.minecraft.world.biome.Biome[BIOME_COLUMN_COUNT];
     private static final String[] BIOME_IDENTITY_NAMES = new String[BIOME_COLUMN_COUNT];
     private static int biomeIdentityCount;
+
+    // Capture-scoped biome colour sample cache for the 3x3 blend inside biome tint
+    // resolution (BiomeColorHelperMixin): within one captureLiveCells call the same
+    // (x, y, z, resolver) sample is asked for by up to nine neighbouring cells. Open
+    // addressed with linear probing (16 probes); a probe chain that is full resolves
+    // directly instead of evicting. The key packs (x, y, z) exactly as 1.12.2
+    // BlockPos.toLong (x and z 26-bit, y 12-bit) plus the resolver's object identity;
+    // the stamp epoch scopes every slot to the active capture, and is cleared when the
+    // int stamp wraps. Render-thread owned: only the thread that called
+    // beginBiomeTintSampleCache sees the cache. No world, chunk or storage reference is
+    // stored - the packed coordinates and the resolver are the whole key.
+    private static final int BIOME_TINT_SAMPLE_CAPACITY = 1 << 15;
+    private static final int BIOME_TINT_SAMPLE_MASK = BIOME_TINT_SAMPLE_CAPACITY - 1;
+    private static final int BIOME_TINT_SAMPLE_PROBES = 16;
+    private static final int[] BIOME_TINT_SAMPLE_STAMPS = new int[BIOME_TINT_SAMPLE_CAPACITY];
+    private static final long[] BIOME_TINT_SAMPLE_KEYS = new long[BIOME_TINT_SAMPLE_CAPACITY];
+    private static final BiomeColorHelper.ColorResolver[] BIOME_TINT_SAMPLE_RESOLVERS =
+            new BiomeColorHelper.ColorResolver[BIOME_TINT_SAMPLE_CAPACITY];
+    private static final int[] BIOME_TINT_SAMPLE_VALUES = new int[BIOME_TINT_SAMPLE_CAPACITY];
+    private static int biomeTintSampleStamp;
+    private static Thread biomeTintSampleOwner;
+
+    /** Opens a biome tint sample cache scoped to this capture, starting a new epoch. */
+    public static void beginBiomeTintSampleCache() {
+        int next = biomeTintSampleStamp + 1;
+        if (next <= 0) {
+            // int overflow: invalidate every stale slot before reusing a positive epoch
+            Arrays.fill(BIOME_TINT_SAMPLE_STAMPS, 0);
+            next = 1;
+        }
+        biomeTintSampleStamp = next;
+        biomeTintSampleOwner = Thread.currentThread();
+    }
+
+    /** Closes the capture's cache; the next begin advances the epoch, so no entry survives. */
+    public static void endBiomeTintSampleCache() {
+        biomeTintSampleOwner = null;
+    }
+
+    /** {@return whether a biome tint sample cache is open on the calling thread}. */
+    public static boolean biomeTintSampleCacheActive() {
+        return biomeTintSampleOwner == Thread.currentThread();
+    }
+
+    /** Packs (x, y, z) exactly as 1.12.2 BlockPos.toLong: x 26-bit, y 12-bit, z 26-bit. */
+    private static long biomeTintSampleKey(int x, int y, int z) {
+        return ((long) (x & 0x3FFFFFF) << 38)
+                | ((long) (y & 0xFFF) << 26)
+                | (long) (z & 0x3FFFFFF);
+    }
+
+    /**
+     * One biome colour sample for the 3x3 blend, served from the active capture's cache
+     * when this thread owns it. A hit returns the stored int; a miss resolves once through
+     * {@code resolver.getColorAtPos(blockAccess.getBiome(pos), pos)} and stores it. Calls
+     * off the owning thread and a full 16-slot probe chain resolve directly.
+     */
+    public static int biomeTintSample(IBlockAccess blockAccess, BlockPos.MutableBlockPos pos,
+                                      BiomeColorHelper.ColorResolver resolver, int x, int y, int z) {
+        if (biomeTintSampleOwner != Thread.currentThread()) {
+            pos.setPos(x, y, z);
+            return resolver.getColorAtPos(blockAccess.getBiome(pos), pos);
+        }
+        long key = biomeTintSampleKey(x, y, z);
+        int hash = (int) (key ^ (key >>> 32));
+        hash = hash * 0x9E3779B9 + System.identityHashCode(resolver);
+        int slot = hash & BIOME_TINT_SAMPLE_MASK;
+        int stamp = biomeTintSampleStamp;
+        int probes = 0;
+        while (true) {
+            if (BIOME_TINT_SAMPLE_STAMPS[slot] != stamp) {
+                break;
+            }
+            if (BIOME_TINT_SAMPLE_KEYS[slot] == key
+                    && BIOME_TINT_SAMPLE_RESOLVERS[slot] == resolver) {
+                return BIOME_TINT_SAMPLE_VALUES[slot];
+            }
+            if (++probes >= BIOME_TINT_SAMPLE_PROBES) {
+                pos.setPos(x, y, z);
+                return resolver.getColorAtPos(blockAccess.getBiome(pos), pos);
+            }
+            slot = (slot + 1) & BIOME_TINT_SAMPLE_MASK;
+        }
+        pos.setPos(x, y, z);
+        int color = resolver.getColorAtPos(blockAccess.getBiome(pos), pos);
+        BIOME_TINT_SAMPLE_STAMPS[slot] = stamp;
+        BIOME_TINT_SAMPLE_KEYS[slot] = key;
+        BIOME_TINT_SAMPLE_RESOLVERS[slot] = resolver;
+        BIOME_TINT_SAMPLE_VALUES[slot] = color;
+        return color;
+    }
 
     // The fill's light fingerprint (earlyS7): computed at the end of every fill over
     // the neighbourhood the fill itself gathered, in FacetTerrainDriver's chain, so
@@ -1153,36 +1245,41 @@ public final class ForgeSectionScanner {
         long[] longs = raw.backingLongs[1][1][1];
         boolean[] live = raw.paletteLive[1][1][1];
         BlockPos.MutableBlockPos pos = POS;
-        for (int cell = 0; cell < 4096; cell++) {
-            int p = RawSectionNeighborhood.getBitAt(longs, bits, entryMask, cell);
-            if (!live[p]) {
-                continue;
-            }
-            int x = cell & 15;
-            int y = cell >> 8;
-            int z = (cell >> 4) & 15;
-            pos.setPos((raw.sectionX << 4) + x, (raw.sectionY << 4) + y, (raw.sectionZ << 4) + z);
-            IBlockState state = raw.paletteStates[1][1][1][p];
-            int id = raw.paletteDenseIds[1][1][1][p];
-            if (raw.paletteDynamic[1][1][1][p]) {
-                IBlockState actual = resolveActualState(state, world, pos);
-                int actualId = actual == state ? id : table.idOfState(actual);
-                if (actualId >= 0) {
-                    state = actual;
-                    id = actualId;
+        beginBiomeTintSampleCache();
+        try {
+            for (int cell = 0; cell < 4096; cell++) {
+                int p = RawSectionNeighborhood.getBitAt(longs, bits, entryMask, cell);
+                if (!live[p]) {
+                    continue;
+                }
+                int x = cell & 15;
+                int y = cell >> 8;
+                int z = (cell >> 4) & 15;
+                pos.setPos((raw.sectionX << 4) + x, (raw.sectionY << 4) + y, (raw.sectionZ << 4) + z);
+                IBlockState state = raw.paletteStates[1][1][1][p];
+                int id = raw.paletteDenseIds[1][1][1][p];
+                if (raw.paletteDynamic[1][1][1][p]) {
+                    IBlockState actual = resolveActualState(state, world, pos);
+                    int actualId = actual == state ? id : table.idOfState(actual);
+                    if (actualId >= 0) {
+                        state = actual;
+                        id = actualId;
+                    }
+                }
+                int index = WorldSectionSnapshot.index(x + 1, y + 1, z + 1);
+                if (table.isDynamicModel(id)) {
+                    // Before the tints: the capture is where the state's tint indices are found.
+                    table.captureDynamicCell(snapshot, index, id, state, world, pos);
+                }
+                int[] tintIndices = table.isLiquid(id) ? null : table.stateTintIndices(id);
+                if (tintIndices != null) {
+                    for (int tintIndex : tintIndices) {
+                        snapshot.setExtraTint(index, tintIndex, resolveTint(world, pos, state, tintIndex));
+                    }
                 }
             }
-            int index = WorldSectionSnapshot.index(x + 1, y + 1, z + 1);
-            if (table.isDynamicModel(id)) {
-                // Before the tints: the capture is where the state's tint indices are found.
-                table.captureDynamicCell(snapshot, index, id, state, world, pos);
-            }
-            int[] tintIndices = table.isLiquid(id) ? null : table.stateTintIndices(id);
-            if (tintIndices != null) {
-                for (int tintIndex : tintIndices) {
-                    snapshot.setExtraTint(index, tintIndex, resolveTint(world, pos, state, tintIndex));
-                }
-            }
+        } finally {
+            endBiomeTintSampleCache();
         }
     }
 
