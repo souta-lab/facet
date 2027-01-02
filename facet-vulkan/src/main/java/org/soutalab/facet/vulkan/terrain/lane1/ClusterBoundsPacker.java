@@ -161,48 +161,135 @@ public final class ClusterBoundsPacker {
     }
 
     /**
-     * Wave 16: pre-packs every 64-quad cluster of a section's axis quad stream into a
-     * compact {@code int[]} on the mesh worker thread so {@code TerrainSectionStore.doUpload}
-     * can bulk-copy the words on the client thread without scanning every quad.
+     * Worker-owned reusable destination for pre-packed cluster bounds: the backing
+     * array grows geometrically to the largest section seen and never shrinks, so a
+     * warm worker allocates nothing per build. {@link #count()} is the authority for
+     * how many leading words are valid; words past it are stale tail from an earlier,
+     * larger section and must never be published. One scratch serves one build at a
+     * time: the owner (the pooled mesh buffers) is checked out exclusively per build
+     * and the bounds are consumed synchronously by the upload before the buffers
+     * return to the pool, so no second build can overwrite a queued upload's words.
+     * The staged path does not use a scratch at all - its descriptor outlives the
+     * pooled buffers, so its bounds travel inside the staging chunk instead (see
+     * {@link #packSectionInto(int[][], int[], MemorySegment, long)}).
      */
-    public static int[] packSectionToArray(MemorySegment axisSegment, int totalQuads) {
-        if (axisSegment == null || totalQuads <= 0) {
-            return null;
+    public static final class Scratch {
+        private int[] words = new int[0];
+        private int count;
+
+        /** The backing array; only the first {@link #count()} words are valid. */
+        public int[] words() {
+            return words;
         }
-        int clusterCount = (totalQuads + CLUSTER_QUADS - 1) >>> CLUSTER_SHIFT;
-        int[] packed = new int[clusterCount];
-        for (int c = 0; c < clusterCount; c++) {
-            int qStart = c << CLUSTER_SHIFT;
-            int qCount = Math.min(CLUSTER_QUADS, totalQuads - qStart);
-            packed[c] = packCluster(axisSegment, qStart, qCount);
+
+        /** How many leading words {@link #words()} holds for the current build. */
+        public int count() {
+            return count;
         }
-        return packed;
+
+        /** Drops the current build's bounds, keeping the grown capacity. */
+        public void clear() {
+            count = 0;
+        }
+
+        private void ensureCapacity(int needed) {
+            if (words.length >= needed) {
+                return;
+            }
+            int capacity = Math.max(16, words.length);
+            while (capacity < needed) {
+                int grown = capacity + (capacity >> 1);
+                if (grown <= capacity) {
+                    capacity = needed;
+                    break;
+                }
+                capacity = grown;
+            }
+            words = new int[capacity];
+        }
+    }
+
+    /** Clusters needed for {@code totalQuads} axis quads; 0 when there are none. */
+    public static int clusterCount(int totalQuads) {
+        return totalQuads <= 0 ? 0 : (totalQuads + CLUSTER_QUADS - 1) >>> CLUSTER_SHIFT;
+    }
+
+    /**
+     * Wave 16: pre-packs every 64-quad cluster of a section's per-layer axis quad
+     * arrays (concatenated in layer order, matching the axis slab layout) into the
+     * worker's reusable {@code scratch} on the mesh worker thread, so UMA / raw
+     * uploads in {@code TerrainSectionStore.doUpload} never read back from
+     * {@code VulkanSlabSpace} on the client thread and a warm worker allocates
+     * nothing here.
+     *
+     * @return number of cluster words written, also {@code scratch.count()};
+     *         0 when there are no axis quads or the counts cannot describe a section
+     */
+    public static int packSectionInto(int[][] axisWords, int[] axisCounts, Scratch scratch) {
+        int totalQuads = totalQuads(axisWords, axisCounts);
+        if (totalQuads <= 0 || scratch == null) {
+            if (scratch != null) {
+                scratch.count = 0;
+            }
+            return 0;
+        }
+        int clusters = clusterCount(totalQuads);
+        scratch.ensureCapacity(clusters);
+        fill(axisWords, axisCounts, totalQuads, scratch.words, null, 0L);
+        scratch.count = clusters;
+        return clusters;
     }
 
     /**
      * Pre-packs every 64-quad cluster of a section's per-layer axis quad arrays
-     * (concatenated in layer order {@code 0..axisCounts.length - 1}, matching the
-     * axis slab layout) into a compact {@code int[]} on the mesh worker thread so
-     * UMA / raw uploads in {@code TerrainSectionStore.doUpload} never read back
-     * from {@code VulkanSlabSpace} on the client thread.
+     * directly into {@code dest} at {@code destByteOffset} - the staged path's
+     * staging-chunk run, so the bounds travel with the descriptor that outlives the
+     * pooled mesh buffers and no heap array is allocated per build. The caller
+     * reserves {@code clusterCount(totalQuads) * 4} bytes; a destination that cannot
+     * hold them is refused whole (no partial write) and the upload falls back to
+     * packing from the axis segment at publish time.
+     *
+     * @return number of cluster words written; 0 when there are no axis quads, the
+     *         counts cannot describe a section, or the destination is too small
      */
-    public static int[] packSectionToArray(int[][] axisWords, int[] axisCounts) {
+    public static int packSectionInto(int[][] axisWords, int[] axisCounts,
+                                      MemorySegment dest, long destByteOffset) {
+        int totalQuads = totalQuads(axisWords, axisCounts);
+        if (totalQuads <= 0 || dest == null || destByteOffset < 0L) {
+            return 0;
+        }
+        int clusters = clusterCount(totalQuads);
+        if (destByteOffset > dest.byteSize() - (long) clusters * Integer.BYTES) {
+            return 0;
+        }
+        fill(axisWords, axisCounts, totalQuads, null, dest, destByteOffset);
+        return clusters;
+    }
+
+    /**
+     * Total axis quads across layers, or 0 when the inputs are absent, empty, or
+     * their counts overflow an int section size (a shape no real section has; the
+     * caller then falls back to the publish-time scan instead of wrapping).
+     */
+    private static int totalQuads(int[][] axisWords, int[] axisCounts) {
         if (axisWords == null || axisCounts == null) {
-            return null;
+            return 0;
         }
         int layers = Math.min(axisWords.length, axisCounts.length);
-        int totalQuads = 0;
+        long total = 0L;
         for (int layer = 0; layer < layers; layer++) {
             int count = axisCounts[layer];
             if (count > 0) {
-                totalQuads += count;
+                total += count;
             }
         }
-        if (totalQuads <= 0) {
-            return null;
-        }
-        int clusterCount = (totalQuads + CLUSTER_QUADS - 1) >>> CLUSTER_SHIFT;
-        int[] packed = new int[clusterCount];
+        return total <= 0L || total > Integer.MAX_VALUE ? 0 : (int) total;
+    }
+
+    /** The one cluster scan: writes each packed word to the array or the segment. */
+    private static void fill(int[][] axisWords, int[] axisCounts, int totalQuads,
+                             int[] destArray, MemorySegment destSegment, long destByteOffset) {
+        int layers = Math.min(axisWords.length, axisCounts.length);
         int globalQuad = 0;
         int minX = Integer.MAX_VALUE;
         int minY = Integer.MAX_VALUE;
@@ -255,10 +342,16 @@ public final class ClusterBoundsPacker {
                 if (z1 > maxZ) maxZ = z1;
                 globalQuad++;
                 if ((globalQuad & (CLUSTER_QUADS - 1)) == 0 || globalQuad == totalQuads) {
-                    packed[(globalQuad - 1) >>> CLUSTER_SHIFT] = pack(minX, minY, minZ, maxX, maxY, maxZ);
+                    int cluster = (globalQuad - 1) >>> CLUSTER_SHIFT;
+                    int packed = pack(minX, minY, minZ, maxX, maxY, maxZ);
+                    if (destArray != null) {
+                        destArray[cluster] = packed;
+                    } else {
+                        destSegment.set(ValueLayout.JAVA_INT_UNALIGNED,
+                                destByteOffset + (long) cluster * Integer.BYTES, packed);
+                    }
                 }
             }
         }
-        return packed;
     }
 }
