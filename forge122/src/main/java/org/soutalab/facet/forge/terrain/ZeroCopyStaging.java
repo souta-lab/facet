@@ -18,7 +18,8 @@ import java.util.concurrent.atomic.AtomicLong;
  * into a {@link StagingChunk} - a slice of the pool's persistently mapped buffer -
  * in exactly the run layout the section store's copies will read back out:
  * axis layers, general layers, the six light runs (axis layers then general
- * layers), then the auxiliary, mid-texcoord and mid-block columns. The drain
+ * layers), then the auxiliary, mid-texcoord and mid-block columns, and - when
+ * cluster culling is enabled - the pre-packed cluster bounds as the last run. The drain
  * then hands the chunk to the store, which records buffer-to-buffer copies into
  * the slab; the render thread never copies the payload and no intermediate
  * {@code SectionGeometryRaw} is materialised.
@@ -87,6 +88,13 @@ final class ZeroCopyStaging {
         short[] auxColumn = buffers.auxColumn();
         float[] midColumn = buffers.midTexCoordColumn();
         int[] midBlockColumn = buffers.midBlockColumn();
+        // Cluster bounds ride as the chunk's last run when culling is enabled, so
+        // the staged descriptor never needs a per-build heap array for them.
+        int clusterBoundsCount = org.soutalab.facet.vulkan.terrain.lane1.ClusterBoundsPacker
+                .CLUSTER_CULL_ENABLED
+                ? org.soutalab.facet.vulkan.terrain.lane1.ClusterBoundsPacker.clusterCount(axisTotal)
+                : 0;
+        long clusterBoundsBytes = (long) clusterBoundsCount * Integer.BYTES;
         long auxBytes = (long) auxColumn.length * Short.BYTES;
         long auxPaddedBytes = (auxBytes + 3L) & ~3L;
         long midBytes = (long) midColumn.length * Float.BYTES;
@@ -102,7 +110,7 @@ final class ZeroCopyStaging {
                     + axisLightRunLength(layer, axisCounts)
                     + generalLightRunLength(layer, generalCounts);
         }
-        total += auxPaddedBytes + midBytes + midBlockBytes;
+        total += auxPaddedBytes + midBytes + midBlockBytes + clusterBoundsBytes;
 
         StagingChunk chunk = pool.acquire();
         if (chunk == null) {
@@ -189,13 +197,27 @@ final class ZeroCopyStaging {
                 cursor += midBlockBytes;
             }
 
+            long clusterBoundsRunOffset = -1L;
+            if (clusterBoundsCount > 0) {
+                int packed = org.soutalab.facet.vulkan.terrain.lane1.ClusterBoundsPacker
+                        .packSectionInto(buffers.axisWordsByLayer(), buffers.axisCounts(),
+                                segment, cursor);
+                if (packed > 0) {
+                    clusterBoundsRunOffset = base + cursor;
+                    clusterBoundsCount = packed;
+                } else {
+                    clusterBoundsCount = 0;
+                }
+                cursor += clusterBoundsBytes;
+            }
+
             staged = new StagedSectionUpload(chunk, axisCounts, generalCounts,
                     axisRunOffsets, generalRunOffsets, lightRunOffsets,
                     auxRunOffset, auxBytes > 0L ? (int) auxPaddedBytes : 0,
                     midRunOffset, midBlockRunOffset,
                     auxColumn, midColumn, midBlockColumn,
                     buffers.translucentMeta(), buffers.preparedFaceCounts().clone(),
-                    buffers.sectionFlags());
+                    buffers.sectionFlags(), clusterBoundsRunOffset, clusterBoundsCount);
         } catch (RuntimeException | Error failure) {
             pool.endWrite(chunk);
             pool.releaseUnused(chunk);
