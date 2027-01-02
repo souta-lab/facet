@@ -19,8 +19,8 @@ class Lane2AnimationBatchContractTest {
 
     private static Lane2ImmediateRecorder recorderInBatch(int glTextureId) {
         Lane2ImmediateRecorder recorder = new Lane2ImmediateRecorder(null, null, null);
-        recorder.animationBatchTexture = VulkanGlTexture.uncreatedForTest();
-        recorder.animationBatchGlId = glTextureId;
+        recorder.textureMirror.animationBatchTexture = VulkanGlTexture.uncreatedForTest();
+        recorder.textureMirror.animationBatchGlId = glTextureId;
         return recorder;
     }
 
@@ -29,16 +29,16 @@ class Lane2AnimationBatchContractTest {
         Lane2ImmediateRecorder recorder = recorderInBatch(13);
         // Inside the batch, a bindTexture2d(99) - on any unit - leaves the ledger
         // reading 99; the announce is still filed under the batch's atlas, 13.
-        assertEquals(13, recorder.animationAnnounceTarget(99));
-        assertEquals(13, recorder.animationAnnounceTarget(13));
-        assertEquals(13, recorder.animationAnnounceTarget(0));
+        assertEquals(13, recorder.textureMirror.animationAnnounceTarget(99));
+        assertEquals(13, recorder.textureMirror.animationAnnounceTarget(13));
+        assertEquals(13, recorder.textureMirror.animationAnnounceTarget(0));
     }
 
     @Test
     void outsideABatchTheBindingIsTheTarget() {
         Lane2ImmediateRecorder recorder = new Lane2ImmediateRecorder(null, null, null);
-        assertEquals(99, recorder.animationAnnounceTarget(99));
-        assertEquals(13, recorder.animationAnnounceTarget(13));
+        assertEquals(99, recorder.textureMirror.animationAnnounceTarget(99));
+        assertEquals(13, recorder.textureMirror.animationAnnounceTarget(13));
     }
 
     @Test
@@ -46,26 +46,26 @@ class Lane2AnimationBatchContractTest {
         // The pair is set together by begin and cleared together by end; a texture
         // without its id (the pre-fix state shape) must not change the target.
         Lane2ImmediateRecorder recorder = new Lane2ImmediateRecorder(null, null, null);
-        recorder.animationBatchTexture = VulkanGlTexture.uncreatedForTest();
-        assertEquals(99, recorder.animationAnnounceTarget(99));
+        recorder.textureMirror.animationBatchTexture = VulkanGlTexture.uncreatedForTest();
+        assertEquals(99, recorder.textureMirror.animationAnnounceTarget(99));
     }
 
     @Test
     void nestedBeginKeepsTheOuterBatchIdentity() {
         Lane2ImmediateRecorder recorder = recorderInBatch(13);
-        VulkanGlTexture outer = recorder.animationBatchTexture;
-        recorder.beginAnimationUploads(7);
-        assertEquals(13, recorder.animationBatchGlId);
-        assertEquals(outer, recorder.animationBatchTexture);
+        VulkanGlTexture outer = recorder.textureMirror.animationBatchTexture;
+        recorder.textureMirror.beginAnimationUploads(7);
+        assertEquals(13, recorder.textureMirror.animationBatchGlId);
+        assertEquals(outer, recorder.textureMirror.animationBatchTexture);
     }
 
     @Test
     void endClearsTheBatchIdentityAndTheBindingRulesAgain() {
         Lane2ImmediateRecorder recorder = recorderInBatch(13);
-        recorder.endAnimationUploads();
-        assertNull(recorder.animationBatchTexture);
-        assertEquals(0, recorder.animationBatchGlId);
+        recorder.textureMirror.endAnimationUploads();
+        assertNull(recorder.textureMirror.animationBatchTexture);
+        assertEquals(0, recorder.textureMirror.animationBatchGlId);
         // After the end, announces read the binding again.
-        assertEquals(99, recorder.animationAnnounceTarget(99));
+        assertEquals(99, recorder.textureMirror.animationAnnounceTarget(99));
     }
 }

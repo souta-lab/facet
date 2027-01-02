@@ -2826,7 +2826,7 @@ public final class VulkanBackendAdapter implements VulkanRenderer {
     }
 
     public void announceDynamicTexture(int glTextureId, int[] pixels, int width, int height) {
-        this.funnel.announceDynamicTexture(glTextureId, pixels, width, height);
+        this.funnel.textureMirror.announceDynamicTexture(glTextureId, pixels, width, height);
     }
 
     /**
@@ -2840,40 +2840,40 @@ public final class VulkanBackendAdapter implements VulkanRenderer {
     }
 
     public void announceDynamicTexture(int glTextureId, int[] pixels, int width, int height, boolean fromSplash) {
-        this.funnel.announceDynamicTexture(glTextureId, pixels, width, height, fromSplash);
+        this.funnel.textureMirror.announceDynamicTexture(glTextureId, pixels, width, height, fromSplash);
     }
 
     @Override
     public void announceTextureUpload(int glTextureId, java.awt.image.BufferedImage image) {
-        this.funnel.announceTextureUpload(glTextureId, image);
+        this.funnel.textureMirror.announceTextureUpload(glTextureId, image);
     }
 
     @Override
     public void beginAnimationUploads(int glTextureId) {
-        this.funnel.beginAnimationUploads(glTextureId);
+        this.funnel.textureMirror.beginAnimationUploads(glTextureId);
     }
 
     @Override
     public void endAnimationUploads() {
-        this.funnel.endAnimationUploads();
+        this.funnel.textureMirror.endAnimationUploads();
     }
 
     @Override
     public void announceAnimatedUpload(int[][] data, int width, int height, int x, int y) {
-        this.funnel.announceAnimatedUpload(data, width, height, x, y);
+        this.funnel.textureMirror.announceAnimatedUpload(data, width, height, x, y);
     }
 
     @Override
     public void invalidateTexture(int glTextureId) {
-        this.funnel.invalidateTexture(glTextureId);
+        this.funnel.textureMirror.invalidateTexture(glTextureId);
     }
 
     public void onGlTextureReallocated(int glTextureId) {
-        this.funnel.onGlTextureReallocated(glTextureId);
+        this.funnel.textureMirror.onGlTextureReallocated(glTextureId);
     }
 
     public void onGlTextureReallocated(int glTextureId, int width, int height) {
-        this.funnel.onGlTextureReallocated(glTextureId, width, height);
+        this.funnel.textureMirror.onGlTextureReallocated(glTextureId, width, height);
     }
 
     @Override
