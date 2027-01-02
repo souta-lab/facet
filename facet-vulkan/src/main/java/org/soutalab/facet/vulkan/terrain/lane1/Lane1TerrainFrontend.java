@@ -1329,17 +1329,33 @@ public final class Lane1TerrainFrontend implements TerrainDrawStage.IndirectDraw
             }
 
             @Override
-            public void publishPrecomputed(long axisOffsetBytes, int[] packedBounds) {
-                if (packedBounds == null || packedBounds.length == 0) {
+            public void publishPrecomputed(long axisOffsetBytes, int[] packedBounds, int packedCount) {
+                if (packedBounds == null || packedCount <= 0) {
                     return;
                 }
                 int baseCluster = (int) (axisOffsetBytes / ClusterBoundsPacker.CLUSTER_ALIGNMENT_BYTES);
                 if (baseCluster < 0 || baseCluster >= CLUSTER_BOUNDS_COUNT) {
                     return;
                 }
-                int count = Math.min(packedBounds.length, CLUSTER_BOUNDS_COUNT - baseCluster);
+                int count = Math.min(Math.min(packedCount, packedBounds.length),
+                        CLUSTER_BOUNDS_COUNT - baseCluster);
                 MemorySegment.copy(packedBounds, 0, dest, java.lang.foreign.ValueLayout.JAVA_INT_UNALIGNED,
                         (long) baseCluster * Integer.BYTES, count);
+            }
+
+            @Override
+            public void publishPrecomputedSegment(long axisOffsetBytes, MemorySegment packedBounds,
+                                                  int packedCount) {
+                if (packedBounds == null || packedCount <= 0) {
+                    return;
+                }
+                int baseCluster = (int) (axisOffsetBytes / ClusterBoundsPacker.CLUSTER_ALIGNMENT_BYTES);
+                if (baseCluster < 0 || baseCluster >= CLUSTER_BOUNDS_COUNT) {
+                    return;
+                }
+                int count = Math.min(packedCount, CLUSTER_BOUNDS_COUNT - baseCluster);
+                MemorySegment.copy(packedBounds, 0L, dest, (long) baseCluster * Integer.BYTES,
+                        (long) count * Integer.BYTES);
             }
         });
     }
