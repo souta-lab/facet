@@ -9,7 +9,7 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * The patch-group table's own invariants, at the seam the offline suite can check. The 110 and 15 below are
+ * The patch-group table's own invariants, at the seam the offline suite can check. The 113 and 18 below are
  * the member-census pins, independent of the table they check: every other site derives its count from the table
  * (the group census is pinned once in {@code PatchGroupsFrozenTablesContractTest}), so adding a mixin means
  * registering it and deliberately adopting the new census here, and unadopted drift breaks loudly.
@@ -19,7 +19,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class PatchGroupsTest {
 
     @Test
-    void memberCensusIsOneHundredTenWithNoDuplicates() {
+    void memberCensusIsOneHundredThirteenWithNoDuplicates() {
         int members = 0;
         Set<String> seen = new HashSet<>();
         for (String group : PatchGroups.groups()) {
@@ -30,8 +30,8 @@ class PatchGroupsTest {
                 assertTrue(seen.add(member), member + " is listed twice");
             }
         }
-        assertEquals(110, members, "member census drifted; adopt the new count deliberately");
-        assertEquals(15, PatchGroups.get("tweaks").members().size(),
+        assertEquals(113, members, "member census drifted; adopt the new count deliberately");
+        assertEquals(18, PatchGroups.get("tweaks").members().size(),
                 "tweaks census drifted; moving a mixin between groups keeps the total, so pin it separately");
     }
 
