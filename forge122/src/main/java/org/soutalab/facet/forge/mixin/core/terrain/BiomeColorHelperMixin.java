@@ -4,6 +4,7 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.IBlockAccess;
 import net.minecraft.world.biome.BiomeColorHelper;
 import org.soutalab.facet.core.FacetDebugFlags;
+import org.soutalab.facet.forge.terrain.ForgeSectionScanner;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
@@ -43,10 +44,14 @@ public abstract class BiomeColorHelperMixin {
         int b = 0;
         BlockPos.MutableBlockPos cursor = FACET_MUTABLE_POS.get();
         for (int dz = -1; dz <= 1; dz++) {
-            int z = bz + dz;
+            int pz = bz + dz;
             for (int dx = -1; dx <= 1; dx++) {
-                cursor.setPos(bx + dx, by, z);
-                int color = colorResolver.getColorAtPos(blockAccess.getBiome(cursor), cursor);
+                int px = bx + dx;
+                cursor.setPos(px, by, pz);
+                int color = ForgeSectionScanner.biomeTintSampleCacheActive()
+                        ? ForgeSectionScanner.biomeTintSample(
+                                blockAccess, cursor, colorResolver, px, by, pz)
+                        : colorResolver.getColorAtPos(blockAccess.getBiome(cursor), cursor);
                 r += (color & 0xFF0000) >> 16;
                 g += (color & 0x00FF00) >> 8;
                 b += color & 0x0000FF;
