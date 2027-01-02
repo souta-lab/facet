@@ -70,7 +70,12 @@ public final class MeshBuffers {
     private int distinctTextureCount;
 
     private TerrainSectionStore.TranslucentMeta translucentMeta;
-    private int[] precomputedClusterBounds;
+    // Worker-owned cluster-bounds scratch: capacity grows to the largest section
+    // these pooled buffers mesh and is kept across builds; count 0 means no valid
+    // bounds for the current build (never prepared, invalidated, or disabled).
+    private final org.soutalab.facet.vulkan.terrain.lane1.ClusterBoundsPacker.Scratch
+            clusterBoundsScratch =
+            new org.soutalab.facet.vulkan.terrain.lane1.ClusterBoundsPacker.Scratch();
     private final int[] preparedFaceCounts = new int[12];
     private boolean faceBucketsPrepared;
     // Worker-local scratch for prepareFaceBuckets() (zero GC once pooled buffers are warm).
@@ -113,7 +118,7 @@ public final class MeshBuffers {
         Arrays.fill(axisCounts, 0);
         Arrays.fill(generalCounts, 0);
         translucentMeta = null;
-        precomputedClusterBounds = null;
+        clusterBoundsScratch.clear();
         faceBucketsPrepared = false;
         this.auxEnabled = aux;
         this.midEnabled = mid;
@@ -251,7 +256,7 @@ public final class MeshBuffers {
             mb[base + 3] = midBlock[3];
         }
         axisCounts[layer] = count + 1;
-        precomputedClusterBounds = null;
+        clusterBoundsScratch.clear();
         if (layer == TerrainSectionStore.LAYER_TRANSLUCENT) {
             // A post-build append (the LittleTiles drain append) invalidates the
             // worker-prepared translucent reduction; toRaw re-prepares on demand.
@@ -616,19 +621,31 @@ public final class MeshBuffers {
 
     void prepareClusterBounds(boolean enabled) {
         if (enabled) {
-            precomputedClusterBounds = org.soutalab.facet.vulkan.terrain.lane1.ClusterBoundsPacker
-                    .packSectionToArray(axisWords, axisCounts);
+            org.soutalab.facet.vulkan.terrain.lane1.ClusterBoundsPacker
+                    .packSectionInto(axisWords, axisCounts, clusterBoundsScratch);
         } else {
-            precomputedClusterBounds = null;
+            clusterBoundsScratch.clear();
         }
     }
 
+    /**
+     * The current build's pre-packed cluster bounds in the reusable scratch, or null
+     * when none are valid. Borrowed like every other backing array here: only the
+     * first {@link #precomputedClusterBoundsCount()} words are this build's, the
+     * array may be longer (stale tail), and the next build on these buffers
+     * overwrites it - the upload consumes it synchronously before pool return.
+     */
     int[] precomputedClusterBounds() {
-        return precomputedClusterBounds;
+        return clusterBoundsScratch.count() > 0 ? clusterBoundsScratch.words() : null;
+    }
+
+    /** How many leading words of {@link #precomputedClusterBounds()} are valid. */
+    int precomputedClusterBoundsCount() {
+        return clusterBoundsScratch.count();
     }
 
     void clearPrecomputedClusterBounds() {
-        precomputedClusterBounds = null;
+        clusterBoundsScratch.clear();
     }
 
     // The zero-copy staged form of this build (final-form Step 5): the same bytes,
