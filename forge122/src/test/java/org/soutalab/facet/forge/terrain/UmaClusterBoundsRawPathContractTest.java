@@ -7,6 +7,7 @@ import org.soutalab.facet.vulkan.terrain.lane1.TerrainSectionStore;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -36,7 +37,7 @@ class UmaClusterBoundsRawPathContractTest {
         buffers.prepareClusterBounds(true);
         int[] packed = buffers.precomputedClusterBounds();
         assertNotNull(packed);
-        assertEquals(1, packed.length);
+        assertEquals(1, buffers.precomputedClusterBoundsCount());
         assertTrue(ClusterBoundsPacker.isValid(packed[0]));
         assertEquals(2, ClusterBoundsPacker.minX(packed[0]));
         assertEquals(4, ClusterBoundsPacker.maxX(packed[0]));
@@ -57,17 +58,26 @@ class UmaClusterBoundsRawPathContractTest {
         buffers.prepareClusterBounds(true);
         packed = buffers.precomputedClusterBounds();
         assertNotNull(packed);
-        assertEquals(1, packed.length);
+        assertEquals(1, buffers.precomputedClusterBoundsCount());
         assertEquals(11, ClusterBoundsPacker.maxX(packed[0]));
         assertEquals(8, ClusterBoundsPacker.maxY(packed[0]));
         assertEquals(13, ClusterBoundsPacker.maxZ(packed[0]));
 
-        // Pool release clear and reset both drop the array
+        // Pool release clear and reset both drop the valid bounds but keep the
+        // grown scratch: the next build on these pooled buffers reuses the same
+        // array instead of allocating a fresh one per section.
+        int[] scratchArray = buffers.precomputedClusterBounds();
         buffers.clearPrecomputedClusterBounds();
         assertNull(buffers.precomputedClusterBounds());
+        assertEquals(0, buffers.precomputedClusterBoundsCount());
         buffers.prepareClusterBounds(true);
-        assertNotNull(buffers.precomputedClusterBounds());
+        assertSame(scratchArray, buffers.precomputedClusterBounds(),
+                "warm pooled buffers must reuse the cluster-bounds scratch");
         buffers.reset(false, false, false);
         assertNull(buffers.precomputedClusterBounds());
+        buffers.prepareFaceBuckets();
+        buffers.prepareClusterBounds(true);
+        assertNull(buffers.precomputedClusterBounds(),
+                "a reset build with no axis quads has no bounds to publish");
     }
 }
