@@ -385,7 +385,7 @@ class TerrainSectionStoreUploadIOReuseTest {
                 axisRunOffsets, generalRunOffsets, lightRunOffsets,
                 auxRunOffset, auxPaddedLength, midRunOffset, midBlockRunOffset,
                 auxIds, midValues, midBlockValues, translucentMeta,
-                preparedFaceCounts, raw.sectionFlags());
+                preparedFaceCounts, raw.sectionFlags(), -1L, 0);
     }
 
     private static byte[] rangeBytes(SlabSpace space, long offset, long bytes) {
@@ -775,7 +775,7 @@ class TerrainSectionStoreUploadIOReuseTest {
                     -1L, 0L, -1L, -1L,
                     new short[0], new float[0], new int[0],
                     new TerrainSectionStore.TranslucentMeta(new float[0], true),
-                    new int[12], 0);
+                    new int[12], 0, -1L, 0);
             pending.clear();
             SectionDesc emptyDesc = stagedStore.uploadStaged(9, 0, 0, emptyStaged, 2L);
             assertEquals(0, emptyDesc.axisQuadCount(), "empty staged section has no axis quads");
