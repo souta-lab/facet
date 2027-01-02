@@ -60,7 +60,16 @@ public final class ServerTickTimings {
 
     private static void resolveSwitches() {
         ENABLED = HarnessConfig.bool("serverTickTimings", false);
-        CPU_CLOCK = HarnessConfig.bool("serverTickTimingsCpu", true);
+        // The CPU clock is this instrument's default, not an opt-in: serverTickTimingsCpu is an
+        // opt-out, so "nothing configured" must read as on. HarnessConfig.bool cannot say that by
+        // itself - its harness default only applies while the harness switch is on, so a plain JVM
+        // (the state ServerTickTimingsTest runs in, and any run that never armed the harness)
+        // reads every boolean as off and the default never lands. string() returns the configured
+        // value itself when one exists (the file layer is consulted with or without the switch),
+        // which separates "configured" from "not configured"; when a value does exist, bool()
+        // still parses it, so the one switch grammar stays the only spelling of on and off.
+        CPU_CLOCK = HarnessConfig.string("serverTickTimingsCpu", null, null) == null
+                || HarnessConfig.bool("serverTickTimingsCpu", true);
         FROM = HarnessConfig.integer("serverTickTimingsFrom", 400);
         TO = HarnessConfig.integer("serverTickTimingsTo", 650);
         CAPACITY = Math.max(64, TO - FROM + 8);
