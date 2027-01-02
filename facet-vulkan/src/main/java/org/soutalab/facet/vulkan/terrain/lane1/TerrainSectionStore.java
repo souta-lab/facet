@@ -273,8 +273,17 @@ public final class TerrainSectionStore {
     public interface ClusterBoundsSink {
         void publish(long axisOffsetBytes, MemorySegment axisSegment, int axisQuadCount);
 
-        /** Wave 16: fast bulk-copy path for worker-precomputed cluster bounds. */
-        default void publishPrecomputed(long axisOffsetBytes, int[] packedBounds) {
+        /**
+         * Wave 16: fast bulk-copy path for worker-precomputed cluster bounds in a
+         * reusable scratch array. Only the first {@code packedCount} words are this
+         * section's; the array may be longer and its tail is stale.
+         */
+        default void publishPrecomputed(long axisOffsetBytes, int[] packedBounds, int packedCount) {
+        }
+
+        /** The staged form of {@link #publishPrecomputed}: bounds in a chunk slice. */
+        default void publishPrecomputedSegment(long axisOffsetBytes, MemorySegment packedBounds,
+                                               int packedCount) {
         }
     }
 
@@ -837,6 +846,11 @@ public final class TerrainSectionStore {
             return null;
         }
 
+        /** Wave 16 staged form: bounds in the staging chunk, or null for the array/fallback routes. */
+        default MemorySegment precomputedClusterBoundsSegment() {
+            return null;
+        }
+
         /** Acquires the light write target (legacy: the aux space's light segment). */
         void beginLight(long lightOffset, long lightBytes);
 
@@ -1079,8 +1093,8 @@ public final class TerrainSectionStore {
         }
 
         @Override
-        public int[] precomputedClusterBounds() {
-            return staged.precomputedClusterBounds();
+        public MemorySegment precomputedClusterBoundsSegment() {
+            return staged.precomputedClusterBoundsSegment();
         }
 
         @Override
@@ -1466,9 +1480,21 @@ public final class TerrainSectionStore {
             }
             ClusterBoundsSink cbSink = this.clusterBoundsSink;
             if (cbSink != null && axisAlignment == ClusterBoundsPacker.CLUSTER_ALIGNMENT_BYTES) {
+                // The publish count derives from this upload's own axis quad count,
+                // never from a scratch array's capacity: a reused scratch is longer
+                // than a small section's bounds and its tail is the previous
+                // section's words.
+                int clusterWords = ClusterBoundsPacker.clusterCount(axisCount);
                 int[] precomputed = usedPreparedFaceBuckets ? io.precomputedClusterBounds() : null;
-                if (precomputed != null) {
-                    cbSink.publishPrecomputed(axisOffset, precomputed);
+                MemorySegment precomputedSegment = usedPreparedFaceBuckets
+                        ? io.precomputedClusterBoundsSegment() : null;
+                if (precomputed != null && clusterWords > 0) {
+                    cbSink.publishPrecomputed(axisOffset, precomputed,
+                            Math.min(clusterWords, precomputed.length));
+                } else if (precomputedSegment != null && clusterWords > 0) {
+                    cbSink.publishPrecomputedSegment(axisOffset, precomputedSegment,
+                            Math.min(clusterWords,
+                                    (int) (precomputedSegment.byteSize() / Integer.BYTES)));
                 } else {
                     MemorySegment cbSeg = io.axisReadbackSegment();
                     if (cbSeg != null) {
