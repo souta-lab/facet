@@ -197,7 +197,7 @@ jobs:
           java-version: |
             8
             25
-      - uses: gradle/actions/setup-gradle@v6.4.1
+      - uses: gradle/actions/setup-gradle@v6.5.0
       # :facet-vulkan:compileTerrainShaders compiles the shaders into the packaged resources, and its compiler path
       # defaults to the workspace-relative, gitignored `.facet-work/gpu-tools/extracted/usr/bin/glslangValidator`
       # (`facet-vulkan/build.gradle:124-133`, wired into `processResources`). A checkout has neither that directory
